@@ -51,14 +51,24 @@ def get_formation_positions(formation: str, side: str) -> list[tuple[float, floa
         str_count = str(count)
 
         if is_defense:
-            # Abwehr: Außenverteidiger breit, Innenverteidiger kompakt
+            # Abwehr: Außenverteidiger breit & leicht vorgezogen (realistischer Bogen statt Kicker-Stange)
             if str_count in def_widths:
                 y_coords = def_widths[str_count]
             else:
                 step = 52.0 / max(1, count - 1)
                 y_coords = [-26.0 + i * step for i in range(count)]
-            for y in y_coords:
-                positions.append((round(row_x, 2), round(y, 2)))
+            for idx_in_row, y in enumerate(y_coords):
+                x_adj = 0.0
+                if count == 4 and idx_in_row in (0, 3):
+                    x_adj = -1.8   # Außenverteidiger ~1.8m weiter vorne Richtung Mittelfeld
+                elif count == 3 and idx_in_row in (0, 2):
+                    x_adj = -1.5   # Äußere IVs leicht vorgezogen gegenüber ZIV
+                elif count >= 5:
+                    if idx_in_row in (0, count - 1):
+                        x_adj = -2.4
+                    elif idx_in_row in (1, count - 2):
+                        x_adj = -0.8
+                positions.append((round(max(0.0, row_x + x_adj), 2), round(y, 2)))
 
         elif is_attack:
             # Sturm: Äußere Flügelstürmer breit, zentraler Stürmer einen Tacken vorgezogen
@@ -79,14 +89,26 @@ def get_formation_positions(formation: str, side: str) -> list[tuple[float, floa
                 positions.append((round(max(0.0, x), 2), round(y, 2)))
 
         else:
-            # Mittelfeld-Reihen: Kompakt im Zentrum & Halbräumen, um Sichtachsen freizuhalten
+            # Mittelfeld-Reihen: Kompakt im Zentrum & taktisch gestaffelt (6er tiefer, 8er/Flügel höher)
             if str_count in mid_widths:
                 y_coords = mid_widths[str_count]
             else:
                 step = 32.0 / max(1, count - 1)
                 y_coords = [-16.0 + i * step for i in range(count)]
-            for y in y_coords:
-                positions.append((round(row_x, 2), round(y, 2)))
+            for idx_in_row, y in enumerate(y_coords):
+                x_adj = 0.0
+                if count == 3:
+                    x_adj = 1.6 if abs(y) < 1.0 else -0.7   # 6er abgesichert, 8er leicht vorgezogen
+                elif count == 4:
+                    x_adj = -1.8 if idx_in_row in (0, 3) else 0.7   # Flügel höher, Doppelsechs tiefer
+                elif count >= 5:
+                    if idx_in_row in (0, count - 1):
+                        x_adj = -2.0
+                    elif abs(y) < 1.0:
+                        x_adj = 1.6
+                    else:
+                        x_adj = -0.5
+                positions.append((round(max(0.0, row_x + x_adj), 2), round(y, 2)))
 
     return positions
 
@@ -363,28 +385,25 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     # ── 3. Timing-Parameter & Zoom-Profil ────────────────────────────────────
     _timing = _LINEUP_CFG.get("timing", {})
     _pi = _timing.get("player_intro", {})
-    dwell_time = float(_pi.get("dwell_time_per_player_sec", 2.0))
-    glide_time = float(_pi.get("glide_time_between_players_sec", 0.80))
-    row_transition = float(_pi.get("row_transition_sec", 0.40))
+    dwell_time = float(_pi.get("dwell_time_per_player_sec", 0.78))
+    glide_time = float(_pi.get("glide_time_between_players_sec", 0.38))
+    row_transition = float(_pi.get("row_transition_sec", 0.25))
     
-    t_overview_hold = float(_timing.get("title_intro_sec", 3.0))
-    zoom_out_dur = float(_timing.get("zoom_out_duration_sec", 5.0))
+    t_overview_hold = float(_timing.get("title_intro_sec", 1.5))
     
     _cam = _LINEUP_CFG.get("camera", {})
     is_portrait = (playbook.aspect_ratio == "9:16")
     _ar = _cam.get("9_16" if is_portrait else "16_9", {})
     
-    intro_zoom = float(_ar.get("intro_zoom_mul", 2.00 if is_portrait else 1.0))
     target_apparent_scale = float(_ar.get("target_apparent_scale", 1.20))
     min_intro_zoom = float(_ar.get("min_intro_zoom", 1.80))
     max_intro_zoom = float(_ar.get("max_intro_zoom", 3.60))
     compensate_depth = bool(_ar.get("compensate_depth", True)) if is_portrait else False
+
+    canvas_h = float((bg_ctx.get("canvas") or {}).get("h", 1440.0))
     
-    pan_x_start = float(_ar.get("pan_x_start", -750.0 if is_portrait else 0.0))
-    pan_x_end   = float(_ar.get("pan_x_end",    750.0 if is_portrait else 0.0))
-    
-    # ── 4. Kontinuierliche Kamera-Trajektorie (Reihe für Reihe mit 2s Verweilen) ──
-    # Phase 0: 3 Sekunden Intro-Titel (Ruhiger Überblick auf Center, Zoom=1.0)
+    # ── 4. Kontinuierliche Kamera-Trajektorie (knackiges Broadcast-Pacing) ───
+    # Phase 0: Kurzer Intro-Titel (Ruhiger Überblick auf Center, Zoom=1.0)
     timeline["camera_track"].append({
         "t": 0.0,
         "target_id": f"{team_prefix}_intro_0",
@@ -400,33 +419,51 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     
     t_curr = t_overview_hold
     player_pass_times = {}
+    player_windows = {}
     row_windows = {}
     player_intros = []
+    prev_badge_end = 0.0
     
     for r_idx, group in enumerate(ordered_sweep):
         row_start_t = t_curr
         for i_in_row, p_idx in enumerate(group):
             p_scale = player_info[p_idx]["scale_mul"]
-            # Tiefenkompensierter Zoom & Framing: Exakt auf die neue 2.5x Hero-Scale abgestimmt!
+            p_off_y_foot = float(player_info[p_idx]["off_y"])
+            raw_badge_y = round(p_off_y_foot + (58.0 * p_scale), 1)
+            badge_half_h = 27.0 * (p_scale * 1.12)
+
+            # Tiefenkompensierter Zoom & Framing + Sicherheitsabstand >= 10% unter dem Namens-Badge
             if is_portrait and compensate_depth and p_scale > 0.01:
-                # 1. Zoom skaliert invers zur Spieler-Tiefengrösse -> jeder Spieler füllt ~62% Bildschirmhöhe
                 calc_zoom = target_apparent_scale / p_scale
                 p_zoom = round(min(max_intro_zoom, max(min_intro_zoom, calc_zoom)), 2)
-                # 2. Kamera zentriert exakt auf der Körpermitte zwischen Kopf (-742*scale) und Namensschild (+60*scale)
-                p_off_y = round(-341.0 * p_scale, 1)
+                half_view_h = 720.0 / p_zoom
+                safe_bottom_margin = 0.22 * half_view_h  # 11% der Viewport-Höhe (2 * half_view_h)
+
+                # Sicherstellen, dass Badge selbst nahe der Canvas-Unterkante (1440px) >= 10% Luft behält
+                max_badge_y = round(canvas_h - safe_bottom_margin - badge_half_h, 1)
+                eff_badge_y = min(raw_badge_y, max_badge_y)
+                badge_bottom = eff_badge_y + badge_half_h
+
+                desired_cam_y = p_off_y_foot + (-341.0 * p_scale)
+                min_cam_y_for_badge = badge_bottom + safe_bottom_margin - half_view_h
+                final_cam_y = max(desired_cam_y, min_cam_y_for_badge)
+                final_cam_y = min(max(final_cam_y, half_view_h), canvas_h - half_view_h)
+                p_off_y = round(final_cam_y - p_off_y_foot, 1)
+                player_info[p_idx]["badge_y"] = eff_badge_y
+                player_info[p_idx]["focus_zoom"] = p_zoom
+                player_info[p_idx]["focus_cam_y"] = round(final_cam_y, 1)
             else:
                 p_zoom = 1.0
                 p_off_y = -70.0
+                player_info[p_idx]["badge_y"] = min(raw_badge_y, round(canvas_h - 80.0, 1))
+                player_info[p_idx]["focus_zoom"] = 1.0
+                player_info[p_idx]["focus_cam_y"] = round(p_off_y_foot + p_off_y, 1)
 
             if i_in_row == 0:
-                # Erster Spieler der Reihe:
-                # Bei erster Reihe: eleganter Zoom-In vom Center-Overview (0.8s)
-                # Bei Folgereihen: Kamera ist nach row_transition angekommen
                 if r_idx == 0:
                     t_curr = round(t_curr + glide_time, 2)
                 ease_mode = "ease_in_out"
             else:
-                # Glattes Gleiten vom vorherigen Spieler zum aktuellen Spieler (0.8s)
                 t_curr = round(t_curr + glide_time, 2)
                 ease_mode = "ease_in_out"
 
@@ -441,7 +478,7 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
                 "ease": ease_mode
             })
             
-            # Keyframe 2: Verweilen auf dem Spieler für ca. 2.0 Sekunden
+            # Keyframe 2: Verweilen auf dem Spieler
             t_curr = round(t_curr + dwell_time, 2)
             timeline["camera_track"].append({
                 "t": t_curr,
@@ -450,6 +487,12 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
                 "zoom": p_zoom,
                 "ease": "linear"
             })
+
+            # Individuelles Badge-Zeitfenster (streng disjunkt -> keine Überlappung auf der Mittelachse!)
+            b_start = round(max(prev_badge_end, max(0.0, p_arrive_t - 0.12)), 2)
+            b_end = round(t_curr + 0.12, 2)
+            player_windows[p_idx] = (b_start, b_end)
+            prev_badge_end = b_end
             
             p_name = player_info[p_idx]["display_name"]
             player_intros.append({
@@ -464,69 +507,31 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         for p_idx in group:
             row_windows[p_idx] = (g_start, g_end)
             
-        # Sprung auf die nächste Reihe (0.4s)
+        # Sprung auf die nächste Reihe
         if r_idx < len(ordered_sweep) - 1:
             t_curr = round(t_curr + row_transition, 2)
 
-    # ── 5. Finaler Zoom-Out & Kamera-Fahrt über das Team ───────────────────────
-    # Phase A: Weicher Zoom-Out vom Torwart (Zoom 4.0 -> 1.0) auf die Totale
+    # ── 5. Knackiger Zoom-Out & kurzer Overview-Hold (~16-19s Gesamt-Reel) ────
     t_zoom_out_start = round(t_curr, 2)
-    zoom_transition_sec = float(_timing.get("zoom_transition_sec", 1.5))
+    zoom_transition_sec = float(_timing.get("zoom_transition_sec", 1.0))
     t_zoom_done = round(t_zoom_out_start + zoom_transition_sec, 2)
-    
-    if is_portrait:
-        # 1. Weicher Zoom-Out von TW-Close-Up (4.0) auf Übersicht (1.0) & linke Spielfeldseite
-        timeline["camera_track"].append({
-            "t": t_zoom_done,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": pan_x_start, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "ease_in_out"
-        })
-        # 2. Gleichmäßige Kamerafahrt (Pan) über die gesamte Aufstellung (von links nach rechts)
-        pan_sweep_sec = float(_timing.get("pan_sweep_duration_sec", 4.5))
-        t_pan_done = round(t_zoom_done + pan_sweep_sec, 2)
-        timeline["camera_track"].append({
-            "t": t_pan_done,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": pan_x_end, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "linear"
-        })
-        # 3. Sanftes Einmitten auf die Mitte des Spielfelds
-        recenter_sec = float(_timing.get("recenter_duration_sec", 1.2))
-        t_centered = round(t_pan_done + recenter_sec, 2)
-        timeline["camera_track"].append({
-            "t": t_centered,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": 0.0, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "ease_in_out"
-        })
-        # 4. Hero Hold: Die vollständige Aufstellung steht 2 Sekunden ruhig im Bild
-        hold_sec = float(_timing.get("final_hold_sec", 2.0))
-        total_duration = round(t_centered + hold_sec, 2)
-        timeline["camera_track"].append({
-            "t": total_duration,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": 0.0, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "linear"
-        })
-    else:
-        # Landscape 16:9: Das Spielfeld ist bei Zoom=1.0 bereits formatfüllend sichtbar
-        # 1. Weicher Zoom-Out vom TW auf die Totale
-        timeline["camera_track"].append({
-            "t": t_zoom_done,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": 0.0, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "ease_in_out"
-        })
-        # 2. Hero Hold auf dem gesamten Team
-        hold_sec = float(_timing.get("final_hold_sec", 3.0))
-        total_duration = round(t_zoom_done + hold_sec, 2)
-        timeline["camera_track"].append({
-            "t": total_duration,
-            "target_id": f"{team_prefix}_intro_0",
-            "offset_x": 0.0, "offset_y": -70.0,
-            "zoom": 1.0, "ease": "linear"
-        })
+    hold_sec = float(_timing.get("final_hold_sec", 1.6))
+    total_duration = round(t_zoom_done + hold_sec, 2)
+
+    # 1. Weicher Zoom-Out vom Torwart direkt auf die zentrierte Team-Übersicht (Zoom 1.0)
+    timeline["camera_track"].append({
+        "t": t_zoom_done,
+        "target_id": f"{team_prefix}_intro_0",
+        "offset_x": 0.0, "offset_y": -70.0,
+        "zoom": 1.0, "ease": "ease_in_out"
+    })
+    # 2. Kurzer, sauberer Overview-Hold
+    timeline["camera_track"].append({
+        "t": total_duration,
+        "target_id": f"{team_prefix}_intro_0",
+        "offset_x": 0.0, "offset_y": -70.0,
+        "zoom": 1.0, "ease": "linear"
+    })
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration
@@ -557,7 +562,7 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             continue
         p = player_info[i]
         eff_kit = cur_gk_kit if i == 0 else cur_field_kit
-        g_start, g_end = row_windows.get(i, (0.0, t_curr))
+        b_start, b_end = player_windows.get(i, (0.0, t_curr))
         total_clip_dur = round(total_duration + 5.0, 2)
         team_actions = resolve_placeholders(choreo.get("player_zoomout", []), {"zoomout_dur": max(0.5, total_clip_dur)})
         
@@ -573,7 +578,8 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             "actions": team_actions
         })
         
-        # 6c. Namens-Badge: Unter den Schuhen auf dem Rasen verankert (Option 1)
+        # 6c. Namens-Badge: Nur während des individuellen Spieler-Fokus-Fensters sichtbar
+        #     (keine Überlappung auf der Mittelachse, sicherer Abstand >= 10% vom unteren Rand)
         badge_png = get_or_create_name_badge(
             p["display_name"],
             badges_dir,
@@ -581,12 +587,12 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             club_color=p.get("club_color"),
             club_id=p.get("club_id", cur_club)
         )
-        badge_y = round(p["off_y"] + (65.0 * p["scale_mul"]), 1)
+        badge_y = float(p.get("badge_y", round(p["off_y"] + (58.0 * p["scale_mul"]), 1)))
         badge_layers.append({
             "name": f"badge_{team_prefix}_{i}",
             "png": badge_png.as_posix(),
-            "t_start": g_start,
-            "t_end": g_end, # Verschwindet beim Reihenwechsel & beim Zoom-Out
+            "t_start": b_start,
+            "t_end": b_end,
             "start_number": 0,
             "start_frame": 0,
             "placement": {
@@ -605,6 +611,26 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     timeline["render"]["focus_team"] = team_prefix
     timeline["render"]["player_scale"] = eff_bg_ctx["player_scale"]
 
+    # Lesbarer Vereinsname für TTS-Fallback (statt .__class__.__name__ -> "str")
+    def _resolve_readable_club_name(club_slug: str) -> str:
+        c_path = _BASE_DIR.parent / "config" / "clubs" / f"{club_slug}.json"
+        if c_path.is_file():
+            try:
+                c_dat = json.loads(c_path.read_text(encoding="utf-8-sig"))
+                if c_dat.get("display_name"):
+                    return str(c_dat["display_name"])
+            except Exception:
+                pass
+        return str(club_slug or team_prefix).replace("_", " ").title()
+
+    readable_team_name = _resolve_readable_club_name(cur_club)
+    _mc = getattr(playbook, "match_context", None)
+    if _mc and hasattr(_mc, "home_team"):
+        mc_team = _mc.home_team if team_prefix == "home" else _mc.away_team
+        if mc_team:
+            readable_team_name = _resolve_readable_club_name(str(mc_team)) if "_" in str(mc_team) else str(mc_team)
+    timeline["render"]["tts_team_name"] = readable_team_name
+
     # ── TTS Commentary (Front-View) ─────────────────────────────────
     # Intro-Clip + je 1 Clip pro Spieler bei t_arrive
     if getattr(playbook, "tts_enabled", False):
@@ -614,13 +640,11 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             _audio_dir = _BASE_DIR / "output" / "audio"
             _audio_dir.mkdir(parents=True, exist_ok=True)
             _audio_entries = []
-            _team_name = (getattr(playbook.cast.home_team, "display_name", None)
-                          or team_data.formation.replace("-", "").__class__.__name__  # Fallback
-                          or team_prefix.capitalize())
-            # Nutze match_context falls vorhanden
-            _mc = getattr(playbook, "match_context", None)
-            if _mc and hasattr(_mc, "home_team"):
-                _team_name = _mc.home_team if team_prefix == "home" else _mc.away_team
+            _team_name = (
+                getattr(team_data, "display_name", None)
+                or readable_team_name
+                or team_prefix.capitalize()
+            )
 
             # ── Intro-Clip bei t=0 ──────────────────────────────
             _intro_text = getattr(playbook, "tts_intro_text", "").strip() or \
@@ -693,6 +717,37 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     home_gk_kit = getattr(playbook, "home_gk_kit", "gk")
     away_gk_kit = getattr(playbook, "away_gk_kit", "gk_away")
 
+    def _load_club_badge_color(club_id: str, is_gk: bool) -> tuple[int, int, int]:
+        default_col = (27, 127, 73) if "werder" in str(club_id).lower() else (227, 6, 19)
+        c_path = _BASE_DIR.parent / "config" / "clubs" / f"{club_id}.json"
+        if c_path.is_file():
+            try:
+                c_dat = json.loads(c_path.read_text(encoding="utf-8-sig"))
+                hex_c = (
+                    c_dat.get("stadium_colors", {}).get("primary")
+                    or c_dat.get("kits", {}).get("gk" if is_gk else "home", {}).get("shirt")
+                )
+                if hex_c and str(hex_c).startswith("#") and len(str(hex_c)) == 7:
+                    return tuple(int(hex_c[k:k+2], 16) for k in (1, 3, 5))
+            except Exception:
+                pass
+        return default_col
+
+    def _load_player_number(club_id: str, pid: str, idx: int) -> int:
+        p_path = _BASE_DIR.parent / "config" / "players" / club_id / f"{pid}.json"
+        if p_path.is_file():
+            try:
+                p_dat = json.loads(p_path.read_text(encoding="utf-8-sig"))
+                if p_dat.get("number") is not None:
+                    return int(p_dat["number"])
+            except Exception:
+                pass
+        return 1 if idx == 0 else (idx + 1)
+
+    side_players_meta = []
+    home_gk_x = None
+    away_gk_x = None
+
     home_cast = [playbook.cast.home_team.gk] + playbook.cast.home_team.players
     for i, p_id in enumerate(home_cast):
         if i >= len(home_pos):
@@ -710,6 +765,8 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
         log_x = -abs(log_x)  # Home Team strictly on negative X side (-52.5 to 0)
         
         off_x, off_y = pitch.logical_to_screen(log_x, log_y)
+        if i == 0:
+            home_gk_x = float(off_x)
         scale_mul = get_player_scale(off_y, eff_bg_ctx)
         # GK stands at canonical 3100.0 (in front of goal 2950.0 and net 2940.0)
         # Outfielders follow pitch depth foreground >= 3200.0
@@ -724,6 +781,14 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "scale_mul": scale_mul,
             "z_index": z_index,
             "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
+        })
+        disp_name = p_id.replace("default_", "").upper().replace("_", " ")
+        side_players_meta.append({
+            "side": "home", "idx": i, "p_id": p_id, "display_name": disp_name,
+            "off_x": float(off_x), "off_y": float(off_y), "scale_mul": float(scale_mul),
+            "z_index": float(z_index), "club_id": home_club,
+            "club_color": _load_club_badge_color(home_club, i == 0),
+            "number": _load_player_number(home_club, p_id, i),
         })
 
     # ── 2. AWAY TEAM GENERATION (Strikt isoliert aus Formation) ─────────────
@@ -745,6 +810,8 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
         log_x = abs(log_x)    # Away Team strictly on positive X side (0 to +52.5)
         
         off_x, off_y = pitch.logical_to_screen(log_x, log_y)
+        if i == 0:
+            away_gk_x = float(off_x)
         scale_mul = get_player_scale(off_y, eff_bg_ctx)
         # GK stands at canonical 3100.0 (in front of goal 2950.0 and net 2940.0)
         # Outfielders follow pitch depth foreground >= 3200.0
@@ -759,6 +826,14 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "scale_mul": scale_mul,
             "z_index": z_index,
             "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
+        })
+        disp_name = p_id.replace("default_", "").upper().replace("_", " ")
+        side_players_meta.append({
+            "side": "away", "idx": i, "p_id": p_id, "display_name": disp_name,
+            "off_x": float(off_x), "off_y": float(off_y), "scale_mul": float(scale_mul),
+            "z_index": float(z_index), "club_id": away_club,
+            "club_color": _load_club_badge_color(away_club, i == 0),
+            "number": _load_player_number(away_club, p_id, i),
         })
 
     # ── 3. BALL GENERATION (Strikt isoliert am Anstoßkreis) ────────────────
@@ -778,50 +853,58 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     
     # ── 5. KAMERA-TRAJEKTORIE ────────────────────────────────────────────────
     # 16:9: Ruhige Totale ohne Kamerafahrt und ohne Zoom
-    # 9:16: Zoom auf den Pitch (untere Kante fest verankert, obere Crowd ausgeblendet)
-    #       und gleichmäßige horizontale Kamerafahrt von links nach rechts
+    # 9:16: Präzise GK-zu-GK-Kamerafahrt (kein Schwenk ins leere Toraus!)
     _side_cam = _LINEUP_CFG.get("side_camera", {})
     is_portrait = (playbook.aspect_ratio == "9:16")
+    t_pan_start = 0.7
+    t_pan_end = round(max(t_pan_start + 1.0, total_duration - 0.7), 2)
+    x_start = 0.0
+    x_end = 2560.0
+
     if is_portrait:
         _sc_p = _side_cam.get("9_16", {})
-        side_zoom = float(_sc_p.get("zoom", 1.8))
+        side_zoom = float(_sc_p.get("zoom", 1.45))
 
         canvas = bg_ctx.get("canvas", {}) or {}
         canvas_w = float(canvas.get("w", 2560.0))
         canvas_h = float(canvas.get("h", 1440.0))
         out_w_p, out_h_p = 1440.0, 2560.0
-        # Worker: base_zoom = max(cam_w / w, cam_h / h) -> 9:16 auf 2560x1440 = 1.777...
         base_zoom = max(out_w_p / canvas_w, out_h_p / canvas_h)
         tot_z = side_zoom * base_zoom
         half_view_w = (out_w_p / 2.0) / tot_z
         half_view_h = (out_h_p / 2.0) / tot_z
 
-        # Vertikale Kadrierung: Oberkante des Ausschnitts sitzt knapp ueber der hinteren Seitenlinie
-        # (dort endet die Rasen-Textur, darueber waere nur Schwarz). Damit sind die Spieler an der
-        # hinteren Linie komplett sichtbar und unten verschwindet der leere Streifen hinter der vorderen Linie.
         y_cfg = _sc_p.get("y", "auto")
         if isinstance(y_cfg, (int, float)):
             cam_y = float(y_cfg)
         else:
             _, far_line_y = pitch.logical_to_screen(0.0, -34.0)
-            top_margin = float(_sc_p.get("far_line_top_margin_px", 60.0))
+            top_margin = float(_sc_p.get("far_line_top_margin_px", 260.0))
             cam_y = far_line_y - top_margin + half_view_h
         cam_y = round(min(max(cam_y, half_view_h), canvas_h - half_view_h), 1)
 
-        # Horizontale Kamerafahrt: vom linken Bildrand (crop_x = 0) bis zum rechten Bildrand (crop_x = limit_x)
-        x_start = round(half_view_w, 1)
-        x_end = round(canvas_w - half_view_w, 1)
-        
-        timeline["camera_track"].append({
-            "t": 0.0,
-            "x": x_start, "y": cam_y,
-            "zoom": side_zoom, "ease": "ease_in_out"
-        })
-        timeline["camera_track"].append({
-            "t": total_duration,
-            "x": x_end, "y": cam_y,
-            "zoom": side_zoom, "ease": "linear"
-        })
+        # Begrenze die horizontale Kamerafahrt exakt auf die tatsächlich sichtbaren Spieler/Torhüter
+        # auf dem 2560px-Spielfeld inkl. kleinem Randpuffer (kein Schwenk ins leere Toraus!)
+        gk_edge_margin = float(_sc_p.get("gk_edge_margin_px", 115.0))
+        visible_xs = [pm["off_x"] for pm in side_players_meta if 0.0 <= pm["off_x"] <= canvas_w]
+        if visible_xs:
+            left_anchor = min(visible_xs)
+            right_anchor = max(visible_xs)
+            x_start = round(max(half_view_w, (left_anchor - gk_edge_margin) + half_view_w), 1)
+            x_end = round(min(canvas_w - half_view_w, (right_anchor + gk_edge_margin) - half_view_w), 1)
+            if x_end <= x_start + 40.0:
+                x_start = round(half_view_w, 1)
+                x_end = round(canvas_w - half_view_w, 1)
+        else:
+            x_start = round(half_view_w, 1)
+            x_end = round(canvas_w - half_view_w, 1)
+
+        timeline["camera_track"].extend([
+            {"t": 0.0, "x": x_start, "y": cam_y, "zoom": side_zoom, "ease": "linear"},
+            {"t": t_pan_start, "x": x_start, "y": cam_y, "zoom": side_zoom, "ease": "ease_in_out"},
+            {"t": t_pan_end, "x": x_end, "y": cam_y, "zoom": side_zoom, "ease": "ease_in_out"},
+            {"t": total_duration, "x": x_end, "y": cam_y, "zoom": side_zoom, "ease": "linear"},
+        ])
     else:
         _sc_l = _side_cam.get("16_9", {})
         timeline["camera_track"].append({
@@ -834,6 +917,55 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "x": float(_sc_l.get("x", 1280.0)), "y": float(_sc_l.get("y", 720.0)),
             "zoom": float(_sc_l.get("zoom", 1.0)), "ease": "linear"
         })
+
+    # ── 6. DEZENTE NAMENS-BADGES IN SIDE_VIEW (zeitlich ans Kamera-Passierfenster gekoppelt) ──
+    badges_dir = _BASE_DIR.parent / "output" / "ui" / "name_badges"
+    side_badge_layers = []
+    pan_span_x = max(1.0, x_end - x_start)
+    pan_span_t = max(0.5, t_pan_end - t_pan_start)
+    half_pass_window = 1.45
+
+    for pm in side_players_meta:
+        badge_png = get_or_create_name_badge(
+            pm["display_name"],
+            badges_dir,
+            number=pm.get("number"),
+            club_color=pm.get("club_color"),
+            club_id=pm.get("club_id", ""),
+        )
+        if is_portrait:
+            u_pos = max(0.0, min(1.0, (pm["off_x"] - x_start) / pan_span_x))
+            t_pass = t_pan_start + u_pos * pan_span_t
+            b_start = round(max(0.0, t_pass - half_pass_window), 2)
+            b_end = round(min(total_duration, t_pass + half_pass_window), 2)
+        else:
+            half_dur = round(total_duration / 2.0, 2)
+            if pm["side"] == "home":
+                b_start, b_end = 0.4, round(max(1.0, half_dur - 0.2), 2)
+            else:
+                b_start, b_end = round(half_dur + 0.2, 2), round(max(half_dur + 1.0, total_duration - 0.4), 2)
+
+        badge_y = round(pm["off_y"] + 38.0 * pm["scale_mul"], 1)
+        side_badge_layers.append({
+            "name": f"badge_side_{pm['side']}_{pm['idx']}",
+            "png": badge_png.as_posix(),
+            "t_start": b_start,
+            "t_end": b_end,
+            "start_number": 0,
+            "start_frame": 0,
+            "placement": {
+                "anchor": "center",
+                "scale_mul": round(pm["scale_mul"] * 0.82, 3),
+                "z_index": float(pm["z_index"] + 150.0),
+            },
+            "anim": {
+                "pos": [{"t": 0.0, "x": pm["off_x"], "y": badge_y}]
+            },
+        })
+
+    timeline["render"]["badge_layers"] = side_badge_layers
+    timeline["render"]["home_gk_x"] = home_gk_x
+    timeline["render"]["away_gk_x"] = away_gk_x
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration

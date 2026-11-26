@@ -193,23 +193,23 @@ class TestStatsBomb360Backtest:
             assert elem.get("t_start") == expected_lt_start, f"Lower third must start at {expected_lt_start}s, got {elem.get('t_start')}"
             assert f"between(t,{expected_lt_start}" in elem.get("enable", "")
 
-        # 2. Hero Celebration Close-Up camera validation in 9:16
+        # 2. Paket D Hero Celebration Close-Up camera validation in 9:16
         cam_track = timeline.get("camera_track", [])
-        assert len(cam_track) >= 3, "Camera track should contain impact hold and hero celebration keyframes"
+        assert len(cam_track) >= 4, "Camera track should contain impact hold, pan/zoom-in, and active follow keyframes"
 
-        # Check impact hold until t_goal + 0.8s
-        t_impact_hold = round(t_goal + 0.80, 3)
+        # Check impact hold until t_goal + 0.35s
+        t_impact_hold = round(t_goal + 0.35, 3)
         hold_kfs = [k for k in cam_track if abs(float(k["t"]) - t_impact_hold) < 0.05]
         assert len(hold_kfs) >= 1, f"Expected impact hold camera keyframe at {t_impact_hold}s"
 
-        # Check close-up arrival at t_goal + 1.1s
-        t_close_up = round(t_goal + 1.10, 3)
+        # Check smooth celebration pan/zoom arrival at t_goal + 1.45s
+        t_close_up = round(t_goal + 1.45, 3)
         close_up_kfs = [k for k in cam_track if abs(float(k["t"]) - t_close_up) < 0.05]
         assert len(close_up_kfs) >= 1, f"Expected close-up arrival camera keyframe at {t_close_up}s"
         kf_hero = close_up_kfs[0]
-        # In side_view (1.15 base): 1.15 * 1.40 = 1.61; in front_view (1.70 base): 1.70 * 1.44 = 2.45
-        assert kf_hero.get("zoom") in (1.61, 2.45), f"Expected close-up zoom 1.61 or 2.45 (+40%), got {kf_hero.get('zoom')}"
+        assert 2.00 <= float(kf_hero.get("zoom", 0.0)) <= 2.35, f"Expected close-up zoom in [2.00, 2.35], got {kf_hero.get('zoom')}"
         assert kf_hero.get("offset_y") == -55.0, f"Expected offset_y=-55.0 (centered on upper body), got {kf_hero.get('offset_y')}"
+        assert kf_hero.get("continuous_follow") is True
 
     def test_broadcast_polish_pairwise_anti_clustering_and_gaze(self):
         """Validates >= 2.2m actor separation, >= 80px screen-X separation, and calm gaze tracking."""

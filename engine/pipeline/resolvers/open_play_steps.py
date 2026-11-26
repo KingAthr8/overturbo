@@ -3342,6 +3342,7 @@ def execute_play_sequence(
         return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
 
     # Spieler-Entities erzeugen und verbleibende Restzeit auffüllen (Jubel bei Tor / Idle)
+    celeb_run_vec: Tuple[float, float] = (0.0, 0.0)
     for actor_id, actions in state.entity_actions.items():
         spawn_pos = state.entity_spawns.get(actor_id, (1280.0, 720.0))
         cur_end = state.entity_end_times.get(actor_id, total_duration)
@@ -3465,6 +3466,9 @@ def execute_play_sequence(
                     else:
                         celeb_run_view = fallback_celeb_view
 
+                celeb_run_vec = (float(run_dx), float(run_dy))
+
+                if ctx.is_front:
                     # Ausgangsansicht des Schützen VOR dem Jubel / nach dem Scissor Kick
                     if finish_result and finish_result.get("is_scissor"):
                         shooter_base_view = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
@@ -3740,9 +3744,48 @@ def execute_play_sequence(
     cam_mode = getattr(playbook, "camera_mode", "dynamic").lower()
     tl["camera_mode"] = cam_mode
 
-    if getattr(playbook, "aspect_ratio", "9:16") == "16:9":
-        tl.pop("camera_track", None)
-        tl["compensate_target_depth"] = False
+    aspect_ratio_val = getattr(playbook, "aspect_ratio", "9:16")
+    canvas_w = float((bg_ctx.get("canvas") or {}).get("w", 2560.0))
+    canvas_h = float((bg_ctx.get("canvas") or {}).get("h", 1440.0))
+
+    from pipeline.playbook_helpers import (
+        build_celebration_camera_keyframes,
+        clamp_camera_center_to_canvas,
+    )
+
+    if aspect_ratio_val == "16:9":
+        if is_goal and finish_result and cam_mode != "static":
+            t_g_16 = float(finish_result.get("t_goal", 1.5))
+            target_ent_16 = f"player_{shooter}" if shooter else "player_gk"
+            celeb_kfs_16 = build_celebration_camera_keyframes(
+                t_goal=t_g_16,
+                total_duration=total_duration,
+                impact_cam_x=canvas_w / 2.0,
+                impact_cam_y=canvas_h / 2.0,
+                impact_zoom=1.0,
+                target_entity=target_ent_16,
+                timeline=tl,
+                aspect_ratio="16:9",
+                is_side_view=is_side_view,
+                user_zoom=1.0,
+                celeb_run_dx=celeb_run_vec[0],
+                celeb_run_dy=celeb_run_vec[1],
+                canvas_w=canvas_w,
+                canvas_h=canvas_h,
+            )
+            cam_16 = [{"t": 0.0, "x": canvas_w / 2.0, "y": canvas_h / 2.0, "zoom": 1.0, "ease": "linear"}] + celeb_kfs_16
+            seen_t16 = set()
+            uniq_16 = []
+            for kf in cam_16:
+                if kf["t"] not in seen_t16:
+                    seen_t16.add(kf["t"])
+                    uniq_16.append(kf)
+            uniq_16.sort(key=lambda k: k["t"])
+            tl["camera_track"] = uniq_16
+            tl["compensate_target_depth"] = True
+        else:
+            tl.pop("camera_track", None)
+            tl["compensate_target_depth"] = False
     elif cam_mode == "static":
         tl["compensate_target_depth"] = False
         tl["camera_track"] = [
@@ -3910,55 +3953,39 @@ def execute_play_sequence(
                 smart_ky = round(goal_center_y, 1)
 
             # 1. Schuss-Kontaktpunkt am Fuß des Schützen
+            kx_clamped, ky_clamped = clamp_camera_center_to_canvas(
+                smart_kx, smart_ky, user_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+            )
             cam_track.append({
                 "t": round(t_k, 3),
-                "x": round(smart_kx, 1),
-                "y": round(smart_ky, 1),
+                "x": kx_clamped,
+                "y": ky_clamped,
                 "zoom": round(user_zoom, 2),
                 "ease": "linear"
             })
 
             impact_zoom = round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
 
-            # 2. Toreinschlag
-            cam_track.append({
-                "t": round(t_g, 3),
-                "x": impact_cam_x,
-                "y": impact_cam_y,
-                "zoom": impact_zoom,
-                "ease": "linear"
-            })
-
-            # Phase A: Live-Spielzug & Toreinschlag (0.0s bis t_goal + 1.1s)
-            # Tor, Parade und Netzeinschlag bleiben bis t_goal + 0.8s voll fokussiert
-            t_impact_hold = round(t_g + 0.80, 3)
-            cam_track.append({
-                "t": t_impact_hold,
-                "x": impact_cam_x,
-                "y": impact_cam_y,
-                "zoom": impact_zoom,
-                "ease": "ease_in_out"
-            })
-
-            # Phase B: Hero Celebration Close-Up ab t_goal + 0.8s -> t_goal + 1.1s
-            # Erhöhe den Zoom-Faktor im Jubel-Close-Up sichtbar auf 2.45x (front_view) bzw. +40% (side_view)
-            celeb_zoom = 2.45 if not is_side_view else round(user_zoom * 1.40, 2)
-            cel_offset_y = get_celebration_camera_offset_y(
-                zoom=celeb_zoom,
-                bottom_margin_pct=0.50,
-                aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
-            )
+            # 2. Paket D: Dynamischer 3-Phasen-TV-Torjubel-Kameraschwenk
+            #    (Impact Hold t_goal..t_goal+0.35s -> Smooth Pan/Zoom t_goal+1.45s -> Aktives Mitziehen bis Ende)
             target_entity = f"player_{shooter}" if (is_goal and shooter) else "player_gk"
-            t_close_up_ready = round(t_g + 1.10, 3)
-            cam_track.append({
-                "t": t_close_up_ready,
-                "target_id": target_entity,
-                "offset_x": 0.0,
-                "offset_y": cel_offset_y,
-                "zoom": celeb_zoom,
-                "ease": "ease_in_out",
-                "continuous_follow": True
-            })
+            celeb_kfs = build_celebration_camera_keyframes(
+                t_goal=t_g,
+                total_duration=total_duration,
+                impact_cam_x=impact_cam_x,
+                impact_cam_y=impact_cam_y,
+                impact_zoom=impact_zoom,
+                target_entity=target_entity,
+                timeline=tl,
+                aspect_ratio=aspect_ratio_val,
+                is_side_view=is_side_view,
+                user_zoom=user_zoom,
+                celeb_run_dx=celeb_run_vec[0],
+                celeb_run_dy=celeb_run_vec[1],
+                canvas_w=canvas_w,
+                canvas_h=canvas_h,
+            )
+            cam_track.extend(celeb_kfs)
 
         if cam_track:
             # Duplikate bei gleichem t entfernen

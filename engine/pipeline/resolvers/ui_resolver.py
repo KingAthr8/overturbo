@@ -1030,8 +1030,13 @@ def get_or_create_hero_start_card(
     aspect_tag = "hero_p" if is_portrait else "hero_l"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
-    if card_path.exists():
-        return card_path
+    try:
+        _self_mtime = Path(__file__).stat().st_mtime
+        if card_path.exists() and card_path.stat().st_mtime >= _self_mtime:
+            return card_path
+    except Exception:
+        if card_path.exists():
+            return card_path
 
     # Club-Farbe auflösen
     club_color = (27, 127, 73)
@@ -1100,8 +1105,8 @@ def get_or_create_hero_start_card(
     draw.text((text_x, int(85 * scale)), t_clean, font=font_club, fill=(255, 255, 255, 255))
     draw.text((text_x, int(160 * scale)), "STARTELF | 11 SPIELER IN FORMATION", font=font_detail, fill=(209, 213, 219, 255))
 
-    # 5. Formation Badge mit Gold-Akzent
-    form_str = f"FORMATION  {formation} OFFENSIV"
+    # 5. Formation Badge mit dunkler Broadcast-Pille & Gold-Akzent (sauberer Kontrast!)
+    form_str = f"FORMATION  {formation}"
     fb_bbox = font_badge.getbbox(form_str)
     fb_w = fb_bbox[2] - fb_bbox[0] + int(36 * scale)
     fb_h = int(50 * scale)
@@ -1110,12 +1115,17 @@ def get_or_create_hero_start_card(
     draw.rounded_rectangle(
         [text_x, fb_y, text_x + fb_w, fb_y + fb_h],
         radius=int(10 * scale),
-        fill=(255, 255, 255, 20),
-        outline=(250, 204, 21, 200),
+        fill=(22, 32, 50, 240),
+        outline=(250, 204, 21, 220),
         width=int(2 * scale)
     )
+    nb_h = font_badge.getbbox(form_str)
+    ntw_h = nb_h[2] - nb_h[0]
+    nth_h = nb_h[3] - nb_h[1]
+    nx_h = text_x + (fb_w - ntw_h) / 2 - nb_h[0]
+    ny_h = fb_y + (fb_h - nth_h) / 2 - nb_h[1]
     draw.text(
-        (text_x + int(18 * scale), fb_y + int(10 * scale)),
+        (nx_h, ny_h),
         form_str,
         font=font_badge,
         fill=(250, 204, 21, 255)
@@ -1143,8 +1153,13 @@ def get_or_create_formation_intro_card(
     aspect_tag = "full_p" if is_portrait else "full_l"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
-    if card_path.exists():
-        return card_path
+    try:
+        _self_mtime = Path(__file__).stat().st_mtime
+        if card_path.exists() and card_path.stat().st_mtime >= _self_mtime:
+            return card_path
+    except Exception:
+        if card_path.exists():
+            return card_path
 
     # Club-Farbe auflösen
     club_color = (27, 127, 73)
@@ -1229,8 +1244,8 @@ def get_or_create_formation_intro_card(
     draw.rounded_rectangle(
         [fb_x, fb_y, fb_x + fb_w, fb_y + fb_h],
         radius=int(8 * scale),
-        fill=(255, 255, 255, 18),
-        outline=(250, 204, 21, 180),
+        fill=(22, 32, 50, 240),
+        outline=(250, 204, 21, 220),
         width=int(2 * scale)
     )
     nb = font_badge.getbbox(form_str)
@@ -1305,8 +1320,10 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             raw_team = mc.get(f"{focus_team}_team") or render_cfg.get(f"{focus_team}_team") or "Team"
             team_display = raw_team.replace("_", " ").upper()
             formation_display = render_cfg.get(f"{focus_team}_formation") or "4-3-3"
-            title_intro_sec = float(render_cfg.get("title_intro_sec", 2.0))
-            intro_enable = f"(between(t,0,{title_intro_sec})+gte(t,{summary_start_t}))"
+            title_intro_sec = float(render_cfg.get("title_intro_sec", 1.5))
+            raw_summary_t = float(summary_start_t or 0.0)
+            # Verhindert Doppel-Rendering / Überlagerung von Hero-Card (t=0..intro) und Top-Bar (Overview)
+            effective_summary_t = raw_summary_t if raw_summary_t > title_intro_sec else round(title_intro_sec + 0.1, 2)
             
             is_p = (out_h > out_w)
             # 1. Grosse TV-Broadcast Matchday Hero-Card fuer die Startsequenz
@@ -1326,7 +1343,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                 "enable": f"between(t,0,{title_intro_sec})"
             })
 
-            # 2. Schlanke Broadcast Top-Bar fuer den finalen Overview
+            # 2. Schlanke Broadcast Top-Bar fuer den finalen Overview (streng disjunkt zur Hero-Card)
             top_bar_png = get_or_create_formation_intro_card(
                 team_name=raw_team,
                 formation=formation_display,
@@ -1340,28 +1357,43 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                 "src": str(top_bar_png).replace("\\", "/"),
                 "x": "0",
                 "y": "160" if is_p else "100",
-                "enable": f"gte(t,{summary_start_t})"
+                "enable": f"gte(t,{effective_summary_t})"
             })
         else: # Side view
             h_form = render_cfg.get("home_formation", "") if show_formation else ""
             a_form = render_cfg.get("away_formation", "") if show_formation else ""
             raw_h = mc.get("home_team") or render_cfg.get("home_team") or ""
             raw_a = mc.get("away_team") or render_cfg.get("away_team") or ""
-            flag_h_path, flag_a_path = get_flag_path(raw_h), get_flag_path(raw_a)
+            # Fallback auf render_cfg['home_team'/'away_team'], falls match_context ein Kürzel/Display-Label enthält
+            flag_h_path = get_flag_path(mc.get("home_team")) or get_flag_path(render_cfg.get("home_team"))
+            flag_a_path = get_flag_path(mc.get("away_team")) or get_flag_path(render_cfg.get("away_team"))
 
-            h_name = raw_h.replace("_", " ").title() if "_" in raw_h else raw_h
-            a_name = raw_a.replace("_", " ").title() if "_" in raw_a else raw_a
+            def _pretty_club_label(raw_val: str, fallback_slug: str) -> str:
+                slug = str(fallback_slug or raw_val or "").strip().lower().replace(" ", "_")
+                c_json = base_dir / "config" / "clubs" / f"{slug}.json"
+                if c_json.is_file():
+                    try:
+                        c_d = json.loads(c_json.read_text(encoding="utf-8-sig"))
+                        if c_d.get("display_name"):
+                            return str(c_d["display_name"])
+                    except Exception:
+                        pass
+                s = str(raw_val or "").strip()
+                return s.replace("_", " ").title() if "_" in s else s
+
+            h_name = _pretty_club_label(raw_h, str(render_cfg.get("home_team") or raw_h))
+            a_name = _pretty_club_label(raw_a, str(render_cfg.get("away_team") or raw_a))
             
             if show_team_names:
                 if show_formation:
                     h_str = f"{h_name}  {h_form}".strip()
                     a_str = f"{a_name}  {a_form}".strip()
-                    matchup_text = f"{h_str}      -      {a_str}"
+                    matchup_text = f"{h_str}   -   {a_str}"
                 else:
-                    matchup_text = f"{h_name}      -      {a_name}"
+                    matchup_text = f"{h_name}   -   {a_name}"
             else:
                 if show_formation:
-                    matchup_text = f"{h_form}      -      {a_form}"
+                    matchup_text = f"{h_form}   -   {a_form}"
                 else:
                     matchup_text = ""
 
@@ -1377,8 +1409,8 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                     text_w = len(matchup_text) * (fsize * 0.55)
 
                 flag_box = int(lineup_cfg.get("home_flag", {}).get("size", 70))
-                gap = 25
-                pad_x = 35
+                gap = 22
+                pad_x = 30
 
                 has_h = bool(flag_h_path and show_flags)
                 has_a = bool(flag_a_path and show_flags)
@@ -1387,10 +1419,11 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                 w_a, h_a = get_contained_dims(flag_a_path, flag_box) if has_a else (0, 0)
 
                 total_content_w = text_w + (w_h + gap if has_h else 0) + (w_a + gap if has_a else 0)
-                max_allowed_w = out_w - 80
+                max_allowed_w = out_w - (2 * pad_x + 40)
                 if total_content_w > max_allowed_w:
-                    scale_ratio = max_allowed_w / total_content_w
-                    fsize = max(26, int(fsize * scale_ratio))
+                    avail_text_w = max(200.0, max_allowed_w - (w_h + gap if has_h else 0) - (w_a + gap if has_a else 0))
+                    scale_ratio = avail_text_w / max(1.0, text_w)
+                    fsize = max(20, int(fsize * scale_ratio))
                     try:
                         font = ImageFont.truetype(font_path, fsize)
                         text_w = font.getlength(matchup_text)
@@ -1399,13 +1432,13 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                     total_content_w = text_w + (w_h + gap if has_h else 0) + (w_a + gap if has_a else 0)
 
                 text_x = (out_w - text_w) / 2
-                flag_h_x = int(text_x - gap - w_h)
-                flag_a_x = int(text_x + text_w + gap)
+                flag_h_x = max(20, int(text_x - gap - w_h))
+                flag_a_x = min(out_w - w_a - 20, int(text_x + text_w + gap))
 
                 left_edge = flag_h_x if has_h else text_x
                 right_edge = (flag_a_x + w_a) if has_a else (text_x + text_w)
-                box_w = int((right_edge - left_edge) + 2 * pad_x)
-                box_x = int((out_w - box_w) / 2)
+                box_w = min(out_w - 24, int((right_edge - left_edge) + 2 * pad_x))
+                box_x = max(12, int((out_w - box_w) / 2))
                 box_y = int(lineup_cfg.get("side_view_box", {}).get("y", 145))
                 box_h = int(lineup_cfg.get("side_view_box", {}).get("h", 110))
 

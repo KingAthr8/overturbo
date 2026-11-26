@@ -164,7 +164,7 @@ def test_lineup_badges_and_player_scaling(base_lineup_pb):
         assert pos["y"] > 700.0
 
 def test_lineup_front_view_ending_sequence(base_lineup_pb):
-    """Front view must complete full zoom-out, pan sweep, recenter, and hero hold without clipping."""
+    """Front view must complete crisp zoom-out and centered hero overview hold (~16-19s total)."""
     pb = dict(base_lineup_pb)
     pb["view"] = "front_view"
     pb["view_id"] = "front_view"
@@ -177,25 +177,13 @@ def test_lineup_front_view_ending_sequence(base_lineup_pb):
     timestamps = [kf["t"] for kf in cam]
     assert len(timestamps) == len(set(timestamps)), "Found duplicate timestamps in camera_track!"
 
-    # Verify smooth ending keyframes
-    last_4 = cam[-4:]
-    # 1. Zoom-out completion
-    assert last_4[0]["zoom"] == 1.0
-    assert last_4[0]["offset_x"] < -500.0  # At left edge
-    assert last_4[0]["ease"] == "ease_in_out"
+    # Verify crisp Paket-D ending keyframes: smooth zoom-out to 1.0 + clean centered overview hold
+    last_2 = cam[-2:]
+    assert last_2[0]["zoom"] == 1.0
+    assert last_2[0]["offset_x"] == 0.0
+    assert last_2[0]["ease"] == "ease_in_out"
 
-    # 2. Sweep across to right edge
-    assert last_4[1]["zoom"] == 1.0
-    assert last_4[1]["offset_x"] > 500.0   # At right edge
-    assert last_4[1]["ease"] == "linear"
-
-    # 3. Recenter to center of pitch
-    assert last_4[2]["zoom"] == 1.0
-    assert last_4[2]["offset_x"] == 0.0
-    assert last_4[2]["ease"] == "ease_in_out"
-
-    # 4. Final hero hold at center
-    assert last_4[3]["zoom"] == 1.0
-    assert last_4[3]["offset_x"] == 0.0
-    assert last_4[3]["t"] == tl["duration_sec"]
-    assert 29.5 <= tl["duration_sec"] <= 31.0
+    assert last_2[1]["zoom"] == 1.0
+    assert last_2[1]["offset_x"] == 0.0
+    assert last_2[1]["t"] == tl["duration_sec"]
+    assert 15.5 <= tl["duration_sec"] <= 20.0

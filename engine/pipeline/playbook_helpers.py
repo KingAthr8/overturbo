@@ -301,6 +301,83 @@ def calculate_smart_camera_framing(
     return round(cam_x, 2), round(cam_y, 2)
 
 
+def clamp_camera_center_to_canvas(
+    x: float,
+    y: float,
+    zoom: float,
+    aspect_ratio: str = "9:16",
+    canvas_w: float = 2560.0,
+    canvas_h: float = 1440.0,
+) -> tuple[float, float]:
+    """
+    Clampt ein Kamera-Zentrum (x, y) strikt an die sichtbaren 2560x1440-Canvas-Grenzen
+    in Abhängigkeit vom Zoom & Seitenverhältnis (verhindert schwarze Ränder).
+    """
+    z = max(1.0, float(zoom or 1.0))
+    is_portrait = "9:16" in str(aspect_ratio or "")
+    if is_portrait:
+        out_w, out_h = 1440.0, 2560.0
+    else:
+        out_w, out_h = canvas_w, canvas_h
+    base_zoom = max(out_w / canvas_w, out_h / canvas_h)
+    tot_z = z * base_zoom
+    half_w = min(canvas_w / 2.0, (out_w / 2.0) / tot_z)
+    half_h = min(canvas_h / 2.0, (out_h / 2.0) / tot_z)
+    cx = max(half_w, min(canvas_w - half_w, float(x)))
+    cy = max(half_h, min(canvas_h - half_h, float(y)))
+    return round(cx, 2), round(cy, 2)
+
+
+def sample_entity_screen_pos_at_time(
+    timeline: dict,
+    entity_id: str,
+    eval_t: float,
+) -> tuple[float, float] | None:
+    """
+    Evaluates an entity's screen position (x, y) at time eval_t directly from
+    timeline['entities'] spawn_offset + cumulative action routes.
+    """
+    ent = None
+    for e in timeline.get("entities", []):
+        if e.get("entity_id") == entity_id:
+            ent = e
+            break
+    if not ent:
+        return None
+    sp = ent.get("spawn_offset") or {}
+    cur_x = float(sp.get("x", 1280.0))
+    cur_y = float(sp.get("y", 720.0))
+    t_cursor = float(ent.get("t_offset", 0.0))
+
+    for act in ent.get("actions", []):
+        dur = float(act.get("duration_sec", 0.0) or 0.0)
+        routes = act.get("routes") or act.get("route") or []
+        if dur <= 0.0:
+            if routes:
+                cur_x += float(routes[-1].get("x", 0.0))
+                cur_y += float(routes[-1].get("y", 0.0))
+            continue
+
+        if eval_t <= t_cursor:
+            return round(cur_x, 2), round(cur_y, 2)
+
+        if eval_t < t_cursor + dur:
+            local_t = eval_t - t_cursor
+            frac = max(0.0, min(1.0, local_t / dur))
+            if routes:
+                dx_tot = float(routes[-1].get("x", 0.0))
+                dy_tot = float(routes[-1].get("y", 0.0))
+                return round(cur_x + dx_tot * frac, 2), round(cur_y + dy_tot * frac, 2)
+            return round(cur_x, 2), round(cur_y, 2)
+
+        if routes:
+            cur_x += float(routes[-1].get("x", 0.0))
+            cur_y += float(routes[-1].get("y", 0.0))
+        t_cursor += dur
+
+    return round(cur_x, 2), round(cur_y, 2)
+
+
 def get_celebration_camera_offset_y(
     zoom: float = 1.75,
     bottom_margin_pct: float = 0.50,
@@ -309,13 +386,140 @@ def get_celebration_camera_offset_y(
 ) -> float:
     """
     Berechnet den analytischen Y-Offset für das Hero Celebration Close-Up (continuous_follow).
-    Zentriert den Kamera-Fokus auf den Oberkörper des Torschützen (-55px relative to feet),
-    sodass Kopf und Oberkörper im oberen/mittleren Drittel bei Y ≈ 35%..65% des 9:16-Frames liegen
-    und die 3D-Bauchbinde im unteren Drittel (Y >= 76%) den Spieler niemals überlappt.
+    Zentriert den Kamera-Fokus auf den Oberkörper des Torschützen (-55px in 9:16 bzw. -40px in 16:9),
+    sodass Kopf und Oberkörper im oberen/mittleren Drittel liegen und die 3D-Bauchbinde
+    im unteren Drittel den Spieler niemals überlappt.
     """
     if "9:16" not in str(aspect_ratio):
-        return 0.0
+        return -40.0
     return -55.0
+
+
+def build_celebration_camera_keyframes(
+    t_goal: float,
+    total_duration: float,
+    impact_cam_x: float,
+    impact_cam_y: float,
+    impact_zoom: float,
+    target_entity: str,
+    timeline: dict,
+    aspect_ratio: str = "9:16",
+    is_side_view: bool = False,
+    user_zoom: float = 1.70,
+    celeb_run_dx: float = 0.0,
+    celeb_run_dy: float = 0.0,
+    canvas_w: float = 2560.0,
+    canvas_h: float = 1440.0,
+) -> list[dict]:
+    """
+    Erzeugt den 3-Phasen-TV-Torjubel-Kameraschwenk (Paket D):
+      1. Impact Hold (t_goal .. t_goal + 0.35s): Fokus am Tor für Netz-Wobble & TW-Reaktion
+      2. Weicher Jubel-Schwenk & Zoom-In (t_goal + 0.35s .. t_goal + 1.45s): ease_in_out auf
+         Torschützen mit sanfter Vorhalte-Richtung entlang seines Jubel-Vektors
+      3. Aktives Mitziehen (t_goal + 1.45s .. total_duration): kontinuierliches Follow bis
+         raise_arms / celebrate mit strikter 2560x1440 Canvas-Clamping-Garantie.
+    """
+    is_portrait = "9:16" in str(aspect_ratio or "9:16")
+    if is_portrait:
+        if is_side_view:
+            celeb_zoom = round(min(2.35, max(2.00, float(user_zoom) * 1.45)), 2)
+        else:
+            celeb_zoom = 2.20
+    else:
+        celeb_zoom = 1.45
+
+    cel_offset_y = get_celebration_camera_offset_y(
+        zoom=celeb_zoom,
+        bottom_margin_pct=0.50,
+        canvas_h=canvas_h,
+        aspect_ratio=aspect_ratio,
+    )
+
+    # Leichte Vorhalte-Richtung entlang des Jubel-Vektors Richtung Eckfahne/Kurve
+    lead_x = round(max(-48.0, min(48.0, float(celeb_run_dx) * 0.18)), 1)
+    lead_y = round(max(-18.0, min(18.0, float(celeb_run_dy) * 0.12)), 1)
+
+    imp_cx, imp_cy = clamp_camera_center_to_canvas(
+        impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio, canvas_w=canvas_w, canvas_h=canvas_h
+    )
+
+    t_g = round(float(t_goal), 3)
+    t_hold_end = round(min(total_duration - 0.15, t_g + 0.35), 3)
+    t_arrive = round(min(total_duration - 0.05, t_g + 1.45), 3)
+    t_end = round(float(total_duration), 3)
+
+    # Schützen-Positionen für exakte geclampte Zielkoordinaten auswerten
+    pos_arr = sample_entity_screen_pos_at_time(timeline, target_entity, t_arrive)
+    if pos_arr is not None:
+        arr_cx, arr_cy = clamp_camera_center_to_canvas(
+            pos_arr[0] + lead_x,
+            pos_arr[1] + cel_offset_y + lead_y,
+            celeb_zoom,
+            aspect_ratio=aspect_ratio,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+        )
+    else:
+        arr_cx, arr_cy = clamp_camera_center_to_canvas(
+            imp_cx, imp_cy, celeb_zoom, aspect_ratio=aspect_ratio, canvas_w=canvas_w, canvas_h=canvas_h
+        )
+
+    pos_end = sample_entity_screen_pos_at_time(timeline, target_entity, t_end)
+    end_lead_x = round(lead_x * 0.35, 1)
+    if pos_end is not None:
+        end_cx, end_cy = clamp_camera_center_to_canvas(
+            pos_end[0] + end_lead_x,
+            pos_end[1] + cel_offset_y,
+            celeb_zoom,
+            aspect_ratio=aspect_ratio,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+        )
+    else:
+        end_cx, end_cy = arr_cx, arr_cy
+
+    kfs = [
+        {
+            "t": t_g,
+            "x": imp_cx,
+            "y": imp_cy,
+            "zoom": round(float(impact_zoom), 2),
+            "ease": "linear",
+        },
+        {
+            "t": t_hold_end,
+            "x": imp_cx,
+            "y": imp_cy,
+            "zoom": round(float(impact_zoom), 2),
+            "ease": "ease_in_out",
+        },
+        {
+            "t": t_arrive,
+            "x": arr_cx,
+            "y": arr_cy,
+            "target_id": target_entity,
+            "offset_x": lead_x,
+            "offset_y": cel_offset_y,
+            "zoom": celeb_zoom,
+            "ease": "ease_in_out",
+            "continuous_follow": True,
+        },
+    ]
+
+    if t_end > t_arrive + 0.12:
+        kfs.append({
+            "t": t_end,
+            "x": end_cx,
+            "y": end_cy,
+            "target_id": target_entity,
+            "offset_x": end_lead_x,
+            "offset_y": cel_offset_y,
+            "zoom": celeb_zoom,
+            "ease": "ease_in_out",
+            "continuous_follow": True,
+        })
+
+    return kfs
 
 
 def get_ball_drop_physics(rx: float, ry: float, view: str) -> tuple:

@@ -302,11 +302,35 @@ def _build_camera_track(
 
     try:
         from pipeline.core.vector_math import smooth_camera_trajectory
-        if "side" in str(view_id).lower():
-            # side_view beruhigen: Dämpfe horizontales Panning stärker für ruhigen Haupttribünen-Look
-            camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=2.2, radius=4)
-        else:
-            camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=1.0, radius=2)
+        # Nur dichte continuous_follow-Tracks glätten (>= 8 Samples);
+        # spärliche explizite Pan-Keyframes (z.B. Line-up side_view mit 2-4 Keyframes)
+        # dürfen nicht über radius=4 zu einem statischen Mittelpunkt gemittelt werden!
+        if len(camera["anim"]["pos"]) >= 8:
+            if "side" in str(view_id).lower():
+                # side_view beruhigen: Dämpfe horizontales Panning stärker für ruhigen Haupttribünen-Look
+                camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=2.2, radius=4)
+            else:
+                camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=1.0, radius=2)
+    except Exception:
+        pass
+
+    # Strikte 2560x1440 Canvas-Grenzabsicherung (verhindert schwarze Ränder bei Zoom/Pan)
+    try:
+        from pipeline.playbook_helpers import clamp_camera_center_to_canvas
+        aspect_str = "9:16" if out_h > out_w else "16:9"
+        zoom_keys = camera["anim"]["zoom"]
+        for p_kf in camera["anim"]["pos"]:
+            z_at_t = _sample_anim_at_time(zoom_keys, float(p_kf["t"]), "zoom") if zoom_keys else 1.0
+            cx, cy = clamp_camera_center_to_canvas(
+                float(p_kf["x"]),
+                float(p_kf["y"]),
+                max(1.0, float(z_at_t)),
+                aspect_ratio=aspect_str,
+                canvas_w=2560.0,
+                canvas_h=1440.0,
+            )
+            p_kf["x"] = cx
+            p_kf["y"] = cy
     except Exception:
         pass
     

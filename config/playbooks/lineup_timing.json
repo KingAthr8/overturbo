@@ -1,22 +1,22 @@
 {
   "description": "Lineup-Timeline Timing, Kamera-Zooms, Formation-Offsets. SSOT.",
   "timing": {
-    "total_duration_front_sec": 30.0,
+    "total_duration_front_sec": 17.0,
     "total_duration_side_sec": 16.0,
-    "title_intro_sec": 2.0,
+    "title_intro_sec": 1.5,
     "player_scale_side_mul": 2.0,
     "player_scale_front_mul": 2.5,
     "player_intro": {
-      "dwell_time_per_player_sec": 1.4,
-      "glide_time_between_players_sec": 0.55,
-      "row_transition_sec": 0.35,
+      "dwell_time_per_player_sec": 0.78,
+      "glide_time_between_players_sec": 0.38,
+      "row_transition_sec": 0.25,
       "pre_buffer_sec": 0.1
     },
-    "zoom_transition_sec": 1.5,
-    "pan_sweep_duration_sec": 3.5,
-    "recenter_duration_sec": 0.8,
-    "final_hold_sec": 1.4,
-    "zoom_out_duration_sec": 5.0,
+    "zoom_transition_sec": 1.0,
+    "pan_sweep_duration_sec": 0.0,
+    "recenter_duration_sec": 0.0,
+    "final_hold_sec": 1.6,
+    "zoom_out_duration_sec": 2.6,
     "summary_start_offset_sec": 0.5
   },
   "side_camera": {
