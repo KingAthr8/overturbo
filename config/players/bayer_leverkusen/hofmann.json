@@ -1,0 +1,28 @@
+{
+  "player_id": "hofmann",
+  "player_ident": "hofmann",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/hofmann.png",
+  "skin": {
+    "tint_hex": "#C7947D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1F1D19"
+  },
+  "gloves": {
+    "tint_hex": "#C7947D"
+  },
+  "hands": {
+    "tint_hex": "#C7947D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

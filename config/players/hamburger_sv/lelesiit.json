@@ -1,0 +1,28 @@
+{
+  "player_id": "lelesiit",
+  "player_ident": "lelesiit",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 38,
+  "height_cm": 184,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/lelesiit.png",
+  "skin": {
+    "tint_hex": "#B58765"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#B58765"
+  },
+  "hands": {
+    "tint_hex": "#B58765"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

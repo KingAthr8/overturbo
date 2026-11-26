@@ -1,0 +1,28 @@
+{
+  "player_id": "mueller",
+  "player_ident": "mueller",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 179,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/mueller.png",
+  "skin": {
+    "tint_hex": "#D7A392"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#322619"
+  },
+  "gloves": {
+    "tint_hex": "#D7A392"
+  },
+  "hands": {
+    "tint_hex": "#D7A392"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

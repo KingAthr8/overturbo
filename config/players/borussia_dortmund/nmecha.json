@@ -1,0 +1,28 @@
+{
+  "player_id": "nmecha",
+  "player_ident": "nmecha",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/nmecha.png",
+  "skin": {
+    "tint_hex": "#9C6B4F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#9C6B4F"
+  },
+  "hands": {
+    "tint_hex": "#9C6B4F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "adamu",
+  "player_ident": "adamu",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 184,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/adamu.png",
+  "skin": {
+    "tint_hex": "#7D5740"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#36322A"
+  },
+  "gloves": {
+    "tint_hex": "#7D5740"
+  },
+  "hands": {
+    "tint_hex": "#7D5740"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

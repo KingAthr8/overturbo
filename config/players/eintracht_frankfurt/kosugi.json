@@ -1,0 +1,28 @@
+{
+  "player_id": "kosugi",
+  "player_ident": "kosugi",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 172,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/eintracht_frankfurt/kosugi.png",
+  "skin": {
+    "tint_hex": "#BF876A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#191715"
+  },
+  "gloves": {
+    "tint_hex": "#BF876A"
+  },
+  "hands": {
+    "tint_hex": "#BF876A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

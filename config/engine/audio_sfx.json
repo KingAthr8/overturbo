@@ -1,0 +1,168 @@
+{
+  "version": "1.0.0",
+  "enabled": true,
+  "sample_rate": 44100,
+  "description": "SSOT configuration for event-driven stadium atmospheric audio and sound effects.",
+  "ambient": {
+    "crowd_base": {
+      "asset": "assets/sfx/crowd_ambient.wav",
+      "volume": 0.22,
+      "fade_in_sec": 0.3,
+      "fade_out_sec": 0.8,
+      "loop": true,
+      "description": "Continuous ambient stadium murmur and murmuring crowd"
+    },
+    "goal_roar": {
+      "asset": "assets/sfx/crowd_goal_roar.wav",
+      "volume": 0.55,
+      "delay_after_goal_ms": 50,
+      "fade_in_sec": 0.2,
+      "fade_out_sec": 1.2,
+      "duration_sec": 4.5,
+      "description": "Explosive stadium cheer and roar when ball enters goal"
+    },
+    "miss_sigh": {
+      "asset": "assets/sfx/crowd_sigh.wav",
+      "volume": 0.4,
+      "delay_after_miss_ms": 100,
+      "fade_in_sec": 0.1,
+      "fade_out_sec": 0.8,
+      "duration_sec": 2.5,
+      "description": "Collective audience gasp and sigh on goalkeeper save or shot off target"
+    }
+  },
+  "cues": {
+    "referee_whistle": {
+      "asset": "assets/sfx/referee_whistle.wav",
+      "volume": 0.45,
+      "offset_ms": -350,
+      "pitch_jitter": 0.03,
+      "description": "Short sharp whistle by referee signaling free-kick or penalty clearance"
+    },
+    "kick_power": {
+      "asset": "assets/sfx/kick_power.wav",
+      "volume": 0.65,
+      "offset_ms": 0,
+      "pitch_jitter": 0.05,
+      "description": "Impactful booming strike for powershots and direct free-kicks"
+    },
+    "kick_pass": {
+      "asset": "assets/sfx/kick_pass.wav",
+      "volume": 0.5,
+      "offset_ms": 0,
+      "pitch_jitter": 0.04,
+      "description": "Crisp ground pass contact for layoffs and buildup play"
+    },
+    "kick_chip": {
+      "asset": "assets/sfx/kick_chip.wav",
+      "volume": 0.5,
+      "offset_ms": 0,
+      "pitch_jitter": 0.05,
+      "description": "Soft scooping foot strike for chip shots and lobs"
+    },
+    "kick_header": {
+      "asset": "assets/sfx/header_hit.wav",
+      "volume": 0.55,
+      "offset_ms": 0,
+      "pitch_jitter": 0.04,
+      "description": "Deep thud for aerial header contact"
+    },
+    "tackle_slide": {
+      "asset": "assets/sfx/tackle_slide.wav",
+      "volume": 0.5,
+      "offset_ms": 0,
+      "pitch_jitter": 0.05,
+      "description": "Turf slide friction and physical sliding tackle clash"
+    },
+    "wall_hit": {
+      "asset": "assets/sfx/wall_deflect.wav",
+      "volume": 0.6,
+      "offset_ms": 0,
+      "pitch_jitter": 0.06,
+      "description": "Body impact sound when freekick ball strikes player in defensive wall"
+    },
+    "post_crossbar_hit": {
+      "asset": "assets/sfx/post_crossbar_hit.wav",
+      "volume": 0.65,
+      "offset_ms": 0,
+      "pitch_jitter": 0.02,
+      "description": "High metallic ping / clang when ball strikes goal post or crossbar"
+    },
+    "gk_glove_catch": {
+      "asset": "assets/sfx/gk_catch.wav",
+      "volume": 0.55,
+      "offset_ms": 0,
+      "pitch_jitter": 0.04,
+      "description": "Padded slap sound of goalkeeper catching ball"
+    },
+    "gk_deflect": {
+      "asset": "assets/sfx/gk_deflect.wav",
+      "volume": 0.6,
+      "offset_ms": 0,
+      "pitch_jitter": 0.05,
+      "description": "Fingertip deflection or dive parry by goalkeeper"
+    },
+    "net_ripple": {
+      "asset": "assets/sfx/net_ripple.wav",
+      "volume": 0.45,
+      "offset_ms": 0,
+      "pitch_jitter": 0.04,
+      "description": "Rustling acoustic ripple of ball bulging the net"
+    }
+  },
+  "commentary": {
+    "enabled": false,
+    "volume": 0.85,
+    "voice_id": "commentator_de_male",
+    "fallback_asset": "assets/sfx/commentary_placeholder.wav",
+    "ducking": {
+      "ambient_attenuation_db": -8.0,
+      "ambient_gain_ducked": 0.398,
+      "attack_ms": 150,
+      "release_ms": 400
+    },
+    "templates": {
+      "penalty": {
+        "panenka_goal": "{shooter} tritt an... Ein frecher Panenka-Lupfer! Der Torwart fliegt ins Leere und der Ball segelt seelenruhig ins Netz! Was für eine Nervenstärke!",
+        "panenka_save": "{shooter} mit dem frechen Lupfer... aber {goalkeeper} bleibt einfach stehen und fängt den Ball mühelos ab!",
+        "goal": "{shooter} läuft an... und versenkt den Elfmeter eiskalt im Eck! Keine Chance für {goalkeeper}!",
+        "save": "{shooter} schießt... aber {goalkeeper} ahnt die Ecke und pariert glänzend! Was für ein Reflex!",
+        "woodwork": "{shooter} hämmert den Ball an den Pfosten! Welch ein Pech!"
+      },
+      "freekick": {
+        "layoff_goal": "Kurze Freistoßablage von {passer} auf {shooter}... Krachender Schuss und TOR! Eine einstudierte Freistoß-Variante vom Feinsten!",
+        "layoff_save": "Ablage von {passer} auf {shooter}... Schuss! Aber {goalkeeper} taucht ab und lenkt die Kugel um den Pfosten!",
+        "direct_goal": "{shooter} schlägt den Freistoß mit fantastischem Effet über die Mauer... Unhaltbar schlägt die Kugel im Winkel ein! Traumtor!",
+        "direct_save": "{shooter} über die Mauer... aber {goalkeeper} fliegt durch die Luft und fischt das Leder aus dem Eck!",
+        "wall_hit": "{shooter} zieht ab... doch der Ball bleibt in der Abwehrmauer hängen!"
+      },
+      "corner": {
+        "short_goal": "Kurze Ecke! {passer} bedient den mitgelaufenen Mitspieler, Flanke butterweich an den Fünfmeterraum... {shooter} steigt hoch und nickt unhaltbar ein!",
+        "short_save": "Einstudierte kurze Ecke, Flanke zur Mitte... doch {goalkeeper} ist zur Stelle und faustet die Kugel aus der Gefahrenzone!",
+        "cross_goal": "Eckball getreten von {passer}, scharfe Hereingabe ins Zentrum... {shooter} mit dem Kopfball und TOR! Wunderschön vollendet!",
+        "cross_save": "Ecke in den Strafraum geschlagen... {shooter} kommt zum Abschluss, aber {goalkeeper} begräbt das Leder sicher unter sich!",
+        "corner_claim_save": "{goalkeeper} kommt entschlossen aus dem Kasten, steigt im Fünfmeterraum hoch und pflückt die Ecke sicher aus der Luft! Ganz starke Strafraumbeherrschung!",
+        "corner_underrun_goal": "Ecke segelt vors Tor... {goalkeeper} stürmt heraus, verschätzt sich aber völlig und segelt unter dem Ball durch! {shooter} steht goldrichtig und nickt ins verwaiste Tor ein! Ein klassischer Fliegenfänger!",
+        "cut_inside_goal": "Kurze Ecke ausgeführt! {passer} zieht von der Außenbahn mit Tempo nach innen, visiert das lange Eck an... herrlicher Schlenzer ins Netz! Was für ein Traumtor!",
+        "cut_inside_save": "Kurze Ecke, {passer} zieht mit Tempo nach innen und zieht ab... aber {goalkeeper} fährt die Pranke aus und lenkt das Geschoss um den Pfosten!",
+        "short_cut_inside_goal": "Kurze Ecke... {shooter} zieht vom Flügel nach innen und schlenzt ihn aufs lange Eck! Was für ein Traumtor!",
+        "short_cut_inside_save": "Kurze Ecke... {shooter} zieht vom Flügel nach innen und schlenzt aufs lange Eck, aber {goalkeeper} pariert mit einer Glanztat!",
+        "short_edge_layoff_goal": "Kurz ausgeführt und zurückgelegt an die Strafraumkante... {shooter} mit der Direktabnahme! Ein Strahl ins Netz! TOR!",
+        "short_edge_layoff_save": "Kurz ausgeführt und zurückgelegt an die Strafraumkante... {shooter} zieht direkt ab! Doch {goalkeeper} reagiert glänzend auf der Linie!"
+      },
+      "open_play": {
+        "through_ball_goal": "Perfekt getimter Schnittstellenpass von {passer}! {shooter} sprintet in die Lücke, zieht ab und trifft! Traumhafter Spielzug!",
+        "through_ball_save": "Herrlicher Steilpass in die Tiefe auf {shooter}... Abschluss! Doch {goalkeeper} verkürzt geschickt den Winkel und klärt zur Ecke!",
+        "tackle": "Was für eine blitzsaubere Grätsche! {passer} trennt den Angreifer mit vollem Einsatz fair vom Ball!",
+        "chip_goal": "{passer} bedient {shooter}... und der hebt den Ball elegant über den herausstürmenden Keeper! Genial gelöst!",
+        "goal": "{passer} sieht {shooter}... Direkter Abschluss und TOR! Ein überragend vorgetragener Angriff!",
+        "save": "{shooter} zieht ab... aber {goalkeeper} reagiert weltklasse!",
+        "chip_rush_goal": "{shooter} eilt alleine auf das Tor zu! {goalkeeper} stürmt mutig heraus, aber {shooter} hebt die Kugel mit feinstem Gefühl über den Keeper hinweg ins Netz! Ein Lehrbuch-Lupfer!",
+        "square_pass_goal": "{passer} stürmt auf den herauslaufenden {goalkeeper} zu, legt uneigennützig quer auf {shooter}... und der schiebt seelenruhig ins verwaiste Tor ein! Ein echtes Sweaty Goal, perfekt ausgespielt!",
+        "cutback_goal": "{passer} tankt sich bis an die Grundlinie durch, überlegter Rückpass in den Rückraum auf {shooter}... Direktabnahme und TOR! Ein klassischer Grundlinien-Cutback wie aus dem Lehrbuch!",
+        "rebound_goal": "Schuss von {passer}! {goalkeeper} kann den Ball nur nach vorne abprallen lassen... und da ist {shooter}! Eiskalt abgestaubt! Der Rebound sitzt!",
+        "deflected_goal": "{shooter} zieht ab... noch abgefälscht vom Verteidiger! Eine unberechenbare Bogenlampe! {goalkeeper} ist auf dem falschen Fuß erwischt und chancenlos! Was für ein krummes Ding!"
+      }
+    }
+  }
+}

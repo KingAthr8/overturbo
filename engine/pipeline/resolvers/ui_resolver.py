@@ -1,0 +1,1834 @@
+import json
+import math
+import re
+from pathlib import Path
+from typing import Any
+from pipeline.core.common import normalize_view_id, resolve_club_logo_path
+
+def load_ui_config(config_name: str, base_dir: Path) -> dict:
+    cfg_path = base_dir / "config" / "ui" / f"{config_name}.json"
+    if cfg_path.exists():
+        try:
+            with open(cfg_path, "r", encoding="utf-8-sig") as f:
+                return json.load(f)
+        except Exception as e:
+            print(f"[UI Resolver] Error loading {config_name}.json: {e}")
+    return {}
+
+def resolve_template(data: Any, context: dict) -> Any:
+    if isinstance(data, dict):
+        return {k: resolve_template(v, context) for k, v in data.items()}
+    elif isinstance(data, list):
+        return [resolve_template(item, context) for item in data]
+    elif isinstance(data, str):
+        try:
+            return data.format(**context)
+        except KeyError:
+            return data
+    return data
+
+def get_contained_dims(img_path: Path, max_box: int = 70) -> tuple[int, int]:
+    """
+    Berechnet die proportionalen Abmessungen (w, h), sodass das Bild
+    vollständig in eine Box (max_box x max_box) passt (CSS object-fit: contain).
+    Verhindert, dass hochkantige Logos (wie Werder Bremen) vertikal ausbrechen.
+    """
+    try:
+        from PIL import Image
+        with Image.open(img_path) as im:
+            ow, oh = im.size
+        scale = min(max_box / ow, max_box / oh)
+        return max(1, int(round(ow * scale))), max(1, int(round(oh * scale)))
+    except Exception:
+        return max_box, max_box
+
+def get_fitted_fontsize(text: str, font_path: str, max_w: int, base_fontsize: int, min_fontsize: int = 14) -> int:
+    """
+    Passt die Schriftgröße dynamisch nach unten an, falls der Text (z.B. lange Teamnamen)
+    breiter als max_w Pixel wäre.
+    """
+    try:
+        from PIL import ImageFont
+        for sz in range(base_fontsize, min_fontsize - 1, -1):
+            font = ImageFont.truetype(font_path, sz)
+            bbox = font.getbbox(text)
+            if (bbox[2] - bbox[0]) <= max_w:
+                return sz
+        return min_fontsize
+    except Exception:
+        return base_fontsize
+
+KNOWN_PLAYER_NAMES: dict[str, str] = {
+    "fullkrug": "NICLAS FÜLLKRUG",
+    "weiser": "MITCHELL WEISER",
+    "ducksch": "MARVIN DUCKSCH",
+    "hein": "MARKUS HEIN",
+    "schlager": "ALEXANDER SCHLAGER",
+    "bredlow": "FABIAN BREDLOW",
+    "nubel": "ALEXANDER NÜBEL",
+    "guirassy": "SERHOU GUIRASSY",
+    "undav": "DENIZ UNDAV",
+    "fuhrich": "CHRIS FÜHRICH",
+    "millot": "ENZO MILLOT",
+    "stiller": "ANGELO STILLER",
+    "karazor": "ATAKAN KARAZOR",
+    "anton": "WALDEMAR ANTON",
+    "zagadou": "DAN-AXEL ZAGADOU",
+    "mittelstadt": "MAXIMILIAN MITTELSTÄDT",
+    "vagnoman": "JOSHA VAGNOMAN",
+    "stenzel": "PASCAL STENZEL",
+    "njinmah": "JUSTIN NJINMAH",
+    "stage": "JENS STAGE",
+    "lynen": "SENNE LYNEN",
+    "alvero": "SKELLY ALVERO",
+    "deman": "OLIVIER DEMAN",
+    "friedl": "MARCO FRIEDL",
+    "stark": "NIKLAS STARK",
+    "agu": "FELIX AGU",
+    "grull": "MARCO GRÜLL",
+    "topp": "KEKE TOPP",
+    "bittencourt": "LEONARDO BITTENCOURT",
+    "kroos": "TONI KROOS",
+    "musiala": "JAMAL MUSIALA",
+    "wirtz": "FLORIAN WIRTZ",
+    "gundogan": "ILKAY GÜNDOGAN",
+    "havertz": "KAI HAVERTZ",
+    "sane": "LEROY SANÉ",
+    "andrich": "ROBERT ANDRICH",
+    "rudiger": "ANTONIO RÜDIGER",
+    "tah": "JONATHAN TAH",
+    "kimmich": "JOSHUA KIMMICH",
+    "neuer": "MANUEL NEUER",
+    "ter_stegen": "MARC-ANDRÉ TER STEGEN",
+    "muller": "THOMAS MÜLLER",
+    "ronaldo": "CRISTIANO RONALDO",
+    "bernardo": "BERNARDO SILVA",
+    "bruno_fernandes": "BRUNO FERNANDES",
+    "leao": "RAFAEL LEÃO",
+    "felix": "JOÃO FÉLIX",
+    "palhinha": "JOÃO PALHINHA",
+    "vitinha": "VITINHA",
+    "cancelo": "JOÃO CANCELO",
+    "dias": "RÚBEN DIAS",
+    "pepe": "PEPE",
+    "mendes": "NUNO MENDES",
+    "costa": "DIOGO COSTA",
+    "haaland": "ERLING HAALAND",
+    "mbappe": "KYLIAN MBAPPÉ",
+    "messi": "LIONEL MESSI",
+    "kane": "HARRY KANE",
+}
+
+def resolve_player_full_name(player_id: str, club_id: str = "", base_dir: Path | None = None) -> str:
+    """
+    Löst Spieler-IDs (z.B. 'fullkrug') in druckreife TV-Namen auf (z.B. 'NICLAS FÜLLKRUG').
+    Prüft:
+    1. Statische SSOT-Tabelle bekannter Stars
+    2. config/clubs/<club_id>.json (player_names / display_names)
+    3. config/players/<club_id>/<player_id>.json (full_name / display_name)
+    4. Fallback auf formatierten ID-String.
+    """
+    pid = str(player_id or "").lower().strip()
+    if pid in KNOWN_PLAYER_NAMES:
+        return KNOWN_PLAYER_NAMES[pid]
+    if base_dir and club_id:
+        club_file = base_dir / "config" / "clubs" / f"{club_id}.json"
+        if club_file.exists():
+            try:
+                with open(club_file, "r", encoding="utf-8-sig") as f:
+                    cdata = json.load(f)
+                names_map = cdata.get("player_names") or cdata.get("display_names") or {}
+                if pid in names_map:
+                    return str(names_map[pid]).upper()
+            except Exception:
+                pass
+        p_file = base_dir / "config" / "players" / club_id / f"{pid}.json"
+        if p_file.exists():
+            try:
+                with open(p_file, "r", encoding="utf-8-sig") as f:
+                    pdata = json.load(f)
+                if "full_name" in pdata:
+                    return str(pdata["full_name"]).upper()
+                if "display_name" in pdata:
+                    return str(pdata["display_name"]).upper()
+            except Exception:
+                pass
+    return pid.replace("_", " ").upper()
+
+
+def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root: Path | None = None, base_dir: Path | None = None) -> Path | None:
+    """
+    Ermittelt den Pfad zum freigestellten Spieler-Portraet (Cutout-Head/Avatar).
+    3-Stufen-Fallback-Kette:
+    1. assets/heads/<club_id>/<player_id>.png (inkl. Umlaut- & Namensvarianten)
+    2. assets/heads/*/<player_id>.png (club-uebergreifend)
+    3. assets/actions/<club_id>/preview/<player_id>.png & assets/characters/previews/...
+    """
+    if not assets_root:
+        assets_root = Path("assets")
+    pid = str(player_id or "").lower().strip()
+    if not pid or pid in ("none", "player", "shooter", "player_shooter", "player_striker"):
+        return None
+    for pfx in ("player_", "actor_"):
+        if pid.startswith(pfx):
+            pid = pid[len(pfx):]
+
+    variants = [pid]
+    for pair in [
+        ("stadt", "staedt"), ("staedt", "stadt"),
+        ("fuhrich", "fuehrich"), ("fuehrich", "fuhrich"),
+        ("fullkrug", "fuellkrug"), ("fuellkrug", "fullkrug"),
+        ("ä", "ae"), ("ö", "oe"), ("ü", "ue"),
+        ("ae", "ä"), ("oe", "ö"), ("ue", "ü")
+    ]:
+        v = pid.replace(pair[0], pair[1])
+        if v not in variants:
+            variants.append(v)
+
+    if club_id:
+        for v in variants:
+            cand = assets_root / "heads" / club_id / f"{v}.png"
+            if cand.exists():
+                return cand
+
+    heads_dir = assets_root / "heads"
+    if heads_dir.exists():
+        for cdir in heads_dir.iterdir():
+            if cdir.is_dir():
+                for v in variants:
+                    cand = cdir / f"{v}.png"
+                    if cand.exists():
+                        return cand
+
+    if club_id:
+        for v in variants:
+            cand = assets_root / "actions" / club_id / "preview" / f"{v}.png"
+            if cand.exists():
+                return cand
+            cand_prev = assets_root / "characters" / "previews" / club_id / f"{v}.png"
+            if cand_prev.exists():
+                return cand_prev
+
+    return None
+
+
+def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_dir: Path | None = None) -> tuple[float, str]:
+    """
+    Ermittelt die exakte Tordistanz in Metern (distance_m) und das Abschluss-Label (finish_label).
+    KEIN km/h-Schusstempo!
+    """
+    goal_event = render_cfg.get("goal_event") or {}
+    dist = goal_event.get("distance_m")
+    finish = goal_event.get("finish_label")
+
+    if dist is not None:
+        try:
+            d_val = float(dist)
+            if d_val > 0.0:
+                f_val = str(finish or "").strip().upper()
+                return round(d_val, 1), f_val
+        except (ValueError, TypeError):
+            pass
+
+    pb_type = str(render_cfg.get("playbook_type") or "").lower()
+    if "penalty" in pb_type:
+        return 11.0, "ELFMETER"
+    elif "freekick" in pb_type:
+        is_cross = bool(render_cfg.get("is_cross") or render_cfg.get("freekick_action") == "cross")
+        if is_cross:
+            lbl = "KOPFBALL" if render_cfg.get("cross_finish") == "header" else "DIREKTABNAHME"
+            return 9.8, lbl
+        return 24.5, "FREISTOSS"
+    elif "corner" in pb_type:
+        lbl = "KOPFBALL" if render_cfg.get("finish_type") == "header" else "DIREKTABNAHME"
+        return 8.5, lbl
+    elif "finesse" in pb_type:
+        return 18.5, "SCHLENZER"
+
+    return 19.0, "TORSCHUSS"
+
+
+def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
+    """
+    Erzeugt und cacht die 90-Frame Looping-Sequenz des Bundesliga Creator Scorebugs.
+    Tönt die Vereinsflügel links/rechts in den Club-Farben und platziert Logos + Team-Kürzel.
+    """
+    from PIL import Image, ImageDraw, ImageFont
+    clean_h = str(home_team).lower().strip()
+    clean_a = str(away_team).lower().strip()
+    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_{clean_h}_{clean_a}_{badge_mode}"
+    target_pattern = cache_dir / "%04d.png"
+    if (cache_dir / "0090.png").exists():
+        return target_pattern
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    ui_pack = assets_root / "ui" / "broadcast_pack"
+
+    def _get_club_col(cname):
+        cfile = base_dir / "config" / "clubs" / f"{cname}.json"
+        if cfile.exists():
+            try:
+                with open(cfile, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                h = d.get("kits", {}).get("home", {}).get("shirt", "#202834")
+                if h.startswith("#") and len(h) == 7:
+                    r, g, b = int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+                    lum = 0.299 * r + 0.587 * g + 0.114 * b
+                    # Scorebug-Kontrast: Bei hellen/weißen Trikots (z.B. VfB Stuttgart #FFFFFF)
+                    # die kräftige Vereins-Primärfarbe (Rot #E30613) für den Flügel erzwingen!
+                    if lum > 170.0:
+                        prim = (
+                            d.get("stadium_colors", {}).get("primary")
+                            or d.get("kits", {}).get("home", {}).get("shirt_secondary")
+                            or "#E30613"
+                        )
+                        if prim.startswith("#") and len(prim) == 7:
+                            r, g, b = int(prim[1:3], 16), int(prim[3:5], 16), int(prim[5:7], 16)
+                    return (r, g, b, 230)
+            except Exception:
+                pass
+        return (40, 50, 65, 230)
+
+    col_h = _get_club_col(clean_h)
+    col_a = _get_club_col(clean_a)
+
+    ml_p = ui_pack / "scorebug" / "wing_mask_left.png"
+    mr_p = ui_pack / "scorebug" / "wing_mask_right.png"
+    ml = Image.open(ml_p).convert("L") if ml_p.exists() else Image.new("L", (840, 100), 255)
+    mr = Image.open(mr_p).convert("L") if mr_p.exists() else Image.new("L", (840, 100), 255)
+
+    tint_l = Image.new("RGBA", ml.size, col_h)
+    tint_r = Image.new("RGBA", mr.size, col_a)
+
+    logo_h_p = resolve_club_logo_path(assets_root, clean_h, badge_mode=badge_mode)
+    logo_a_p = resolve_club_logo_path(assets_root, clean_a, badge_mode=badge_mode)
+    lh = Image.open(logo_h_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_h_p and logo_h_p.exists()) else None
+    la = Image.open(logo_a_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_a_p and logo_a_p.exists()) else None
+
+    def _code(t):
+        if "stuttgart" in t: return "VFB"
+        if "bremen" in t: return "SVW"
+        if "dortmund" in t: return "BVB"
+        if "bayern" in t: return "FCB"
+        if "leverkusen" in t: return "B04"
+        return t[:3].upper()
+    code_h = _code(clean_h)
+    code_a = _code(clean_a)
+
+    font_path = "C:/Windows/Fonts/bahnschrift.ttf"
+    if not Path(font_path).exists():
+        font_path = "C:/Windows/Fonts/arialbd.ttf"
+    try:
+        f_team = ImageFont.truetype(font_path, 28)
+    except Exception:
+        f_team = ImageFont.load_default()
+
+    for i in range(1, 91):
+        bf = ui_pack / "scorebug" / "base_loop" / f"{i:04d}.webp"
+        im = Image.open(bf).convert("RGBA") if bf.exists() else Image.new("RGBA", (840, 100), (20, 24, 31, 240))
+        im.paste(tint_l, (0, 0), mask=ml)
+        im.paste(tint_r, (0, 0), mask=mr)
+        if lh:
+            im.paste(lh, (155, 27), mask=lh)
+        if la:
+            im.paste(la, (635, 27), mask=la)
+        d = ImageDraw.Draw(im)
+        def _text_color_for_tint(col):
+            r, g, b, _ = col
+            lum = 0.299 * r + 0.587 * g + 0.114 * b
+            return (20, 24, 31) if lum > 175.0 else (255, 255, 255)
+
+        txt_col_h = _text_color_for_tint(col_h)
+        txt_col_a = _text_color_for_tint(col_a)
+
+        d.text((255, 48), code_h, fill=txt_col_h, font=f_team, anchor="mm")
+        d.text((585, 48), code_a, fill=txt_col_a, font=f_team, anchor="mm")
+        im.save(cache_dir / f"{i:04d}.png", "PNG", compress_level=1)
+
+    return target_pattern
+
+
+def get_or_create_creator_lower_third_seq(
+    scorer_full_name: str,
+    scoring_team: str,
+    club_accent_color: str,
+    player_id: str,
+    score_display: str,
+    time_str: str,
+    distance_m: float,
+    finish_label: str,
+    creator_brand_tag: str,
+    show_goal_distance: bool,
+    assets_root: Path,
+    base_dir: Path,
+    badge_mode: str = "stylized",
+) -> Path:
+    """
+    Erzeugt und cacht die 105-Frame animierte Bauchbinden-Sequenz (3.5s @ 30fps).
+    Phase 1: Build-In (Frames 1..12), Phase 2: Active Hold & Specular Sweep (13..93), Phase 3: Build-Out (94..105).
+    """
+    from PIL import Image, ImageDraw, ImageFont
+    s_score = score_display.replace(" ", "")
+    s_tag = (creator_brand_tag or "")
+    slug = f"lt_{scoring_team}_{player_id}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
+    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
+    target_pattern = cache_dir / "%04d.png"
+    if (cache_dir / "0105.png").exists():
+        return target_pattern
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    ui_pack = assets_root / "ui" / "broadcast_pack"
+
+    hex_c = club_accent_color if (club_accent_color and club_accent_color.startswith("#") and len(club_accent_color) == 7) else "#E32219"
+    tint_rgb = (int(hex_c[1:3], 16), int(hex_c[3:5], 16), int(hex_c[5:7], 16), 230)
+
+    portrait_p = resolve_player_portrait_path(player_id, scoring_team, assets_root, base_dir)
+    head_img = Image.open(portrait_p).convert("RGBA").resize((115, 115), Image.Resampling.LANCZOS) if portrait_p else None
+
+    crest_p = resolve_club_logo_path(assets_root, scoring_team, badge_mode=badge_mode)
+    crest_mini = Image.open(crest_p).convert("RGBA").resize((36, 36), Image.Resampling.LANCZOS) if (crest_p and crest_p.exists()) else None
+    crest_big = Image.open(crest_p).convert("RGBA").resize((100, 100), Image.Resampling.LANCZOS) if (crest_p and crest_p.exists() and not head_img) else None
+
+    font_path = "C:/Windows/Fonts/bahnschrift.ttf"
+    if not Path(font_path).exists():
+        font_path = "C:/Windows/Fonts/arialbd.ttf"
+    try:
+        f_gold = ImageFont.truetype(font_path, 22)
+        f_name = ImageFont.truetype(font_path, 36)
+        f_score = ImageFont.truetype(font_path, 40)
+        f_dist = ImageFont.truetype(font_path, 20)
+        f_creator = ImageFont.truetype(font_path, 19)
+    except Exception:
+        f_gold = ImageFont.load_default()
+        f_name = f_gold
+        f_score = f_gold
+        f_dist = f_gold
+        f_creator = f_gold
+
+    time_clean = time_str.split(":")[0].strip()
+    if not time_clean.endswith("'"):
+        time_clean = f"{time_clean}'"
+    line1_txt = f"TOR!   •   {time_clean}"
+    if show_goal_distance and distance_m > 0:
+        dist_txt = f"{distance_m:.1f}M  •  {finish_label.upper()}" if finish_label else f"{distance_m:.1f} METER"
+    else:
+        dist_txt = ""
+    tag_txt = str(creator_brand_tag or "").strip()
+
+    W, H = 920, 200
+    for frame_idx in range(1, 106):
+        bf = ui_pack / "lower_third" / "base_seq" / f"{frame_idx:04d}.webp"
+        af = ui_pack / "lower_third" / "accent_mask" / f"{frame_idx:04d}.webp"
+        im = Image.open(bf).convert("RGBA") if bf.exists() else Image.new("RGBA", (W, H), (20, 24, 31, 240))
+        am = Image.open(af).convert("L") if af.exists() else Image.new("L", (W, H), 0)
+
+        tint_layer = Image.new("RGBA", (W, H), tint_rgb)
+        im.paste(tint_layer, (0, 0), mask=am)
+
+        if frame_idx <= 12:
+            p = frame_idx / 12.0
+            ext_factor = 1.0 - math.pow(1.0 - p, 3)
+            shield_scale = min(1.0, p * 1.25)
+        elif frame_idx <= 93:
+            ext_factor = 1.0
+            shield_scale = 1.0
+        else:
+            p = (105 - frame_idx) / 12.0
+            ext_factor = math.pow(max(0.0, p), 2)
+            shield_scale = max(0.0, p)
+
+        if shield_scale > 0.15:
+            sc_w = int(115 * shield_scale)
+            if head_img:
+                h_scaled = head_img.resize((sc_w, sc_w), Image.Resampling.BILINEAR) if shield_scale < 0.98 else head_img
+                hx = 100 - (sc_w // 2)
+                hy = 116 - (sc_w // 2) - 4
+                im.paste(h_scaled, (hx, hy), mask=h_scaled)
+                if crest_mini and shield_scale > 0.6:
+                    im.paste(crest_mini, (130, 132), mask=crest_mini)
+            elif crest_big:
+                c_scaled = crest_big.resize((int(100 * shield_scale), int(100 * shield_scale)), Image.Resampling.BILINEAR) if shield_scale < 0.98 else crest_big
+                im.paste(c_scaled, (100 - c_scaled.width // 2, 116 - c_scaled.height // 2), mask=c_scaled)
+
+        if ext_factor > 0.25:
+            d = ImageDraw.Draw(im)
+            alpha_text = min(255, int((ext_factor - 0.25) / 0.75 * 255))
+            if dist_txt:
+                d.text((170, 34), dist_txt, fill=(0, 229, 255, alpha_text), font=f_dist)
+            if tag_txt:
+                d.text((860, 35), tag_txt, fill=(210, 220, 235, alpha_text), font=f_creator, anchor="ra")
+
+            d.text((170, 78), line1_txt, fill=(250, 204, 21, alpha_text), font=f_gold)
+            d.text((170, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
+            d.text((790, 96), score_display, fill=(255, 255, 255, alpha_text), font=f_score)
+
+        im.save(cache_dir / f"{frame_idx:04d}.png", "PNG", compress_level=1)
+
+    return target_pattern
+
+
+def build_creator_broadcast_elements(
+    render_cfg: dict[str, Any],
+    paths_cfg: dict[str, Any],
+    assets_root: Path,
+    bg_ctx: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """
+    Erzeugt die vollstaendigen UI-Elemente fuer das 3D Broadcast UI-Pack ("Bundesliga Creator Edition"):
+    - Scorebug Looping-Sequenz
+    - Live-Score-Flip & Uhr
+    - Goal-Flash Impuls bei t = t_goal
+    - 3-Stufen-Bauchbinde mit Tordistanz, Spieler-Avatar, Creator-Badge & animierten Kanten
+    Optimiert fuer 9:16 Safe-Zones (TikTok/Reels) und 16:9 Broadcast.
+    """
+    ui_elements: list[dict[str, Any]] = []
+    mc = render_cfg.get("match_context") or {}
+    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
+    base_dir = assets_root.parent
+    ui_pack = assets_root / "ui" / "broadcast_pack"
+
+    out_w = bg_ctx.get("canvas", {}).get("w", 2560)
+    out_h = bg_ctx.get("canvas", {}).get("h", 1440)
+    is_portrait = (render_cfg.get("aspect_ratio") == "9:16" or out_h > out_w)
+    if is_portrait and out_w > out_h:
+        out_w, out_h = out_h, out_w
+
+    overlay_cfg = render_cfg.get("overlay") or {}
+    badge_mode = overlay_cfg.get("badge_mode") or render_cfg.get("badge_mode", "stylized")
+    show_clock = overlay_cfg.get("show_clock", True)
+    show_score = overlay_cfg.get("show_score", True)
+    show_dist = overlay_cfg.get("show_goal_distance", True) if "show_goal_distance" in overlay_cfg else render_cfg.get("show_goal_distance", True)
+    creator_tag = overlay_cfg.get("creator_brand_tag") or render_cfg.get("creator_brand_tag") or "@BUNDESLIGA_CREATOR"
+
+    home_team = str(mc.get("home_team") or render_cfg.get("home_team") or "werder_bremen").strip()
+    away_team = str(mc.get("away_team") or render_cfg.get("away_team") or "vfb_stuttgart").strip()
+
+    if is_portrait:
+        scale_w = out_w / 1080.0
+        scale_h = out_h / 1920.0
+        sb_w = int(780 * scale_w)
+        sb_h = int(93 * scale_h)
+        sb_x = int((out_w - sb_w) / 2)
+        sb_y = int(165 * scale_h)
+        s = sb_w / 840.0
+
+        lt_w = int(860 * scale_w)
+        lt_h = int(200 * (860.0 / 920.0) * scale_h)
+        lt_x = int(55 * scale_w)
+        lt_y = int(1460 * scale_h)
+    else:
+        s = out_w / 1920.0
+        sb_w = int(840 * s)
+        sb_h = int(100 * s)
+        sb_x = int(80 * s)
+        sb_y = int(60 * s)
+
+        lt_w = int(920 * s)
+        lt_h = int(200 * s)
+        lt_x = int(80 * s)
+        lt_y = out_h - lt_h - int(90 * s)
+
+    # 1. Base Scorebug Looping Sequence
+    sb_pattern = get_or_create_creator_scorebug_loop(home_team, away_team, assets_root, base_dir, badge_mode=badge_mode)
+    ui_elements.append({
+        "type": "overlay",
+        "sub_type": "creator_scorebug_base",
+        "src": sb_pattern.as_posix(),
+        "x": str(sb_x),
+        "y": str(sb_y),
+        "scale_w": str(sb_w),
+        "scale_h": str(sb_h),
+        "loop": True,
+    })
+
+    # 2. Dynamic Clock
+    if show_clock:
+        time_parts = str(mc.get("time_str", "46:00")).split(":")
+        try:
+            mins = int(time_parts[0])
+            secs = int(time_parts[1]) if len(time_parts) > 1 else 0
+            total_seconds = mins * 60 + secs
+        except Exception:
+            total_seconds = 46 * 60
+        clock_expr = f"%{{eif\\:floor(({total_seconds}+t)/60)\\:d\\:2}}\\:%{{eif\\:floor({total_seconds}+t-60*floor(({total_seconds}+t)/60))\\:d\\:2}}"
+        clk_cx = sb_x + int(85 * s)
+        clk_cy = sb_y + int(48 * s)
+        ui_elements.append({
+            "type": "drawtext",
+            "sub_type": "creator_clock",
+            "fontfile": font_path,
+            "text": clock_expr,
+            "fontcolor": "white",
+            "fontsize": str(int(26 * s)),
+            "x": f"{clk_cx}-(text_w/2)",
+            "y": f"{clk_cy}-(text_h/2)",
+        })
+
+    # 3. Dynamic Scores & Live-Flip
+    goal_event = render_cfg.get("goal_event") or {}
+    is_goal = bool(goal_event.get("is_goal", False))
+    t_goal = float(goal_event.get("t_goal", 0.0))
+    is_replay = bool(render_cfg.get("is_replay", False))
+
+    base_h = int(mc.get("home_score", 0))
+    base_a = int(mc.get("away_score", 0))
+
+    scoring_team = str(
+        goal_event.get("scoring_team")
+        or render_cfg.get("scoring_team")
+        or render_cfg.get("attacking_team")
+        or home_team
+    ).strip().lower()
+
+    st_n = scoring_team.replace("_", "").replace(" ", "").replace("-", "")
+    at_n = away_team.lower().replace("_", "").replace(" ", "").replace("-", "")
+    is_away_scorer = (
+        st_n in ("away", "awayteam")
+        or (at_n and (st_n == at_n or at_n in st_n or st_n in at_n))
+    )
+
+    score_h_cx = sb_x + int(395 * s)
+    score_sep_cx = sb_x + int(420 * s)
+    score_a_cx = sb_x + int(445 * s)
+    score_cy = sb_y + int(48 * s)
+    fsize_score = str(int(34 * s))
+
+    if show_score:
+        ui_elements.append({
+            "type": "drawtext",
+            "sub_type": "creator_score_sep",
+            "fontfile": font_path,
+            "text": ":",
+            "fontcolor": "#B4BECF",
+            "fontsize": fsize_score,
+            "x": f"{score_sep_cx}-(text_w/2)",
+            "y": f"{score_cy}-(text_h/2)",
+        })
+
+        if is_goal and t_goal > 0.0:
+            if is_away_scorer:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(base_h),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_h_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(base_a),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_a_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                    "enable": f"lt(t, {round(t_goal, 3)})",
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(base_a + 1),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_a_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                    "enable": f"gte(t, {round(t_goal, 3)})",
+                })
+            else:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(base_h),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_h_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                    "enable": f"lt(t, {round(t_goal, 3)})",
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(base_h + 1),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_h_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                    "enable": f"gte(t, {round(t_goal, 3)})",
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(base_a),
+                    "fontcolor": "white",
+                    "fontsize": fsize_score,
+                    "x": f"{score_a_cx}-(text_w/2)",
+                    "y": f"{score_cy}-(text_h/2)",
+                })
+        else:
+            ui_elements.append({
+                "type": "drawtext",
+                "sub_type": "home_score",
+                "fontfile": font_path,
+                "text": str(base_h),
+                "fontcolor": "white",
+                "fontsize": fsize_score,
+                "x": f"{score_h_cx}-(text_w/2)",
+                "y": f"{score_cy}-(text_h/2)",
+            })
+            ui_elements.append({
+                "type": "drawtext",
+                "sub_type": "away_score",
+                "fontfile": font_path,
+                "text": str(base_a),
+                "fontcolor": "white",
+                "fontsize": fsize_score,
+                "x": f"{score_a_cx}-(text_w/2)",
+                "y": f"{score_cy}-(text_h/2)",
+            })
+
+    # 4. Energetic Goal Flash Sequence at t = t_goal (Duration: 1.5s)
+    if is_goal and t_goal > 0.0 and not is_replay:
+        gf_pattern = ui_pack / "scorebug" / "goal_flash" / "%04d.webp"
+        gf_h = int(140 * s)
+        ui_elements.append({
+            "type": "overlay",
+            "sub_type": "creator_goal_flash",
+            "src": gf_pattern.as_posix(),
+            "x": str(sb_x),
+            "y": str(sb_y),
+            "scale_w": str(sb_w),
+            "scale_h": str(gf_h),
+            "t_start": round(t_goal, 3),
+            "eof_action": "pass",
+            "enable": f"between(t,{round(t_goal, 3)},{round(t_goal + 1.5, 3)})",
+        })
+
+    # 5. 3-Stufen-Bauchbinde (Lower Third) bei Torerfolg (3.5s @ 30fps)
+    if is_goal and not is_replay:
+        duration_sec = float(render_cfg.get("duration_sec", 6.0))
+        is_deadball_celeb = bool(render_cfg.get("is_deadball_celebration", False))
+        if is_deadball_celeb:
+            t_lt_start = 0.0
+            t_lt_end = round(min(duration_sec, 3.5), 3)
+        else:
+            # Phase A (0.0s bis t_goal + 1.1s): Bilddrittel komplett clean für Torschuss & Torwart-Parade
+            # Phase B (t_goal + 1.1s bis Clip-Ende): Hero Celebration Close-Up MIT Bauchbinde
+            t_lt_start = round(t_goal + 1.1, 3)
+            t_lt_end = round(min(duration_sec, t_lt_start + 3.5), 3)
+
+        if t_lt_end > t_lt_start + 0.2:
+            scorer_raw = str(
+                goal_event.get("scoring_player")
+                or goal_event.get("player_shooter")
+                or goal_event.get("scorer_id")
+                or render_cfg.get("scoring_player")
+                or render_cfg.get("player_shooter")
+                or "shooter"
+            ).strip()
+
+            cast = render_cfg.get("cast") or {}
+            if scorer_raw in ("player_striker", "striker") and cast.get("striker"):
+                actual_pid = cast["striker"]
+            elif scorer_raw in ("player_shooter", "shooter") and cast.get("shooter"):
+                actual_pid = cast["shooter"]
+            else:
+                actual_pid = scorer_raw
+
+            team_for_scorer = away_team if is_away_scorer else home_team
+            scorer_full_name = resolve_player_full_name(actual_pid, team_for_scorer, base_dir)
+
+            club_accent_color = "#E32219" if "stuttgart" in team_for_scorer else "#1B7F49"
+            cfile = base_dir / "config" / "clubs" / f"{team_for_scorer}.json"
+            if cfile.exists():
+                try:
+                    with open(cfile, "r", encoding="utf-8") as f:
+                        cd = json.load(f)
+                    sh_col = cd.get("kits", {}).get("home", {}).get("shirt")
+                    if sh_col and str(sh_col).startswith("#"):
+                        club_accent_color = str(sh_col)
+                except Exception:
+                    pass
+
+            score_disp = f"{base_h} : {base_a + 1}" if is_away_scorer else f"{base_h + 1} : {base_a}"
+            time_str = str(mc.get("time_str") or "46'")
+
+            dist_m, finish_lbl = calculate_goal_distance_and_finish_label(render_cfg, base_dir)
+
+            lt_pattern = get_or_create_creator_lower_third_seq(
+                scorer_full_name=scorer_full_name,
+                scoring_team=team_for_scorer,
+                club_accent_color=club_accent_color,
+                player_id=actual_pid,
+                score_display=score_disp,
+                time_str=time_str,
+                distance_m=dist_m,
+                finish_label=finish_lbl,
+                creator_brand_tag=creator_tag,
+                show_goal_distance=show_dist,
+                assets_root=assets_root,
+                base_dir=base_dir,
+                badge_mode=badge_mode,
+            )
+
+            ui_elements.append({
+                "type": "overlay",
+                "sub_type": "goal_lower_third",
+                "src": lt_pattern.as_posix(),
+                "x": str(lt_x),
+                "y": str(lt_y),
+                "scale_w": str(lt_w),
+                "scale_h": str(lt_h),
+                "t_start": round(t_lt_start, 3),
+                "eof_action": "pass",
+                "enable": f"between(t,{t_lt_start},{t_lt_end})",
+            })
+
+    return ui_elements
+
+def build_goal_lower_third(
+    render_cfg: dict[str, Any],
+    paths_cfg: dict[str, Any],
+    assets_root: Path,
+    bg_ctx: dict[str, Any],
+    t_start_override: float | None = None,
+    t_end_override: float | None = None,
+) -> list[dict[str, Any]]:
+    """
+    WP E Baustelle 4: Animierte TV Lower-Third Tor-Bauchbinde.
+    Blendet bei Torerfolg im Zeitfenster [t_goal + 0.45s, min(duration, t_goal + 3.8s)]
+    ein TV-Lower-Third ein:
+    - Abgedunkelte Broadcast-Box (y=1210 in 16:9) mit Akzentbalken in Vereinsfarbe
+    - Vereinswappen des treffenden Teams
+    - Textzeile 1: TOR! • <Spielminute>'
+    - Textzeile 2: Vollständiger Name des Torschützen + neuer Spielstand (z.B. NICLAS FÜLLKRUG   1 : 0)
+    Im Replay-Modus (render_cfg['is_replay'] == True) wird die Bauchbinde unterdrückt.
+    """
+    goal_event = render_cfg.get("goal_event") or {}
+    is_goal = bool(goal_event.get("is_goal", True))
+    if not is_goal:
+        return []
+
+    is_replay = bool(render_cfg.get("is_replay", False))
+    if is_replay:
+        return []
+
+    duration_sec = float(render_cfg.get("duration_sec", 6.0))
+    t_goal = float(goal_event.get("t_goal", 0.0))
+    is_deadball_celeb = bool(render_cfg.get("is_deadball_celebration", False))
+
+    out_w = int(bg_ctx.get("canvas", {}).get("w", 2560))
+    out_h = int(bg_ctx.get("canvas", {}).get("h", 1440))
+    is_portrait = (render_cfg.get("aspect_ratio") == "9:16" or out_h > out_w)
+    if is_portrait and out_w > out_h:
+        out_w, out_h = out_h, out_w
+
+    if t_start_override is not None:
+        t_lt_start = float(t_start_override)
+    elif is_deadball_celeb:
+        t_lt_start = 0.0
+    elif is_portrait:
+        # 9:16 Creator Phase B: Close-Up mit Bauchbinde ab t_goal + 1.1s
+        t_lt_start = round(t_goal + 1.1, 3)
+    else:
+        t_lt_start = round(t_goal + 0.45, 3)
+
+    if t_end_override is not None:
+        t_lt_end = float(t_end_override)
+    elif is_deadball_celeb:
+        t_lt_end = round(min(duration_sec, 3.2), 3)
+    elif is_portrait:
+        t_lt_end = round(min(duration_sec, t_lt_start + 3.5), 3)
+    else:
+        t_lt_end = round(min(duration_sec, t_goal + 3.8), 3)
+
+    if t_lt_end <= t_lt_start + 0.2:
+        return []
+
+    enable_str = f"between(t,{t_lt_start},{t_lt_end})"
+    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
+    base_dir = assets_root.parent
+
+    mc = render_cfg.get("match_context") or {}
+    scoring_team = str(goal_event.get("scoring_team") or render_cfg.get("scoring_team") or render_cfg.get("attacking_team") or mc.get("home_team") or "werder_bremen").strip()
+
+    # Club-Akzentfarbe aus config/clubs/<scoring_team>.json
+    club_accent_color = "#00E5FF"  # High-visibility Broadcast Accent Cyan Fallback
+    club_file = base_dir / "config" / "clubs" / f"{scoring_team}.json"
+    if club_file.exists():
+        try:
+            with open(club_file, "r", encoding="utf-8-sig") as f:
+                cdata = json.load(f)
+            shirt_col = cdata.get("kits", {}).get("home", {}).get("shirt")
+            if shirt_col and str(shirt_col).startswith("#"):
+                club_accent_color = str(shirt_col)
+        except Exception:
+            pass
+
+    # Torschützen-Name auflösen
+    scorer_id = str(
+        goal_event.get("scoring_player")
+        or goal_event.get("player_shooter")
+        or goal_event.get("scorer_id")
+        or goal_event.get("shooter_id")
+        or render_cfg.get("scoring_player")
+        or render_cfg.get("player_shooter")
+        or "NICLAS FÜLLKRUG"
+    )
+    scorer_full_name = resolve_player_full_name(scorer_id, scoring_team, base_dir)
+
+    # Spielminute (z.B. aus match_context.time_str "46'")
+    time_str = mc.get("time_str") or mc.get("minute") or "46'"
+    min_clean = str(time_str).split(":")[0].strip()
+    if not min_clean.endswith("'"):
+        min_clean = f"{min_clean}'"
+
+    # Neuer Spielstand berechnen
+    base_h = int(mc.get("home_score", 0))
+    base_a = int(mc.get("away_score", 0))
+    st_lower = scoring_team.lower().replace("_", "").replace(" ", "").replace("-", "")
+    a_team_clean = str(mc.get("away_team", "")).lower().replace("_", "").replace(" ", "").replace("-", "")
+    is_away_scorer = (
+        st_lower in ("away", "awayteam")
+        or (a_team_clean and (st_lower == a_team_clean or a_team_clean in st_lower or st_lower in a_team_clean))
+    )
+    if is_away_scorer:
+        score_display = f"{base_h} : {base_a + 1}"
+    else:
+        score_display = f"{base_h + 1} : {base_a}"
+
+    elements: list[dict[str, Any]] = []
+
+    # Box-Abmessungen & Positionierung
+    if is_portrait:
+        scale_w = out_w / 1080.0
+        scale_h = out_h / 1920.0
+        box_w = int(1000 * scale_w)
+        box_h = int(140 * scale_h)
+        box_x = int((out_w - box_w) / 2)
+        box_y = int(1460 * scale_h)
+        accent_w = int(14 * scale_w)
+        logo_size = int(100 * scale_w)
+        text_x = box_x + int(155 * scale_w)
+        line1_y = box_y + int(22 * scale_h)
+        line2_y = box_y + int(76 * scale_h)
+        fsize_line1 = str(int(42 * scale_w))
+        fsize_line2 = str(int(48 * scale_w))
+    else:
+        box_w = 920
+        box_h = 120
+        box_x = int((out_w - box_w) / 2)
+        box_y = 1210
+        accent_w = 12
+        logo_size = 85
+        text_x = box_x + 135
+        line1_y = box_y + 18
+        line2_y = box_y + 65
+        fsize_line1 = "34"
+        fsize_line2 = "40"
+
+    # 1. Abgedunkelte Broadcast-Box
+    elements.append({
+        "type": "drawbox",
+        "sub_type": "goal_lower_third",
+        "x": str(box_x),
+        "y": str(box_y),
+        "w": str(box_w),
+        "h": str(box_h),
+        "color": "black@0.75",
+        "t": "fill",
+        "enable": enable_str,
+    })
+
+    # 2. Akzentbalken in Vereinsfarbe
+    elements.append({
+        "type": "drawbox",
+        "sub_type": "goal_lower_third",
+        "x": str(box_x),
+        "y": str(box_y),
+        "w": str(accent_w),
+        "h": str(box_h),
+        "color": f"{club_accent_color}@0.95",
+        "t": "fill",
+        "enable": enable_str,
+    })
+
+    # 3. Vereinswappen
+    badge_mode = (render_cfg.get("overlay") or {}).get("badge_mode") or render_cfg.get("badge_mode", "stylized")
+    flag_path = resolve_club_logo_path(assets_root, scoring_team, badge_mode=badge_mode)
+    if flag_path and flag_path.exists():
+        w_l, h_l = get_contained_dims(flag_path, logo_size)
+        logo_x = box_x + (20 if not is_portrait else 25) + int((logo_size - w_l) / 2)
+        logo_y = box_y + int((box_h - h_l) / 2)
+        elements.append({
+            "type": "overlay",
+            "sub_type": "goal_lower_third",
+            "src": flag_path.as_posix(),
+            "x": str(logo_x),
+            "y": str(logo_y),
+            "scale_w": str(w_l),
+            "scale_h": str(h_l),
+            "enable": enable_str,
+        })
+
+    # 4. Textzeile 1: TOR! • <Minute>'
+    line1_text = f"TOR!  •  {min_clean}"
+    elements.append({
+        "type": "drawtext",
+        "sub_type": "goal_lower_third",
+        "fontfile": font_path,
+        "text": line1_text,
+        "fontcolor": "#FACC15",  # TV-Broadcast Gold-Akzent
+        "fontsize": fsize_line1,
+        "x": str(text_x),
+        "y": str(line1_y),
+        "shadowcolor": "black@0.8",
+        "shadowx": "2",
+        "shadowy": "2",
+        "enable": enable_str,
+    })
+
+    # 5. Textzeile 2: Vollständiger Name des Torschützen + neuer Spielstand
+    line2_text = f"{scorer_full_name}   {score_display}"
+    elements.append({
+        "type": "drawtext",
+        "sub_type": "goal_lower_third",
+        "fontfile": font_path,
+        "text": line2_text,
+        "fontcolor": "white",
+        "fontsize": fsize_line2,
+        "x": str(text_x),
+        "y": str(line2_y),
+        "shadowcolor": "black@0.8",
+        "shadowx": "2",
+        "shadowy": "2",
+        "enable": enable_str,
+    })
+
+    return elements
+
+def get_or_create_hero_start_card(
+    team_name: str,
+    formation: str,
+    is_portrait: bool,
+    assets_root: Path,
+    base_dir: Path,
+    badge_mode: str = "stylized"
+) -> Path:
+    """Erzeugt ein imposantes TV-Broadcast Matchday Hero-Panel fuer den Start der Aufstellung."""
+    from PIL import Image, ImageDraw, ImageFont
+    clean_team = team_name.lower().replace(" ", "_")
+    safe_form = formation.replace(" ", "-").replace(",", "-")
+    cards_dir = base_dir / "output" / "ui" / "formation_cards"
+    cards_dir.mkdir(parents=True, exist_ok=True)
+    aspect_tag = "hero_p" if is_portrait else "hero_l"
+    badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
+    card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
+    if card_path.exists():
+        return card_path
+
+    # Club-Farbe auflösen
+    club_color = (27, 127, 73)
+    club_json = base_dir / "config" / "clubs" / f"{clean_team}.json"
+    if club_json.exists():
+        try:
+            with open(club_json, "r", encoding="utf-8") as f:
+                c_data = json.load(f)
+            hex_c = c_data.get("kits", {}).get("home", {}).get("shirt", "#1B7F49")
+            if hex_c.startswith("#") and len(hex_c) == 7:
+                club_color = tuple(int(hex_c[i:i+2], 16) for i in (1, 3, 5))
+        except Exception:
+            pass
+
+    card_w = 1440 if is_portrait else 2560
+    card_h = 440 if is_portrait else 260
+
+    scale = 2
+    sw, sh = card_w * scale, card_h * scale
+    img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    font_file = "C:/Windows/Fonts/bahnschrift.ttf"
+    if not Path(font_file).exists():
+        font_file = "C:/Windows/Fonts/arialbd.ttf"
+
+    try:
+        font_club = ImageFont.truetype(font_file, int(52 * scale))
+        font_sub = ImageFont.truetype(font_file, int(20 * scale))
+        font_badge = ImageFont.truetype(font_file, int(24 * scale))
+        font_detail = ImageFont.truetype(font_file, int(18 * scale))
+    except Exception:
+        font_club = ImageFont.load_default()
+        font_sub = font_club
+        font_badge = font_club
+        font_detail = font_club
+
+    # 1. Dark Slate Frosted Glass Panel
+    draw.rectangle([0, 0, sw, sh - int(10 * scale)], fill=(10, 15, 26, 240))
+    draw.line([(0, 0), (sw, 0)], fill=(255, 255, 255, 80), width=int(2 * scale))
+    draw.rectangle([0, sh - int(10 * scale), sw, sh], fill=club_color)
+
+    # 2. Tag oben
+    draw.text((int(50 * scale), int(36 * scale)), "BUNDESLIGA | STARTAUFSTELLUNG & TAKTIK", font=font_sub, fill=(156, 163, 175, 255))
+
+    # 3. Großes Club-Logo links
+    logo_w = int(140 * scale)
+    logo_x = int(50 * scale)
+    logo_y = int(80 * scale)
+    logo_found = False
+
+    cand = resolve_club_logo_path(assets_root, clean_team, badge_mode=badge_mode)
+    if cand and cand.exists():
+        try:
+            logo = Image.open(cand).convert("RGBA")
+            logo = logo.resize((logo_w, logo_w), Image.Resampling.LANCZOS)
+            img.paste(logo, (logo_x, logo_y), logo)
+            logo_found = True
+        except Exception:
+            pass
+
+    text_x = (logo_x + logo_w + int(36 * scale)) if logo_found else int(50 * scale)
+
+    # 4. Club-Name & Details
+    t_clean = team_name.upper().replace("_", " ")
+    draw.text((text_x, int(85 * scale)), t_clean, font=font_club, fill=(255, 255, 255, 255))
+    draw.text((text_x, int(160 * scale)), "STARTELF | 11 SPIELER IN FORMATION", font=font_detail, fill=(209, 213, 219, 255))
+
+    # 5. Formation Badge mit Gold-Akzent
+    form_str = f"FORMATION  {formation} OFFENSIV"
+    fb_bbox = font_badge.getbbox(form_str)
+    fb_w = fb_bbox[2] - fb_bbox[0] + int(36 * scale)
+    fb_h = int(50 * scale)
+    fb_y = int(220 * scale)
+
+    draw.rounded_rectangle(
+        [text_x, fb_y, text_x + fb_w, fb_y + fb_h],
+        radius=int(10 * scale),
+        fill=(255, 255, 255, 20),
+        outline=(250, 204, 21, 200),
+        width=int(2 * scale)
+    )
+    draw.text(
+        (text_x + int(18 * scale), fb_y + int(10 * scale)),
+        form_str,
+        font=font_badge,
+        fill=(250, 204, 21, 255)
+    )
+
+    final_img = img.resize((card_w, card_h), Image.Resampling.LANCZOS)
+    final_img.save(card_path)
+    return card_path
+
+
+def get_or_create_formation_intro_card(
+    team_name: str,
+    formation: str,
+    is_portrait: bool,
+    assets_root: Path,
+    base_dir: Path,
+    badge_mode: str = "stylized"
+) -> Path:
+    """Erzeugt ein modernes TV-Broadcast Full-Width Header-Banner fuer die Aufstellung mit Caching."""
+    from PIL import Image, ImageDraw, ImageFont
+    clean_team = team_name.lower().replace(" ", "_")
+    safe_form = formation.replace(" ", "-").replace(",", "-")
+    cards_dir = base_dir / "output" / "ui" / "formation_cards"
+    cards_dir.mkdir(parents=True, exist_ok=True)
+    aspect_tag = "full_p" if is_portrait else "full_l"
+    badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
+    card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
+    if card_path.exists():
+        return card_path
+
+    # Club-Farbe auflösen
+    club_color = (27, 127, 73)
+    club_json = base_dir / "config" / "clubs" / f"{clean_team}.json"
+    if club_json.exists():
+        try:
+            with open(club_json, "r", encoding="utf-8") as f:
+                c_data = json.load(f)
+            hex_c = c_data.get("kits", {}).get("home", {}).get("shirt", "#1B7F49")
+            if hex_c.startswith("#") and len(hex_c) == 7:
+                club_color = tuple(int(hex_c[i:i+2], 16) for i in (1, 3, 5))
+        except Exception:
+            pass
+
+    # Gesamte Breite des 9:16 Fensters (1440px) bzw. 16:9 (2560px)
+    card_w = 1440 if is_portrait else 2560
+    card_h = 140 if is_portrait else 130
+
+    scale = 2
+    sw, sh = card_w * scale, card_h * scale
+    img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    font_file = "C:/Windows/Fonts/bahnschrift.ttf"
+    if not Path(font_file).exists():
+        font_file = "C:/Windows/Fonts/arialbd.ttf"
+
+    try:
+        font_title = ImageFont.truetype(font_file, int(36 * scale))
+        font_sub = ImageFont.truetype(font_file, int(18 * scale))
+        font_badge = ImageFont.truetype(font_file, int(22 * scale))
+    except Exception:
+        font_title = ImageFont.load_default()
+        font_sub = font_title
+        font_badge = font_title
+
+    # 1. Full-Width Frosted Dark Glass Bar (Edge-to-Edge)
+    draw.rectangle(
+        [0, 0, sw, sh - 1],
+        fill=(10, 15, 26, 235)
+    )
+    # Lichtkante oben
+    draw.line([(0, 0), (sw, 0)], fill=(255, 255, 255, 60), width=int(1.5 * scale))
+
+    # 2. Club-Farbe Akzentstreifen am unteren Rand ueber gesamte Breite
+    draw.rectangle(
+        [0, sh - int(8 * scale), sw, sh],
+        fill=club_color
+    )
+
+    # 3. Offizielles Vereinslogo auf der linken Seite
+    logo_w = int(92 * scale)
+    logo_x = int(48 * scale)
+    logo_y = (sh - logo_w - int(8 * scale)) // 2
+    logo_found = False
+    
+    cand = resolve_club_logo_path(assets_root, clean_team, badge_mode=badge_mode)
+    if cand and cand.exists():
+        try:
+            logo = Image.open(cand).convert("RGBA")
+            logo = logo.resize((logo_w, logo_w), Image.Resampling.LANCZOS)
+            img.paste(logo, (logo_x, logo_y), logo)
+            logo_found = True
+        except Exception:
+            pass
+
+    text_start_x = (logo_x + logo_w + int(28 * scale)) if logo_found else int(48 * scale)
+
+    # 4. Team-Name (Grossbuchstaben)
+    t_clean = team_name.upper().replace("_", " ")
+    draw.text((text_start_x, int(26 * scale)), t_clean, font=font_title, fill=(255, 255, 255, 255))
+    draw.text((text_start_x, int(76 * scale)), "STARTAUFSTELLUNG & TAKTIK", font=font_sub, fill=(156, 163, 175, 255))
+
+    # 5. Formation Badge mit Gold-Akzent (Auf der rechten Seite)
+    form_str = f"FORMATION  {formation}"
+    fb_bbox = font_badge.getbbox(form_str)
+    fb_w = fb_bbox[2] - fb_bbox[0] + int(32 * scale)
+    fb_h = int(44 * scale)
+    fb_x = sw - fb_w - int(48 * scale)
+    fb_y = (sh - fb_h - int(8 * scale)) // 2
+
+    draw.rounded_rectangle(
+        [fb_x, fb_y, fb_x + fb_w, fb_y + fb_h],
+        radius=int(8 * scale),
+        fill=(255, 255, 255, 18),
+        outline=(250, 204, 21, 180),
+        width=int(2 * scale)
+    )
+    nb = font_badge.getbbox(form_str)
+    ntw = nb[2] - nb[0]
+    nth = nb[3] - nb[1]
+    nx = fb_x + (fb_w - ntw) / 2 - nb[0]
+    ny = fb_y + (fb_h - nth) / 2 - nb[1]
+    draw.text(
+        (nx, ny),
+        form_str,
+        font=font_badge,
+        fill=(250, 204, 21, 255)
+    )
+
+    res = img.resize((card_w, card_h), Image.Resampling.LANCZOS)
+    res.save(card_path)
+    return card_path
+
+
+def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], assets_root: Path, bg_ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    ui_elements = []
+    mc = render_cfg.get("match_context") or {}
+    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
+    playbook_type = render_cfg.get("playbook_type", "")
+    bg_view = normalize_view_id(str(render_cfg.get("view_id") or render_cfg.get("view") or bg_ctx.get("view_id") or bg_ctx.get("original_view_id") or ""))
+    out_w = bg_ctx.get("canvas", {}).get("w", 2560)
+    out_h = bg_ctx.get("canvas", {}).get("h", 1440)
+    if render_cfg.get("aspect_ratio") == "9:16":
+        out_w, out_h = out_h, out_w
+    
+    base_dir = assets_root.parent
+
+    overlay_cfg = render_cfg.get("overlay") or {}
+    badge_mode = overlay_cfg.get("badge_mode") or render_cfg.get("badge_mode", "stylized")
+    def get_flag_path(team_name):
+        return resolve_club_logo_path(assets_root, team_name, badge_mode=badge_mode)
+    overlay_style = overlay_cfg.get("style", "scoreboard")
+    if playbook_type == "lineup":
+        overlay_style = "lineup"
+
+    broadcast_style = (
+        overlay_cfg.get("broadcast_overlay_style")
+        or render_cfg.get("broadcast_overlay_style")
+        or "bundesliga_creator"
+    )
+    if broadcast_style == "off":
+        return []
+
+    if broadcast_style == "bundesliga_creator" and playbook_type != "lineup":
+        return build_creator_broadcast_elements(render_cfg, paths_cfg, assets_root, bg_ctx)
+
+    show_formation = overlay_cfg.get("show_formation", False)
+    show_clock = overlay_cfg.get("show_clock", True)
+    show_score = overlay_cfg.get("show_score", True)
+    show_flags = overlay_cfg.get("show_flags", True)
+    show_team_names = overlay_cfg.get("show_team_names", True)
+
+    if overlay_style == "lineup":
+        lineup_cfg = resolve_template(load_ui_config("lineup", base_dir), {"out_w": out_w, "out_h": out_h})
+        summary_start_t = render_cfg.get("summary_start_t", 0.0)
+        enable_str = f"between(t,{summary_start_t},1000)"
+        
+        if "front_view" in bg_view or "goal_view" in bg_view:
+            # 3-Sekunden Intro-Titel: *Team* \n *Formation* (Zentriert im Overview)
+            is_away = (
+                render_cfg.get("is_away_goal", False)
+                or render_cfg.get("goal_side") == "away"
+                or bg_ctx.get("goal_side") == "away"
+                or "away" in str(bg_ctx.get("view_id", "")).lower()
+            )
+            focus_team = render_cfg.get("focus_team") or ("away" if is_away else "home")
+            raw_team = mc.get(f"{focus_team}_team") or render_cfg.get(f"{focus_team}_team") or "Team"
+            team_display = raw_team.replace("_", " ").upper()
+            formation_display = render_cfg.get(f"{focus_team}_formation") or "4-3-3"
+            title_intro_sec = float(render_cfg.get("title_intro_sec", 2.0))
+            intro_enable = f"(between(t,0,{title_intro_sec})+gte(t,{summary_start_t}))"
+            
+            is_p = (out_h > out_w)
+            # 1. Grosse TV-Broadcast Matchday Hero-Card fuer die Startsequenz
+            hero_png = get_or_create_hero_start_card(
+                team_name=raw_team,
+                formation=formation_display,
+                is_portrait=is_p,
+                assets_root=assets_root,
+                base_dir=base_dir,
+                badge_mode=badge_mode,
+            )
+            ui_elements.append({
+                "type": "overlay",
+                "src": str(hero_png).replace("\\", "/"),
+                "x": "0",
+                "y": "140" if is_p else "80",
+                "enable": f"between(t,0,{title_intro_sec})"
+            })
+
+            # 2. Schlanke Broadcast Top-Bar fuer den finalen Overview
+            top_bar_png = get_or_create_formation_intro_card(
+                team_name=raw_team,
+                formation=formation_display,
+                is_portrait=is_p,
+                assets_root=assets_root,
+                base_dir=base_dir,
+                badge_mode=badge_mode,
+            )
+            ui_elements.append({
+                "type": "overlay",
+                "src": str(top_bar_png).replace("\\", "/"),
+                "x": "0",
+                "y": "160" if is_p else "100",
+                "enable": f"gte(t,{summary_start_t})"
+            })
+        else: # Side view
+            h_form = render_cfg.get("home_formation", "") if show_formation else ""
+            a_form = render_cfg.get("away_formation", "") if show_formation else ""
+            raw_h = mc.get("home_team") or render_cfg.get("home_team") or ""
+            raw_a = mc.get("away_team") or render_cfg.get("away_team") or ""
+            flag_h_path, flag_a_path = get_flag_path(raw_h), get_flag_path(raw_a)
+
+            h_name = raw_h.replace("_", " ").title() if "_" in raw_h else raw_h
+            a_name = raw_a.replace("_", " ").title() if "_" in raw_a else raw_a
+            
+            if show_team_names:
+                if show_formation:
+                    h_str = f"{h_name}  {h_form}".strip()
+                    a_str = f"{a_name}  {a_form}".strip()
+                    matchup_text = f"{h_str}      -      {a_str}"
+                else:
+                    matchup_text = f"{h_name}      -      {a_name}"
+            else:
+                if show_formation:
+                    matchup_text = f"{h_form}      -      {a_form}"
+                else:
+                    matchup_text = ""
+
+            if matchup_text:
+                m_cfg = lineup_cfg.get("matchup_text", {})
+                fsize = int(m_cfg.get("fontsize", 42))
+
+                from PIL import ImageFont
+                try:
+                    font = ImageFont.truetype(font_path, fsize)
+                    text_w = font.getlength(matchup_text)
+                except Exception:
+                    text_w = len(matchup_text) * (fsize * 0.55)
+
+                flag_box = int(lineup_cfg.get("home_flag", {}).get("size", 70))
+                gap = 25
+                pad_x = 35
+
+                has_h = bool(flag_h_path and show_flags)
+                has_a = bool(flag_a_path and show_flags)
+
+                w_h, h_h = get_contained_dims(flag_h_path, flag_box) if has_h else (0, 0)
+                w_a, h_a = get_contained_dims(flag_a_path, flag_box) if has_a else (0, 0)
+
+                total_content_w = text_w + (w_h + gap if has_h else 0) + (w_a + gap if has_a else 0)
+                max_allowed_w = out_w - 80
+                if total_content_w > max_allowed_w:
+                    scale_ratio = max_allowed_w / total_content_w
+                    fsize = max(26, int(fsize * scale_ratio))
+                    try:
+                        font = ImageFont.truetype(font_path, fsize)
+                        text_w = font.getlength(matchup_text)
+                    except Exception:
+                        text_w = len(matchup_text) * (fsize * 0.55)
+                    total_content_w = text_w + (w_h + gap if has_h else 0) + (w_a + gap if has_a else 0)
+
+                text_x = (out_w - text_w) / 2
+                flag_h_x = int(text_x - gap - w_h)
+                flag_a_x = int(text_x + text_w + gap)
+
+                left_edge = flag_h_x if has_h else text_x
+                right_edge = (flag_a_x + w_a) if has_a else (text_x + text_w)
+                box_w = int((right_edge - left_edge) + 2 * pad_x)
+                box_x = int((out_w - box_w) / 2)
+                box_y = int(lineup_cfg.get("side_view_box", {}).get("y", 145))
+                box_h = int(lineup_cfg.get("side_view_box", {}).get("h", 110))
+
+                # Vertikale Zentrierung: Jedes Wappen wird exakt anhand seiner tatsächlichen Höhe zentriert
+                flag_h_y = int(box_y + (box_h - h_h) / 2)
+                flag_a_y = int(box_y + (box_h - h_a) / 2)
+                text_y = int(box_y + (box_h - fsize) / 2) - 2
+
+                box_color = lineup_cfg.get("side_view_box", {}).get("color", "black@0.6")
+                ui_elements.append({
+                    "type": "drawbox",
+                    "x": str(box_x), "y": str(box_y),
+                    "w": str(box_w), "h": str(box_h),
+                    "color": box_color, "t": "fill",
+                    "enable": enable_str
+                })
+
+                if has_h:
+                    ui_elements.append({
+                        "type": "overlay",
+                        "src": flag_h_path.as_posix(),
+                        "x": str(flag_h_x),
+                        "y": str(flag_h_y),
+                        "scale_w": str(w_h),
+                        "scale_h": str(h_h),
+                        "enable": enable_str
+                    })
+
+                text_color = m_cfg.get("color", "white")
+                ui_elements.append({
+                    "type": "drawtext",
+                    "fontfile": font_path,
+                    "text": matchup_text,
+                    "fontcolor": text_color,
+                    "fontsize": str(fsize),
+                    "x": f"({out_w}-text_w)/2",
+                    "y": str(text_y),
+                    "enable": enable_str
+                })
+
+                if has_a:
+                    ui_elements.append({
+                        "type": "overlay",
+                        "src": flag_a_path.as_posix(),
+                        "x": str(flag_a_x),
+                        "y": str(flag_a_y),
+                        "scale_w": str(w_a),
+                        "scale_h": str(h_a),
+                        "enable": enable_str
+                    })
+
+        player_intros = render_cfg.get("player_intros", [])
+        badge_layers = render_cfg.get("badge_layers", [])
+        if player_intros and not badge_layers:
+            intro_cfg = lineup_cfg.get("player_intro", {"margin_v": 150, "fontsize": 32, "fontname": "Impact"})
+            font_name = intro_cfg["fontname"]
+            margin_v = intro_cfg["margin_v"]
+            fsize = intro_cfg["fontsize"]
+            ass_parts = [
+                "[Script Info]",
+                "ScriptType: v4.00+",
+                f"PlayResX: {out_w}",
+                f"PlayResY: {out_h}",
+                "\n[V4+ Styles]",
+                "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
+                f"Style: PlayerName,{font_name},{fsize},&H00FFFFFF,&H00FFFFFF,&H00000000,&H99000000,-1,0,0,0,100,100,0,0,3,2,2,2,10,10,{margin_v},1",
+                "\n[Events]",
+                "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"
+            ]
+            for intro in player_intros:
+                t_s, t_e = intro["t_start"], intro["t_end"]
+                start_time = f"{int(t_s/3600)}:{int((t_s%3600)/60):02d}:{int(t_s%60):02d}.{int((t_s*100)%100):02d}"
+                end_time = f"{int(t_e/3600)}:{int((t_e%3600)/60):02d}:{int(t_e%60):02d}.{int((t_e*100)%100):02d}"
+                text = f"{{\\fad(300,300)}}{intro['name']}"
+                ass_parts.append(f"Dialogue: 0,{start_time},{end_time},PlayerName,,0,0,0,,{text}")
+            
+            ui_elements.append({"type": "subtitles", "content": "\n".join(ass_parts)})
+
+    elif playbook_type == "goal_celebration":
+        cel_cfg = resolve_template(load_ui_config("celebration", base_dir), {"out_w": out_w, "out_h": out_h})
+        overlay_data = render_cfg.get("overlay_data", {})
+        p_name = str(overlay_data.get("player_name", "PLAYER")).upper()
+        p_club = str(overlay_data.get("club", "portugal")).lower()
+        stats_text = str(overlay_data.get("info_text", "INFO"))
+        
+        anchors = bg_ctx.get("anchors", {})
+        
+        bg_overlay = assets_root / "backgrounds" / "side_closeup" / "overlay.png"
+        if bg_overlay.exists():
+            cfg = cel_cfg.get("overlay_bg", {"x": "0", "y": "0"})
+            ui_elements.append({"type": "overlay", "src": bg_overlay.as_posix(), "x": cfg["x"], "y": cfg["y"]})
+        
+        club_png = get_flag_path(p_club)
+        if club_png:
+            cfg = cel_cfg.get("club_logo", {"x": "292.4", "y": "898.1", "size": "110", "anchor_key": "club_logo"})
+            c_pos = anchors.get(cfg["anchor_key"], {"x": float(cfg["x"]), "y": float(cfg["y"])})
+            ui_elements.append({
+                "type": "overlay", 
+                "src": club_png.as_posix() if hasattr(club_png, 'as_posix') else str(club_png), 
+                "x": f"{c_pos['x']} - ({cfg['size']}/2)", 
+                "y": f"{c_pos['y']} - ({cfg['size']}/2)",
+                "scale_w": cfg["size"],
+                "scale_h": "-1"
+            })
+            
+        cfg = cel_cfg.get("player_name", {"x": "443.8", "y": "848.3", "fontsize": "50", "color": "white", "anchor_key": "player_name"})
+        n_pos = anchors.get(cfg["anchor_key"], {"x": float(cfg["x"]), "y": float(cfg["y"])})
+        ui_elements.append({
+            "type": "drawtext", 
+            "fontfile": font_path, 
+            "text": p_name, 
+            "fontcolor": cfg["color"], 
+            "fontsize": str(cfg["fontsize"]), 
+            "x": str(n_pos["x"]), 
+            "y": f"{n_pos['y']} - ({cfg['fontsize']}/2)"
+        })
+        
+        cfg = cel_cfg.get("info_text", {"x": "441.9", "y": "942.1", "fontsize": "45", "color": "red", "anchor_key": "info_text"})
+        i_pos = anchors.get(cfg["anchor_key"], {"x": float(cfg["x"]), "y": float(cfg["y"])})
+        ui_elements.append({
+            "type": "drawtext", 
+            "fontfile": font_path, 
+            "text": stats_text, 
+            "fontcolor": cfg["color"], 
+            "fontsize": str(cfg["fontsize"]), 
+            "x": str(i_pos["x"]), 
+            "y": f"{i_pos['y']} - ({cfg['fontsize']}/2)"
+        })
+
+    elif overlay_style in ("scoreboard", "playerboard"):
+        sb_cfg = resolve_template(load_ui_config("scoreboard", base_dir), {"out_w": out_w, "out_h": out_h})
+        
+        def get_team_style(team_name):
+            if not team_name: return (sb_cfg.get("team_styles", {}).get("default", {}).get("bg", "black@0.6"), "white")
+            mapping = sb_cfg.get("team_styles", {})
+            style = mapping.get(team_name.upper(), mapping.get("default", {"bg": "black@0.8", "fg": "white"}))
+            return (style.get("bg", "black@0.8"), style.get("fg", "white"))
+            
+        raw_home = mc.get("home_team") or render_cfg.get("home_team") or ""
+        raw_away = mc.get("away_team") or render_cfg.get("away_team") or ""
+        home_bg, home_fg = get_team_style(raw_home)
+        away_bg, away_fg = get_team_style(raw_away)
+        flag_h_path = get_flag_path(mc.get("home_team")) or get_flag_path(render_cfg.get("home_team"))
+        flag_a_path = get_flag_path(mc.get("away_team")) or get_flag_path(render_cfg.get("away_team"))
+        
+        sb_bg_path = assets_root / "overlay" / "scoreboard.png"
+        
+        sb_position = sb_cfg.get("position", "top_left")
+        margin_x = int(sb_cfg.get("margin_x", 40))
+        margin_y = int(sb_cfg.get("margin_y", 20))
+        
+        if sb_position == "center":
+            sb_x_offset = int((out_w - 781) / 2)
+            sb_y_offset = margin_y
+        else:
+            sb_x_offset = margin_x
+            sb_y_offset = margin_y
+
+        def off_x(expr): return f"({expr}) + {sb_x_offset}"
+        def off_y(expr): return f"({expr}) + {sb_y_offset}"
+
+        def resolve_text_pos(cfg: dict, def_cx: float, def_cy: float) -> tuple[str, str]:
+            if "center_x" in cfg:
+                tx = f"{cfg['center_x']} - (text_w/2)"
+            else:
+                tx = str(cfg.get("x", f"{def_cx} - (text_w/2)"))
+            if "center_y" in cfg:
+                ty = f"{cfg['center_y']} - (text_h/2)"
+            else:
+                ty = str(cfg.get("y", f"{def_cy} - (text_h/2)"))
+            return tx, ty
+
+        def resolve_flag_pos(cfg: dict, def_cx: float, def_cy: float, w: int, h: int, max_sz: int) -> tuple[str, str]:
+            if "center_x" in cfg:
+                fx = f"{cfg['center_x']} - {w / 2}"
+            else:
+                fx = f"{cfg.get('x', f'{def_cx} - {max_sz/2}')} + {(max_sz - w) / 2}"
+            if "center_y" in cfg:
+                fy = f"{cfg['center_y']} - {h / 2}"
+            else:
+                fy = f"{cfg.get('y', f'{def_cy} - {max_sz/2}')} + {(max_sz - h) / 2}"
+            return fx, fy
+
+        if sb_bg_path.exists():
+            ui_elements.append({"type": "overlay", "src": sb_bg_path.as_posix(), "x": str(sb_x_offset), "y": str(sb_y_offset)})
+            
+        if show_clock:
+            cfg = sb_cfg.get("clock", {"center_x": 130.0, "center_y": 36.5, "fontsize": "44", "color": "black"})
+            time_parts = mc.get("time_str", "00:00").split(":")
+            if len(time_parts) == 2:
+                try:
+                    mins = int(time_parts[0])
+                    secs = int(time_parts[1])
+                    total_seconds = mins * 60 + secs
+                except ValueError:
+                    total_seconds = 0
+                
+                text_expr = f"%{{eif\\:floor(({total_seconds}+t)/60)\\:d\\:2}}\\:%{{eif\\:floor({total_seconds}+t-60*floor(({total_seconds}+t)/60))\\:d\\:2}}"
+                tx, ty = resolve_text_pos(cfg, 130.0, 36.5)
+                ui_elements.append({
+                    "type": "drawtext", "fontfile": font_path,
+                    "text": text_expr,
+                    "fontcolor": cfg.get("color", "black"), "fontsize": str(cfg.get("fontsize", 44)),
+                    "x": off_x(tx), "y": off_y(ty)
+                })
+        
+        if show_team_names:
+            cfg = sb_cfg.get("home_team_text", {"center_x": 388.5, "center_y": 341.0, "fontsize": "26"})
+            home_name = str(mc.get("home_team") or render_cfg.get("home_team") or "").replace("_", " ").upper()
+            base_sz = int(cfg.get("fontsize", 26))
+            fit_sz = get_fitted_fontsize(home_name, font_path, max_w=215, base_fontsize=base_sz)
+            tx, ty = resolve_text_pos(cfg, 388.5, 341.0)
+            ui_elements.append({"type": "drawtext", "fontfile": font_path, "text": home_name, "fontcolor": home_fg, "fontsize": str(fit_sz), "x": off_x(tx), "y": off_y(ty)})
+        
+        if flag_h_path and show_flags:
+            cfg = sb_cfg.get("home_flag", {"center_x": 388.5, "center_y": 210.0, "size": "180"})
+            sb_fsize = int(cfg.get("size", 180))
+            w_h, h_h = get_contained_dims(flag_h_path, sb_fsize)
+            fx, fy = resolve_flag_pos(cfg, 388.5, 210.0, w_h, h_h, sb_fsize)
+            ui_elements.append({"type": "overlay", "src": flag_h_path.as_posix(), "x": off_x(fx), "y": off_y(fy), "scale_w": str(w_h), "scale_h": str(h_h)})
+            
+        is_goal_scored = False
+        t_goal_val = 0.0
+        goal_ev = render_cfg.get("goal_event")
+        if goal_ev and goal_ev.get("is_goal"):
+            try:
+                t_goal_val = float(goal_ev.get("t_goal", 0.0))
+                if t_goal_val > 0.0:
+                    is_goal_scored = True
+            except (ValueError, TypeError):
+                is_goal_scored = False
+
+        away_scored = False
+        if is_goal_scored:
+            st = str(goal_ev.get("scoring_team") or render_cfg.get("attacking_team") or "").lower().strip()
+            def _norm(s: str) -> str:
+                return s.lower().replace("_", "").replace(" ", "").replace("-", "")
+            st_n = _norm(st)
+            a_names = [_norm(str(x)) for x in (mc.get("away_team", ""), render_cfg.get("away_team", "")) if x]
+            h_names = [_norm(str(x)) for x in (mc.get("home_team", ""), render_cfg.get("home_team", "")) if x]
+            if st in ("away", "away_team"):
+                away_scored = True
+            elif st in ("home", "home_team"):
+                away_scored = False
+            elif st_n and any(st_n == a or a in st_n or st_n in a for a in a_names):
+                away_scored = True
+            elif st_n and any(st_n == h or h in st_n or st_n in h for h in h_names):
+                away_scored = False
+            else:
+                away_scored = False
+
+        try:
+            home_base_score = int(mc.get("home_score", 0))
+        except (ValueError, TypeError):
+            home_base_score = 0
+        try:
+            away_base_score = int(mc.get("away_score", 0))
+        except (ValueError, TypeError):
+            away_base_score = 0
+
+        if show_score:
+            cfg = sb_cfg.get("home_score", {"center_x": 388.5, "center_y": 40.0, "fontsize": "50", "color": "black"})
+            tx, ty = resolve_text_pos(cfg, 388.5, 40.0)
+            if is_goal_scored and not away_scored:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(home_base_score),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty),
+                    "enable": f"lt(t, {round(t_goal_val, 3)})"
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(home_base_score + 1),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty),
+                    "enable": f"gte(t, {round(t_goal_val, 3)})"
+                })
+            else:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "home_score",
+                    "fontfile": font_path,
+                    "text": str(home_base_score),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty)
+                })
+            
+        if show_score:
+            cfg = sb_cfg.get("away_score", {"center_x": 659.0, "center_y": 40.0, "fontsize": "50", "color": "black"})
+            tx, ty = resolve_text_pos(cfg, 659.0, 40.0)
+            if is_goal_scored and away_scored:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(away_base_score),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty),
+                    "enable": f"lt(t, {round(t_goal_val, 3)})"
+                })
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(away_base_score + 1),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty),
+                    "enable": f"gte(t, {round(t_goal_val, 3)})"
+                })
+            else:
+                ui_elements.append({
+                    "type": "drawtext",
+                    "sub_type": "away_score",
+                    "fontfile": font_path,
+                    "text": str(away_base_score),
+                    "fontcolor": cfg.get("color", "black"),
+                    "fontsize": str(cfg.get("fontsize", 50)),
+                    "x": off_x(tx),
+                    "y": off_y(ty)
+                })
+            
+        if flag_a_path and show_flags:
+            cfg = sb_cfg.get("away_flag", {"center_x": 659.0, "center_y": 210.0, "size": "180"})
+            sb_fsize = int(cfg.get("size", 180))
+            w_a, h_a = get_contained_dims(flag_a_path, sb_fsize)
+            fx, fy = resolve_flag_pos(cfg, 659.0, 210.0, w_a, h_a, sb_fsize)
+            ui_elements.append({"type": "overlay", "src": flag_a_path.as_posix(), "x": off_x(fx), "y": off_y(fy), "scale_w": str(w_a), "scale_h": str(h_a)})
+            
+        if show_team_names:
+            cfg = sb_cfg.get("away_team_text", {"center_x": 659.0, "center_y": 341.0, "fontsize": "26"})
+            away_name = str(mc.get("away_team") or render_cfg.get("away_team") or "").replace("_", " ").upper()
+            base_sz = int(cfg.get("fontsize", 26))
+            fit_sz = get_fitted_fontsize(away_name, font_path, max_w=215, base_fontsize=base_sz)
+            tx, ty = resolve_text_pos(cfg, 659.0, 341.0)
+            ui_elements.append({"type": "drawtext", "fontfile": font_path, "text": away_name, "fontcolor": away_fg, "fontsize": str(fit_sz), "x": off_x(tx), "y": off_y(ty)})
+            
+    if overlay_style == "playerboard":
+        pb_cfg = resolve_template(load_ui_config("playerboard", base_dir), {"out_w": out_w, "out_h": out_h})
+        scale_factor = out_w / float(pb_cfg.get("canvas", {}).get("w", 1365))
+        y_offset = int(out_h - (float(pb_cfg.get("canvas", {}).get("h", 768)) * scale_factor))
+        
+        def sx(val): return int(float(val) * scale_factor)
+        def sy(val): return int((float(val) * scale_factor) + y_offset)
+
+        is_away_shooter = (
+            "away_goal" in bg_view
+            or bg_ctx.get("goal_side") == "away"
+            or bg_ctx.get("is_away_goal", False)
+            or render_cfg.get("goal_side") == "away"
+            or render_cfg.get("is_away_goal", False)
+        )
+        shooter_team = mc.get("away_team") if is_away_shooter else mc.get("home_team")
+        flag_path = get_flag_path(shooter_team)
+
+        ui_elements.append({
+            "type": "overlay",
+            "src": (assets_root / "overlay" / "playerboard.png").as_posix(),
+            "x": 0,
+            "y": y_offset,
+            "scale_w": str(out_w),
+            "scale_h": "-1"
+        })
+
+        if flag_path:
+            logo_cfg = pb_cfg.get("mid_club_png", {"x": 451.8, "y": 529.9})
+            ui_elements.append({
+                "type": "overlay",
+                "src": flag_path.as_posix(),
+                "x": sx(logo_cfg["x"]) - 80,
+                "y": sy(logo_cfg["y"]) - 80,
+                "scale_w": "160",
+                "scale_h": "-1"
+            })
+
+        name_cfg = pb_cfg.get("start_player_name_txt", {"x": 537.1, "y": 512.9})
+        ui_elements.append({
+            "type": "drawtext",
+            "text": pb_cfg.get("player_name", "C. RONALDO"),
+            "fontfile": font_path,
+            "fontcolor": "white",
+            "fontsize": str(int(110 * scale_factor)),
+            "x": sx(name_cfg["x"]),
+            "y": sy(name_cfg["y"]) - int(55 * scale_factor)
+        })
+
+        info_cfg = pb_cfg.get("start_player_info_txt", {"x": 532.0, "y": 560.6})
+        ui_elements.append({
+            "type": "drawtext",
+            "text": pb_cfg.get("player_info", "GOAT"),
+            "fontfile": font_path,
+            "fontcolor": "white",
+            "fontsize": str(int(76 * scale_factor)),
+            "x": sx(info_cfg["x"]),
+            "y": sy(info_cfg["y"]) - int(38 * scale_factor)
+        })
+
+    overlay_data = render_cfg.get("overlay", {})
+    info_text = str(overlay_data.get("info_text", ""))
+    if info_text and playbook_type != "goal_celebration":
+        sb_cfg = resolve_template(load_ui_config("scoreboard", base_dir), {"out_w": out_w, "out_h": out_h})
+        cfg = sb_cfg.get("info_text", {"x": f"({out_w}-text_w)/2", "y": "50", "fontsize": "60", "color": "white"})
+        ui_elements.append({"type": "drawtext", "fontfile": font_path, "text": info_text, "fontcolor": cfg["color"], "fontsize": str(cfg["fontsize"]), "x": cfg["x"], "y": cfg["y"]})
+
+    # WP E Baustelle 4: Goal Lower-Third Tor-Bauchbinde
+    goal_event = render_cfg.get("goal_event")
+    if goal_event and goal_event.get("is_goal") and not render_cfg.get("is_replay"):
+        if not any(e.get("sub_type") == "goal_lower_third" for e in ui_elements):
+            lt_elems = build_goal_lower_third(render_cfg, paths_cfg, assets_root, bg_ctx)
+            ui_elements.extend(lt_elems)
+
+    return ui_elements

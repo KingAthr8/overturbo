@@ -1,0 +1,78 @@
+{
+  "_comment_file": "Timing-Konstanten für den Universal Open Play Ablauf. SSOT — ohne Code-Änderung justierbar.",
+  "passer": {
+    "idle_pre_sec": 1.5,
+    "run_speed": 110.0,
+    "cross_release_frame": 12,
+    "through_pass_release_frame": 10,
+    "flight_duration": {
+      "wing_cross_left": 0.70,
+      "wing_cross_right": 0.70,
+      "through_ball": 0.50,
+      "solo_dribble": 0.0,
+      "none": 0.0
+    }
+  },
+  "striker": {
+    "run_speed": 120.0,
+    "spin_contact_frame": 30,
+    "spin_duration_sec": 1.0,
+    "finish_contact_frames": {
+      "finesse": 16,
+      "power": 13,
+      "header": 12,
+      "volley": 10,
+      "chip": 15
+    }
+  },
+  "camera": {
+    "target_zoom": 1.25,
+    "compensate_target_depth": true,
+    "default_zoom_9_16": 1.15,
+    "default_zoom_side_view_9_16": 1.15,
+    "front_ball_goal_offset_ratio": 0.50,
+    "corner_pan_x_px": 100.0,
+    "target_pan_y_px": -45.0,
+    "impact_hold_sec": 0.25,
+    "impact_zoom_boost": 0.08,
+    "front_view_center_y": 685.0,
+    "side_view_pan_x": 20.0,
+    "smart_framing_enabled": true,
+    "smart_framing_ref_dx_px": 300.0,
+    "smart_framing_edge_margin_pct": 0.18,
+    "smart_framing_actor_padding_px": 35.0,
+    "smart_framing_bottom_margin_pct": 0.12,
+    "smart_framing_target_top_margin_px": 60.0,
+    "passer_y_tracking_ratio": 0.40,
+    "passer_run_zoom_delta": 0.05
+  },
+  "post_goal": {
+    "tail_sec": 3.0,
+    "post_goal_tail_sec": 0.5,
+    "tts_extra_sec": 4.0,
+    "celebration_run_speed": 140.0,
+    "raise_arms_dur_sec": 2.0
+  },
+  "rebound": {
+    "effective_gravity_px": 820.0,
+    "header_arc_min_px": 130.0,
+    "header_arc_max_px": 250.0,
+    "volley_arc_min_px": 80.0,
+    "volley_arc_max_px": 170.0,
+    "receive_arc_min_px": 40.0,
+    "receive_arc_max_px": 100.0
+  },
+  "transitions": {
+    "lateral_threshold_ratio": 1.6,
+    "perspective_y_compensation": 1.3,
+    "min_lateral_dx_px": 50.0,
+    "turn_start_frame": 10,
+    "turn_max_target_frame": 35
+  },
+  "receiver": {
+    "default_run_speed": 125.0,
+    "min_approach_dist_px": 60.0,
+    "max_approach_dist_px": 160.0,
+    "min_run_speed": 85.0
+  }
+}

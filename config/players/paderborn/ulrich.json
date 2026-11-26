@@ -1,0 +1,28 @@
+{
+  "player_id": "ulrich",
+  "player_ident": "ulrich",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/ulrich.png",
+  "skin": {
+    "tint_hex": "#DBAA8B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#DBAA8B"
+  },
+  "hands": {
+    "tint_hex": "#DBAA8B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,3978 @@
+"""
+open_play_steps.py – Modulare Atomare Step-Resolver für Open-Play Spielzug-Ketten.
+
+Architektur:
+- Staffelstab-Prinzip: Genau ein Akteur führt zu jedem Zeitpunkt den Ball oder der Ball fliegt/rollt.
+- Beliebige Kombinationen: tackle -> carry -> pass -> skill -> finish.
+- C0-Ball-Kontinuität & Subpixel-Präzision über Segmentgrenzen hinweg.
+- Volle Unterstützung für logische Meter-Koordinaten (API-Standard) und Screen-Pixel.
+- Standardkonforme mode_timeline Segmentierung für den Engine-Compositor.
+"""
+from typing import Dict, Any, List, Tuple, Optional, Union
+from pathlib import Path
+import math
+import json
+from dataclasses import dataclass, field
+
+from pipeline.core.common import require, Z_SHOOTER, Z_GK, Z_BALL
+from pipeline.core.pitch import Pitch
+from pipeline.physics.player_physics import get_player_scale, load_player_config
+from pipeline.physics.ball_physics import get_ball_scale, get_action_view_offset
+from pipeline.playbook_helpers import (
+    rotate_cam_view,
+    get_action_duration,
+    get_action_contact_screen_offset,
+    init_base_timeline,
+    calculate_smart_camera_framing,
+    get_celebration_camera_offset_y,
+    CAMERA_OCTANTS,
+    get_octant_distance,
+    get_octant_signed_distance,
+    compute_relative_turn_view,
+    should_execute_turn_transition,
+)
+from pipeline.resolvers.referee_resolver import resolve_referees
+from engine.pipeline.core.vector_math import (
+    resolve_actor_view_from_vectors,
+    compute_lead_pass_target,
+    project_3d_ball_to_canvas,
+    compute_smart_camera_framing,
+)
+from pipeline.resolvers.gk_resolver import resolve_goalkeeper
+from pipeline.resolvers.shot_resolver import resolve_shot_physics
+from pipeline.resolvers.shot_helpers import resolve_ball_target
+from pipeline.resolvers.open_play_resolver import (
+    load_action_contact_timing,
+    load_turn_anchors,
+    load_open_play_timing,
+)
+from pipeline.playbook_models import OpenPlayPlaybook, PlayStep, StepType
+
+
+def resolve_pos_to_screen(pos_val: Any, pitch: Pitch, default_pos: Tuple[float, float] = (1280.0, 720.0)) -> Tuple[float, float]:
+    """Wandelt beliebige Positionsangaben (Meter-Tupel [x, y], Screen-Pixel Dict {'x': .., 'y': ..}) in Screen-Koordinaten um."""
+    if pos_val is None:
+        return default_pos
+    if isinstance(pos_val, dict):
+        if "x" in pos_val and "y" in pos_val:
+            return (float(pos_val["x"]), float(pos_val["y"]))
+    if isinstance(pos_val, (list, tuple)) and len(pos_val) >= 2:
+        lx, ly = float(pos_val[0]), float(pos_val[1])
+        # Bei typischen Meter-Werten (Absolutwert <= 60m) per Homographie umrechnen
+        if abs(lx) <= 60.0 and abs(ly) <= 40.0:
+            return pitch.logical_to_screen(lx, ly)
+        return (lx, ly)
+    return default_pos
+
+
+def resolve_actor_id(actor_name: Optional[str], playbook: Optional[OpenPlayPlaybook], default_role: str = "striker") -> str:
+    """Löst einen Akteur (entweder direkte player_id wie 'fullkrug' oder Rollen-Alias wie 'striker') zu einer echten player_id auf."""
+    if not actor_name:
+        actor_name = default_role
+    actor_str = str(actor_name).strip()
+    cast = getattr(playbook, "cast", None) or (playbook.get("cast") if isinstance(playbook, dict) else None)
+    if cast:
+        if hasattr(cast, actor_str):
+            val = getattr(cast, actor_str)
+            if val:
+                return str(val).strip()
+        elif isinstance(cast, dict) and actor_str in cast:
+            val = cast[actor_str]
+            if val:
+                return str(val).strip()
+    # Fallback für Standard-Rollen, falls im Cast nichts hinterlegt ist
+    default_role_map = {
+        "striker": "fullkrug",
+        "passer": "weiser",
+        "attacker": "fullkrug",
+        "defender": "stark",
+        "gk": "bredlow",
+    }
+    if actor_str in default_role_map:
+        return default_role_map[actor_str]
+    return actor_str
+
+
+
+@dataclass
+class StepContext:
+    project_root: Path
+    pitch: Pitch
+    bg_ctx: Dict[str, Any]
+    view_id_str: str
+    is_front: bool
+    is_away_goal: bool
+    direction: float
+    fps: float = 30.0
+    playbook: Optional[OpenPlayPlaybook] = None
+
+
+
+def load_timing_config(project_root: Path) -> Dict[str, Any]:
+    """Lädt SSOT-Konfiguration aus open_play_timing.json."""
+    timing_file = project_root / "config" / "playbooks" / "open_play_timing.json"
+    if timing_file.exists():
+        try:
+            return json.loads(timing_file.read_text(encoding="utf-8-sig"))
+        except Exception:
+            pass
+    return {}
+
+
+def load_transition_config(project_root: Path) -> Dict[str, Any]:
+    """Lädt SSOT-Konfiguration für Übergänge und Vektor-Schwellwerte aus open_play_timing.json."""
+    data = load_timing_config(project_root)
+    default_cfg = {
+        "lateral_threshold_ratio": 1.6,
+        "perspective_y_compensation": 1.3,
+        "min_lateral_dx_px": 50.0,
+        "turn_start_frame": 10,
+        "turn_max_target_frame": 35
+    }
+    return data.get("transitions", default_cfg)
+
+
+def get_step_ball_scale(ground_y: float, ctx: StepContext) -> float:
+    """SSOT Ball-Scale für Open-Play-Timeline:
+    Für alle Views (front_view & side_view) ist use_projection_scale aktiv,
+    wodurch der Compositor via scale_from_y über ground_y skaliert -> Keyframe-Scale = 1.0!
+    """
+    return 1.0
+
+
+def is_eight_way_active(ctx: Any) -> bool:
+    """Prüft, ob der 8-Kamera-Oktanten-Modus aktiv ist:
+    Standardmäßig True (SSOT 8-Kamera-Standard).
+    Nur wenn explizit playbook.use_eight_way == False gesetzt ist, wird auf 4 Kameras zurückgefallen.
+    """
+    if not ctx or not getattr(ctx, "playbook", None):
+        return True
+    pb = ctx.playbook
+    if hasattr(pb, "use_eight_way"):
+        return bool(pb.use_eight_way)
+    if isinstance(pb, dict) and "use_eight_way" in pb:
+        return bool(pb["use_eight_way"])
+    return True
+
+
+def determine_step_view(
+    step: Optional[PlayStep],
+    dx: float,
+    dy: float,
+    ctx: StepContext,
+    current_view: Optional[str] = None,
+    default_front: str = "CAM_back",
+    use_eight_way: Optional[bool] = None,
+) -> str:
+    """Bestimmt die mathematisch exakte, konsistente Blickrichtung für einen Schritt
+    basierend auf dem Bewegungsvektor (resolve_actor_view_from_vectors) oder X- vs. Y-Dominanz.
+    """
+    # 1. Manuelles Override aus PlayStep (falls explizit gesetzt und nicht 'auto')
+    if step and getattr(step, "view_override", None) and step.view_override not in ("auto", None, ""):
+        return step.view_override
+
+    eight_way = is_eight_way_active(ctx) if use_eight_way is None else use_eight_way
+
+    # 2. Vektorbasierte Auflösung über 8-Oktanten bzw. 4-Quadranten
+    vec_view = resolve_actor_view_from_vectors(
+        (0.0, 0.0),
+        (dx, dy),
+        camera_view=ctx.view_id_str,
+        fallback_view=current_view or default_front,
+        use_eight_way=eight_way,
+    )
+
+    # 3. Wenn der Akteur bereits eine Perspektive hat:
+    if current_view:
+        if eight_way:
+            # Bei 8 Kameras: Leichter Richtungswechsel (1 Oktant / ±45°) -> direkter, nahtloser Wechsel in HUB_RUN!
+            # Starker Richtungswechsel (>= 2 Oktanten / >= 90°) ohne Turn -> Beibehaltung der Ausgangsperspektive.
+            oct_dist = get_octant_distance(current_view, vec_view)
+            if oct_dist <= 1:
+                return vec_view
+            return current_view
+        else:
+            return current_view
+
+    return vec_view
+
+
+def resolve_turn_transition(
+    project_root: Path,
+    actor: str,
+    from_view: str,
+    to_view: str,
+    dx: float,
+    dy: float,
+    fps: float = 30.0,
+    forced_action: Optional[str] = None
+) -> Tuple[str, str, int, int, float]:
+    """Ermittelt die korrekte turn_to_run Action (turn_to_run_l oder turn_to_run_r), View,
+    Startframe (Frame 10) und Endframe (bis Frame 35, geclampt auf max_frame)
+    für einen weichen Körperdrehungs-Übergang über alle 8 Kameras.
+    """
+    if forced_action in ("turn_to_run_l", "turn_to_run_r", "fast_turn_180"):
+        primary_action = forced_action
+    elif forced_action and "180" in str(forced_action):
+        primary_action = "fast_turn_180"
+    elif from_view in CAMERA_OCTANTS and to_view in CAMERA_OCTANTS and from_view != to_view:
+        oct_dist = get_octant_distance(from_view, to_view)
+        if oct_dist == 4:
+            primary_action = "fast_turn_180"
+        else:
+            signed_dist = get_octant_signed_distance(from_view, to_view)
+            primary_action = "turn_to_run_r" if signed_dist > 0 else "turn_to_run_l"
+    else:
+        # Drehung nach links vs rechts
+        if dx < -15.0 or "left" in to_view.lower():
+            primary_action = "turn_to_run_l"
+        else:
+            primary_action = "turn_to_run_r"
+
+    turn_view = from_view or "CAM_back"
+    actual_action = primary_action
+
+    # Prüfe ob primary_action für actor in turn_view existiert
+    cands = list((project_root / "assets" / "actions").rglob(f"{actor}/{primary_action}/{turn_view}"))
+    if not cands and not forced_action:
+        # Fallback auf gespiegelte Drehung NUR wenn keine explizite Action forciert wurde!
+        mirror_action = "turn_to_run_r" if primary_action == "turn_to_run_l" else "turn_to_run_l"
+        cands_mirror = list((project_root / "assets" / "actions").rglob(f"{actor}/{mirror_action}/{turn_view}"))
+        if cands_mirror:
+            actual_action = mirror_action
+            cands = cands_mirror
+
+    max_frame = 30
+    min_frame = 1
+    if cands:
+        png_files = sorted([int(f.stem) for f in cands[0].glob("*.png") if f.stem.isdigit()])
+        if png_files:
+            min_frame = min(png_files)
+            max_frame = max(png_files)
+
+    t_cfg = load_transition_config(project_root)
+    cfg_start = int(t_cfg.get("turn_start_frame", 10))
+    cfg_end = int(t_cfg.get("turn_max_target_frame", 35))
+
+    start_frame = max(cfg_start, min_frame)
+    end_frame = min(cfg_end, max_frame)
+    if end_frame < start_frame:
+        end_frame = max_frame
+
+    frame_count = max(1, end_frame - start_frame + 1)
+    dur = round(frame_count / fps, 3)
+
+    return actual_action, turn_view, start_frame, end_frame, dur
+
+
+def generate_turn_ball_keys(
+    project_root: Path,
+    action_id: str,
+    view_id: str,
+    pivot_pos: Tuple[float, float],
+    p_sc: float,
+    ctx: Any,
+    t_start: float,
+    turn_dur: float,
+    s_frame: int,
+    e_frame: int,
+    start_ball_pos: Optional[Tuple[float, float]] = None,
+    exit_ball_pos: Optional[Tuple[float, float]] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], Tuple[float, float]]:
+    """Erzeugt synchrone Ball-Keyframes für eine Körperdrehung (turn_to_run_l/r)
+    exakt 1:1 entlang der 3 SSOT-Anchors aus turn_to_run_l/r.json:
+    - Frame 10 (frac=0.0): 'start' Anchor
+    - Frame 20 (frac=0.5): 'turn' Anchor
+    - Frame 30 (frac=1.0): 'exit' Anchor (oder explizit übergebener exit_ball_pos)
+    """
+    anchors = load_turn_anchors(project_root, action_id, view_id)
+    is_left = "turn_to_run_l" in action_id
+    anc_start = anchors.get("start", (-65.0 if is_left else 65.0, -45.0))
+    anc_turn = anchors.get("turn", (-140.0 if is_left else 140.0, -50.0))
+    anc_exit = anchors.get("exit", (-190.0 if is_left else 190.0, -50.0))
+
+    # Screen-Koordinaten der 3 Anker relativ zum Standfuß/Pivot (SSOT aus JSON, kein Überschreiben!)
+    p_start = (pivot_pos[0] + anc_start[0] * p_sc, pivot_pos[1] + anc_start[1] * p_sc)
+    p_turn = (pivot_pos[0] + anc_turn[0] * p_sc, pivot_pos[1] + anc_turn[1] * p_sc)
+    if exit_ball_pos is not None:
+        p_exit = (float(exit_ball_pos[0]), float(exit_ball_pos[1]))
+    else:
+        p_exit = (pivot_pos[0] + anc_exit[0] * p_sc, pivot_pos[1] + anc_exit[1] * p_sc)
+
+    # Falls start_ball_pos nahezu identisch ist (C0-Übergang aus Carry), von dort starten,
+    # ansonsten direkt am konfigurierten 'start'-Anchor aus der JSON beginnen
+    if start_ball_pos is not None and math.hypot(start_ball_pos[0] - p_start[0], start_ball_pos[1] - p_start[1]) <= 35.0 * max(0.25, p_sc):
+        p_init = start_ball_pos
+    else:
+        p_init = p_start
+
+    # Falls 'turn' und 'exit' in der JSON exakt gleich gesetzt wurden, minimalen Vorwärts-Roll garantieren
+    if exit_ball_pos is None and math.hypot(p_exit[0] - p_turn[0], p_exit[1] - p_turn[1]) < 0.5:
+        dir_sign = -1.0 if is_left else 1.0
+        p_exit = (p_exit[0] + dir_sign * 15.0 * p_sc, p_exit[1])
+
+    num_keys = max(10, int(turn_dur * ctx.fps))
+    ball_pos_keys = []
+    ball_scale_keys = []
+    ball_rot_keys = []
+
+    rot_direction = -1.0 if is_left else 1.0
+
+    for i in range(num_keys + 1):
+        frac = float(i) / num_keys
+        t_curr = round(t_start + frac * turn_dur, 3)
+
+        # Exakte 2-Phasen-Interpolation durch die 3 JSON-Anker:
+        # Phase 1 (frac 0.0 -> 0.5, Frame 10 -> 20): p_init -> p_turn
+        # Phase 2 (frac 0.5 -> 1.0, Frame 20 -> 30): p_turn -> p_exit
+        if frac <= 0.5:
+            sub_p = frac / 0.5
+            bx = p_init[0] + sub_p * (p_turn[0] - p_init[0])
+            ground_y = p_init[1] + sub_p * (p_turn[1] - p_init[1])
+        else:
+            sub_p = (frac - 0.5) / 0.5
+            bx = p_turn[0] + sub_p * (p_exit[0] - p_turn[0])
+            ground_y = p_turn[1] + sub_p * (p_exit[1] - p_turn[1])
+
+        # Dezenter Turf-Hop nur während des Herausspielens in Phase 2 (exakt 0 bei frac=0.5 und frac=1.0)
+        if 0.5 < frac < 1.0:
+            push_phase = (frac - 0.5) / 0.5
+            z_bounce = math.sin(push_phase * math.pi) * (6.0 * p_sc)
+        else:
+            z_bounce = 0.0
+
+        by = ground_y - z_bounce
+        rot = frac * 360.0 * rot_direction
+
+        b_sc = get_step_ball_scale(ground_y, ctx)
+        ball_pos_keys.append({"t": t_curr, "x": round(bx, 2), "y": round(by, 2), "ground_y": round(ground_y, 2)})
+        ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
+        ball_rot_keys.append({"t": t_curr, "r": round(rot, 2)})
+
+    end_ball_pos = (round(p_exit[0], 2), round(p_exit[1], 2))
+    return ball_pos_keys, ball_scale_keys, ball_rot_keys, end_ball_pos
+
+
+def _predict_next_step_ball_target(
+    actor: str,
+    anchor_pos: Tuple[float, float],
+    post_view: str,
+    next_step: Optional[Any],
+    state: Any,
+    ctx: Any,
+) -> Optional[Tuple[float, float]]:
+    """Berechnet vorausschauend den idealen Ball-Zielpunkt am Ende eines Carry- oder Turn-Steps,
+    damit der Ball bei nachfolgendem Turn exakt am Start-Anker bzw. bei nachfolgendem
+    Pass/Flanke/Schuss exakt auf dem Kick-Treffpunkt (ohne Geister-Rutschen beim Ausholen) liegt.
+    """
+    if next_step is None:
+        return None
+    next_actor = resolve_actor_id(getattr(next_step, "actor", None) or actor, ctx.playbook, default_role="striker")
+    if next_actor != actor:
+        return None
+
+    p_sc = get_player_scale(anchor_pos[1], ctx.bg_ctx)
+    st_type = getattr(next_step, "step_type", "")
+
+    # Falls der nächste Step eine explizite oder implizite Körperdrehung vorschaltet:
+    turn_setting = getattr(next_step, "turn_transition", None)
+    if turn_setting in ("turn_to_run_l", "turn_to_run_r", "fast_turn_180", True, "true"):
+        forced_turn = turn_setting if turn_setting in ("turn_to_run_l", "turn_to_run_r", "fast_turn_180") else None
+        if not forced_turn:
+            target_pos_val = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, anchor_pos)
+            dx_t = target_pos_val[0] - anchor_pos[0]
+            forced_turn = "turn_to_run_l" if dx_t < -15.0 else "turn_to_run_r"
+        anchors = load_turn_anchors(ctx.project_root, forced_turn, post_view)
+        anc_start = anchors.get("start")
+        if anc_start:
+            return (round(anchor_pos[0] + anc_start[0] * p_sc, 2), round(anchor_pos[1] + anc_start[1] * p_sc, 2))
+
+    if st_type == "turn":
+        turn_act_req = getattr(next_step, "action_override", None) or "turn_to_run_r"
+        anchors = load_turn_anchors(ctx.project_root, turn_act_req, post_view)
+        anc_start = anchors.get("start")
+        if anc_start:
+            return (round(anchor_pos[0] + anc_start[0] * p_sc, 2), round(anchor_pos[1] + anc_start[1] * p_sc, 2))
+        return None
+
+    if st_type in ("skill", "trick"):
+        skill_action = getattr(next_step, "action_override", None) or getattr(next_step, "skill_type", "roulette")
+        from pipeline.playbook_helpers import get_action_contact_screen_offset
+        anc_x, anc_y = get_action_contact_screen_offset(
+            skill_action, post_view, p_sc, ctx.project_root / "config" / "actions"
+        )
+        return (round(anchor_pos[0] + anc_x, 2), round(anchor_pos[1] + anc_y, 2))
+
+    if st_type == "tackle":
+        tackle_action = getattr(next_step, "action_override", None) or "clean_tackle"
+        from pipeline.playbook_helpers import get_action_contact_screen_offset
+        anc_x, anc_y = get_action_contact_screen_offset(
+            tackle_action, post_view, p_sc, ctx.project_root / "config" / "actions"
+        )
+        return (round(anchor_pos[0] + anc_x, 2), round(anchor_pos[1] + anc_y, 2))
+
+    if st_type in ("pass", "flank"):
+        style = getattr(next_step, "pass_style", None) or "flat"
+        is_flank_step = (st_type == "flank" or style == "cross")
+        if getattr(next_step, "action_override", None):
+            pass_action = next_step.action_override
+        elif is_flank_step or style == "chip":
+            p_foot = getattr(next_step, "pass_foot", "auto")
+            if p_foot == "left":
+                pass_action = "chip_l"
+            elif p_foot == "right":
+                pass_action = "chip_r"
+            else:
+                pass_action = "chip_r" if anchor_pos[0] >= 960.0 else "chip_l"
+        elif style == "through_ball":
+            pass_action = "pass_r" if anchor_pos[0] >= 960.0 else "pass_l"
+        else:
+            pass_action = "pass_r"
+
+        pass_target_pos = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, (anchor_pos[0] + 180.0, anchor_pos[1]))
+        dx_p = pass_target_pos[0] - anchor_pos[0]
+        dy_p = pass_target_pos[1] - anchor_pos[1]
+        passer_view = determine_step_view(next_step, dx_p, dy_p, ctx, current_view=post_view, default_front="CAM_back")
+        from pipeline.playbook_helpers import get_action_contact_screen_offset
+        anc_x, anc_y = get_action_contact_screen_offset(
+            pass_action, passer_view, p_sc, ctx.project_root / "config" / "actions"
+        )
+        return (round(anchor_pos[0] + anc_x, 2), round(anchor_pos[1] + anc_y, 2))
+
+    if st_type == "finish":
+        f_type = (getattr(next_step, "finish_type", None) or "powershot").lower()
+        if f_type in ("header", "flying_header", "scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
+            return None
+        f_foot = getattr(next_step, "finish_foot", None) or "right"
+        if getattr(next_step, "action_override", None):
+            f_action = next_step.action_override
+        elif f_type in ("tap_in", "tapin", "square_finish"):
+            f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
+        elif f_type == "chip":
+            f_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
+        else:
+            f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+        shooter_view = determine_step_view(next_step, 0.0, -1.0, ctx, current_view=post_view, default_front="CAM_back")
+        from pipeline.playbook_helpers import get_action_contact_screen_offset
+        anc_x, anc_y = get_action_contact_screen_offset(
+            f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"
+        )
+        return (round(anchor_pos[0] + anc_x, 1), round(anchor_pos[1] + anc_y, 1))
+
+    if st_type in ("carry", "run"):
+        drib_act = getattr(next_step, "action_override", None) or "fast_run"
+        next_target = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, (anchor_pos[0] + 120.0, anchor_pos[1]))
+        dx_c = next_target[0] - anchor_pos[0]
+        dy_c = next_target[1] - anchor_pos[1]
+        c_view = determine_step_view(next_step, dx_c, dy_c, ctx, current_view=post_view, default_front="CAM_back")
+        d_ancs = load_dribble_anchors(ctx.project_root, drib_act, c_view)
+        anc_r = d_ancs["right"]
+        return (round(anchor_pos[0] + anc_r[0] * p_sc, 2), round(anchor_pos[1] + anc_r[1] * p_sc, 2))
+
+    return None
+
+
+def load_dribble_anchors(
+    project_root: Path, action_id: str = "fast_run", view_id: str = "CAM_back"
+) -> Dict[str, Tuple[float, float]]:
+    """Liest die Dribbling-Fußanker ('right', 'left', 'contact') direkt aus fast_run.json (SSOT).
+    Gibt relative Offsets (dx, dy) bezüglich des Spieler-Pivots (512.0, 900.0) zurück.
+    """
+    cfg_path = project_root / "config" / "actions" / "locomotion" / f"{action_id}.json"
+    if not cfg_path.exists():
+        cfg_path = project_root / "config" / "actions" / "locomotion" / "fast_run.json"
+
+    out: Dict[str, Tuple[float, float]] = {}
+    if cfg_path.exists():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            v_cfg = cfg.get("anchors_by_view", {}).get(view_id, {})
+            c_anc = v_cfg.get("contact_anchor", {})
+            if isinstance(c_anc, dict) and "x" in c_anc and "y" in c_anc:
+                cx = float(c_anc["x"])
+                cy = float(c_anc["y"])
+                out["contact"] = ((cx - 960.0 if cx > 700.0 else cx - 512.0) if abs(cx) > 150.0 else cx, cy - 900.0 if abs(cy) > 150.0 else cy)
+            ancs = v_cfg.get("anchors", {})
+            if isinstance(ancs, dict):
+                for k in ("right", "left"):
+                    pt = ancs.get(k)
+                    if isinstance(pt, dict) and "x" in pt and "y" in pt:
+                        px = float(pt["x"])
+                        py = float(pt["y"])
+                        out[k] = ((px - 960.0 if px > 700.0 else px - 512.0) if abs(px) > 150.0 else px, py - 900.0 if abs(py) > 150.0 else py)
+        except Exception:
+            pass
+
+    default_c = out.get("contact", (225.0 if "right" in view_id else (-225.0 if "left" in view_id else 25.0), 0.0))
+    if "right" not in out:
+        out["right"] = default_c
+    if "left" not in out:
+        out["left"] = default_c
+    if "contact" not in out:
+        out["contact"] = out["right"]
+    return out
+
+
+def compute_dribble_ball_keys(
+    start_pos: Tuple[float, float],
+    dx_move: float,
+    dy_move: float,
+    t_start: float,
+    dur: float,
+    run_view: str,
+    ctx: Any,
+    start_ball_pos: Optional[Tuple[float, float]] = None,
+    target_end_ball_pos: Optional[Tuple[float, float]] = None,
+    action_id: str = "fast_run",
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], Tuple[float, float]]:
+    """Berechnet perspektivisch kalibrierte Kick-and-Chase Dribbling-Keyframes (synchron zu fast_run Frame 5 & 13)
+    und liest die Fuß-Anker ('right' bei Frame 5, 'left' bei Frame 13) direkt aus fast_run.json (SSOT).
+    """
+    dist_move = max(1e-4, math.hypot(dx_move, dy_move))
+    ux = dx_move / dist_move
+    uy = dy_move / dist_move
+
+    steps_count = max(8, int(dur * ctx.fps))
+    ball_pos_keys = []
+    ball_scale_keys = []
+    ball_rot_keys = []
+
+    drib_anchors = load_dribble_anchors(ctx.project_root, action_id, run_view)
+    anc_r = drib_anchors["right"]
+    anc_l = drib_anchors["left"]
+
+    # Exakter ungeblendeter Startwert bei i=0 (elapsed_frames=0.0) für nahtlose C0-Kontinuität
+    p_sc_0 = get_player_scale(start_pos[1], ctx.bg_ctx)
+    t_phase_0 = (-4.0 / 8.5) % 1.0
+    f_blend_0 = 0.5 * (1.0 - math.cos(2.0 * math.pi * (-4.0 / 17.0)))
+    anc_dx_0 = (1.0 - f_blend_0) * anc_r[0] + f_blend_0 * anc_l[0]
+    anc_dy_0 = (1.0 - f_blend_0) * anc_r[1] + f_blend_0 * anc_l[1]
+    surge_0 = (42.0 * (math.sin(t_phase_0 * math.pi) ** 1.2)) * p_sc_0
+    raw_x0 = start_pos[0] + anc_dx_0 * p_sc_0 + ux * surge_0
+    raw_y0 = start_pos[1] + anc_dy_0 * p_sc_0 + uy * surge_0
+
+    use_start_blend = False
+    dx_in = 0.0
+    dy_in = 0.0
+    if start_ball_pos is not None:
+        dist_in = math.hypot(start_ball_pos[0] - raw_x0, start_ball_pos[1] - raw_y0)
+        if dist_in < 160.0 * max(0.25, p_sc_0):
+            use_start_blend = True
+            dx_in = start_ball_pos[0] - raw_x0
+            dy_in = start_ball_pos[1] - raw_y0
+
+    last_bx = start_pos[0]
+    last_by = start_pos[1]
+
+    for i in range(steps_count + 1):
+        p = float(i) / steps_count
+        t_curr = round(t_start + (p * dur), 3)
+
+        player_x = start_pos[0] + p * dx_move
+        player_y = start_pos[1] + p * dy_move
+        p_sc = get_player_scale(player_y, ctx.bg_ctx)
+
+        # fast_run hat 17 Frames (Kontakte bei Frame 5 [right] und Frame 13 [left] -> alle 8.5 Frames ein Touch)
+        elapsed_frames = (t_curr - t_start) * 30.0
+        touch_phase = ((elapsed_frames - 4.0) / 8.5) % 1.0
+        foot_blend = 0.5 * (1.0 - math.cos(2.0 * math.pi * ((elapsed_frames - 4.0) / 17.0)))
+
+        # Interpolierter Anker zwischen rechtem Fuß (Frame 5) und linkem Fuß (Frame 13) aus fast_run.json
+        anc_dx = (1.0 - foot_blend) * anc_r[0] + foot_blend * anc_l[0]
+        anc_dy = (1.0 - foot_blend) * anc_r[1] + foot_blend * anc_l[1]
+
+        # Kick-and-Chase Impuls: 0 beim Schuhkontakt, Vorlage-Maximum in der Schrittmitte entlang der Laufrichtung
+        kick_surge = math.sin(touch_phase * math.pi) ** 1.2
+        surge_px = (42.0 * kick_surge) * p_sc
+        z_bounce = math.sin(touch_phase * math.pi) * (16.0 * p_sc)
+
+        base_gx = player_x + anc_dx * p_sc + ux * surge_px
+        base_gy = player_y + anc_dy * p_sc + uy * surge_px
+
+        if use_start_blend and p < 0.25:
+            w_in = (1.0 - (p / 0.25)) ** 2
+            base_gx += dx_in * w_in
+            base_gy += dy_in * w_in
+            z_bounce *= (1.0 - w_in)
+
+        if target_end_ball_pos is not None and p > 0.70:
+            w_out = ((p - 0.70) / 0.30) ** 2
+            base_gx = (1.0 - w_out) * base_gx + w_out * target_end_ball_pos[0]
+            base_gy = (1.0 - w_out) * base_gy + w_out * target_end_ball_pos[1]
+            z_bounce *= (1.0 - w_out)
+
+        cur_x = round(base_gx, 2)
+        ground_y = round(base_gy, 2)
+        cur_y = round(ground_y - z_bounce, 2)
+        b_sc = get_step_ball_scale(ground_y, ctx)
+        if abs(dx_move) >= 5.0:
+            rot_dir = -1.0 if dx_move < 0.0 else 1.0
+        else:
+            rot_dir = 1.0 if dy_move >= 0.0 else -1.0
+        rot = rot_dir * p * 360.0 * (dist_move / 50.0)
+
+        ball_pos_keys.append({"t": t_curr, "x": cur_x, "y": cur_y, "ground_y": ground_y})
+        ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
+        ball_rot_keys.append({"t": t_curr, "r": round(rot, 2)})
+        last_bx = cur_x
+        last_by = cur_y
+
+    return ball_pos_keys, ball_scale_keys, ball_rot_keys, (last_bx, last_by)
+
+
+@dataclass
+class PlayState:
+    ctx: Optional[StepContext] = None
+    current_time: float = 0.0
+    ball_pos: Tuple[float, float] = (1280.0, 720.0)
+    ball_carrier: Optional[str] = None
+    entity_actions: Dict[str, List[Dict[str, Any]]] = field(default_factory=dict)
+    entity_spawns: Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    entity_positions: Dict[str, Tuple[float, float]] = field(default_factory=dict)
+    entity_end_times: Dict[str, float] = field(default_factory=dict)
+    entity_views: Dict[str, str] = field(default_factory=dict)
+    mode_timeline: List[Dict[str, Any]] = field(default_factory=list)
+    cam_keyframes: List[Dict[str, Any]] = field(default_factory=list)
+    direct_flank_finish: Optional[Dict[str, Any]] = None
+    victim_behaviors: Dict[str, str] = field(default_factory=dict)
+    last_pass_info: Optional[Dict[str, Any]] = None
+    last_passer_pos: Optional[Tuple[float, float]] = None
+    last_passer_actor: Optional[str] = None
+
+    def schedule_actor_action(
+        self,
+        actor: str,
+        action_id: str,
+        t_start: float,
+        dur: float,
+        start_pos: Tuple[float, float],
+        target_pos: Tuple[float, float],
+        view: str = "CAM_front",
+        loop: bool = False,
+        start_frame: int = 1,
+    ):
+        """Plant eine Aktion für einen Akteur ein.
+
+        Schließt automatisch Lücken mit idle/run zur perfekten Timeline-Synchronisation
+        und behält dabei konsistente Blickrichtungen bei.
+        """
+        if actor not in self.entity_actions:
+            self.entity_actions[actor] = []
+            self.entity_spawns[actor] = start_pos
+            self.entity_positions[actor] = start_pos
+            self.entity_end_times[actor] = 0.0
+            if actor not in self.entity_views:
+                self.entity_views[actor] = view
+
+        cur_end = self.entity_end_times[actor]
+        cur_pos = self.entity_positions[actor]
+
+        # Lücke schließen, falls vorhanden
+        if t_start > cur_end + 0.01:
+            gap_dur = round(t_start - cur_end, 3)
+            dx_gap = round(start_pos[0] - cur_pos[0], 2)
+            dy_gap = round(start_pos[1] - cur_pos[1], 2)
+            # Kleine Koordinaten-Diskrepanzen (z.B. nach Drehung oder Fuß-Offset <= 25px) als Idle behandeln, kein Drift-Sprint!
+            if math.hypot(dx_gap, dy_gap) <= 25.0:
+                gap_action = "idle"
+                dx_gap = 0.0
+                dy_gap = 0.0
+                start_pos = cur_pos
+            else:
+                gap_action = "fast_run"
+
+            last_view = self.entity_views.get(actor, view)
+
+            if gap_action == "idle":
+                gap_view = last_view  # Im Stillstand Blickrichtung NICHT flippen!
+            else:
+                if self.ctx:
+                    gap_view = determine_step_view(None, dx_gap, dy_gap, self.ctx, current_view=last_view, default_front="CAM_back")
+                else:
+                    gap_view = "CAM_back" if dy_gap < 0 else last_view
+
+            self.entity_actions[actor].append({
+                "action_id": gap_action,
+                "duration_sec": gap_dur,
+                "view": gap_view,
+                "loop_allowed": True,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": gap_dur, "x": dx_gap, "y": dy_gap}
+                ]
+            })
+            self.entity_positions[actor] = start_pos
+            self.entity_end_times[actor] = t_start
+            self.entity_views[actor] = gap_view
+
+        # Haupt-Aktion einplanen (Invarianz: Route startet immer an der tatsächlichen aktuellen Entity-Position)
+        actual_origin = self.entity_positions[actor]
+        dx = round(target_pos[0] - actual_origin[0], 2)
+        dy = round(target_pos[1] - actual_origin[1], 2)
+        self.entity_actions[actor].append({
+            "action_id": action_id,
+            "duration_sec": dur,
+            "view": view,
+            "loop_allowed": loop,
+            "start_frame": start_frame,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": dur, "x": dx, "y": dy}
+            ]
+        })
+        self.entity_positions[actor] = target_pos
+        self.entity_end_times[actor] = round(t_start + dur, 3)
+        self.entity_views[actor] = view
+
+    def add_ball_segment(
+        self,
+        t_start: float,
+        t_end: float,
+        pos_keys: List[Dict[str, Any]],
+        scale_keys: List[Dict[str, Any]],
+        rot_keys: List[Dict[str, Any]],
+        z_index: Optional[float] = None,
+        prop_mode_id: Optional[str] = None,
+    ):
+        """Fügt ein Segment zur mode_timeline des Balls hinzu (mit relativer Zeit für anim)."""
+        if z_index is None:
+            z_index = Z_BALL if (self.ctx is None or self.ctx.is_front) else 3150.0
+        dur = max(0.01, t_end - t_start)
+        rel_pos = []
+        for k in pos_keys:
+            rk = {"t": round(k["t"] - t_start, 4), "x": round(k["x"], 2), "y": round(k["y"], 2)}
+            if "ground_y" in k:
+                rk["ground_y"] = round(k["ground_y"], 2)
+            rel_pos.append(rk)
+
+        rel_scale = [{"t": round(k["t"] - t_start, 4), "s": round(k["s"], 3)} for k in scale_keys]
+        rel_rot = [{"t": round(k["t"] - t_start, 4), "r": round(k["r"], 2)} for k in rot_keys]
+
+        if prop_mode_id is None:
+            is_moving = False
+            if len(pos_keys) > 1:
+                dx = abs(pos_keys[-1]["x"] - pos_keys[0]["x"])
+                dy = abs(pos_keys[-1]["y"] - pos_keys[0]["y"])
+                if dx > 1.0 or dy > 1.0:
+                    is_moving = True
+            if any(abs(k.get("r", 0.0)) > 0.1 for k in rot_keys):
+                is_moving = True
+            prop_mode_id = "ball_flight" if is_moving else "ball_still"
+
+        seg = {
+            "prop_mode_id": prop_mode_id,
+            "t_start": round(t_start, 3),
+            "t_end": round(t_end, 3),
+            "z_index": z_index,
+            "anim": {
+                "pos": rel_pos,
+                "scale": rel_scale,
+                "rot": rel_rot
+            }
+        }
+        self.mode_timeline.append(seg)
+
+
+# ── 1. TACKLE STEP ────────────────────────────────────────────────────────────
+
+def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
+    """Zweikampf / Balleroberung:
+    Der Sieger (actor) erobert den Ball vom Verlierer (secondary_actor) via Grätsche oder Stochern.
+    """
+    winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
+    loser = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="defender")
+    t_start = state.current_time
+    v_beh = getattr(step, "victim_behavior", "ground_freeze") or "ground_freeze"
+    state.victim_behaviors[loser] = v_beh
+
+    # Position der Grätsche
+    tackle_pos = resolve_pos_to_screen(step.target_pos or step.start_pos, ctx.pitch, state.ball_pos)
+    winner_start = (tackle_pos[0] - 40.0, tackle_pos[1])
+    loser_start = tackle_pos
+
+    tackle_action = step.action_override or "slide_tackle"
+    from pipeline.playbook_helpers import get_action_duration
+    tackle_dur = get_action_duration(tackle_action, 54.0 / 30.0) # 1.80s (1..54, HUB_RUN -> HUB_RUN)
+    get_tackled_dur = get_action_duration("get_tackled", 49.0 / 30.0) # 1.633s (1..49, HUB_RUN -> GROUND_FIELD)
+    t_contact_offset = 18.0 / 30.0 # 0.60s (frame 18 contact)
+    t_contact = round(t_start + t_contact_offset, 3)
+
+    dx_t = tackle_pos[0] - winner_start[0]
+    dy_t = tackle_pos[1] - winner_start[1]
+    winner_view = determine_step_view(step, dx_t, dy_t, ctx, current_view=state.entity_views.get(winner), default_front="CAM_back")
+    loser_view = "CAM_front" if ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
+
+    # Sieger: slide_tackle (1..54, steht ab Frame 35..54 auf -> HUB_RUN)
+    state.schedule_actor_action(
+        actor=winner,
+        action_id=tackle_action,
+        t_start=t_start,
+        dur=tackle_dur,
+        start_pos=winner_start,
+        target_pos=tackle_pos,
+        view=winner_view,
+        loop=False
+    )
+
+    # Verlierer: get_tackled (1..49 -> GROUND_FIELD)
+    state.schedule_actor_action(
+        actor=loser,
+        action_id="get_tackled",
+        t_start=t_start,
+        dur=get_tackled_dur,
+        start_pos=loser_start,
+        target_pos=(loser_start[0] + 15.0, loser_start[1] + 5.0),
+        view=loser_view,
+        loop=False
+    )
+
+    # Ball: Liegt/rollt zur Tackle-Position und wird vom Sieger übernommen
+    b_sc = get_step_ball_scale(tackle_pos[1], ctx)
+    ball_pos_keys = [
+        {"t": t_start, "x": state.ball_pos[0], "y": state.ball_pos[1], "ground_y": state.ball_pos[1]},
+        {"t": t_contact, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
+        {"t": t_start + tackle_dur, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
+    ]
+    ball_scale_keys = [
+        {"t": t_start, "s": b_sc},
+        {"t": t_contact, "s": b_sc},
+        {"t": t_start + tackle_dur, "s": b_sc},
+    ]
+    dx_tackle = tackle_pos[0] - state.ball_pos[0]
+    tackle_rot_dir = -1.0 if dx_tackle < -5.0 else 1.0
+    ball_rot_keys = [
+        {"t": t_start, "r": 0.0},
+        {"t": t_contact, "r": round(tackle_rot_dir * 90.0, 1)},
+        {"t": t_start + tackle_dur, "r": round(tackle_rot_dir * 90.0, 1)},
+    ]
+    state.add_ball_segment(t_start, t_start + tackle_dur, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+
+    state.current_time = round(t_start + tackle_dur, 3)
+    state.ball_pos = tackle_pos
+    state.ball_carrier = winner
+
+
+# ── 2. CARRY STEP ─────────────────────────────────────────────────────────────
+
+def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
+    """Raumgewinn mit Ball (Sprint / Dribbling von start_pos nach target_pos)."""
+    actor = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="striker")
+    t_start = state.current_time
+
+    actor_cur_pos = state.entity_positions.get(actor)
+    default_start = actor_cur_pos if actor_cur_pos is not None else state.ball_pos
+    user_start = resolve_pos_to_screen(step.start_pos, ctx.pitch, default_start)
+    if not step.start_pos or (actor_cur_pos is not None and math.hypot(user_start[0] - actor_cur_pos[0], user_start[1] - actor_cur_pos[1]) < 60.0):
+        start_pos = default_start
+    elif state.mode_timeline and state.ball_pos and actor_cur_pos is None and (step.actor == state.ball_carrier or math.hypot(user_start[0] - state.ball_pos[0], user_start[1] - state.ball_pos[1]) < 60.0):
+        start_pos = state.ball_pos
+    else:
+        start_pos = user_start
+    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (start_pos[0] + 120.0, start_pos[1]))
+
+    dist_px = math.hypot(target_pos[0] - start_pos[0], target_pos[1] - start_pos[1])
+    raw_speed = float(step.speed or 5.5)
+    speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
+    dur = round(max(0.40, dist_px / max(10.0, speed_px)), 3)
+
+    action_id = step.action_override or "fast_run"
+    p_sc = get_player_scale(start_pos[1], ctx.bg_ctx)
+
+    # Blickrichtung basierend auf Bewegungsvektor
+    dx_move = target_pos[0] - start_pos[0]
+    dy_move = target_pos[1] - start_pos[1]
+    prev_carrier_view = state.entity_views.get(actor, "CAM_back")
+    target_move_view = resolve_actor_view_from_vectors(
+        start_pos,
+        target_pos,
+        camera_view=ctx.view_id_str,
+        fallback_view=prev_carrier_view,
+        use_eight_way=is_eight_way_active(ctx),
+    )
+    if step.view_override and step.view_override not in ("auto", None, ""):
+        target_move_view = step.view_override
+
+    # Drehungs-Logik: 1 Oktant (±45°) nahtloser Wechsel in HUB_RUN, >= 2 Oktanten (>= 90°) regulärer Turn
+    turn_setting = getattr(step, "turn_transition", "none")
+    needs_carry_turn, forced_carry_turn = should_execute_turn_transition(
+        from_view=prev_carrier_view,
+        to_view=target_move_view,
+        turn_setting=turn_setting,
+    )
+
+    carry_t_start = t_start
+    if needs_carry_turn:
+        t_act, t_view, s_f, e_f, t_dur = resolve_turn_transition(
+            project_root=ctx.project_root,
+            actor=actor,
+            from_view=prev_carrier_view,
+            to_view=target_move_view,
+            dx=dx_move,
+            dy=dy_move,
+            fps=ctx.fps,
+            forced_action=forced_carry_turn,
+        )
+        state.schedule_actor_action(
+            actor=actor,
+            action_id=t_act,
+            t_start=t_start,
+            dur=t_dur,
+            start_pos=start_pos,
+            target_pos=start_pos,
+            view=t_view,
+            loop=False,
+            start_frame=s_f,
+        )
+        turn_pos_keys, turn_scale_keys, turn_rot_keys, end_turn_pos = generate_turn_ball_keys(
+            project_root=ctx.project_root,
+            action_id=t_act,
+            view_id=t_view,
+            pivot_pos=start_pos,
+            p_sc=p_sc,
+            ctx=ctx,
+            t_start=t_start,
+            turn_dur=t_dur,
+            s_frame=s_f,
+            e_frame=e_f,
+            start_ball_pos=state.ball_pos,
+        )
+        state.add_ball_segment(t_start, round(t_start + t_dur, 3), turn_pos_keys, turn_scale_keys, turn_rot_keys)
+        carry_t_start = round(t_start + t_dur, 3)
+        state.ball_pos = end_turn_pos
+        run_view = compute_relative_turn_view(prev_carrier_view, t_act)
+    else:
+        if turn_setting in (False, "none", "False", "false") and (not step.view_override or step.view_override in ("auto", "")):
+            oct_d = get_octant_distance(prev_carrier_view, target_move_view)
+            run_view = target_move_view if oct_d <= 1 else prev_carrier_view
+        else:
+            run_view = target_move_view
+
+    carry_t_end = round(carry_t_start + dur, 3)
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=action_id,
+        t_start=carry_t_start,
+        dur=dur,
+        start_pos=start_pos,
+        target_pos=target_pos,
+        view=run_view,
+        loop=True
+    )
+
+    next_ball_target = _predict_next_step_ball_target(actor, target_pos, run_view, next_step, state, ctx)
+    init_ball_for_carry = state.ball_pos if (state.mode_timeline and state.ball_carrier == actor) else None
+    ball_pos_keys, ball_scale_keys, ball_rot_keys, end_dribble_pos = compute_dribble_ball_keys(
+        start_pos=start_pos,
+        dx_move=dx_move,
+        dy_move=dy_move,
+        t_start=carry_t_start,
+        dur=dur,
+        run_view=run_view,
+        ctx=ctx,
+        start_ball_pos=init_ball_for_carry,
+        target_end_ball_pos=next_ball_target,
+    )
+
+    state.add_ball_segment(carry_t_start, carry_t_end, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+
+    state.current_time = carry_t_end
+    state.ball_pos = end_dribble_pos
+    state.ball_carrier = actor
+    state.entity_views[actor] = run_view
+
+
+# ── 3. SKILL STEP ─────────────────────────────────────────────────────────────
+
+def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
+    """Körpertäuschung / Spin / Chop / Haken."""
+    actor = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="striker")
+    t_start = state.current_time
+    skill_pos = resolve_pos_to_screen(step.start_pos or step.target_pos, ctx.pitch, state.ball_pos)
+
+    skill_id = step.skill_type or step.action_override or "spin_to_r"
+    skill_dur = 1.0  # SSOT Spin-Dauer
+    skill_view = determine_step_view(step, 0.0, -1.0, ctx, current_view=state.entity_views.get(actor), default_front="CAM_back")
+
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=skill_id,
+        t_start=t_start,
+        dur=skill_dur,
+        start_pos=skill_pos,
+        target_pos=skill_pos,
+        view=skill_view,
+        loop=False
+    )
+
+    p_sc = get_player_scale(skill_pos[1], ctx.bg_ctx)
+    cfg_path = ctx.project_root / "config" / "actions" / "locomotion" / f"{skill_id}.json"
+    anc_1 = None
+    anc_2 = None
+    if cfg_path.exists():
+        try:
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            anc_dict = cfg.get("anchors_by_view", {}).get(skill_view, {}).get("anchors", {})
+            if "right" in anc_dict and "left" in anc_dict:
+                c1 = anc_dict["right"] if "r" in skill_id else anc_dict["left"]
+                c2 = anc_dict["left"] if "r" in skill_id else anc_dict["right"]
+                anc_1 = ((float(c1["x"]) - 512.0) * p_sc, (float(c1["y"]) - 900.0) * p_sc)
+                anc_2 = ((float(c2["x"]) - 512.0) * p_sc, (float(c2["y"]) - 900.0) * p_sc)
+        except Exception:
+            pass
+
+    if anc_1 and anc_2:
+        p1 = (skill_pos[0] + anc_1[0], skill_pos[1] + anc_1[1])
+        p2 = (skill_pos[0] + anc_2[0], skill_pos[1] + anc_2[1])
+        lead_dir = 1.0 if "r" in skill_id else -1.0
+        p3 = (p2[0] + lead_dir * 35.0 * p_sc, p2[1] + 15.0 * p_sc)
+
+        p_start_ball = state.ball_pos if state.ball_pos is not None else p1
+        spin_keys = 10
+        ball_pos_keys = []
+        ball_scale_keys = []
+        ball_rot_keys = []
+
+        for i in range(spin_keys + 1):
+            p = float(i) / spin_keys
+            t_curr = round(t_start + (p * skill_dur), 3)
+            if p <= 0.35:
+                sub_p = p / 0.35
+                cur_x = p_start_ball[0] + (p1[0] - p_start_ball[0]) * sub_p
+                cur_y = p_start_ball[1] + (p1[1] - p_start_ball[1]) * sub_p
+                rot = sub_p * 120.0 * lead_dir
+            elif p <= 0.65:
+                sub_p = (p - 0.35) / 0.30
+                cur_x = p1[0] + (p2[0] - p1[0]) * sub_p
+                cur_y = p1[1] + (p2[1] - p1[1]) * sub_p
+                rot = (120.0 + sub_p * 240.0) * lead_dir
+            else:
+                sub_p = (p - 0.65) / 0.35
+                cur_x = p2[0] + (p3[0] - p2[0]) * sub_p
+                cur_y = p2[1] + (p3[1] - p2[1]) * sub_p
+                rot = (360.0 + sub_p * 360.0) * lead_dir
+
+            b_sc = get_step_ball_scale(cur_y, ctx)
+            ball_pos_keys.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(cur_y, 2)})
+            ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
+            ball_rot_keys.append({"t": t_curr, "r": round(rot, 2)})
+
+        state.add_ball_segment(t_start, t_start + skill_dur, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+        state.current_time = round(t_start + skill_dur, 3)
+        state.ball_pos = (round(p3[0], 2), round(p3[1], 2))
+        state.ball_carrier = actor
+    else:
+        # Ball bewegt sich im Halbkreis um den Standfuß
+        r_chop = 22.0 * p_sc
+        b_sc = get_step_ball_scale(skill_pos[1], ctx)
+
+        spin_keys = 6
+        ball_pos_keys = []
+        ball_scale_keys = []
+        ball_rot_keys = []
+
+        chop_dir = -1.0 if ("_l" in skill_id or "left" in getattr(step, "view", "")) else 1.0
+        for i in range(spin_keys + 1):
+            p = float(i) / spin_keys
+            t_curr = round(t_start + (p * skill_dur), 3)
+            angle = math.pi * p
+            bx = skill_pos[0] + math.sin(angle) * (r_chop * chop_dir)
+            by = skill_pos[1] + (p * 5.0)
+            ball_pos_keys.append({"t": t_curr, "x": round(bx, 2), "y": round(by, 2), "ground_y": round(by, 2)})
+            ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
+            ball_rot_keys.append({"t": t_curr, "r": round(chop_dir * p * 720.0, 2)})
+
+        state.add_ball_segment(t_start, t_start + skill_dur, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+        state.current_time = round(t_start + skill_dur, 3)
+        state.ball_pos = (round(skill_pos[0], 2), round(skill_pos[1] + 5.0, 2))
+        state.ball_carrier = actor
+
+
+# ── 4. PASS STEP ──────────────────────────────────────────────────────────────
+
+def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
+    """Pass / Flanke / Steilpass von Passer zu Receiver mit optionalem Körperdrehungs-Übergang
+    (turn_to_run_l/r von Frame 10 bis 35) und SSOT Contact-Anchor Timing.
+    """
+    passer = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="passer")
+    receiver = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="striker")
+    t_start = state.current_time
+
+    passer_cur_pos = state.entity_positions.get(passer)
+    default_pass_start = passer_cur_pos if passer_cur_pos is not None else state.ball_pos
+    user_start = resolve_pos_to_screen(step.start_pos, ctx.pitch, default_pass_start)
+    if not step.start_pos or (passer_cur_pos is not None and (step.actor == state.ball_carrier or math.hypot(user_start[0] - passer_cur_pos[0], user_start[1] - passer_cur_pos[1]) < 60.0)):
+        pass_start_pos = default_pass_start
+    elif state.mode_timeline and state.ball_pos and passer_cur_pos is None and (step.actor == state.ball_carrier or math.hypot(user_start[0] - state.ball_pos[0], user_start[1] - state.ball_pos[1]) < 60.0):
+        pass_start_pos = state.ball_pos
+    else:
+        pass_start_pos = user_start
+
+    pass_target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (pass_start_pos[0] + 180.0, pass_start_pos[1]))
+    style = step.pass_style or "flat"
+
+    # 🚀 Lead Target (Vorhaltepunkt) Berechnung für Schnittstellenpass (through_ball) / Querpass (square_pass) / Cutback
+    # Nur berechnen, wenn explizit gewünscht (use_lead_target) oder kein festes Ziel (target_pos) vorgegeben ist.
+    # Bei expliziten Koordinaten (z.B. aus Opta/StatsBomb-Daten) bleibt target_pos als SSOT erhalten,
+    # damit der Schusspunkt über alle 8-Kamera-Perspektiven (Front-View, Side-View, etc.) absolut identisch ist!
+    if style in ("through_ball", "square_pass", "cutback") and (getattr(step, "use_lead_target", False) or not step.target_pos):
+        rec_known_pos = (
+            resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
+            if step.receiver_start_pos
+            else state.entity_positions.get(receiver)
+        )
+        if rec_known_pos is not None:
+            rdx = pass_target_pos[0] - rec_known_pos[0]
+            rdy = pass_target_pos[1] - rec_known_pos[1]
+            rdist = math.hypot(rdx, rdy)
+            if rdist > 15.0:
+                dir_x = rdx / rdist
+                dir_y = rdy / rdist
+            else:
+                is_away = bool(getattr(ctx, "is_away_goal", False) or getattr(ctx.pitch, "is_away", False))
+                dir_x = (1.0 if is_away else -1.0) if not ctx.is_front else 0.0
+                dir_y = 0.0 if not ctx.is_front else -1.0
+
+            fast_sprint_speed = 195.0
+            rec_vel = (dir_x * fast_sprint_speed, dir_y * fast_sprint_speed)
+            pass_speed_approx = 420.0
+            min_dur = float(step.flight_dur or 0.65)
+            ltx, lty, _ = compute_lead_pass_target(
+                receiver_start=rec_known_pos,
+                receiver_vel_vec=rec_vel,
+                ball_start=pass_start_pos,
+                pass_speed_px_s=pass_speed_approx,
+                min_flight_dur=min_dur,
+                max_flight_dur=1.8,
+            )
+            pass_target_pos = (ltx, lty)
+    pass_dist = math.hypot(pass_target_pos[0] - pass_start_pos[0], pass_target_pos[1] - pass_start_pos[1])
+    dx_p = pass_target_pos[0] - pass_start_pos[0]
+    dy_p = pass_target_pos[1] - pass_start_pos[1]
+    is_flank_step = (step.step_type == "flank" or style == "cross")
+    p_sc_passer = get_player_scale(pass_start_pos[1], ctx.bg_ctx)
+
+    if is_flank_step:
+        flight_dur = float(step.flight_dur or 1.20)
+        # Bogenhöhe / Scheitelpunkt (Zenith)
+        if getattr(step, "apex_height", None) is not None:
+            apex_height = float(step.apex_height)
+        else:
+            # Default Flanken-Zenith: 200px skaliert mit Passer-Tiefe
+            apex_height = round(200.0 * p_sc_passer, 1)
+
+        # Flankenfuß
+        if getattr(step, "pass_foot", "auto") == "left":
+            pass_action = "chip_l"
+        elif getattr(step, "pass_foot", "auto") == "right":
+            pass_action = "chip_r"
+        else:
+            pass_action = "chip_r" if pass_start_pos[0] >= 960.0 else "chip_l"
+
+    elif style == "chip":
+        flight_dur = float(step.flight_dur or 0.85)
+        apex_height = float(getattr(step, "apex_height", None) or 120.0)
+        if getattr(step, "pass_foot", "auto") == "left":
+            pass_action = "chip_l"
+        elif getattr(step, "pass_foot", "auto") == "right":
+            pass_action = "chip_r"
+        else:
+            pass_action = "chip_r" if pass_start_pos[0] >= 960.0 else "chip_l"
+
+    elif style == "through_ball":
+        flight_dur = float(step.flight_dur or 0.65)
+        pass_action = "pass_r" if pass_start_pos[0] >= 960.0 else "pass_l"
+        apex_height = 0.0
+    elif style == "square_pass":
+        flight_dur = float(step.flight_dur or 0.45)
+        pass_action = "pass_r" if dx_p >= 0 else "pass_l"
+        apex_height = 0.0
+    elif style == "cutback":
+        flight_dur = float(step.flight_dur or 0.55)
+        pass_action = "pass_r" if dx_p >= 0 else "pass_l"
+        apex_height = 0.0
+    else:  # flat
+        flight_dur = float(step.flight_dur or 0.55)
+        pass_action = "pass_r"
+        apex_height = 0.0
+
+    prev_passer_view = state.entity_views.get(passer, "CAM_back")
+    target_passer_view = resolve_actor_view_from_vectors(
+        pass_start_pos,
+        pass_target_pos,
+        camera_view=ctx.view_id_str,
+        fallback_view=prev_passer_view,
+        use_eight_way=is_eight_way_active(ctx),
+    )
+    if step.view_override and step.view_override not in ("auto", None, ""):
+        target_passer_view = step.view_override
+
+    # Drehungs-Logik: 1 Oktant (±45°) nahtloser Wechsel in HUB_RUN, >= 2 Oktanten (>= 90°) regulärer Turn
+    turn_setting = getattr(step, "turn_transition", "none")
+    needs_turn, forced_turn = should_execute_turn_transition(
+        from_view=prev_passer_view,
+        to_view=target_passer_view,
+        turn_setting=turn_setting,
+    )
+
+    turn_dur = 0.0
+    if needs_turn:
+        turn_act, turn_view, s_frame, e_frame, turn_dur = resolve_turn_transition(
+            project_root=ctx.project_root,
+            actor=passer,
+            from_view=prev_passer_view,
+            to_view=target_passer_view,
+            dx=dx_p,
+            dy=dy_p,
+            fps=ctx.fps,
+            forced_action=forced_turn,
+        )
+        # Passer führt Drehungs-Übergang aus (Frame 10-35)
+        state.schedule_actor_action(
+            actor=passer,
+            action_id=turn_act,
+            t_start=t_start,
+            dur=turn_dur,
+            start_pos=pass_start_pos,
+            target_pos=pass_start_pos,
+            view=turn_view,
+            loop=False,
+            start_frame=s_frame,
+        )
+
+        # Nach der Drehung hat der Spieler die Zielperspektive relativ eingenommen
+        passer_view = compute_relative_turn_view(prev_passer_view, turn_act)
+        state.entity_views[passer] = passer_view
+
+        p_sc_start = get_player_scale(pass_start_pos[1], ctx.bg_ctx)
+        actual_pass_action = step.action_override or pass_action
+        from pipeline.playbook_helpers import get_action_contact_screen_offset
+        anc_x, anc_y = get_action_contact_screen_offset(
+            actual_pass_action, passer_view, p_sc_start, ctx.project_root / "config" / "actions"
+        )
+        pass_kick_pos = (round(pass_start_pos[0] + anc_x, 2), round(pass_start_pos[1] + anc_y, 2))
+
+        # Ball während der Drehung dynamisch entlang der 3 Anchors (start -> turn -> exit) führen
+        turn_pos_keys, turn_scale_keys, turn_rot_keys, end_turn_pos = generate_turn_ball_keys(
+            project_root=ctx.project_root,
+            action_id=turn_act,
+            view_id=turn_view,
+            pivot_pos=pass_start_pos,
+            p_sc=p_sc_start,
+            ctx=ctx,
+            t_start=t_start,
+            turn_dur=turn_dur,
+            s_frame=s_frame,
+            e_frame=e_frame,
+            start_ball_pos=state.ball_pos if (state.mode_timeline and state.ball_carrier == passer) else pass_start_pos,
+            exit_ball_pos=pass_kick_pos,
+        )
+        state.add_ball_segment(t_start, round(t_start + turn_dur, 3), turn_pos_keys, turn_scale_keys, turn_rot_keys)
+        state.ball_pos = end_turn_pos
+    else:
+        if turn_setting in (False, "none", "False", "false") and (not step.view_override or step.view_override in ("auto", "")):
+            oct_d = get_octant_distance(prev_passer_view, target_passer_view)
+            passer_view = target_passer_view if oct_d <= 1 else prev_passer_view
+        else:
+            passer_view = target_passer_view
+        state.entity_views[passer] = passer_view
+
+    t_pass_start = round(t_start + turn_dur, 3)
+
+    # SSOT Contact-Timing und Contact-Anchor für den Pass aus Action-Config laden
+    actual_pass_action = step.action_override or pass_action
+    contact_sec, contact_anc = load_action_contact_timing(
+        ctx.project_root, passer, actual_pass_action, passer_view
+    )
+    t_kick = round(t_pass_start + contact_sec, 3)
+
+    # ── Erkennung von Direktabnahmen / Kopfbällen / Fallrückziehern (Flanke -> Abschluss) ──────────
+    direct_finish_step = None
+    finish_action = None
+    rec_finish_view = "CAM_back"
+    finish_contact_sec = 0.0
+    rec_contact_anc_x = 0.0
+    rec_contact_anc_y = 0.0
+    landing_z = 0.0
+    is_scissor = False
+    dur_turn_180 = 0.0
+    t_turn_start = 0.0
+
+    if next_step and next_step.step_type == "finish":
+        next_shooter = resolve_actor_id(next_step.actor, ctx.playbook, default_role="striker")
+        if next_shooter == receiver:
+            direct_finish_step = next_step
+            f_type = (next_step.finish_type or ("header" if is_flank_step else "powershot")).lower()
+            f_foot = getattr(next_step, "finish_foot", None) or "right"
+
+            if next_step.action_override:
+                finish_action = next_step.action_override
+            elif f_type in ("header", "flying_header"):
+                finish_action = "header"
+            elif f_type in ("volley", "power", "powershot"):
+                finish_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+            elif f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
+                finish_action = "scissor_kick_l" if f_foot in ("left", "l") else "scissor_kick_r"
+            elif f_type in ("tap_in", "tapin", "square_finish"):
+                finish_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
+            elif f_type == "chip":
+                finish_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
+            else:
+                finish_action = "header" if is_flank_step else ("powershot_l" if f_foot in ("left", "l") else "powershot_r")
+
+            is_scissor = (
+                f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick")
+                or "scissor_kick" in str(finish_action)
+            )
+
+            if is_scissor:
+                # Scissor Kick wird mit dem Rücken zum Tor ausgeführt -> Gesicht zur Kamera (CAM_front)
+                rec_finish_view = rotate_cam_view("CAM_front", ctx.view_id_str)
+                dur_turn_180 = get_action_duration("fast_turn_180", 0.7)
+            else:
+                goal_dx, goal_dy = (0.0, -1.0) if ctx.is_front else ((1.0, 0.0) if ctx.is_away_goal else (-1.0, 0.0))
+                def_v = "CAM_back" if ctx.is_front else ("CAM_side_right" if ctx.is_away_goal else "CAM_side_left")
+                rec_finish_view = determine_step_view(
+                    next_step, goal_dx, goal_dy, ctx,
+                    current_view=state.entity_views.get(receiver),
+                    default_front=def_v
+                )
+
+            finish_contact_sec, _ = load_action_contact_timing(
+                ctx.project_root, receiver, finish_action, rec_finish_view
+            )
+            p_sc_rec = get_player_scale(pass_target_pos[1], ctx.bg_ctx)
+            from pipeline.playbook_helpers import get_action_contact_screen_offset
+            rec_contact_anc_x, rec_contact_anc_y = get_action_contact_screen_offset(
+                finish_action, rec_finish_view, p_sc_rec, ctx.project_root / "config" / "actions"
+            )
+            landing_z = max(0.0, -rec_contact_anc_y)
+
+    elif next_step is not None:
+        chosen_rv = getattr(step, "receiver_view", None)
+        if chosen_rv and chosen_rv not in ("auto", None, ""):
+            rec_arr_view = chosen_rv
+        elif receiver in state.entity_positions or getattr(step, "receiver_start_pos", None):
+            r_s = (
+                resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
+                if getattr(step, "receiver_start_pos", None)
+                else state.entity_positions[receiver]
+            )
+            rec_arr_view = determine_step_view(
+                None,
+                pass_target_pos[0] - r_s[0],
+                pass_target_pos[1] - r_s[1],
+                ctx,
+                current_view=state.entity_views.get(receiver),
+                default_front="CAM_back",
+            )
+        else:
+            rec_arr_view = state.entity_views.get(receiver, "CAM_back")
+        rec_next_ball = _predict_next_step_ball_target(receiver, pass_target_pos, rec_arr_view, next_step, state, ctx)
+        if rec_next_ball is not None:
+            rec_contact_anc_x = round(rec_next_ball[0] - pass_target_pos[0], 2)
+            rec_contact_anc_y = round(rec_next_ball[1] - pass_target_pos[1], 2)
+
+    if direct_finish_step:
+        # Mindestflugdauer, damit der Schütze anlaufen, sich ggf. um 180° drehen und hochspringen kann
+        min_flight = round(finish_contact_sec + dur_turn_180 + 0.15, 3)
+        flight_dur = max(flight_dur, min_flight)
+
+    # Athletische Synchronisation: Ballflugdauer an den Laufweg des Abnehmers anpassen,
+    # damit dieser niemals übermenschliche Sprintgeschwindigkeiten (> 220 px/s) ausführen muss.
+    rec_pos_for_flight = (
+        resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
+        if getattr(step, "receiver_start_pos", None)
+        else state.entity_positions.get(receiver)
+    )
+    if rec_pos_for_flight is not None:
+        rec_free_t = state.entity_end_times.get(receiver, 0.0) if receiver in state.entity_positions else 0.0
+        dist_rec_flight = math.hypot(pass_target_pos[0] - rec_pos_for_flight[0], pass_target_pos[1] - rec_pos_for_flight[1])
+        if dist_rec_flight > 30.0:
+            max_rec_sprint = 220.0
+            needed_rec_time = dist_rec_flight / max_rec_sprint
+            pre_kick_rec_avail = max(0.0, t_kick - rec_free_t)
+            post_flight_contact = finish_contact_sec if direct_finish_step else 0.0
+            min_flight_runner = round(needed_rec_time - pre_kick_rec_avail + post_flight_contact, 3)
+            if min_flight_runner > flight_dur:
+                flight_dur = max(flight_dur, min(2.5, min_flight_runner))
+
+    t_arrive = round(t_kick + flight_dur, 3)
+    t_finish_start = round(t_arrive - finish_contact_sec, 3) if direct_finish_step else t_arrive
+    t_turn_start = round(t_finish_start - dur_turn_180, 3) if is_scissor else t_finish_start
+
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+    p_sc_passer = get_player_scale(pass_start_pos[1], ctx.bg_ctx)
+    anc_x, anc_y = get_action_contact_screen_offset(
+        actual_pass_action, passer_view, p_sc_passer, ctx.project_root / "config" / "actions"
+    )
+    kick_ball_pos = (pass_start_pos[0] + anc_x, pass_start_pos[1] + anc_y)
+    start_z = 0.0 if not getattr(step, "is_aerial_kick", False) else max(0.0, -anc_y)
+
+    # SSOT Landing-Target: Ball landet exakt am contact_anchor (z.B. Stirn/Kopf bei Kopfball, Volleyfuß oder Annahmefuß)
+    ball_target_x = round(pass_target_pos[0] + rec_contact_anc_x, 2)
+    ball_target_y = round(pass_target_pos[1] + rec_contact_anc_y, 2)
+
+    # Passer: Pass- / Flanken-Animation
+    pass_dur = round(contact_sec + (0.50 if is_flank_step else 0.35), 3)
+    state.schedule_actor_action(
+        actor=passer,
+        action_id=actual_pass_action,
+        t_start=t_pass_start,
+        dur=pass_dur,
+        start_pos=pass_start_pos,
+        target_pos=pass_start_pos,
+        view=passer_view,
+        loop=False,
+    )
+
+    # Ball Phase 1: Bis zum Treffpunkt ruhig am Fuß / Exit-Anchor halten (kein Geister-Rutschen beim Ausholen)
+    b_sc_start = get_step_ball_scale(pass_start_pos[1], ctx)
+    windup_start_pos = state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos
+    if math.hypot(windup_start_pos[0] - kick_ball_pos[0], windup_start_pos[1] - kick_ball_pos[1]) <= 60.0 * max(0.25, p_sc_passer):
+        kick_ball_pos = windup_start_pos
+    p1_pos = [
+        {"t": t_pass_start, "x": windup_start_pos[0], "y": windup_start_pos[1], "ground_y": windup_start_pos[1]},
+        {"t": t_kick, "x": kick_ball_pos[0], "y": kick_ball_pos[1], "ground_y": kick_ball_pos[1]},
+    ]
+    p1_scale = [{"t": t_pass_start, "s": b_sc_start}, {"t": t_kick, "s": b_sc_start}]
+    p1_rot = [{"t": t_pass_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+    state.add_ball_segment(t_pass_start, t_kick, p1_pos, p1_scale, p1_rot)
+
+    # Ball Phase 2: Flugbahn (Parabel oder flacher Rollball) vom Treffpunkt zum Ziel-Anchor
+    flight_keys = 16 if (is_flank_step or style == "chip") else 10
+    p2_pos = []
+    p2_scale = []
+    p2_rot = []
+    dx_flight = ball_target_x - kick_ball_pos[0]
+    rot_sign = -1.0 if dx_flight < -10.0 else 1.0
+    spin_deg = 720.0 if is_flank_step else 540.0
+    is_ground_pass = (apex_height <= 0.0) and not is_flank_step and (style != "chip")
+
+    for i in range(flight_keys + 1):
+        p = float(i) / flight_keys
+        t_curr = round(t_kick + (p * flight_dur), 4)
+        cur_x = kick_ball_pos[0] + p * (ball_target_x - kick_ball_pos[0])
+        ground_y = kick_ball_pos[1] + p * (pass_target_pos[1] - kick_ball_pos[1])
+        z_arc = (1.0 - p) * start_z + p * landing_z + math.sin(p * math.pi) * apex_height
+
+        # Authentischer Rasen-Bounce / Skip-Effekt für flache Pässe
+        if is_ground_pass and landing_z <= 5.0:
+            skip_bounce = abs(math.sin(p * 2.0 * math.pi)) * ((1.0 - p) ** 1.5) * (18.0 * p_sc_passer)
+            z_arc += skip_bounce
+
+        cur_y = ground_y - z_arc
+        b_sc = get_step_ball_scale(ground_y, ctx)
+        p2_pos.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(ground_y, 2)})
+        p2_scale.append({"t": t_curr, "s": round(b_sc, 3)})
+        p2_rot.append({"t": t_curr, "r": round(rot_sign * p * spin_deg, 1)})
+
+    state.add_ball_segment(t_kick, t_arrive, p2_pos, p2_scale, p2_rot)
+
+    # ── Receiver: Intelligenter Laufweg und Timing-Synchronisation ────────────
+    r_cfg = load_timing_config(ctx.project_root).get("receiver", {})
+    nat_speed = float(r_cfg.get("default_run_speed", 125.0))
+    min_speed = float(r_cfg.get("min_run_speed", 85.0))
+
+    chosen_rec_view = getattr(step, "receiver_view", None)
+    chosen_rec_act = getattr(step, "receiver_action", None) or "fast_run"
+    target_rec_time = t_turn_start if is_scissor else (t_finish_start if direct_finish_step else t_arrive)
+
+    if receiver in state.entity_positions:
+        # Case A: Receiver existiert bereits auf dem Platz (z.B. Doppelpass-Rückkehrer)
+        if step.receiver_start_pos:
+            rec_start = resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, state.entity_positions[receiver])
+        else:
+            rec_start = state.entity_positions[receiver]
+
+        dx_rec = round(pass_target_pos[0] - rec_start[0], 2)
+        dy_rec = round(pass_target_pos[1] - rec_start[1], 2)
+        dist_rec = math.hypot(dx_rec, dy_rec)
+
+        if chosen_rec_view and chosen_rec_view not in ("auto", None, ""):
+            rec_view = chosen_rec_view
+        else:
+            rec_view = determine_step_view(None, dx_rec, dy_rec, ctx, current_view=state.entity_views.get(receiver), default_front="CAM_back")
+
+        # Wenn der Receiver bereits frei ist (z.B. nach eigenem Pass oder Drehung),
+        # berechnen wir das gesamte Zeitfenster bis zum Balltreffpunkt.
+        rec_free_time = state.entity_end_times.get(receiver, 0.0)
+        total_avail_window = max(0.2, round(target_rec_time - rec_free_time, 3))
+
+        if dist_rec < 8.0 or chosen_rec_act == "idle":
+            # Bereits am Zielort oder explizit Idle gewählt
+            state.schedule_actor_action(
+                actor=receiver,
+                action_id="idle",
+                t_start=rec_free_time,
+                dur=total_avail_window,
+                start_pos=rec_start,
+                target_pos=rec_start,
+                view=rec_view,
+                loop=True
+            )
+        else:
+            speed_from_free = dist_rec / total_avail_window
+            if speed_from_free >= min_speed:
+                # Kontinuierlicher, flüssiger Lauf ohne künstliche Standpause!
+                # Startet sofort nach Ende der vorherigen Aktion (z.B. Doppelpass-Laufweg in die Tiefe)
+                state.schedule_actor_action(
+                    actor=receiver,
+                    action_id=chosen_rec_act,
+                    t_start=rec_free_time,
+                    dur=total_avail_window,
+                    start_pos=rec_start,
+                    target_pos=pass_target_pos,
+                    view=rec_view,
+                    loop=True
+                )
+            elif style in ("through_ball", "square_pass", "cutback"):
+                # Schnittstellenpass / Querpass / Cutback: Receiver sprintet im vollen Lauf (fast_run) ohne Standpause
+                state.schedule_actor_action(
+                    actor=receiver,
+                    action_id="fast_run",
+                    t_start=rec_free_time,
+                    dur=total_avail_window,
+                    start_pos=rec_start,
+                    target_pos=pass_target_pos,
+                    view=rec_view,
+                    loop=True
+                )
+            else:
+                # Distanz ist kurz, sodass ein Dauerlauf zu langsam wäre (< min_speed).
+                # Aufteilung in natürliches Warten (idle) und getimten Antritt zum Ball:
+                run_dur = round(max(0.35, min(total_avail_window, dist_rec / nat_speed)), 3)
+                idle_dur = round(total_avail_window - run_dur, 3)
+
+                if idle_dur > 0.05:
+                    idle_view = state.entity_views.get(receiver, rec_view)
+                    state.schedule_actor_action(
+                        actor=receiver,
+                        action_id="idle",
+                        t_start=rec_free_time,
+                        dur=idle_dur,
+                        start_pos=rec_start,
+                        target_pos=rec_start,
+                        view=idle_view,
+                        loop=True
+                    )
+                state.schedule_actor_action(
+                    actor=receiver,
+                    action_id=chosen_rec_act,
+                    t_start=round(rec_free_time + idle_dur, 3),
+                    dur=run_dur,
+                    start_pos=rec_start,
+                    target_pos=pass_target_pos,
+                    view=rec_view,
+                    loop=True
+                )
+    else:
+        # Case B: Receiver wird neu gespawnt (z.B. Füllkrug beim ersten Pass)
+        if step.receiver_start_pos:
+            rec_start = resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
+            run_dx = pass_target_pos[0] - rec_start[0]
+            run_dy = pass_target_pos[1] - rec_start[1]
+            dist_rec = math.hypot(run_dx, run_dy)
+            eff_rec_start = 0.0
+            avail_dur = max(0.2, round(target_rec_time - eff_rec_start, 3))
+        else:
+            # Automatischer realistischer Anlaufweg basierend auf Passflugzeit
+            eff_rec_start = t_start
+            avail_dur = max(0.2, round(target_rec_time - t_start, 3))
+            min_dist = float(r_cfg.get("min_approach_dist_px", 60.0))
+            max_dist = float(r_cfg.get("max_approach_dist_px", 160.0))
+            approach_dist = min(max_dist, max(min_dist, round(nat_speed * avail_dur, 1)))
+
+            if not ctx.is_front:
+                # In Side-View: Tor liegt horizontal auf der X-Achse (Home: -X links, Away: +X rechts)
+                is_away = bool(getattr(ctx, "is_away_goal", False) or getattr(ctx.pitch, "is_away", False))
+                goal_dir_x = 1.0 if is_away else -1.0
+                if abs(dx_p) > 20.0:
+                    dir_x = goal_dir_x
+                    dir_y = 0.3 * (1.0 if dy_p >= 0 else -1.0)
+                else:
+                    dir_x = goal_dir_x
+                    dir_y = 0.0
+            else:
+                # Vektorielle Anlaufrichtung: Dem Pass entgegen und aufs Tor zu (Front-View: Tor bei -Y)
+                if dy_p < -10.0:
+                    dir_x = 0.5 * (1.0 if dx_p >= 0 else -1.0) if abs(dx_p) > 20.0 else 0.0
+                    dir_y = -1.0
+                elif dy_p > 10.0:
+                    dir_x = -0.5 * (1.0 if dx_p >= 0 else -1.0)
+                    dir_y = 1.0
+                else:
+                    dir_x = -1.0 if dx_p >= 0 else 1.0
+                    dir_y = -0.3
+
+            norm_dir = math.hypot(dir_x, dir_y)
+            ux = dir_x / norm_dir if norm_dir > 0 else (goal_dir_x if not ctx.is_front else 0.0)
+            uy = dir_y / norm_dir if norm_dir > 0 else (0.0 if not ctx.is_front else -1.0)
+
+            rec_start_x = round(pass_target_pos[0] - ux * approach_dist, 1)
+            rec_start_y = round(pass_target_pos[1] - uy * approach_dist, 1)
+            rec_start = (rec_start_x, rec_start_y)
+            run_dx = pass_target_pos[0] - rec_start_x
+            run_dy = pass_target_pos[1] - rec_start_y
+            dist_rec = math.hypot(run_dx, run_dy)
+
+        if chosen_rec_view and chosen_rec_view not in ("auto", None, ""):
+            rec_view = chosen_rec_view
+        else:
+            rec_view = determine_step_view(None, run_dx, run_dy, ctx, current_view=None, default_front="CAM_back")
+
+        if dist_rec < 8.0 or chosen_rec_act == "idle":
+            state.schedule_actor_action(
+                actor=receiver,
+                action_id="idle",
+                t_start=eff_rec_start,
+                dur=avail_dur,
+                start_pos=rec_start,
+                target_pos=rec_start,
+                view=rec_view,
+                loop=True
+            )
+        else:
+            speed_avail = dist_rec / avail_dur
+            if speed_avail < min_speed and style not in ("through_ball", "square_pass", "cutback"):
+                run_dur = round(max(0.35, min(avail_dur, dist_rec / nat_speed)), 3)
+                idle_dur = round(avail_dur - run_dur, 3)
+                if idle_dur > 0.05:
+                    idle_view = state.entity_views.get(receiver, rec_view)
+                    state.schedule_actor_action(
+                        actor=receiver,
+                        action_id="idle",
+                        t_start=eff_rec_start,
+                        dur=idle_dur,
+                        start_pos=rec_start,
+                        target_pos=rec_start,
+                        view=idle_view,
+                        loop=True
+                    )
+                state.schedule_actor_action(
+                    actor=receiver,
+                    action_id=chosen_rec_act,
+                    t_start=round(eff_rec_start + idle_dur, 3),
+                    dur=run_dur,
+                    start_pos=rec_start,
+                    target_pos=pass_target_pos,
+                    view=rec_view,
+                    loop=True
+                )
+            else:
+                state.schedule_actor_action(
+                    actor=receiver,
+                    action_id=chosen_rec_act,
+                    t_start=eff_rec_start,
+                    dur=avail_dur,
+                    start_pos=rec_start,
+                    target_pos=pass_target_pos,
+                    view=rec_view,
+                    loop=True
+                )
+
+    if is_scissor:
+        turn_view = state.entity_views.get(receiver, "CAM_back")
+        state.schedule_actor_action(
+            actor=receiver,
+            action_id="fast_turn_180",
+            t_start=t_turn_start,
+            dur=dur_turn_180,
+            start_pos=pass_target_pos,
+            target_pos=pass_target_pos,
+            view=turn_view,
+            loop=False,
+        )
+        state.entity_views[receiver] = rec_finish_view
+
+    pass_info = {
+        "passer": passer,
+        "receiver": receiver,
+        "pass_start_pos": pass_start_pos,
+        "pass_target_pos": pass_target_pos,
+        "t_pass_start": round(t_pass_start, 3),
+        "t_pass_kick": round(t_kick, 3),
+        "t_pass_arrive": round(t_arrive, 3),
+        "pass_style": style,
+        "is_flank_step": is_flank_step,
+    }
+    state.last_pass_info = pass_info
+
+    if direct_finish_step:
+        state.last_passer_pos = pass_start_pos
+        state.last_passer_actor = passer
+        state.current_time = round(t_finish_start, 3)
+        state.ball_pos = (ball_target_x, ball_target_y)
+        state.ball_carrier = receiver
+        state.direct_flank_finish = {
+            "shooter": receiver,
+            "t_arrive": t_arrive,
+            "t_finish_start": t_finish_start,
+            "ball_contact_pos": (ball_target_x, ball_target_y),
+            "contact_sec": finish_contact_sec,
+            "contact_anc": {"x": rec_contact_anc_x, "y": rec_contact_anc_y},
+            "finish_action": finish_action,
+            "shooter_view": rec_finish_view,
+            "is_scissor": is_scissor,
+            "pre_scissor_view": turn_view if is_scissor else None,
+        }
+    else:
+        state.last_passer_pos = pass_start_pos
+        state.last_passer_actor = passer
+        state.current_time = round(t_arrive, 3)
+        state.ball_pos = (ball_target_x, ball_target_y)
+        state.ball_carrier = receiver
+        state.direct_flank_finish = None
+
+
+
+def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepContext) -> Dict[str, Any]:
+    """Initialer Torschuss bei einem Abstauber / Rebound:
+    Der Schütze zieht ab, der Torwart wehrt nach vorne ab (gk_block_short oder Hechtparade),
+    der Ball springt an die Rebound-Koordinate im Strafraum, und der Torwart friert regungslos
+    am Boden ein (Keeper Freeze Rule), während der Nachschuss-Schütze bereits einläuft.
+    """
+    shooter = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="striker")
+    gk_actor = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="gk")
+    t_start = state.current_time
+
+    shooter_cur_pos = state.entity_positions.get(shooter)
+    if step.start_pos:
+        shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, shooter_cur_pos or state.ball_pos or (1280.0, 720.0))
+    elif shooter_cur_pos:
+        shot_pos = shooter_cur_pos
+    elif state.mode_timeline and state.ball_pos:
+        shot_pos = state.ball_pos
+    else:
+        shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
+
+    f_type = (step.finish_type or "power").lower()
+    f_foot = getattr(step, "finish_foot", None) or "right"
+    f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+    if step.action_override:
+        f_action = step.action_override
+
+    shooter_view = determine_step_view(
+        step, 0.0, -1.0, ctx, current_view=state.entity_views.get(shooter), default_front="CAM_back"
+    )
+    contact_sec, contact_anc = load_action_contact_timing(
+        ctx.project_root, shooter, f_action, shooter_view
+    )
+    t_kick = round(t_start + contact_sec, 3)
+    shot_act_dur = get_action_duration(f_action, round(contact_sec + 0.77, 3))
+    state.schedule_actor_action(
+        actor=shooter,
+        action_id=f_action,
+        t_start=t_start,
+        dur=shot_act_dur,
+        start_pos=shot_pos,
+        target_pos=shot_pos,
+        view=shooter_view,
+        loop=False
+    )
+
+    p_sc = get_player_scale(shot_pos[1], ctx.bg_ctx)
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+    anc_x, anc_y = get_action_contact_screen_offset(
+        f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"
+    )
+    ball_sx = round(shot_pos[0] + anc_x, 1)
+    ball_sy = round(shot_pos[1] + anc_y, 1)
+
+    b_sc_shot = get_step_ball_scale(shot_pos[1], ctx)
+    start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
+    hold_pos = [
+        {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
+        {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+    ]
+    hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
+    hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+    state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
+
+    target_str = step.finish_target or "goal_right_corner"
+    is_post_hit = (step.outcome == "miss_post" or "post" in str(step.outcome).lower())
+    lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+    rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+    goal_mid_x = (float(lp.get("x", 1090.5)) + float(rp.get("x", 1468.0))) / 2.0 if ("x" in lp and "x" in rp) else 1280.0
+
+    if is_post_hit:
+        is_left_post = "left" in target_str.lower()
+        post_prefix = "left" if is_left_post else "right"
+        is_high = any(k in target_str.lower() for k in ("crossbar", "corner", "high", "top", "latte"))
+
+        # Exact anchor from pitch.goal_targets (synced across front_view and side_view)
+        post_anchor_bottom = ctx.pitch.goal_targets.get(f"{post_prefix}_post_goalline") or ctx.pitch.goal_targets.get(f"goal_{post_prefix}_post_goalline")
+        post_anchor_top = ctx.pitch.goal_targets.get(f"{post_prefix}_crossbar") or ctx.pitch.goal_targets.get(f"goal_{post_prefix}_crossbar")
+
+        if post_anchor_bottom and post_anchor_top:
+            if is_high:
+                target_x = float(post_anchor_top["x"])
+                target_y = float(post_anchor_top["y"])
+            else:
+                # Pfostentreffer deterministisch auf ca. 30% Pfostenhöhe (Unterkante bis Latte)
+                target_x = float(post_anchor_bottom["x"])
+                target_y = float(post_anchor_bottom["y"]) - 0.30 * (float(post_anchor_bottom["y"]) - float(post_anchor_top["y"]))
+        elif post_anchor_bottom:
+            target_x = float(post_anchor_bottom["x"])
+            target_y = float(post_anchor_bottom["y"])
+        else:
+            post_ly = -3.66 if is_left_post else 3.66
+            post_lx = 52.5 if ctx.is_away_goal else -52.5
+            target_x, target_y = resolve_pos_to_screen([post_lx, post_ly], ctx.pitch, (1280.0, 706.0))
+
+        bt = {
+            "ball_tx": round(target_x, 1),
+            "ball_ty": round(target_y, 1),
+            "target_side": post_prefix,
+            "is_in_gk_corner": False,
+            "target_modulated": False,
+            "original_ball_tx": round(target_x, 1),
+            "original_ball_ty": round(target_y, 1),
+            "is_high": is_high,
+        }
+    else:
+        bt = resolve_ball_target(
+            target_lower=target_str.lower(),
+            is_away_goal=ctx.is_away_goal,
+            goal_targets=ctx.pitch.goal_targets,
+            gk_behavior="block",
+            is_goal=False,
+            fallback_tx=1280.0,
+            fallback_ty=706.5,
+            gk_base_x=goal_mid_x,
+        )
+        # Echte TW-Parade (Abklatscher): Garantiert deutlichen Abstand zum Pfosten, damit
+        # der Ball sichtbar auf den Torwarthandschuhen und keinesfalls am Pfosten einschlägt.
+        lp_x = float(lp.get("x", 1090.5)) if isinstance(lp, dict) else 1090.5
+        rp_x = float(rp.get("x", 1468.0)) if isinstance(rp, dict) else 1468.0
+        post_margin = 65.0
+        if ctx.is_front:
+            bt["ball_tx"] = round(max(lp_x + post_margin, min(rp_x - post_margin, bt["ball_tx"])), 1)
+            bt["ball_ty"] = round(max(585.0, bt["ball_ty"]), 1)
+
+    dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
+    flight_dur = round(max(0.40, min(0.85, dist_px / 650.0)), 3)
+    t_contact = round(t_kick + flight_dur, 3)
+
+    # Ballflug Segment 1: Schuss zum Torwart
+    b_sc_target = get_step_ball_scale(bt["ball_ty"], ctx)
+    shot_pos_keys = [
+        {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": shot_pos[1]},
+        {"t": t_contact, "x": bt["ball_tx"], "y": bt["ball_ty"], "ground_y": bt["ball_ty"]},
+    ]
+    shot_scale_keys = [{"t": t_kick, "s": b_sc_shot}, {"t": t_contact, "s": b_sc_target}]
+    shot_rot_keys = [{"t": t_kick, "r": 0.0}, {"t": t_contact, "r": 720.0}]
+    state.add_ball_segment(t_kick, t_contact, shot_pos_keys, shot_scale_keys, shot_rot_keys)
+
+    # Torwart wehrt ab und friert am Boden ein (Keeper Freeze Rule)
+    is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
+    gk_view = ("CAM_side_left" if is_away_for_gk else "CAM_side_right") if not ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
+    shot_context = {
+        "t_kick": t_kick,
+        "flight_duration": flight_dur,
+        "ball_tx": bt["ball_tx"],
+        "ball_ty": bt["ball_ty"],
+        "ball_sx": ball_sx,
+        "ball_sy": ball_sy,
+        "target_side": bt["target_side"],
+        "is_goal": False,
+        "is_away": ctx.is_away_goal,
+        "gk_view": gk_view,
+        "total_duration": t_contact + 4.5,
+        "gk_behavior": "dive" if is_post_hit else "block",
+        "block_direction": "ins_feld",
+        "target": target_str,
+    }
+    gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
+    if hasattr(gk_pb, "cast") and gk_pb.cast:
+        if hasattr(gk_pb.cast, "gk"):
+            gk_pb.cast.gk = gk_actor
+        elif isinstance(gk_pb.cast, dict):
+            gk_pb.cast["gk"] = gk_actor
+    gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+
+    # Ballflug Segment 2: Abpraller / Rebound in den Strafraum
+    reb_target = resolve_pos_to_screen(getattr(step, "rebound_pos", None) or (1120.0, 780.0), ctx.pitch, (1120.0, 780.0))
+    t_reb_dur = 0.40
+    t_rebound = round(t_contact + t_reb_dur, 3)
+    b_sc_reb = get_step_ball_scale(reb_target[1], ctx)
+    reb_pos_keys = [
+        {"t": t_contact, "x": bt["ball_tx"], "y": bt["ball_ty"], "ground_y": bt["ball_ty"]},
+        {"t": round(t_contact + 0.20, 3), "x": round((bt["ball_tx"] + reb_target[0]) / 2.0, 1), "y": round((bt["ball_ty"] + reb_target[1]) / 2.0 - 25.0, 1), "ground_y": round((bt["ball_ty"] + reb_target[1]) / 2.0, 1)},
+        {"t": t_rebound, "x": reb_target[0], "y": reb_target[1], "ground_y": reb_target[1]},
+    ]
+    reb_scale_keys = [{"t": t_contact, "s": b_sc_target}, {"t": t_rebound, "s": b_sc_reb}]
+    reb_rot_keys = [{"t": t_contact, "r": 720.0}, {"t": t_rebound, "r": 1080.0}]
+    state.add_ball_segment(t_contact, t_rebound, reb_pos_keys, reb_scale_keys, reb_rot_keys)
+
+    state.ball_pos = reb_target
+    state.ball_carrier = None
+    state.current_time = t_rebound
+    state.rebound_info = {
+        "t_kick_1": t_kick,
+        "t_contact": t_contact,
+        "t_rebound": t_rebound,
+        "reb_target": reb_target,
+    }
+    return {
+        "gk_entity": gk_entity,
+        "t_rebound": t_rebound,
+        "rebound_pos": reb_target,
+        "is_post_hit": is_post_hit,
+        "t_post": t_contact if is_post_hit else None,
+    }
+
+
+# ── 5. FINISH STEP ────────────────────────────────────────────────────────────
+
+def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> Dict[str, Any]:
+    """Abschluss aufs Tor (Powershot, Finesse, Header, Volley) mit vollständiger
+    Torwart-, Tornetz- und Banden-Kinetik, Contact-Timing und Contact-Anchor.
+    """
+    shot_mod = getattr(step, "shot_modifier", None) or getattr(ctx.playbook, "shot_modifier", None)
+    is_deflected = (shot_mod == "deflected" or bool(getattr(step, "is_deflected", False)) or bool(getattr(ctx.playbook, "is_deflected", False)))
+    shooter = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="striker")
+    if is_deflected:
+        gk_actor = resolve_actor_id(None, ctx.playbook, default_role="gk")
+        def_actor = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="defender")
+    else:
+        gk_actor = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="gk")
+        def_actor = resolve_actor_id(None, ctx.playbook, default_role="defender")
+    t_start = state.current_time
+
+    # Regisseur-Treue & Standposition des Schützen:
+    # Priorität 1: Wenn step.start_pos explizit gesetzt ist -> exakt dort schießen
+    # Priorität 2: Wenn der Schütze bereits an einer Position steht -> exakt dort schießen
+    # Priorität 3: Ballposition oder Spielfeldmitte als Fallback
+    shooter_cur_pos = state.entity_positions.get(shooter)
+    if step.start_pos:
+        shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, shooter_cur_pos or state.ball_pos or (1280.0, 720.0))
+    elif shooter_cur_pos:
+        shot_pos = shooter_cur_pos
+    elif state.mode_timeline and state.ball_pos:
+        shot_pos = state.ball_pos
+    else:
+        shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
+
+    direct_flank = getattr(state, "direct_flank_finish", None)
+    is_direct_flank = bool(direct_flank and direct_flank.get("shooter") == shooter)
+
+    rebound_direct = getattr(state, "rebound_direct_finish", None)
+    is_rebound_direct = bool(rebound_direct and rebound_direct.get("shooter") == shooter)
+
+    f_type = (step.finish_type or "powershot").lower()
+    f_foot = getattr(step, "finish_foot", None) or "right"
+    if direct_flank and direct_flank.get("finish_action"):
+        f_action = direct_flank["finish_action"]
+    elif f_type in ("tap_in", "tapin", "square_finish"):
+        f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
+    elif f_type in ("power", "powershot", "volley"):
+        f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+    elif f_type == "chip":
+        f_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
+    elif f_type in ("header", "flying_header"):
+        f_action = "header"
+    elif f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
+        f_action = "scissor_kick_l" if f_foot in ("left", "l") else "scissor_kick_r"
+    else:
+        f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+
+    if step.action_override:
+        f_action = step.action_override
+
+    is_scissor = (
+        f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick")
+        or "scissor_kick" in str(f_action)
+    )
+
+    if direct_flank and direct_flank.get("shooter_view"):
+        shooter_view = direct_flank["shooter_view"]
+    elif is_scissor:
+        shooter_view = rotate_cam_view("CAM_front", ctx.view_id_str)
+    elif step.view_override and step.view_override not in ("auto", None, ""):
+        shooter_view = step.view_override
+    else:
+        prev_shooter_view = state.entity_views.get(shooter, "CAM_back")
+        lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+        rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+        goal_mid_x = (float(lp.get("x", 1090.5)) + float(rp.get("x", 1468.0))) / 2.0 if ("x" in lp and "x" in rp) else 1280.0
+        target_str = step.finish_target or "goal_left_corner"
+        is_goal = (step.outcome == "goal")
+        bt_temp = resolve_ball_target(
+            target_lower=target_str.lower(),
+            is_away_goal=ctx.is_away_goal,
+            goal_targets=ctx.pitch.goal_targets,
+            is_goal=is_goal,
+            gk_base_x=goal_mid_x,
+        )
+        target_shot_view = resolve_actor_view_from_vectors(
+            shot_pos,
+            (bt_temp["ball_tx"], bt_temp["ball_ty"]),
+            camera_view=ctx.view_id_str,
+            fallback_view=prev_shooter_view,
+            use_eight_way=is_eight_way_active(ctx),
+        )
+        oct_d = get_octant_distance(prev_shooter_view, target_shot_view)
+        shooter_view = target_shot_view if oct_d <= 1 else prev_shooter_view
+
+    state.entity_views[shooter] = shooter_view
+
+    # SSOT Contact-Timing & Contact-Anchor aus Action-Config laden
+    contact_sec, contact_anc = load_action_contact_timing(
+        ctx.project_root, shooter, f_action, shooter_view
+    )
+
+    # Sofortiger Rebound-Tap-In ohne 400ms Ball-Klebezeit:
+    # Ausholphase beginnt exakt bei (t_rebound - contact_sec), sodass Fußkontakt == t_rebound!
+    rebound_info = getattr(state, "rebound_info", None)
+    is_zero_stick_rebound = False
+    if is_rebound_direct:
+        t_reb_target = float(rebound_direct["t_rebound"])
+        t_start = round(max(state.entity_end_times.get(shooter, 0.0), t_reb_target - contact_sec), 3)
+        is_zero_stick_rebound = True
+    elif getattr(state, "is_rebound_sequence", False) and rebound_info and f_type in ("tap_in", "tapin", "square_finish"):
+        t_reb_target = float(rebound_info["t_rebound"])
+        earliest_ok = max(float(rebound_info.get("t_kick_1", 0.0)), state.entity_end_times.get(shooter, 0.0))
+        if t_reb_target - contact_sec >= earliest_ok - 0.02:
+            t_start = round(max(0.0, t_reb_target - contact_sec), 3)
+            is_zero_stick_rebound = True
+
+    # Standalone-Fallback: Falls Scissor Kick ohne vorherige Flanke aufgerufen wird
+    if is_scissor and not is_direct_flank:
+        dur_turn_180 = get_action_duration("fast_turn_180", 0.7)
+        turn_view = state.entity_views.get(shooter, "CAM_back")
+        state.schedule_actor_action(
+            actor=shooter,
+            action_id="fast_turn_180",
+            t_start=t_start,
+            dur=dur_turn_180,
+            start_pos=shot_pos,
+            target_pos=shot_pos,
+            view=turn_view,
+            loop=False,
+        )
+        t_start = round(t_start + dur_turn_180, 3)
+
+    t_kick = round(t_start + contact_sec, 3)
+    if is_zero_stick_rebound and rebound_info:
+        t_kick = round(float(rebound_info["t_rebound"]), 3)
+
+    # Schütze führt Schuss-Animation aus (Dauer aus Config, damit Landung vollständig ausgespielt wird)
+    shot_act_dur = get_action_duration(f_action, round(contact_sec + 0.77, 3))
+    state.schedule_actor_action(
+        actor=shooter,
+        action_id=f_action,
+        t_start=t_start,
+        dur=shot_act_dur,
+        start_pos=shot_pos,
+        target_pos=shot_pos,
+        view=shooter_view,
+        loop=False
+    )
+
+    pre_scissor_view = None
+    if is_scissor:
+        pre_scissor_view = (
+            direct_flank.get("pre_scissor_view")
+            if (direct_flank and direct_flank.get("pre_scissor_view"))
+            else rotate_cam_view("CAM_back", ctx.view_id_str)
+        )
+        # SSOT: Nach dem Scissor Kick schaut der Spieler wieder in der Ausgangscam (CAM_back)
+        state.entity_views[shooter] = pre_scissor_view
+
+    p_sc = get_player_scale(shot_pos[1], ctx.bg_ctx)
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+    anc_x, anc_y = get_action_contact_screen_offset(
+        f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"
+    )
+
+    b_sc_shot = get_step_ball_scale(shot_pos[1], ctx)
+    if is_direct_flank:
+        # Ball kam bereits per Flanke exakt zum Treffpunkt!
+        ball_sx, ball_sy = direct_flank["ball_contact_pos"]
+        state.direct_flank_finish = None
+    elif is_zero_stick_rebound:
+        # Abpraller trifft exakt bei t_kick == t_rebound ein -> 0.0ms Klebezeit & C0-stetig!
+        reb_pos_exact = (
+            rebound_direct["ball_contact_pos"]
+            if is_rebound_direct
+            else (rebound_info["reb_target"] if rebound_info else (state.ball_pos or shot_pos))
+        )
+        ball_sx, ball_sy = round(float(reb_pos_exact[0]), 1), round(float(reb_pos_exact[1]), 1)
+        state.rebound_direct_finish = None
+    else:
+        ball_sx = round(shot_pos[0] + anc_x, 1)
+        ball_sy = round(shot_pos[1] + anc_y, 1)
+
+        # Ball bis zum Treffer halten (gleitet zum Treffpunkt am Fuß)
+        start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
+        hold_pos = [
+            {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
+            {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+        ]
+        hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
+        hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+        state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
+
+    # Tor-Target auflösen
+    target_str = step.finish_target or "goal_left_corner"
+    if f_type == "chip":
+        if "high" in target_str.lower():
+            target_str = "goal_middle"
+        elif "left" in target_str.lower() and "down" not in target_str.lower():
+            target_str = "goal_left_down"
+        elif "right" in target_str.lower() and "down" not in target_str.lower():
+            target_str = "goal_right_down"
+    is_goal = (step.outcome == "goal")
+
+    lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+    rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+    goal_mid_x = (float(lp.get("x", 1090.5)) + float(rp.get("x", 1468.0))) / 2.0 if ("x" in lp and "x" in rp) else 1280.0
+
+    bt = resolve_ball_target(
+        target_lower=target_str.lower(),
+        is_away_goal=ctx.is_away_goal,
+        goal_targets=ctx.pitch.goal_targets,
+        gk_behavior="catch" if step.outcome == "gk_catch" else "block",
+        is_goal=is_goal,
+        fallback_tx=1280.0,
+        fallback_ty=706.5,
+        gk_base_x=goal_mid_x,
+    )
+
+    # Dynamische Flugzeit über Ball-Distanz zum Tor
+    dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
+    flight_dur = round(max(0.50, min(1.05, dist_px / 650.0)), 3)
+    t_goal = t_kick + flight_dur
+
+    # SSOT Trajektorien-Parameter aus ball_and_shots.json laden
+    try:
+        cfg_root = Path(ctx.project_root) / "config"
+        _b_cfg = json.loads((cfg_root / "engine" / "ball_and_shots.json").read_text(encoding="utf-8-sig"))
+        _traj_map = _b_cfg.get("trajectories", {})
+        _traj_cfg = _traj_map.get(f_type, _traj_map.get("power", {}))
+    except Exception:
+        _traj_cfg = {}
+
+    is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
+    if not ctx.is_front:
+        gk_view = "CAM_side_left" if is_away_for_gk else "CAM_side_right"
+    else:
+        gk_view = rotate_cam_view("CAM_front", ctx.view_id_str)
+
+    shot_context = {
+        "t_kick": t_kick,
+        "flight_duration": flight_dur,
+        "ball_tx": bt["ball_tx"],
+        "ball_ty": bt["ball_ty"],
+        "ball_tx_low": bt.get("ball_tx_low", bt["ball_tx"]),
+        "ball_ty_low": bt.get("ball_ty_low", bt["ball_ty"]),
+        "ball_sx": ball_sx,
+        "ball_sy": ball_sy,
+        "ball_sy_ground": shot_pos[1],
+        "passer_pos": getattr(state, "last_passer_pos", None),
+        "passer_actor": getattr(state, "last_passer_actor", None),
+        "last_pass_info": getattr(state, "last_pass_info", None),
+        "passer_setup": getattr(ctx.playbook, "passer_setup", None),
+        "finish_type": getattr(step, "finish_type", None) or getattr(ctx.playbook, "finish_type", None) or f_type,
+        "shot_modifier": getattr(step, "shot_modifier", None) or getattr(ctx.playbook, "shot_modifier", None),
+        "target_side": bt["target_side"],
+        "is_corner": bt["is_corner"],
+        "is_high": bt["is_high"],
+        "is_goal": is_goal,
+        "is_away": ctx.is_away_goal,
+        "gk_view": gk_view,
+        "total_duration": t_goal + 4.0,
+        "gk_behavior": getattr(step, "gk_behavior", None) or getattr(ctx.playbook, "gk_behavior", None) or ("catch" if step.outcome == "gk_catch" else "stay_on_line"),
+        "block_direction": step.block_direction or "ins_feld",
+        "zenith_meters": float(_traj_cfg.get("zenith_meters", 1.5)),
+        "apex_p": float(_traj_cfg.get("apex_p", 0.5)),
+        "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
+        "target": target_str,
+    }
+
+    # Abgefälschter Schuss (Deflection)
+    shot_mod = getattr(step, "shot_modifier", None) or getattr(ctx.playbook, "shot_modifier", None)
+    is_deflected = (shot_mod == "deflected" or bool(getattr(step, "is_deflected", False)) or bool(getattr(ctx.playbook, "is_deflected", False)))
+    t_deflect = None
+    if is_deflected:
+        is_goal = True
+        initial_target = target_str
+        if "right" in initial_target.lower():
+            deflected_target = "goal_left_corner"
+        elif "left" in initial_target.lower():
+            deflected_target = "goal_right_corner"
+        else:
+            deflected_target = "goal_left_corner"
+        
+        bt_def = resolve_ball_target(
+            target_lower=deflected_target.lower(),
+            is_away_goal=ctx.is_away_goal,
+            goal_targets=ctx.pitch.goal_targets,
+            gk_behavior="block",
+            is_goal=True,
+            fallback_tx=1280.0,
+            fallback_ty=706.5,
+            gk_base_x=goal_mid_x,
+        )
+        
+        # Der Schuss startet gezielt auf das ursprüngliche Ziel (z.B. rechte Torecke)
+        init_tx = float(bt["ball_tx"])
+        init_ty = float(bt["ball_ty"])
+        init_ty_low = float(bt.get("ball_ty_low") or (init_ty + 114.0 if ctx.is_front else init_ty + 25.0))
+        
+        # Abfälschpunkt liegt bei 36% der Flugbahn exakt auf dem Vektor zum Initial-Ziel!
+        p_def = 0.36
+        deflect_x = round(shot_pos[0] + (init_tx - shot_pos[0]) * p_def, 1)
+        deflect_ground_y = round(shot_pos[1] + (init_ty_low - shot_pos[1]) * p_def, 1)
+        # Visuelle Ballhöhe beim Treffen der Grätsche (Knie-/Schienbeinhöhe ~20px über Rasen)
+        deflect_y = round(deflect_ground_y - 20.0, 1)
+        t_deflect = round(t_kick + 0.18, 3)
+
+        # Defender block (body_block als realistischer Standard; slide_tackle explizit optional)
+        # WICHTIG: Niemals jump_block oder wall_jump im offenen Spiel verwenden!
+        deflect_style = (
+            getattr(step, "deflect_style", None)
+            or getattr(ctx.playbook, "deflect_style", None)
+            or "body_block"
+        )
+        if not def_actor or def_actor == gk_actor:
+            def_actor = resolve_actor_id(None, ctx.playbook, default_role="defender")
+        if def_actor and def_actor != gk_actor:
+            # Blickrichtung des Verteidigers: Er blickt dem Schützen/anfliegenden Ball entgegen
+            vec_to_shooter_x = shot_pos[0] - deflect_x
+            vec_to_shooter_y = shot_pos[1] - deflect_ground_y
+            def_view = determine_step_view(
+                step,
+                vec_to_shooter_x,
+                vec_to_shooter_y,
+                ctx,
+                current_view=None,
+                default_front="CAM_front"
+            )
+            state.entity_views[def_actor] = def_view
+
+            if deflect_style == "slide_tackle":
+                # Explizite Grätsche: contact_frame=18 (0.60s) exakt auf t_deflect synchronisiert!
+                slide_contact_sec = 18.0 / 30.0
+                t_block_start = round(max(0.0, t_deflect - slide_contact_sec), 3)
+                t_block_dur = get_action_duration("slide_tackle", 1.80)
+                block_action = "slide_tackle"
+                start_block_x = deflect_x - 35.0 if bt["target_side"] == "right" else deflect_x + 35.0
+                start_block_y = deflect_ground_y - 15.0 if ctx.is_front else deflect_ground_y
+            else:
+                # Standard "body_block": Natürliches Ausfall-/Abdrehmanöver (receive_r / receive_l)
+                # mit contact_frame=15 (0.50s) exakt auf t_deflect synchronisiert!
+                block_action = "receive_r" if bt["target_side"] == "right" else "receive_l"
+                block_contact_sec = 15.0 / 30.0
+                t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
+                t_block_dur = get_action_duration(block_action, 1.00)
+                start_block_x = deflect_x - 20.0 if bt["target_side"] == "right" else deflect_x + 20.0
+                start_block_y = deflect_ground_y - 8.0 if ctx.is_front else deflect_ground_y
+
+            state.entity_positions[def_actor] = (start_block_x, start_block_y)
+
+            state.schedule_actor_action(
+                actor=def_actor,
+                action_id=block_action,
+                t_start=t_block_start,
+                dur=t_block_dur,
+                start_pos=(start_block_x, start_block_y),
+                target_pos=(deflect_x, deflect_ground_y),
+                view=def_view,
+                loop=False
+            )
+            state.entity_positions[def_actor] = (deflect_x, deflect_ground_y)
+
+            # Nach dem unglücklichen Abfälschen: Verteidiger bleibt fassungslos stehen
+            t_dis = round(t_block_start + t_block_dur, 3)
+            dur_dis = round(max(1.0, (t_goal + 4.0) - t_dis), 3)
+            state.schedule_actor_action(
+                actor=def_actor,
+                action_id="disappointed",
+                t_start=t_dis,
+                dur=dur_dis,
+                start_pos=(deflect_x, deflect_ground_y),
+                target_pos=(deflect_x, deflect_ground_y),
+                view=def_view,
+                loop=True
+            )
+
+        # Torwart reagiert erst NACH t_kick (Push-Off bei t_kick + 0.12s) auf die ursprüngliche Schussrichtung!
+        gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
+        gk_shot_ctx = dict(shot_context)
+        gk_shot_ctx["is_goal"] = False
+        gk_shot_ctx["is_deflection_reaction"] = True
+        gk_shot_ctx["min_pushoff_after_kick_sec"] = 0.12
+        gk_shot_ctx["target"] = initial_target
+        gk_shot_ctx["ball_tx"] = bt["ball_tx"]
+        gk_shot_ctx["ball_ty"] = bt["ball_ty"]
+        gk_entity, ball_impact = resolve_goalkeeper(gk_pb, gk_shot_ctx, ctx.pitch, ctx.bg_ctx)
+
+        # Ball fliegt abgefälscht ins entgegengesetzte Eck (giftige, glatte 30fps-Parabel)
+        deflect_flight_dur = 0.72
+        t_goal = round(t_deflect + deflect_flight_dur, 3)
+        b_sc_def = get_step_ball_scale(deflect_ground_y, ctx)
+        target_tx = bt_def["ball_tx"]
+        target_ty = bt_def["ball_ty"]
+        target_ty_low = float(bt_def.get("ball_ty_low") or (target_ty + 114.0 if ctx.is_front else target_ty + 25.0))
+        b_sc_goal = get_step_ball_scale(target_ty_low, ctx)
+
+        # Segment 1: Schuss bis Verteidiger (Flug auf Kniehöhe zum Abprallpunkt)
+        b_sc_shot = get_step_ball_scale(shot_pos[1], ctx)
+        shot_keys_1 = [
+            {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": shot_pos[1]},
+            {"t": t_deflect, "x": deflect_x, "y": deflect_y, "ground_y": deflect_ground_y},
+        ]
+        state.add_ball_segment(t_kick, t_deflect, shot_keys_1, [{"t": t_kick, "s": b_sc_shot}, {"t": t_deflect, "s": b_sc_def}], [{"t": t_kick, "r": 0.0}, {"t": t_deflect, "r": 360.0}])
+
+        # Segment 2: Abgefälschte Bogenlampe ins Gegeneck — 30fps-abgetastete glatte Parabel!
+        # C0-stetig an t_deflect und t_goal, physikalisch stetiges ground_y & Tiefenskalierung,
+        # giftige Bogenlampe (arc_lift = 105px, steigt über Keeper und senkt sich ins Eck).
+        n_parabola_steps = max(16, int(round(deflect_flight_dur * 30.0)))
+        arc_lift_px = 105.0 if ctx.is_front else 68.0
+        shot_keys_2 = []
+        scale_keys_2 = []
+        rot_keys_2 = []
+        for k_i in range(n_parabola_steps + 1):
+            u = k_i / float(n_parabola_steps)
+            tk = round(t_deflect + deflect_flight_dur * u, 4)
+            xk = round(deflect_x + (target_tx - deflect_x) * u, 2)
+            gyk = round(deflect_ground_y + (target_ty_low - deflect_ground_y) * u, 2)
+            yk = round(deflect_y + (target_ty - deflect_y) * u - 4.0 * arc_lift_px * u * (1.0 - u), 2)
+            sck = round(get_step_ball_scale(gyk, ctx), 4)
+            rk = round(360.0 + 720.0 * u, 1)
+            shot_keys_2.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+            scale_keys_2.append({"t": tk, "s": sck})
+            rot_keys_2.append({"t": tk, "r": rk})
+        # Exakte Endpunkte garantieren C0-Stetigkeit ohne Rundungsdrift
+        shot_keys_2[0] = {"t": t_deflect, "x": deflect_x, "y": deflect_y, "ground_y": deflect_ground_y}
+        shot_keys_2[-1] = {"t": t_goal, "x": target_tx, "y": target_ty, "ground_y": target_ty_low}
+        scale_keys_2[0] = {"t": t_deflect, "s": b_sc_def}
+        scale_keys_2[-1] = {"t": t_goal, "s": b_sc_goal}
+        state.add_ball_segment(t_deflect, t_goal, shot_keys_2, scale_keys_2, rot_keys_2)
+
+        # Segment 3 & 4: Netzeinschlag, Absinken auf den Torboden und Liegenbleiben im Netz
+        t_drop = round(t_goal + 0.35, 3)
+        t_end_total = max(6.0, round(t_goal + 4.0, 3))
+        z_in_net = 1900.0 if ctx.is_front else 2900.0
+        b_sc_net = get_step_ball_scale(target_ty_low, ctx)
+
+        # Segment 3: Absinken im Netz
+        shot_keys_3 = [
+            {"t": t_goal, "x": target_tx, "y": target_ty, "ground_y": target_ty_low},
+            {"t": round((t_goal + t_drop) / 2.0, 3), "x": round(target_tx + 3.0, 1), "y": round((target_ty + target_ty_low) / 2.0 - 10.0, 1), "ground_y": target_ty_low},
+            {"t": t_drop, "x": target_tx, "y": target_ty_low - 8.0, "ground_y": target_ty_low},
+        ]
+        state.add_ball_segment(
+            t_goal,
+            t_drop,
+            shot_keys_3,
+            [{"t": t_goal, "s": b_sc_goal}, {"t": t_drop, "s": b_sc_net}],
+            [{"t": t_goal, "r": 1080.0}, {"t": t_drop, "r": 1260.0}],
+            z_index=z_in_net,
+            prop_mode_id="ball_flight",
+        )
+
+        # Segment 4: Liegenbleiben im Netz bis zum Videoende (ball_still)
+        shot_keys_4 = [
+            {"t": t_drop, "x": target_tx, "y": target_ty_low - 8.0, "ground_y": target_ty_low},
+            {"t": t_end_total, "x": round(target_tx + 5.0, 1), "y": round(target_ty_low - 5.0, 1), "ground_y": target_ty_low},
+        ]
+        state.add_ball_segment(
+            t_drop,
+            t_end_total,
+            shot_keys_4,
+            [{"t": t_drop, "s": b_sc_net}, {"t": t_end_total, "s": b_sc_net}],
+            [{"t": t_drop, "r": 1260.0}, {"t": t_end_total, "r": 1280.0}],
+            z_index=z_in_net,
+            prop_mode_id="ball_still",
+        )
+
+        shot_context["t_kick"] = t_deflect
+        shot_context["flight_duration"] = deflect_flight_dur
+        shot_context["ball_tx"] = bt_def["ball_tx"]
+        shot_context["ball_ty"] = bt_def["ball_ty"]
+        shot_context["is_goal"] = True
+        shot_context["target"] = deflected_target
+        target_str = deflected_target
+
+    # Torwart auflösen (falls nicht bereits durch Deflection aufgelöst oder durch Rebound übernommen)
+    gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
+    if hasattr(gk_pb, "cast") and gk_pb.cast:
+        if hasattr(gk_pb.cast, "gk"):
+            gk_pb.cast.gk = gk_actor
+        elif isinstance(gk_pb.cast, dict):
+            gk_pb.cast["gk"] = gk_actor
+
+    if not is_deflected and getattr(state, "first_gk_entity", None):
+        gk_entity = state.first_gk_entity
+        ball_impact = {
+            "ball_tx": bt["ball_tx"],
+            "ball_ty": bt["ball_ty"],
+            "t_goal": t_goal,
+            "target_side": bt["target_side"],
+            "is_goal": is_goal,
+            "t_drop": t_goal + 0.35,
+        }
+    elif not is_deflected:
+        gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+    if gk_entity:
+        gk_cfg = load_player_config(gk_actor, ctx.project_root)
+        if "club_id" not in gk_entity or not gk_entity["club_id"]:
+            gk_entity["club_id"] = gk_cfg.get("club_id") or getattr(ctx.playbook, "away_team", "vfb_stuttgart")
+        if "kit_id" not in gk_entity or not gk_entity["kit_id"]:
+            gk_entity["kit_id"] = gk_cfg.get("kit_id") or getattr(ctx.playbook, "away_kit", "gk_away")
+
+    if is_deflected:
+        ball_props = [{
+            "prop_entity_id": "ball",
+            "prop_id": "ball_standard",
+            "prop_mode_id": "ball_flight",
+            "src": "assets/props/ball/ball_standard.png",
+            "z_index": Z_BALL if ctx.is_front else 3150.0,
+            "use_projection_scale": True,
+            "scale_factor": 1.0,
+            "mode_timeline": list(state.mode_timeline)
+        }]
+    else:
+        # Ballphysik (Flug, Netz-Wobble oder Doppel-Bounce an die Bande)
+        ball_props = resolve_shot_physics(
+            playbook=gk_pb,
+            shot_context=shot_context,
+            ball_impact=ball_impact,
+            bg_ctx=ctx.bg_ctx,
+            pitch=ctx.pitch,
+            fps=ctx.fps
+        )
+
+    state.current_time = round(t_goal + 3.0, 3)
+    return {
+        "gk_entity": gk_entity,
+        "ball_props": ball_props,
+        "shot_modifier": "deflected" if is_deflected else getattr(step, "shot_modifier", None),
+        "is_deflected": is_deflected,
+        "t_deflect": t_deflect if is_deflected else None,
+        "is_rebound": bool(getattr(state, "is_rebound_sequence", False)),
+        "t_kick": t_kick,
+        "t_goal": t_goal,
+        "is_goal": is_goal,
+        "shooter": shooter,
+        "target": target_str,
+        "ball_sx": ball_sx,
+        "ball_sy": ball_sy,
+        "ball_tx": bt["ball_tx"],
+        "ball_ty": bt["ball_ty"],
+        "target_side": bt["target_side"],
+        "is_high": bt["is_high"],
+        "is_scissor": is_scissor,
+        "pre_scissor_view": pre_scissor_view
+    }
+
+
+# ── 6. TURN STEP ──────────────────────────────────────────────────────────────
+
+def resolve_turn_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
+    """Explizite Körperdrehung (turn_to_run_l, turn_to_run_r, fast_turn_180).
+    Ermöglicht dem Regisseur die exakte Choreographie für jeden Akteur.
+    Führt bei Ballbesitz den Ball dynamisch entlang der SSOT-Anchors (start -> turn -> exit).
+    """
+    actor = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="striker")
+    default_start = state.entity_positions.get(actor, state.ball_pos)
+    turn_pos = resolve_pos_to_screen(step.start_pos or step.target_pos, ctx.pitch, default_start)
+
+    # Prüfen, ob Akteur den Ball führt
+    b_dist = math.hypot(turn_pos[0] - state.ball_pos[0], turn_pos[1] - state.ball_pos[1]) if state.ball_pos else 999.0
+    has_ball = (state.ball_carrier == actor) or (b_dist < 60.0)
+
+    if has_ball:
+        t_start = state.current_time
+    else:
+        # Off-ball Player: startet sofort, sobald die eigene Voraktion abgeschlossen ist!
+        t_start = state.entity_end_times.get(actor, state.current_time)
+
+    # Die Drehung (Spin) wird STRIKT in der vorherigen Perspektive (from_view) ausgeführt!
+    from_view = state.entity_views.get(actor, "CAM_back")
+
+    # Ermitteln welche Turn-Action gewünscht ist
+    turn_action_req = step.action_override or "turn_to_run_r"
+
+    # Ziel-Perspektive NACH der Drehung (exklusiv für Folge-Aktionen):
+    target_view_req = getattr(step, "target_view", None) or getattr(step, "view_override", None)
+    if target_view_req and target_view_req not in ("auto", None, ""):
+        to_view = target_view_req
+    else:
+        # Berechne die Zielperspektive basierend auf 8-Kamera-Oktanten und Drehrichtung:
+        to_view = compute_relative_turn_view(from_view, turn_action_req)
+
+    target_dx = 50.0 if "right" in to_view.lower() else (-50.0 if "left" in to_view.lower() else 0.0)
+
+    actual_action, turn_view, s_frame, e_frame, turn_dur = resolve_turn_transition(
+        project_root=ctx.project_root,
+        actor=actor,
+        from_view=from_view,
+        to_view=to_view,
+        dx=target_dx,
+        dy=0.0,
+        fps=ctx.fps,
+        forced_action=turn_action_req
+    )
+
+    if step.duration:
+        turn_dur = float(step.duration)
+
+    # Actor plant die Drehung ein
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=actual_action,
+        t_start=t_start,
+        dur=turn_dur,
+        start_pos=turn_pos,
+        target_pos=turn_pos,
+        view=turn_view,
+        loop=False,
+        start_frame=s_frame,
+    )
+
+    # Neue Blickrichtung nach der Drehung setzen: Exklusiv aus to_view
+    post_view = to_view
+
+    if has_ball:
+        p_sc = get_player_scale(turn_pos[1], ctx.bg_ctx)
+        next_kick_pos = _predict_next_step_ball_target(actor, turn_pos, post_view, next_step, state, ctx)
+        turn_pos_keys, turn_scale_keys, turn_rot_keys, end_turn_pos = generate_turn_ball_keys(
+            project_root=ctx.project_root,
+            action_id=actual_action,
+            view_id=turn_view,
+            pivot_pos=turn_pos,
+            p_sc=p_sc,
+            ctx=ctx,
+            t_start=t_start,
+            turn_dur=turn_dur,
+            s_frame=s_frame,
+            e_frame=e_frame,
+            start_ball_pos=state.ball_pos,
+            exit_ball_pos=next_kick_pos,
+        )
+        state.add_ball_segment(t_start, round(t_start + turn_dur, 3), turn_pos_keys, turn_scale_keys, turn_rot_keys)
+        state.ball_pos = end_turn_pos
+        state.ball_carrier = actor
+
+    state.entity_views[actor] = post_view
+    state.entity_positions[actor] = turn_pos
+    if has_ball:
+        state.current_time = round(t_start + turn_dur, 3)
+
+
+# ── 7. RUN STEP ───────────────────────────────────────────────────────────────
+
+def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
+    """Expliziter Laufweg / Freilauf eines beliebigen Akteurs (mit oder ohne Ball).
+    Ermöglicht dem Regisseur volle Kontrolle über Passempfänger, Stürmer, Flügelspieler und Abwehrspieler.
+    """
+    actor = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
+
+    if actor in state.entity_positions:
+        default_start = state.entity_positions[actor]
+    else:
+        default_start = (1280.0, 720.0)
+
+    start_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, default_start)
+    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (start_pos[0] + 120.0, start_pos[1]))
+
+    dx = round(target_pos[0] - start_pos[0], 2)
+    dy = round(target_pos[1] - start_pos[1], 2)
+    dist_px = math.hypot(dx, dy)
+
+    # Ballführung prüfen
+    b_dist = math.hypot(start_pos[0] - state.ball_pos[0], start_pos[1] - state.ball_pos[1]) if state.ball_pos else 999.0
+    has_ball = (state.ball_carrier == actor) and (b_dist < 180.0)
+
+    # Rebound-Einlauf-Synchronisation:
+    # Wenn dieser `run`-Step direkt vor einem Rebound-Tap-In steht, startet der Abstauber
+    # unmittelbar nach dem Urschuss (t_kick_1) und erreicht target_pos exakt bei (t_rebound - contact_sec),
+    # sodass der Fußkontakt des Tap-Ins ohne 400ms Pause exakt bei t_rebound eintrifft!
+    rebound_info = getattr(state, "rebound_info", None)
+    is_rebound_run_in = (
+        bool(getattr(state, "is_rebound_sequence", False))
+        and rebound_info is not None
+        and (not has_ball)
+        and next_step is not None
+        and getattr(next_step, "step_type", None) == "finish"
+    )
+    if is_rebound_run_in:
+        t_kick_1 = float(rebound_info["t_kick_1"])
+        t_rebound = float(rebound_info["t_rebound"])
+        reb_target = rebound_info["reb_target"]
+        nf_type = str(getattr(next_step, "finish_type", None) or "tap_in").lower()
+        nf_foot = getattr(next_step, "finish_foot", None) or "right"
+        if getattr(next_step, "action_override", None):
+            nf_action = next_step.action_override
+        elif nf_type in ("tap_in", "tapin", "square_finish"):
+            nf_action = "pass_l" if nf_foot in ("left", "l") else "pass_r"
+        else:
+            nf_action = "powershot_l" if nf_foot in ("left", "l") else "powershot_r"
+        run_view_est = resolve_actor_view_from_vectors(
+            start_pos, target_pos, camera_view=ctx.view_id_str,
+            fallback_view="CAM_back", use_eight_way=is_eight_way_active(ctx),
+        )
+        tapin_contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, nf_action, run_view_est)
+        t_finish_start = round(max(t_kick_1 + 0.15, t_rebound - tapin_contact_sec), 3)
+        raw_speed = float(step.speed or 6.5)
+        speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
+        ideal_run_dur = max(0.38, dist_px / max(30.0, speed_px))
+        t_run_start = round(max(0.0, min(t_kick_1 + 0.05, t_finish_start - ideal_run_dur)), 3)
+        dur = round(max(0.25, t_finish_start - t_run_start), 3)
+        t_start = t_run_start
+    elif has_ball:
+        t_start = state.current_time
+    else:
+        t_start = state.entity_end_times.get(actor, state.current_time)
+
+    if not is_rebound_run_in:
+        if step.duration:
+            dur = float(step.duration)
+        else:
+            raw_speed = float(step.speed or 5.5)
+            speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
+            dur = round(max(0.35, dist_px / max(10.0, speed_px)), 3)
+
+    action_id = step.action_override or ("idle" if dist_px < 5.0 else "fast_run")
+
+    # Blickrichtung: Striktes Regisseur-Override, falls gewählt!
+    prev_view = state.entity_views.get(actor, "CAM_back")
+    target_run_view = resolve_actor_view_from_vectors(
+        start_pos,
+        target_pos,
+        camera_view=ctx.view_id_str,
+        fallback_view=prev_view,
+        use_eight_way=is_eight_way_active(ctx),
+    )
+    if step.view_override and step.view_override not in ("auto", None, ""):
+        target_run_view = step.view_override
+
+    # Drehungs-Logik: 1 Oktant (±45°) nahtloser Wechsel in HUB_RUN, >= 2 Oktanten (>= 90°) regulärer Turn
+    turn_setting = getattr(step, "turn_transition", "none")
+    needs_run_turn, forced_run_turn = should_execute_turn_transition(
+        from_view=prev_view,
+        to_view=target_run_view,
+        turn_setting=turn_setting,
+    )
+
+    run_t_start = t_start
+    if needs_run_turn and dist_px > 15.0:
+        t_act, t_view, s_f, e_f, t_dur = resolve_turn_transition(
+            project_root=ctx.project_root,
+            actor=actor,
+            from_view=prev_view,
+            to_view=target_run_view,
+            dx=dx,
+            dy=dy,
+            fps=ctx.fps,
+            forced_action=forced_run_turn,
+        )
+        state.schedule_actor_action(
+            actor=actor,
+            action_id=t_act,
+            t_start=t_start,
+            dur=t_dur,
+            start_pos=start_pos,
+            target_pos=start_pos,
+            view=t_view,
+            loop=False,
+            start_frame=s_f,
+        )
+        run_t_start = round(t_start + t_dur, 3)
+        run_view = compute_relative_turn_view(prev_view, t_act)
+    else:
+        if turn_setting in (False, "none", "False", "false") and (not step.view_override or step.view_override in ("auto", "")):
+            oct_d = get_octant_distance(prev_view, target_run_view)
+            run_view = target_run_view if oct_d <= 1 else prev_view
+        else:
+            run_view = target_run_view
+
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=action_id,
+        t_start=run_t_start,
+        dur=dur,
+        start_pos=start_pos,
+        target_pos=target_pos,
+        view=run_view,
+        loop=(action_id != "idle")
+    )
+
+    if is_rebound_run_in:
+        t_arr_finish = round(run_t_start + dur, 3)
+        state.current_time = t_arr_finish
+        state.rebound_direct_finish = {
+            "shooter": actor,
+            "t_rebound": float(rebound_info["t_rebound"]),
+            "t_finish_start": t_arr_finish,
+            "ball_contact_pos": rebound_info["reb_target"],
+            "contact_sec": tapin_contact_sec,
+        }
+
+    if has_ball and dist_px > 5.0 and action_id != "idle":
+        next_ball_target = _predict_next_step_ball_target(actor, target_pos, run_view, next_step, state, ctx)
+        init_ball_for_run = state.ball_pos if (state.mode_timeline and state.ball_carrier == actor) else None
+        ball_pos_keys, ball_scale_keys, ball_rot_keys, end_dribble_pos = compute_dribble_ball_keys(
+            start_pos=start_pos,
+            dx_move=dx,
+            dy_move=dy,
+            t_start=t_start,
+            dur=dur,
+            run_view=run_view,
+            ctx=ctx,
+            start_ball_pos=init_ball_for_run,
+            target_end_ball_pos=next_ball_target,
+        )
+        state.add_ball_segment(t_start, round(t_start + dur, 3), ball_pos_keys, ball_scale_keys, ball_rot_keys)
+        state.ball_pos = end_dribble_pos
+        state.ball_carrier = actor
+
+    if has_ball:
+        state.current_time = round(t_start + dur, 3)
+    state.entity_positions[actor] = target_pos
+    state.entity_views[actor] = run_view
+
+
+# ── 8. IDLE STEP ──────────────────────────────────────────────────────────────
+
+def resolve_idle_step(step: PlayStep, state: PlayState, ctx: StepContext):
+    """Explizites Innehalten / Positionieren eines Akteurs."""
+    actor = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
+    has_ball = (state.ball_carrier == actor)
+
+    if has_ball:
+        t_start = state.current_time
+    else:
+        t_start = state.entity_end_times.get(actor, state.current_time)
+
+    dur = float(step.duration or 1.0)
+
+    default_start = state.entity_positions.get(actor, state.ball_pos)
+    pos = resolve_pos_to_screen(step.start_pos or step.target_pos, ctx.pitch, default_start)
+
+    view = step.view_override if (step.view_override and step.view_override not in ("auto", None, "")) else state.entity_views.get(actor, "CAM_back")
+
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=step.action_override or "idle",
+        t_start=t_start,
+        dur=dur,
+        start_pos=pos,
+        target_pos=pos,
+        view=view,
+        loop=True
+    )
+
+    if has_ball:
+        state.current_time = round(t_start + dur, 3)
+    state.entity_positions[actor] = pos
+    state.entity_views[actor] = view
+
+
+# ── ZENTRALER MULTI-TRACK & CHAIN-ORCHESTRATOR ────────────────────────────────
+
+def calculate_receiver_reception_point(rec_track: Any, pitch: Pitch, preferred_idx: Optional[int] = None) -> Tuple[float, float]:
+    """Universelle Ballbesitz-Lebenszyklus-Regel:
+    Ermittelt den deterministischen Ballannahme-Wegpunkt eines Empfängers vor der ersten Aktion mit Ball.
+    """
+    def get_v(o, k, d=None):
+        if hasattr(o, k):
+            v = getattr(o, k)
+            return v if v is not None else d
+        elif isinstance(o, dict):
+            return o.get(k, d)
+        return d
+
+    spawn = resolve_pos_to_screen(get_v(rec_track, "spawn_pos"), pitch, (1200.0, 950.0))
+    actions = get_v(rec_track, "actions", [])
+    if preferred_idx is not None and 0 <= preferred_idx < len(actions):
+        t_pos = get_v(actions[preferred_idx], "target_pos")
+        if t_pos:
+            return resolve_pos_to_screen(t_pos, pitch, spawn)
+
+    with_ball_types = {"carry", "skill", "finish", "pass"}
+    cur_start_pos = spawn
+    cur_start_idx = 0
+    in_off_ball = (not actions or get_v(actions[0], "action_type") not in with_ball_types)
+
+    windows = []
+    for i, a in enumerate(actions):
+        a_type = get_v(a, "action_type")
+        if in_off_ball:
+            if a_type in with_ball_types:
+                last_run_pos = None
+                for j in range(cur_start_idx, i):
+                    if get_v(actions[j], "action_type") == "run" and get_v(actions[j], "target_pos"):
+                        last_run_pos = resolve_pos_to_screen(get_v(actions[j], "target_pos"), pitch, cur_start_pos)
+                windows.append(last_run_pos if last_run_pos else cur_start_pos)
+                in_off_ball = False
+        else:
+            if a_type == "pass":
+                in_off_ball = True
+                cur_start_idx = i + 1
+                pos_before = cur_start_pos
+                for k in range(i):
+                    if get_v(actions[k], "action_type") != "pass" and get_v(actions[k], "target_pos"):
+                        pos_before = resolve_pos_to_screen(get_v(actions[k], "target_pos"), pitch, cur_start_pos)
+                cur_start_pos = pos_before
+
+    if in_off_ball:
+        last_run_pos = None
+        for j in range(cur_start_idx, len(actions)):
+            if get_v(actions[j], "action_type") == "run" and get_v(actions[j], "target_pos"):
+                last_run_pos = resolve_pos_to_screen(get_v(actions[j], "target_pos"), pitch, cur_start_pos)
+        windows.append(last_run_pos if last_run_pos else cur_start_pos)
+
+    return windows[0] if windows else spawn
+
+
+def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List[PlayStep]:
+    """Konvertiert isolierte Multi-Player Tracks chronologisch entlang der Ballbesitz-Kette (Possession Chain)."""
+    steps: List[PlayStep] = []
+    if not tracks:
+        return steps
+
+    def get_val(obj, key, default=None):
+        if hasattr(obj, key):
+            val = getattr(obj, key)
+            return val if val is not None else default
+        elif isinstance(obj, dict):
+            val = obj.get(key)
+            return val if val is not None else default
+        return default
+
+    track_keys = list(tracks.keys())
+    WITH_BALL_TYPES = {"carry", "skill", "finish", "pass", "flank"}
+
+    # Track-Zustände initialisieren
+    cur_pos = {}
+    actions_map = {}
+    cursors = {}
+    actor_id_map = {}
+    actor_lookup = {}
+
+    for k in track_keys:
+        t = tracks[k]
+        p_id = str(get_val(t, "player_id", k))
+        role = str(get_val(t, "role", k)).lower()
+        spawn = resolve_pos_to_screen(get_val(t, "spawn_pos"), pitch, (1200.0, 950.0))
+        cur_pos[k] = spawn
+        actions = list(get_val(t, "actions", []))
+        actions_map[k] = actions
+        cursors[k] = 0
+        actor_id_map[k] = p_id
+
+        # Lookup mapping (nach Key, Player-ID und Rolle)
+        actor_lookup[k] = k
+        actor_lookup[k.lower()] = k
+        actor_lookup[p_id] = k
+        actor_lookup[p_id.lower()] = k
+        if role:
+            actor_lookup[role] = k
+            actor_lookup[role.lower()] = k
+
+    # 1. Vorangehende Aktionen passiver/defensiver Akteure (z.B. Tackle vor Spielzugbeginn)
+    for k in track_keys:
+        t_acts = actions_map[k]
+        while cursors[k] < len(t_acts):
+            act = t_acts[cursors[k]]
+            a_type = get_val(act, "action_type", "run")
+            if a_type == "tackle":
+                t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[k])
+                raw_sec = get_val(act, "secondary_actor", "striker")
+                sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec)
+                sec_actor = actor_id_map.get(sec_k, raw_sec)
+                steps.append(PlayStep(
+                    step_type="tackle",
+                    actor=actor_id_map[k],
+                    secondary_actor=sec_actor,
+                    action_override=get_val(act, "action_override", "slide_tackle"),
+                    victim_behavior=get_val(act, "victim_behavior", "ground_freeze"),
+                    start_pos=cur_pos[k],
+                    target_pos=t_pos
+                ))
+                cur_pos[k] = t_pos
+                cursors[k] += 1
+            else:
+                break
+
+    # 2. Ermittle den initialen Ballbesitzer
+    initial_carrier = None
+    for k in track_keys:
+        t_acts = actions_map[k]
+        idx = cursors[k]
+        if idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
+            initial_carrier = k
+            break
+
+    if not initial_carrier:
+        for k in track_keys:
+            role = str(get_val(tracks[k], "role", k)).lower()
+            if role in ("passer", "winger", "carrier"):
+                initial_carrier = k
+                break
+
+    if not initial_carrier:
+        initial_carrier = track_keys[0]
+
+    current_carrier_key = initial_carrier
+
+    # 3. Ballbesitz-Kette chronologisch abarbeiten
+    max_iterations = 100
+    iter_count = 0
+
+    while current_carrier_key and iter_count < max_iterations:
+        iter_count += 1
+        cur_k = current_carrier_key
+        t_acts = actions_map[cur_k]
+        idx = cursors[cur_k]
+
+        if idx >= len(t_acts):
+            # Aktueller Akteur hat keine Aktionen mehr -> prüfe restliche Tracks
+            remaining_keys = [k for k in track_keys if cursors[k] < len(actions_map[k])]
+            if not remaining_keys:
+                break
+            current_carrier_key = remaining_keys[0]
+            continue
+
+        act = t_acts[idx]
+        a_type = get_val(act, "action_type", "run")
+        p_actor = actor_id_map[cur_k]
+
+        if a_type in ("carry", "run"):
+            t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
+            steps.append(PlayStep(
+                step_type="carry",
+                actor=p_actor,
+                speed=get_val(act, "speed", 6.5),
+                action_override=get_val(act, "action_override"),
+                turn_transition=get_val(act, "turn_transition", "none"),
+                view_override=get_val(act, "view_override", "auto"),
+                start_pos=cur_pos[cur_k],
+                target_pos=t_pos
+            ))
+            cur_pos[cur_k] = t_pos
+            cursors[cur_k] += 1
+
+        elif a_type in ("pass", "flank"):
+            raw_target = get_val(act, "target_actor")
+            rec_k = None
+            if raw_target:
+                rec_k = actor_lookup.get(str(raw_target).lower()) or actor_lookup.get(raw_target)
+            if not rec_k:
+                rec_k = next((k for k in track_keys if k != cur_k), cur_k)
+
+            rec_track = tracks.get(rec_k)
+            rec_actor = actor_id_map.get(rec_k, raw_target or "striker")
+
+            target_sync = get_val(act, "target_sync", "receiver_run")
+            explicit_idx = get_val(act, "target_action_index", None)
+            pass_target = None
+
+            if target_sync in ("receiver_run", "auto") and rec_track:
+                pass_target = calculate_receiver_reception_point(rec_track, pitch, explicit_idx)
+            elif target_sync == "receiver_stand" and rec_track:
+                pass_target = resolve_pos_to_screen(get_val(rec_track, "spawn_pos"), pitch, (1200.0, 900.0))
+            elif target_sync == "explicit_action" and rec_track and explicit_idx is not None:
+                pass_target = calculate_receiver_reception_point(rec_track, pitch, explicit_idx)
+
+            if pass_target is None:
+                pass_target = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, (1250.0, 800.0))
+
+            # Prüfe, ob der Empfänger vor Ballannahme Vorbereitungs- (turn, idle) und Anlauf-Aktionen (run) ausführen soll
+            rec_acts = actions_map.get(rec_k, [])
+            rec_idx = cursors.get(rec_k, 0)
+            rec_action = get_val(act, "receiver_action", "fast_run")
+            rec_view = get_val(act, "receiver_view", "auto")
+            last_turn_view = None
+
+            # 1. In-place Vorbereitungsaktionen des Empfängers abarbeiten (z.B. Körperdrehung / Warte-Idle vor dem Freilauf)
+            while rec_idx < len(rec_acts):
+                next_rec_act = rec_acts[rec_idx]
+                n_type = get_val(next_rec_act, "action_type")
+                if n_type == "turn":
+                    t_view = get_val(next_rec_act, "view_override", "auto")
+                    if t_view and t_view != "auto":
+                        last_turn_view = t_view
+                    steps.append(PlayStep(
+                        step_type="turn",
+                        actor=rec_actor,
+                        action_override=get_val(next_rec_act, "action_override", "turn_to_run_r"),
+                        view_override=t_view,
+                        duration=get_val(next_rec_act, "duration", 0.7),
+                        start_pos=cur_pos[rec_k]
+                    ))
+                    cursors[rec_k] += 1
+                    rec_idx += 1
+                elif n_type == "idle":
+                    steps.append(PlayStep(
+                        step_type="idle",
+                        actor=rec_actor,
+                        duration=get_val(next_rec_act, "duration", 1.0),
+                        start_pos=cur_pos[rec_k]
+                    ))
+                    cursors[rec_k] += 1
+                    rec_idx += 1
+                else:
+                    break
+
+            rec_start_pos = cur_pos.get(rec_k, pass_target)
+
+            # 2. Anlauf-Aktion (run/carry) des Empfängers zum Passempfangspunkt
+            if rec_idx < len(rec_acts):
+                next_rec_act = rec_acts[rec_idx]
+                if get_val(next_rec_act, "action_type") in ("run", "carry"):
+                    rec_action = get_val(next_rec_act, "action_override", "fast_run")
+                    rv = get_val(next_rec_act, "view_override", "auto")
+                    if rv and rv != "auto":
+                        rec_view = rv
+                    elif last_turn_view:
+                        rec_view = last_turn_view
+                    t_target = get_val(next_rec_act, "target_pos")
+                    if t_target:
+                        pass_target = resolve_pos_to_screen(t_target, pitch, pass_target)
+                    cursors[rec_k] += 1
+                    rec_idx += 1
+            elif last_turn_view and rec_view in ("auto", None, ""):
+                rec_view = last_turn_view
+
+            if a_type == "flank":
+                steps.append(PlayStep(
+                    step_type="flank",
+                    actor=p_actor,
+                    secondary_actor=rec_actor,
+                    pass_style="cross",
+                    pass_foot=get_val(act, "pass_foot", "auto"),
+                    flight_dur=float(get_val(act, "flight_dur", 1.20)),
+                    apex_height=float(get_val(act, "apex_height", 200.0)),
+                    flank_type=get_val(act, "flank_type", "high_cross"),
+                    view_override=get_val(act, "view_override", "auto"),
+                    receiver_view=rec_view,
+                    receiver_action=rec_action,
+                    receiver_start_pos=rec_start_pos,
+                    start_pos=cur_pos[cur_k],
+                    target_pos=pass_target
+                ))
+            else:
+                steps.append(PlayStep(
+                    step_type="pass",
+                    actor=p_actor,
+                    secondary_actor=rec_actor,
+                    pass_style=get_val(act, "pass_style", "through_ball"),
+                    pass_foot=get_val(act, "pass_foot", "auto"),
+                    flight_dur=float(get_val(act, "flight_dur", 0.65)) if get_val(act, "flight_dur") is not None else None,
+                    apex_height=float(get_val(act, "apex_height")) if get_val(act, "apex_height") is not None else None,
+                    flank_type=get_val(act, "flank_type"),
+                    view_override=get_val(act, "view_override", "auto"),
+                    receiver_view=rec_view,
+                    receiver_action=rec_action,
+                    receiver_start_pos=rec_start_pos,
+                    start_pos=cur_pos[cur_k],
+                    target_pos=pass_target
+                ))
+
+            cursors[cur_k] += 1
+            cur_pos[rec_k] = pass_target
+            current_carrier_key = rec_k
+
+        elif a_type == "finish":
+            f_outcome = get_val(act, "outcome", "goal")
+            f_reb_pos = get_val(act, "rebound_pos", None)
+            steps.append(PlayStep(
+                step_type="finish",
+                actor=p_actor,
+                secondary_actor=get_val(act, "secondary_actor", "gk"),
+                finish_type=get_val(act, "finish_type", "finesse"),
+                finish_foot=get_val(act, "finish_foot", "auto"),
+                action_override=get_val(act, "action_override", None),
+                finish_target=get_val(act, "finish_target", "goal_left_corner"),
+                outcome=f_outcome,
+                block_direction=get_val(act, "block_direction", "ins_feld"),
+                gk_behavior=get_val(act, "gk_behavior", "stay_on_line"),
+                shot_modifier=get_val(act, "shot_modifier", None),
+                rebound_pos=f_reb_pos,
+                start_pos=cur_pos[cur_k]
+            ))
+            cursors[cur_k] += 1
+            if f_outcome in ("gk_block", "miss_post", "rebound") or f_reb_pos is not None:
+                if f_reb_pos:
+                    cur_pos[cur_k] = resolve_pos_to_screen(f_reb_pos, pitch, cur_pos[cur_k])
+                current_carrier_key = None
+            else:
+                break
+
+        elif a_type == "turn":
+            steps.append(PlayStep(
+                step_type="turn",
+                actor=p_actor,
+                action_override=get_val(act, "action_override", "turn_to_run_r"),
+                view_override=get_val(act, "view_override", "auto"),
+                duration=get_val(act, "duration", 0.7),
+                start_pos=cur_pos[cur_k]
+            ))
+            cursors[cur_k] += 1
+
+        elif a_type == "tackle":
+            t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
+            raw_sec = get_val(act, "secondary_actor", "striker")
+            sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec)
+            sec_actor = actor_id_map.get(sec_k, raw_sec)
+            steps.append(PlayStep(
+                step_type="tackle",
+                actor=p_actor,
+                secondary_actor=sec_actor,
+                action_override=get_val(act, "action_override", "slide_tackle"),
+                victim_behavior=get_val(act, "victim_behavior", "ground_freeze"),
+                start_pos=cur_pos[cur_k],
+                target_pos=t_pos
+            ))
+            cur_pos[cur_k] = t_pos
+            cursors[cur_k] += 1
+
+        elif a_type == "skill":
+            t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
+            steps.append(PlayStep(
+                step_type="skill",
+                actor=p_actor,
+                skill_type=get_val(act, "skill_type", "finesse_spin"),
+                view_override=get_val(act, "view_override", "auto"),
+                start_pos=cur_pos[cur_k],
+                target_pos=t_pos
+            ))
+            cur_pos[cur_k] = t_pos
+            cursors[cur_k] += 1
+
+        elif a_type == "idle":
+            steps.append(PlayStep(
+                step_type="idle",
+                actor=p_actor,
+                duration=get_val(act, "duration", 1.0),
+                start_pos=cur_pos[cur_k]
+            ))
+            cursors[cur_k] += 1
+
+        else:
+            cursors[cur_k] += 1
+
+    return steps
+
+
+def _resolve_actor_kit(
+    project_root: Path,
+    eff_club: str,
+    actor_id: str,
+    p_cfg: Dict[str, Any],
+    playbook: Any,
+) -> str:
+    """Resolves active kit for actor, falling back across rendered action dirs (>= 5 dirs)."""
+    is_gk = (p_cfg.get("role") == "gk") or str(p_cfg.get("kit_id", "")).startswith("gk")
+    away_team = getattr(playbook, "away_team", "")
+    home_team = getattr(playbook, "home_team", "")
+
+    if is_gk:
+        if eff_club and eff_club == away_team:
+            pref = getattr(playbook, "away_gk_kit", "") or getattr(playbook, "gk_kit", "") or p_cfg.get("kit_id") or "gk_away"
+        else:
+            pref = getattr(playbook, "home_gk_kit", "") or getattr(playbook, "gk_kit", "") or p_cfg.get("kit_id") or "gk_home"
+        fallbacks = ("gk_away", "gk_home", "gk", "away", "home")
+    else:
+        if eff_club and eff_club == away_team:
+            pref = getattr(playbook, "away_kit", "") or "away"
+        elif eff_club and eff_club == home_team:
+            pref = getattr(playbook, "home_kit", "") or "home"
+        else:
+            pref = p_cfg.get("kit_id") or getattr(playbook, "home_kit", "home")
+        fallbacks = ("away", "home", "gk_away", "gk_home", "gk")
+
+    candidates: List[str] = []
+    for cand in (pref, p_cfg.get("kit_id"), *fallbacks):
+        if cand and cand not in candidates:
+            candidates.append(cand)
+
+    act_root = project_root / "assets" / "actions"
+    if eff_club:
+        for cand in candidates:
+            p = act_root / eff_club / cand / actor_id
+            if p.exists() and sum(1 for d in p.iterdir() if d.is_dir()) >= 5:
+                return cand
+
+    return pref or p_cfg.get("kit_id") or ("gk_away" if is_gk else "home")
+
+
+def execute_play_sequence(
+    playbook: OpenPlayPlaybook,
+    steps: List[PlayStep],
+    pitch: Pitch,
+    view_id_str: str,
+    bg_ctx: Dict[str, Any]
+) -> Dict[str, Any]:
+    """Führt eine Kette beliebiger PlaySteps chronologisch aus und baut die vollständige Timeline."""
+    # Option A: Falls player_tracks übergeben wurden, in lückenlose Step-Kette konvertieren
+    tracks_data = getattr(playbook, "player_tracks", None)
+    if tracks_data and len(tracks_data) > 0:
+        steps = convert_player_tracks_to_steps(tracks_data, pitch)
+
+    paths_cfg = bg_ctx.get("paths_cfg", {})
+    project_root = Path(paths_cfg.get("project_root", Path(__file__).resolve().parent.parent.parent.parent))
+
+    is_front = ("front" in view_id_str or "goal_view" in view_id_str)
+    is_away_goal = bool(
+        "away_goal" in str(playbook.view)
+        or getattr(playbook, "is_away", False)
+        or getattr(playbook, "is_away_goal", False)
+        or getattr(playbook, "goal_side", "") == "away"
+        or getattr(pitch, "is_away", False)
+        or getattr(pitch, "goal_side", "") == "away"
+        or (bg_ctx and bg_ctx.get("goal_side") == "away")
+    )
+    direction = 1.0 if (not is_front and is_away_goal) else -1.0
+
+    ctx = StepContext(
+        project_root=project_root,
+        pitch=pitch,
+        bg_ctx=bg_ctx,
+        view_id_str=view_id_str,
+        is_front=is_front,
+        is_away_goal=is_away_goal,
+        direction=direction,
+        fps=30.0,
+        playbook=playbook
+    )
+
+    state = PlayState(ctx=ctx)
+
+    # Initial-Views der Akteure aus den PlayerTracks vorbelegen
+    if tracks_data:
+        track_items = tracks_data.items() if isinstance(tracks_data, dict) else []
+        for k, t in track_items:
+            p_id = str(getattr(t, "player_id", None) or (t.get("player_id") if isinstance(t, dict) else k))
+            init_v = getattr(t, "initial_view", None) or (t.get("initial_view") if isinstance(t, dict) else None)
+            if init_v and init_v not in ("auto", None, ""):
+                state.entity_views[p_id] = init_v
+                state.entity_views[k] = init_v
+
+    finish_result = None
+
+    for i, step in enumerate(steps):
+        imm_next = steps[i + 1] if i + 1 < len(steps) else None
+        cur_act = resolve_actor_id(step.actor or state.ball_carrier, playbook, default_role="striker")
+        next_actor_step = next(
+            (s for s in steps[i + 1:] if resolve_actor_id(s.actor or cur_act, playbook, default_role="striker") == cur_act),
+            imm_next,
+        )
+        if step.step_type == "tackle":
+            resolve_tackle_step(step, state, ctx)
+        elif step.step_type == "carry":
+            resolve_carry_step(step, state, ctx, next_step=next_actor_step)
+        elif step.step_type == "skill":
+            resolve_skill_step(step, state, ctx)
+        elif step.step_type in ("pass", "flank"):
+            rec_id = resolve_actor_id(step.secondary_actor, playbook, default_role="striker")
+            next_rec_step = next(
+                (s for s in steps[i + 1:] if resolve_actor_id(s.actor or rec_id, playbook, default_role="striker") == rec_id),
+                imm_next,
+            )
+            resolve_pass_step(step, state, ctx, next_step=next_rec_step)
+        elif step.step_type == "turn":
+            resolve_turn_step(step, state, ctx, next_step=next_actor_step)
+        elif step.step_type == "run":
+            resolve_run_step(step, state, ctx, next_step=next_actor_step)
+        elif step.step_type == "idle":
+            resolve_idle_step(step, state, ctx)
+        elif step.step_type == "finish":
+            has_subsequent_finish = any(s.step_type == "finish" for s in steps[i + 1:])
+            step_is_rebound_initial = (has_subsequent_finish and step.outcome in ("gk_block", "miss_post", "rebound"))
+            if step_is_rebound_initial:
+                res = resolve_initial_rebound_shot(step, state, ctx)
+                state.first_gk_entity = res.get("gk_entity")
+                state.is_rebound_sequence = True
+                if res.get("is_post_hit") and res.get("t_post") is not None:
+                    state.t_post = res.get("t_post")
+            else:
+                finish_result = resolve_finish_step(step, state, ctx)
+                if getattr(state, "first_gk_entity", None):
+                    finish_result["gk_entity"] = state.first_gk_entity
+                    finish_result["is_rebound"] = True
+
+    total_duration = max(6.0, state.current_time + 1.0)
+    tl = init_base_timeline(playbook, total_duration, view_id_str)
+    audio_obj = getattr(playbook, "audio", None)
+    if audio_obj:
+        tl["audio_settings"] = audio_obj.model_dump() if hasattr(audio_obj, "model_dump") else (audio_obj.dict() if hasattr(audio_obj, "dict") else dict(audio_obj))
+    else:
+        tl["audio_settings"] = {
+            "enabled": getattr(playbook, "audio_enabled", True),
+            "ambient_volume": getattr(playbook, "ambient_volume", 0.22),
+            "sfx_volume": getattr(playbook, "sfx_volume", 0.8),
+            "is_muted": False
+        }
+    tl["duration_sec"] = total_duration
+    tl["render"]["duration_sec"] = total_duration
+
+    # Schiedsrichter hinzufügen
+    resolve_referees(timeline=tl, pitch=pitch, view_id=view_id_str, bg_ctx=bg_ctx, total_duration=total_duration)
+
+    is_goal = finish_result.get("is_goal", False) if finish_result else False
+    shooter = finish_result.get("shooter") if finish_result else None
+
+    # Finale Ruheposition des Torwarts ermitteln (für Celebration-Clearance bei Nahdistanz-Toren)
+    gk_final_pos: Optional[Tuple[float, float]] = None
+    gk_ent_for_celeb = finish_result.get("gk_entity") if finish_result else None
+    if gk_ent_for_celeb:
+        g_sp = gk_ent_for_celeb.get("spawn_offset", {})
+        gx_f = float(g_sp.get("x", 1279.25))
+        gy_f = float(g_sp.get("y", 706.0))
+        for ga in gk_ent_for_celeb.get("actions", []):
+            gr = ga.get("routes") or []
+            if gr:
+                gx_f += float(gr[-1].get("x", 0.0))
+                gy_f += float(gr[-1].get("y", 0.0))
+        gk_final_pos = (gx_f, gy_f)
+
+    def _seg_point_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        sdx, sdy = x2 - x1, y2 - y1
+        sl2 = sdx * sdx + sdy * sdy
+        if sl2 < 1e-9:
+            return math.hypot(px - x1, py - y1)
+        u = max(0.0, min(1.0, ((px - x1) * sdx + (py - y1) * sdy) / sl2))
+        return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
+
+    # Spieler-Entities erzeugen und verbleibende Restzeit auffüllen (Jubel bei Tor / Idle)
+    for actor_id, actions in state.entity_actions.items():
+        spawn_pos = state.entity_spawns.get(actor_id, (1280.0, 720.0))
+        cur_end = state.entity_end_times.get(actor_id, total_duration)
+        last_view = actions[-1]["view"] if actions else state.entity_views.get(actor_id, "CAM_back" if ctx.is_front else "CAM_front")
+
+        # Restzeit bis total_duration polstern
+        if cur_end < total_duration - 0.05:
+            pad_dur = round(total_duration - cur_end, 3)
+            cur_p = state.entity_positions.get(actor_id, spawn_pos)
+            if is_goal and actor_id == shooter:
+                # Schütze jubelt nach dem Tor
+                # Home side: Schütze läuft standardmäßig nach links (CAM_side_left, -X)
+                # Away side: Schütze läuft standardmäßig nach rechts (CAM_side_right, +X)
+                is_away = bool(
+                    ctx.is_away_goal
+                    or getattr(pitch, "is_away", False)
+                    or (not ctx.is_front and finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
+                )
+                dy_turn = 0.0
+                dx_turn_mag = 35.0
+                if not ctx.is_front:
+                    # In side_view: Lauf nach unten zur Kamera (+Y, CAM_front)
+                    celeb_run_view = "CAM_front"
+                    celeb_dir = 1.0 if is_away else -1.0
+                    run_dx = 0.0
+                    run_dy = 75.0  # Realistischer Jubellauf (3.5 m/s); 220.0 war viel zu schnell!
+                    if is_away:
+                        turn_action_id = "turn_to_run_r"
+                        turn_view = "CAM_side_right"
+                    else:
+                        turn_action_id = "turn_to_run_l"
+                        turn_view = "CAM_side_left"
+                    celeb_run_view = compute_relative_turn_view(turn_view, turn_action_id)
+                else:
+                    celeb_dir = 1.0 if is_away else -1.0
+                    run_dx = 245.0 * celeb_dir
+                    run_dy = 0.0
+
+                    # Celebration-Clearance am Torwart vorbei (verhindert Kreuzen des sitzenden Keepers):
+                    # Prüft bei Nahdistanz-Toren (cur_y < 800px), ob der horizontale Jubellauf
+                    # zu nahe (< 105px) am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
+                    # und/oder Umschwenken auf die freie Torseite (Mindestabstand >= 95px garantiert!).
+                    if gk_final_pos is not None and cur_p[1] < 800.0:
+                        gkx, gky = gk_final_pos
+                        gk_on_planned_side = ((gkx - cur_p[0]) * celeb_dir > -45.0)
+                        p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1])
+                        p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1])
+                        min_d_def = min(
+                            _seg_point_dist(gkx, gky, cur_p[0], cur_p[1], p_turn_def[0], p_turn_def[1]),
+                            _seg_point_dist(gkx, gky, p_turn_def[0], p_turn_def[1], p_run_def[0], p_run_def[1]),
+                        )
+                        if (abs(cur_p[1] - gky) < 75.0 and gk_on_planned_side) or (min_d_def < 105.0):
+                            # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
+                            cand_a_dy = 95.0 if cur_p[1] < 765.0 else 82.0
+                            cand_a_turn_dy = 25.0
+                            p_t_a = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + cand_a_turn_dy)
+                            p_r_a = (p_t_a[0] + celeb_dir * 245.0, p_t_a[1] + cand_a_dy)
+                            # Abstand ab dem Übergang in den Jubellauf (wenn GK am Boden sitzt)
+                            dist_a_run = _seg_point_dist(gkx, gky, p_t_a[0], p_t_a[1], p_r_a[0], p_r_a[1])
+                            dist_a_turn_end = math.hypot(p_t_a[0] - gkx, p_t_a[1] - gky)
+
+                            # Option B: Freie Gegenseite (-celeb_dir) weg vom Keeper + kräftiger Auslauf-Schritt nach vorne
+                            alt_dir = -celeb_dir
+                            cand_b_dy = 95.0
+                            cand_b_turn_dy = 52.0
+                            cand_b_turn_dx = 60.0
+                            p_t_b = (cur_p[0] + alt_dir * cand_b_turn_dx, cur_p[1] + cand_b_turn_dy)
+                            p_r_b = (p_t_b[0] + alt_dir * 245.0, p_t_b[1] + cand_b_dy)
+                            dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
+                            dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
+
+                            if min(dist_a_run, dist_a_turn_end) < 105.0 and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
+                                celeb_dir = alt_dir
+                                run_dx = 245.0 * celeb_dir
+                                run_dy = cand_b_dy
+                                dy_turn = cand_b_turn_dy
+                                dx_turn_mag = cand_b_turn_dx
+                            else:
+                                run_dy = cand_a_dy
+                                dy_turn = cand_a_turn_dy
+                                dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < 105.0 else 35.0
+
+                    run_right = (celeb_dir > 0.0)
+                    fallback_celeb_view = rotate_cam_view("CAM_side_right" if run_right else "CAM_side_left", ctx.view_id_str)
+                    if run_dy > 15.0:
+                        # 8-Wege-Kamera für diagonalen Jubellauf Richtung Kamera (CAM_front_right / CAM_front_left)
+                        run_start_est = (cur_p[0] + celeb_dir * dx_turn_mag, cur_p[1] + dy_turn)
+                        run_end_est = (run_start_est[0] + run_dx, run_start_est[1] + run_dy)
+                        # Verfügbare Kamerawinkel des Akteurs für fast_run prüfen (Graceful Fallback auf 4-Wege)
+                        avail_celeb_views: Optional[List[str]] = None
+                        try:
+                            act_root = Path(ctx.project_root) / "assets" / "actions"
+                            if act_root.is_dir():
+                                found_cams: List[str] = []
+                                for cand_d in act_root.glob(f"*/*/{actor_id}/fast_run"):
+                                    if cand_d.is_dir():
+                                        cams_here = [sub.name for sub in cand_d.iterdir() if sub.is_dir() and sub.name.startswith("CAM_")]
+                                        if cams_here:
+                                            found_cams = cams_here
+                                            break
+                                if found_cams:
+                                    avail_celeb_views = found_cams
+                        except Exception:
+                            avail_celeb_views = None
+
+                        resolved_diag_view = resolve_actor_view_from_vectors(
+                            run_start_est,
+                            run_end_est,
+                            camera_view=ctx.view_id_str,
+                            fallback_view=fallback_celeb_view,
+                            use_eight_way=is_eight_way_active(ctx),
+                            available_views=avail_celeb_views,
+                        )
+                        # Bei deutlicher Diagonal-Komponente nach vorne (+Y > 15px) sicherstellen,
+                        # dass 45°-Perspektive (CAM_front_right/left) greift, sofern Assets vorhanden sind
+                        if resolved_diag_view in ("CAM_side_right", "CAM_side_left") and is_eight_way_active(ctx):
+                            pref_diag = "CAM_front_right" if run_right else "CAM_front_left"
+                            if avail_celeb_views is None or pref_diag in avail_celeb_views:
+                                resolved_diag_view = pref_diag
+                        celeb_run_view = resolved_diag_view
+                    else:
+                        celeb_run_view = fallback_celeb_view
+
+                    # Ausgangsansicht des Schützen VOR dem Jubel / nach dem Scissor Kick
+                    if finish_result and finish_result.get("is_scissor"):
+                        shooter_base_view = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
+                    else:
+                        shooter_base_view = state.entity_views.get(actor_id) or rotate_cam_view("CAM_back", ctx.view_id_str)
+
+                    # Übergangsdrehung in die Jubellauf-Richtung ermitteln
+                    turn_action_id = None
+                    turn_view = shooter_base_view
+
+                    sb_lower = str(shooter_base_view).lower()
+                    rot = (lambda v: rotate_cam_view(v, ctx.view_id_str))
+                    if not run_right:
+                        # Ziel ist CAM_side_left (nach links laufen)
+                        if "back" in sb_lower:
+                            turn_action_id = "turn_to_run_l"
+                            turn_view = rot("CAM_back")
+                        elif "side_right" in sb_lower:
+                            turn_action_id = "fast_turn_180"
+                            turn_view = rot("CAM_side_right")
+                        elif "side_left" in sb_lower:
+                            turn_action_id = None
+                            turn_view = celeb_run_view
+                        elif "front" in sb_lower:
+                            turn_action_id = "turn_to_run_r"
+                            turn_view = rot("CAM_front")
+                    else:
+                        # Ziel ist CAM_side_right (nach rechts laufen)
+                        if "back" in sb_lower:
+                            turn_action_id = "turn_to_run_r"
+                            turn_view = rot("CAM_back")
+                        elif "side_left" in sb_lower:
+                            turn_action_id = "fast_turn_180"
+                            turn_view = rot("CAM_side_left")
+                        elif "side_right" in sb_lower:
+                            turn_action_id = None
+                            turn_view = celeb_run_view
+                        elif "front" in sb_lower:
+                            turn_action_id = "turn_to_run_l"
+                            turn_view = rot("CAM_front")
+
+                dur_turn = 0.0
+                if turn_action_id and pad_dur > 0.4:
+                    dur_turn = min(pad_dur - 0.2, get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 1.0))
+                    dx_turn = round(celeb_dir * dx_turn_mag, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
+                    eff_dy_turn = round(dy_turn, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
+                    actions.append({
+                        "action_id": turn_action_id,
+                        "duration_sec": dur_turn,
+                        "view": turn_view,
+                        "loop_allowed": False,
+                        "routes": [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": round(dur_turn * 0.5, 3), "x": round(dx_turn * 0.35, 1), "y": round(eff_dy_turn * 0.45, 1)},
+                            {"t": dur_turn, "x": dx_turn, "y": eff_dy_turn}
+                        ]
+                    })
+
+                rem_after_turn = max(0.0, round(pad_dur - dur_turn, 3))
+                if rem_after_turn > 0.1:
+                    run_dur = min(2.0, rem_after_turn)
+                    eff_run_dy = round(run_dy * (run_dur / 2.0), 1)
+                    eff_run_dx = round(run_dx * (run_dur / 2.0), 1) if ctx.is_front else run_dx
+                    actions.append({
+                        "action_id": "fast_run",
+                        "duration_sec": run_dur,
+                        "view": celeb_run_view,
+                        "loop_allowed": True,
+                        "routes": [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": run_dur, "x": eff_run_dx, "y": eff_run_dy}
+                        ]
+                    })
+                    rem_pad = max(0.0, round(rem_after_turn - run_dur, 3))
+                    if rem_pad > 0.05:
+                        actions.append({
+                            "action_id": "raise_arms",
+                            "duration_sec": rem_pad,
+                            "view": celeb_run_view,
+                            "loop_allowed": False,
+                            "routes": [
+                                {"t": 0.0, "x": 0.0, "y": 0.0},
+                                {"t": rem_pad, "x": 0.0, "y": 0.0}
+                            ]
+                        })
+            elif actions and actions[-1].get("action_id") == "get_tackled":
+                v_behavior = state.victim_behaviors.get(actor_id, "ground_freeze")
+                if v_behavior == "get_up":
+                    # Fall B: Steht auf & spielt weiter -> Idle anfügen.
+                    # action_hubs.py fügt automatisch bind_ground_to_idle dazwischen ein!
+                    actions.append({
+                        "action_id": "idle",
+                        "duration_sec": pad_dur,
+                        "view": last_view,
+                        "loop_allowed": True,
+                        "routes": [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": pad_dur, "x": 0.0, "y": 0.0}
+                        ]
+                    })
+                else:
+                    # Fall A: Spieler scheidet nach dem Tackling aus / bleibt am Boden liegen -> Ground Freeze
+                    actions.append({
+                        "action_id": "get_tackled",
+                        "duration_sec": pad_dur,
+                        "view": last_view,
+                        "freeze": True,
+                        "freeze_frame": 49,
+                        "start_frame": 49,
+                        "routes": [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": pad_dur, "x": 0.0, "y": 0.0}
+                        ]
+                    })
+            else:
+                view_to_idle = last_view
+                if finish_result and finish_result.get("is_scissor") and actor_id == shooter:
+                    view_to_idle = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": pad_dur,
+                    "view": view_to_idle,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": pad_dur, "x": 0.0, "y": 0.0}
+                    ]
+                })
+
+        p_cfg = load_player_config(actor_id, project_root)
+        eff_club = p_cfg.get("club_id") or getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
+        eff_kit = _resolve_actor_kit(project_root, eff_club, actor_id, p_cfg, playbook)
+        scale_mul = get_player_scale(spawn_pos[1], bg_ctx, player_cfg=p_cfg)
+
+        initial_view = actions[0]["view"] if actions else "CAM_back"
+        y_ref = float(spawn_pos[1])
+        if ctx.is_front:
+            player_z_index = round(2000.0 + y_ref * 0.5, 2)
+        else:
+            gt = getattr(ctx.pitch, "goal_targets", {})
+            far_post_y = min([float(v["y"]) for k, v in gt.items() if "post_goalline" in k] or [825.0])
+            player_z_index = round((1500.0 if y_ref < far_post_y else 3200.0) + y_ref * 0.1, 2)
+        tl["entities"].append({
+            "entity_id": f"player_{actor_id}",
+            "entity_type": "player",
+            "player_id": actor_id,
+            "club_id": eff_club,
+            "kit_id": eff_kit,
+            "view": initial_view,
+            "spawn_anchor": None,
+            "spawn_offset": {"x": spawn_pos[0], "y": spawn_pos[1]},
+            "scale_mul": scale_mul,
+            "z_index": player_z_index,
+            "use_projection_scale": True,
+            "actions": actions
+        })
+
+    # Torwart hinzufügen
+    if finish_result and "gk_entity" in finish_result and finish_result["gk_entity"]:
+        tl["entities"].append(finish_result["gk_entity"])
+
+    # Ball-Prop hinzufügen (kombiniert die Dribble/Pass-Keys der Kette mit dem Torschuss)
+    if finish_result and "ball_props" in finish_result and finish_result["ball_props"]:
+        ball_props = finish_result["ball_props"]
+        t_kick = finish_result.get("t_kick", 0.0)
+        if not finish_result.get("is_deflected"):
+            # Vor-Schuss-Segmente filtern
+            pre_shot_modes = [m for m in state.mode_timeline if m.get("t_end", 0.0) <= t_kick + 1e-4]
+
+            for prop in ball_props:
+                if prop.get("prop_entity_id") == "ball":
+                    existing_modes = prop.get("mode_timeline", [])
+                    flight_modes = [m for m in existing_modes if m.get("t_start", 0.0) >= t_kick - 1e-4]
+                    prop["mode_timeline"] = pre_shot_modes + flight_modes
+
+        tl["props"].extend(ball_props)
+        if is_goal:
+            scoring_team = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "home")
+            scoring_pid = finish_result.get("shooter") or getattr(playbook, "cast", {}).get("striker", "shooter")
+            scorer_entity_id = f"player_{scoring_pid}"
+            kick_bx = float(finish_result.get("ball_sx", 1280.0))
+            kick_by = float(finish_result.get("ball_sy", 770.0))
+            target_gx = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            try:
+                shot_lx, shot_ly = ctx.pitch.screen_to_logical(kick_bx, kick_by)
+                dist_m = round(math.hypot(target_gx - shot_lx, 0.0 - shot_ly), 1)
+            except Exception:
+                dist_m = 16.0
+
+            is_deflected_shot = bool(finish_result.get("is_deflected") or getattr(playbook, "is_deflected", False) or getattr(playbook, "shot_modifier", "") == "deflected" or finish_result.get("shot_modifier") == "deflected")
+            is_rebound_seq = bool(finish_result.get("is_rebound", False) or getattr(state, "is_rebound_sequence", False))
+
+            f_action = str(finish_result.get("action_id") or getattr(step, "action_override", "") or getattr(step, "finish_type", "")).lower()
+            if is_deflected_shot:
+                finish_lbl = "ABGEFÄLSCHT"
+            elif is_rebound_seq:
+                finish_lbl = "ABSTAUBER"
+            elif "header" in f_action:
+                finish_lbl = "KOPFBALL"
+            elif "scissor" in f_action:
+                finish_lbl = "SEITFALLZIEHER"
+            elif "chip" in f_action or "lob" in f_action:
+                finish_lbl = "LUPFER"
+            elif "volley" in f_action:
+                finish_lbl = "DIREKTABNAHME"
+            elif "tap" in f_action or "square" in str(getattr(playbook, "passer_setup", "")).lower() or getattr(step, "finish_type", "") in ("tap_in", "tapin"):
+                finish_lbl = "ABSTAUBER"
+            elif dist_m >= 22.0:
+                finish_lbl = "DISTANZSCHUSS"
+            else:
+                finish_lbl = "TOR"
+
+            t_post_val = getattr(state, "t_post", None) or finish_result.get("t_post")
+            t_deflect_val = finish_result.get("t_deflect")
+
+            tl["goal_event"] = {
+                "is_goal": True,
+                "t_shot": round(float(t_kick), 3),
+                "t_goal": finish_result.get("t_goal", 0.0),
+                "target": finish_result.get("target", "goal_left_corner"),
+                "is_rebound": is_rebound_seq,
+                "is_deflected": is_deflected_shot,
+                "t_post": t_post_val,
+                "t_deflect": t_deflect_val,
+                "shot_modifier": "deflected" if is_deflected_shot else (finish_result.get("shot_modifier") or getattr(playbook, "shot_modifier", "none")),
+                "scoring_team": scoring_team,
+                "scorer_id": scorer_entity_id,
+                "scoring_player": scoring_pid,
+                "distance_m": dist_m,
+                "finish_label": finish_lbl,
+            }
+            if "metadata" not in tl:
+                tl["metadata"] = {}
+            if t_post_val is not None:
+                tl["metadata"]["t_post"] = t_post_val
+            if t_deflect_val is not None:
+                tl["metadata"]["t_deflect"] = t_deflect_val
+                tl["metadata"]["t_wall"] = t_deflect_val
+            if "render" in tl:
+                tl["render"]["goal_event"] = tl["goal_event"]
+    elif state.mode_timeline:
+        # Reines Spielzug-Video ohne Abschluss (Passfolge / Dribbling)
+        ball_prop = {
+            "prop_entity_id": "ball",
+            "prop_id": "ball_standard",
+            "prop_mode_id": "ball_still",
+            "src": "assets/props/ball/ball_standard.png",
+            "z_index": Z_BALL if ctx.is_front else 3150.0,
+            "use_projection_scale": True,
+            "scale_factor": 1.0,
+            "mode_timeline": state.mode_timeline
+        }
+        tl["props"].append(ball_prop)
+
+    # Kamera-Regie (Dynamisches 9:16 Framing)
+    is_side_view = ("side" in str(view_id_str).lower())
+    timing_cfg = load_open_play_timing(project_root)
+    _open_play_cam = timing_cfg.get("camera", {})
+
+    if is_side_view:
+        def_zoom = float(_open_play_cam.get("default_zoom_side_view_9_16", 1.15))
+    else:
+        def_zoom = float(_open_play_cam.get("default_zoom_9_16", 1.15))
+
+    raw_zoom = getattr(playbook, "zoom_strength", None)
+    if raw_zoom is not None and float(raw_zoom) > 0.0:
+        user_zoom = float(raw_zoom)
+        if abs(user_zoom - 1.25) < 0.01 or abs(user_zoom - 1.70) < 0.01 or abs(user_zoom - 1.75) < 0.01:
+            user_zoom = def_zoom
+    else:
+        user_zoom = def_zoom
+
+    cam_mode = getattr(playbook, "camera_mode", "dynamic").lower()
+    tl["camera_mode"] = cam_mode
+
+    if getattr(playbook, "aspect_ratio", "9:16") == "16:9":
+        tl.pop("camera_track", None)
+        tl["compensate_target_depth"] = False
+    elif cam_mode == "static":
+        tl["compensate_target_depth"] = False
+        tl["camera_track"] = [
+            {"t": 0.0, "x": 1280.0, "y": 720.0, "zoom": round(user_zoom, 2), "ease": "linear"},
+            {"t": round(total_duration, 2), "x": 1280.0, "y": 720.0, "zoom": round(user_zoom, 2), "ease": "linear"},
+        ]
+    else:
+        # Dynamisches Kamera-Tracking entlang der Spielzug-Stationen + Dead-Ball 3-Phasen-Abschlussregie
+        cam_track = []
+        t_k_val = float(finish_result.get("t_kick", 0.0)) if finish_result else None
+
+        is_away_cam = bool(
+            getattr(ctx, "is_away_goal", False)
+            or getattr(pitch, "is_away", False)
+            or (finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
+        )
+        gt = getattr(pitch, "goal_targets", {})
+        lp = gt.get("left_post_goalline", {})
+        rp = gt.get("right_post_goalline", {})
+        if lp and rp and "x" in lp and "x" in rp:
+            goal_x_side = (float(lp["x"]) + float(rp["x"])) / 2.0
+            goal_y_side = (float(lp["y"]) + float(rp["y"])) / 2.0
+        else:
+            goal_x_side = 2145.5 if is_away_cam else 413.5
+            goal_y_side = 863.5
+
+        goal_center_x = (
+            float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
+            if hasattr(pitch, "goal_targets")
+            else 1258.4
+        )
+
+        kick_bx_ref = float(finish_result.get("ball_sx", 1280.0)) if finish_result else 1280.0
+
+        passer_actor = getattr(playbook.cast, "passer", None) if hasattr(playbook, "cast") else None
+        passer_spawn_x = None
+        for e in tl.get("entities", []):
+            if passer_actor and passer_actor in e.get("entity_id", ""):
+                sp = e.get("spawn_offset")
+                if sp and "x" in sp:
+                    passer_spawn_x = float(sp["x"])
+                    break
+
+        pass_origin_x = None
+        for seg in state.mode_timeline:
+            anim_pos = seg.get("anim", {}).get("pos", [])
+            if anim_pos:
+                pass_origin_x = float(anim_pos[0]["x"])
+                break
+
+        for seg in state.mode_timeline:
+            t_s = float(seg.get("t_start", 0.0))
+            if t_k_val is not None and t_s >= t_k_val - 0.02:
+                continue
+            anim_pos = seg.get("anim", {}).get("pos", [])
+            if anim_pos:
+                first_k = anim_pos[0]
+                bx, by = float(first_k["x"]), float(first_k["y"])
+                if is_side_view:
+                    smart_cx, smart_cy = calculate_smart_camera_framing(
+                        ball_x=bx,
+                        ball_y=by,
+                        target_x=goal_x_side,
+                        target_y=goal_y_side,
+                        shooter_spawn_x=bx,
+                        shooter_spawn_y=by,
+                        zoom=user_zoom,
+                        bg_ctx=bg_ctx,
+                        cam_cfg=_open_play_cam,
+                        aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
+                        is_side_view=True
+                    )
+                    # Dämpfe das horizontale Kamera-Panning während des Querpasses für ruhigen Haupttribünen-Look
+                    steady_cx = round(smart_cx * 0.75 + goal_x_side * 0.25, 1)
+                    cam_track.append({
+                        "t": round(t_s, 3),
+                        "x": steady_cx,
+                        "y": round(smart_cy, 1),
+                        "zoom": round(user_zoom, 2),
+                        "ease": "linear",
+                        "continuous_follow": True
+                    })
+                else:
+                    # front_view: Fokus auf den Ball mit Offset Richtung Tor (garantiert Vorlagengeber im Bild & maximale Sicht auf das Geschehen in der Mitte)
+                    half_vis_w = (1440.0 / user_zoom) / 2.0
+                    offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
+                    front_mid_x = bx * (1.0 - offset_ratio) + goal_center_x * offset_ratio
+
+                    ref_passer_x = passer_spawn_x if passer_spawn_x is not None else pass_origin_x
+                    if ref_passer_x is not None:
+                        # Auf jeden Fall Vorlagengeber im Bild halten mit mindestens 100px Randabstand
+                        if ref_passer_x > goal_center_x:
+                            min_cam_x = ref_passer_x + 100.0 - half_vis_w
+                            front_cam_x = max(min_cam_x, front_mid_x)
+                        else:
+                            max_cam_x = ref_passer_x - 100.0 + half_vis_w
+                            front_cam_x = min(max_cam_x, front_mid_x)
+                    else:
+                        front_cam_x = front_mid_x
+
+                    front_cam_x = max(800.0, min(1760.0, front_cam_x))
+                    front_cam_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+                    cam_track.append({
+                        "t": round(t_s, 3),
+                        "x": round(front_cam_x, 1),
+                        "y": round(front_cam_y, 1),
+                        "zoom": round(user_zoom, 2),
+                        "ease": "linear",
+                        "continuous_follow": True
+                    })
+
+        if finish_result:
+            t_k = float(finish_result.get("t_kick", 0.0))
+            t_g = float(finish_result.get("t_goal", t_k + 0.70))
+            kick_bx = float(finish_result.get("ball_sx", 1280.0))
+            kick_by = float(finish_result.get("ball_sy", 770.0))
+
+            target_str_lower = str(finish_result.get("target") or getattr(playbook, "target", "goal_left_corner")).lower()
+            target_side = finish_result.get(
+                "target_side",
+                "left" if "left" in target_str_lower else ("right" if "right" in target_str_lower else "middle"),
+            )
+            is_high = finish_result.get(
+                "is_high",
+                ("corner" in target_str_lower or "high" in target_str_lower or "crossbar" in target_str_lower),
+            )
+            if is_side_view:
+                pan_x_side = abs(float(_open_play_cam.get("side_view_pan_x", 20.0)))
+                impact_cam_x = round(goal_x_side - pan_x_side if is_away_cam else goal_x_side + pan_x_side, 2)
+                impact_cam_y = round(
+                    goal_y_side - 60.0 + (float(_open_play_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2
+                )
+                smart_kx, smart_ky = calculate_smart_camera_framing(
+                    ball_x=kick_bx,
+                    ball_y=kick_by,
+                    target_x=goal_x_side,
+                    target_y=goal_y_side,
+                    shooter_spawn_x=kick_bx,
+                    shooter_spawn_y=kick_by,
+                    zoom=user_zoom,
+                    bg_ctx=bg_ctx,
+                    cam_cfg=_open_play_cam,
+                    aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
+                    is_side_view=True
+                )
+            else:
+                goal_center_x = (
+                    float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
+                    if hasattr(pitch, "goal_targets")
+                    else 1258.4
+                )
+                goal_center_y = float(_open_play_cam.get("front_view_center_y", 745.0))
+                corner_pan_x = float(_open_play_cam.get("corner_pan_x_px", 100.0))
+                target_pan_y = float(_open_play_cam.get("target_pan_y_px", -45.0))
+                if "left" in target_str_lower or target_side == "left":
+                    pan_x = -corner_pan_x
+                elif "right" in target_str_lower or target_side == "right":
+                    pan_x = corner_pan_x
+                else:
+                    pan_x = 0.0
+                pan_y = target_pan_y if is_high else (target_pan_y * 0.5)
+                impact_cam_x = round(goal_center_x + pan_x, 2)
+                impact_cam_y = round(goal_center_y + pan_y, 2)
+                smart_kx = round(max(1240.0, min(1360.0, (kick_bx + impact_cam_x) / 2.0)), 1)
+                smart_ky = round(goal_center_y, 1)
+
+            # 1. Schuss-Kontaktpunkt am Fuß des Schützen
+            cam_track.append({
+                "t": round(t_k, 3),
+                "x": round(smart_kx, 1),
+                "y": round(smart_ky, 1),
+                "zoom": round(user_zoom, 2),
+                "ease": "linear"
+            })
+
+            impact_zoom = round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
+
+            # 2. Toreinschlag
+            cam_track.append({
+                "t": round(t_g, 3),
+                "x": impact_cam_x,
+                "y": impact_cam_y,
+                "zoom": impact_zoom,
+                "ease": "linear"
+            })
+
+            # Phase A: Live-Spielzug & Toreinschlag (0.0s bis t_goal + 1.1s)
+            # Tor, Parade und Netzeinschlag bleiben bis t_goal + 0.8s voll fokussiert
+            t_impact_hold = round(t_g + 0.80, 3)
+            cam_track.append({
+                "t": t_impact_hold,
+                "x": impact_cam_x,
+                "y": impact_cam_y,
+                "zoom": impact_zoom,
+                "ease": "ease_in_out"
+            })
+
+            # Phase B: Hero Celebration Close-Up ab t_goal + 0.8s -> t_goal + 1.1s
+            # Erhöhe den Zoom-Faktor im Jubel-Close-Up sichtbar auf 2.45x (front_view) bzw. +40% (side_view)
+            celeb_zoom = 2.45 if not is_side_view else round(user_zoom * 1.40, 2)
+            cel_offset_y = get_celebration_camera_offset_y(
+                zoom=celeb_zoom,
+                bottom_margin_pct=0.50,
+                aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
+            )
+            target_entity = f"player_{shooter}" if (is_goal and shooter) else "player_gk"
+            t_close_up_ready = round(t_g + 1.10, 3)
+            cam_track.append({
+                "t": t_close_up_ready,
+                "target_id": target_entity,
+                "offset_x": 0.0,
+                "offset_y": cel_offset_y,
+                "zoom": celeb_zoom,
+                "ease": "ease_in_out",
+                "continuous_follow": True
+            })
+
+        if cam_track:
+            # Duplikate bei gleichem t entfernen
+            unique_cam = []
+            seen_t = set()
+            for kf in cam_track:
+                t_val = kf["t"]
+                if t_val not in seen_t:
+                    seen_t.add(t_val)
+                    unique_cam.append(kf)
+            unique_cam.sort(key=lambda k: k["t"])
+            tl["camera_track"] = unique_cam
+            tl["compensate_target_depth"] = True
+
+    tl["playbook"] = playbook.model_dump() if hasattr(playbook, "model_dump") else (playbook if isinstance(playbook, dict) else getattr(playbook, "__dict__", {}))
+    from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
+    return insert_hub_bridges_into_timeline(tl)

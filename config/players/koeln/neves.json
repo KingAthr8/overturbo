@@ -1,0 +1,28 @@
+{
+  "player_id": "neves",
+  "player_ident": "neves",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 189,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/neves.png",
+  "skin": {
+    "tint_hex": "#CC9E88"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4D4637"
+  },
+  "gloves": {
+    "tint_hex": "#CC9E88"
+  },
+  "hands": {
+    "tint_hex": "#CC9E88"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

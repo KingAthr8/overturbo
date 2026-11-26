@@ -1,0 +1,49 @@
+{
+  "description": "Basis-Skalierungswerte und Geschwindigkeiten für Spieler pro View-Typ. SSOT — steuert sichtbare Spielergröße & Bewegungsgeschwindigkeit ohne Code-Änderung.",
+  "base_scale": {
+    "front_view": 1.0,
+    "side_view": 1.0
+  },
+  "anchor": {
+    "name": "sole_center",
+    "x": 512.0,
+    "y": 755.0
+  },
+  "shadow": {
+    "shadow_squash": 0.2,
+    "shadow_y_offset": 0.0
+  },
+  "speed": {
+    "pixels_per_sec": {
+      "front_view": {
+        "striker": 85.0,
+        "defender": 115.0,
+        "celebration": 115.0,
+        "passer": 135.0
+      },
+      "side_view": {
+        "striker": 30.0,
+        "defender": 40.0,
+        "celebration": 25.0,
+        "passer": 35.0
+      }
+    },
+    "striker_logical_px_per_sec": 85.0,
+    "defender_logical_px_per_sec": 115.0
+  },
+  "height_reference_cm": 180.0,
+  "default_projection": {
+    "front_view": {
+      "y_far": 707.0,
+      "y_near": 1296.0,
+      "scale_far": 0.2489,
+      "scale_near": 0.4587
+    },
+    "side_view": {
+      "y_far": 681.0,
+      "y_near": 1210.0,
+      "scale_far": 0.1778,
+      "scale_near": 0.2844
+    }
+  }
+}

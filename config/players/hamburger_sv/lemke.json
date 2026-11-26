@@ -1,0 +1,28 @@
+{
+  "player_id": "lemke",
+  "player_ident": "lemke",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 37,
+  "height_cm": 182,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/hamburger_sv/lemke.png",
+  "skin": {
+    "tint_hex": "#C6947C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#5F4E33"
+  },
+  "gloves": {
+    "tint_hex": "#C6947C"
+  },
+  "hands": {
+    "tint_hex": "#C6947C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

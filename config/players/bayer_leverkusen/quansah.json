@@ -1,0 +1,28 @@
+{
+  "player_id": "quansah",
+  "player_ident": "quansah",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/quansah.png",
+  "skin": {
+    "tint_hex": "#C49169"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#171717"
+  },
+  "gloves": {
+    "tint_hex": "#C49169"
+  },
+  "hands": {
+    "tint_hex": "#C49169"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

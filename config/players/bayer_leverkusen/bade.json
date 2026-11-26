@@ -1,0 +1,28 @@
+{
+  "player_id": "bade",
+  "player_ident": "bade",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 5,
+  "height_cm": 191,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/bade.png",
+  "skin": {
+    "tint_hex": "#AE7959"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#1E1B18"
+  },
+  "gloves": {
+    "tint_hex": "#AE7959"
+  },
+  "hands": {
+    "tint_hex": "#AE7959"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

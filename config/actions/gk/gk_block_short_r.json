@@ -1,0 +1,246 @@
+{
+  "id": "gk_block_short_r",
+  "action_id": "gk_block_short_r",
+  "description": "Goalkeeper short block to HIS right (screen left, GK corner).",
+  "blender_action": "gk_block_short_r",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 60,
+    "contact_frame": 44,
+    "jump_end_frame": 60,
+    "anchor_x": 522.6,
+    "anchor_y": 785.3
+  },
+  "motion_class": "dive",
+  "semantic_role": "gk_block",
+  "tags": [
+    "gk",
+    "block",
+    "save",
+    "short_block",
+    "gk_corner"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "goalkeeper",
+      "keeper"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "contact_anchor": {
+        "frame": 44,
+        "x": 277.7,
+        "y": 708.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "hand_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.2,
+        "y": 749.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 711.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "contact_anchor": {
+        "frame": 44,
+        "x": 746.5,
+        "y": 709.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "hand_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.8,
+        "y": 746.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 721.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_right": {
+      "contact_anchor": {
+        "frame": 44,
+        "x": 510.3,
+        "y": 809.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "hand_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.4,
+        "y": 746.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 500.5,
+        "y": 716.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "contact_anchor": {
+        "frame": 44,
+        "x": 513.4,
+        "y": 623.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "hand_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.6,
+        "y": 749.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 523.5,
+        "y": 716.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "contact_anchor": {
+        "frame": 44,
+        "anchor": "hand_center",
+        "x": 355.5,
+        "y": 646.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 511.9,
+        "y": 749.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 520.0,
+        "y": 713.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "contact_anchor": {
+        "frame": 44,
+        "anchor": "hand_center",
+        "x": 336.1,
+        "y": 777.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 516.6,
+        "y": 747.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 713.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "contact_anchor": {
+        "frame": 44,
+        "anchor": "hand_center",
+        "x": 670.6,
+        "y": 647.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 507.4,
+        "y": 747.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 520.3,
+        "y": 719.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "contact_anchor": {
+        "frame": 44,
+        "anchor": "hand_center",
+        "x": 685.7,
+        "y": 778.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 512.1,
+        "y": 745.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 60,
+        "anchor": "root",
+        "x": 503.9,
+        "y": 719.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "hubs": {
+    "start_hub": "HUB_GK",
+    "end_hub": "GROUND_GK"
+  }
+}

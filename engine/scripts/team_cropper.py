@@ -1,0 +1,1324 @@
+import os
+import cv2
+import glob
+import json
+import shutil
+import unicodedata
+import re
+from pathlib import Path
+from PIL import Image, ImageOps, ImageDraw, ImageFont
+import numpy as np
+import sys
+
+if sys.stdout and hasattr(sys.stdout, "reconfigure"):
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+if sys.stderr and hasattr(sys.stderr, "reconfigure"):
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+# Ensure project root in sys.path
+ROOT_DIR = Path(__file__).resolve().parents[2]
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+from engine.blender_core.hair_catalog import resolve_to_short_id
+
+# --- KONFIGURATION ---
+LEAGUES_DIR = str(ROOT_DIR / "leagues")
+CLUBS_DIR = str(ROOT_DIR / "assets" / "clubs")
+BASE_OUTPUT_DIR = str(ROOT_DIR / "assets" / "heads")
+PLAYERS_CONFIG_DIR = str(ROOT_DIR / "config" / "players")
+CONFIG_CLUBS_DIR = str(ROOT_DIR / "config" / "clubs")
+
+PAD_TOP = 0.6    
+PAD_SIDES = 0.4  
+PAD_BOTTOM = 0.3 
+
+TARGET_EYE_CENTER = (512.0, 565.0)
+TARGET_EYE_DIST = 180.0
+TARGET_LEFT_EYE = (422.0, 565.0)
+TARGET_RIGHT_EYE = (602.0, 565.0)
+TARGET_NOSE = (512.0, 660.0)
+TARGET_MOUTH_LEFT = (440.0, 750.0)
+TARGET_MOUTH_RIGHT = (584.0, 750.0)
+TARGET_MOUTH_CENTER = (512.0, 750.0)
+OUTPUT_CANVAS_SIZE = (1024, 1024)
+
+# Veraltete Legacy-IDs, die bei der automatischen Zuordnung auf moderne Archetypen migriert werden
+LEGACY_HAIR_IDS = {
+    "hair01", "hair02", "hair03", "hair04", "hair05", "hair06", 
+    "hair07", "hair08", "hair09", "hair10", "hair11", "hair12", "hair13",
+    "hair1", "hair2", "hair3", "hair4", "hair5", "hair6", "hair7", "hair8", "hair9",
+    "hair_01", "hair_02", "hair_03", "hair_04", "hair_05", "hair_06", "hair_13", "default"
+}
+
+# Reale Körpergrößen in Zentimetern (Referenz-Standard der Engine ist 180 cm)
+# Wirkt ausschließlich im FFmpeg Composite Render Prozess (nicht auf das Blender Mesh)!
+KNOWN_PLAYER_HEIGHTS = {
+    # Werder Bremen
+    "alvero": 202,
+    "hein": 193,
+    "topp": 192,
+    "pieper": 192,
+    "malatini": 191,
+    "stark": 190,
+    "fullkrug": 189,
+    "itten": 189,
+    "dinkci": 188,
+    "ducksch": 188,
+    "smarkalev": 188,
+    "friedl": 187,
+    "stage": 187,
+    "kolke": 187,
+    "zetterer": 187,
+    "wojcik": 186,
+    "erevbenagie": 186,
+    "lynen": 185,
+    "musah": 185,
+    "schmetgens": 185,
+    "quetant": 184,
+    "njinmah": 184,
+    "schlager": 184,
+    "stalmach": 183,
+    "grull": 182,
+    "covic": 182,
+    "deman": 181,
+    "agu": 180,
+    "reis": 180,
+    "soylu": 180,
+    "chuki": 178,
+    "weiser": 176,
+    "mbangula": 171,
+
+    # VfB Stuttgart
+    "zagadou": 196,
+    "chabot": 195,
+    "seimen": 192,
+    "bredlow": 191,
+    "karazor": 191,
+    "vagnoman": 190,
+    "pejcinovic": 189,
+    "hendriks": 189,
+    "al_dakhil": 187,
+    "jaquez": 187,
+    "jeltsch": 186,
+    "demirovic": 185,
+    "nartey": 185,
+    "leweling": 184,
+    "proemel": 184,
+    "stiller": 183,
+    "stergiou": 181,
+    "fuehrich": 181,
+    "mittelstaedt": 180,
+    "tomas": 180,
+    "el_khannouss": 180,
+    "undav": 179,
+    "assignon": 179,
+    "bouanani": 177,
+
+    # Stars / International / Icons
+    "haaland": 195,
+    "erling_haaland": 195,
+    "messi": 170,
+    "lionel_messi": 170,
+    "neymar": 175,
+    "neymar_jr": 175,
+    "olise": 184,
+    "michael_olise": 184,
+    "ochoa": 180,
+    "guillermo_ochoa": 180,
+    "default_referee": 180,
+}
+
+_detector = None
+
+def get_detector():
+    global _detector
+    if _detector is None:
+        try:
+            from mtcnn import MTCNN
+            print("[SCOUT] Initialisiere Overturbo Scout (MTCNN)...")
+            _detector = MTCNN()
+        except ImportError:
+            raise RuntimeError("Das Paket 'mtcnn' ist nicht installiert. Bitte mit `pip install mtcnn rembg` installieren.")
+    return _detector
+
+
+def clean_player_name(raw_name: str) -> str:
+    """
+    Normalisiert Spielernamen robust:
+    - Umlaute: ä->ae, ö->oe, ü->ue, ß->ss
+    - Akzente: é->e, á->a, etc.
+    - Trennzeichen / Leerzeichen -> Unterstrich
+    """
+    name = raw_name.strip().lower()
+    name = name.replace("ä", "ae").replace("ö", "oe").replace("ü", "ue").replace("ß", "ss")
+    nfkd = unicodedata.normalize('NFKD', name)
+    name = "".join([c for c in nfkd if not unicodedata.combining(c)])
+    name = re.sub(r'[^a-z0-9_]', '_', name)
+    name = re.sub(r'_+', '_', name).strip('_')
+    return name
+
+
+def extract_skin_from_aligned_texture(aligned_rgb: np.ndarray) -> str:
+    """
+    Extrahiert die natürliche, reflexionsfreie Grundhautfarbe direkt aus dem
+    kanonisch ausgerichteten 1024x1024 UV-Kopfbild (Stirnzentrum & Nasenrücken).
+    Vermeidet Bartschatten und Trikot-Rotreflexionen vollständig.
+    """
+    if aligned_rgb is None or aligned_rgb.ndim != 3 or aligned_rgb.shape[2] < 3:
+        return "#D8B29C"
+
+    # 1. Stirnzentrum (frei von Bartwuchs und Trikot-Reflexionen)
+    fh = aligned_rgb[380:440, 460:560, :3].reshape(-1, 3).astype(float)
+    # 2. Nasenrücken
+    nb = aligned_rgb[450:495, 490:530, :3].reshape(-1, 3).astype(float)
+    combined = np.vstack([fh, nb])
+
+    # Helligkeitsfilter (schließt dunkles Haar < 75 und Glanzlichter > 245 aus)
+    br = np.mean(combined, axis=-1)
+    valid = combined[(br >= 75) & (br <= 245)]
+    if len(valid) < 20:
+        valid = combined
+
+    r = valid[:, 0]
+    g = valid[:, 1]
+    b = valid[:, 2]
+
+    # Menschliche Haut: R > G >= B
+    skin_mask = (r > g * 0.95) & (g >= b * 0.80)
+    skin_px = valid[skin_mask]
+    if len(skin_px) < 10:
+        skin_px = valid
+
+    med = np.median(skin_px, axis=0)
+    mr, mg, mb = float(med[0]), float(med[1]), float(med[2])
+
+    # Melanin-Kalibrierung: Verhindert unnatürlichen Sonnenbrand/Rotstich (Deckelt R - G)
+    if mr - mg > 45.0:
+        target_diff = 42.0
+        shift = (mr - mg) - target_diff
+        mg = min(255.0, mg + shift * 0.75)
+        mb = min(255.0, mb + shift * 0.65)
+
+    return f"#{int(round(mr)):02X}{int(round(mg)):02X}{int(round(mb)):02X}"
+
+
+def extract_skin_color(img_rgb: np.ndarray, face_info: dict) -> str:
+    """
+    Extrahiert die natürliche Grundhautfarbe aus reflexions- und schattenfreien Zonen
+    (Wangeninnenbereich, Nasenrücken, Glabella/untere Stirn) mittels Farbraum-Kalibrierung.
+    Filtert Bartschatten, Glanzlichter und Trikot-Rotreflexionen heraus.
+    Gibt einen harmonischen Hex-Code (#RRGGBB) zurück.
+    """
+    x, y, w, h = face_info['box']
+    kp = face_info.get('keypoints', {})
+    
+    img_h, img_w, _ = img_rgb.shape
+    sample_patches = []
+
+    if kp:
+        lx, ly = kp.get('left_eye', (0, 0))
+        rx, ry = kp.get('right_eye', (0, 0))
+        nx, ny = kp.get('nose', (0, 0))
+        mlx, mly = kp.get('mouth_left', (0, 0))
+        mrx, mry = kp.get('mouth_right', (0, 0))
+
+        eye_y = (ly + ry) / 2.0 if (ly > 0 and ry > 0) else (ny - h * 0.25)
+        
+        # 1. Bartfreie Wangenzone (zwischen Auge und Nase)
+        mid_y = int(eye_y * 0.4 + ny * 0.6)
+        r_cheek = max(4, int(w * 0.055))
+
+        if lx > 0 and nx > 0:
+            cx_l = int(lx * 0.72 + nx * 0.28)
+            p_l = img_rgb[max(0, mid_y - r_cheek):min(img_h, mid_y + r_cheek), max(0, cx_l - r_cheek):min(img_w, cx_l + r_cheek)]
+            if p_l.size > 0:
+                sample_patches.append(p_l.reshape(-1, 3))
+
+        if rx > 0 and nx > 0:
+            cx_r = int(rx * 0.72 + nx * 0.28)
+            p_r = img_rgb[max(0, mid_y - r_cheek):min(img_h, mid_y + r_cheek), max(0, cx_r - r_cheek):min(img_w, cx_r + r_cheek)]
+            if p_r.size > 0:
+                sample_patches.append(p_r.reshape(-1, 3))
+
+        # 2. Nasenrücken (reine Haut ohne Haare/Schatten)
+        if nx > 0 and eye_y > 0:
+            cx_nb = int(nx)
+            cy_nb = int(eye_y * 0.5 + ny * 0.5)
+            r_nb = max(3, int(w * 0.035))
+            p_nb = img_rgb[max(0, cy_nb - r_nb):min(img_h, cy_nb + r_nb), max(0, cx_nb - r_nb):min(img_w, cx_nb + r_nb)]
+            if p_nb.size > 0:
+                sample_patches.append(p_nb.reshape(-1, 3))
+
+        # 3. Glabella / unterer Stirnbereich zwischen den Brauen (frei von Haaransatz)
+        if lx > 0 and rx > 0:
+            cx_gl = int((lx + rx) / 2.0)
+            cy_gl = int(eye_y - h * 0.04)
+            r_gl = max(4, int(w * 0.04))
+            p_gl = img_rgb[max(0, cy_gl - r_gl):min(img_h, cy_gl + r_gl), max(0, cx_gl - r_gl):min(img_w, cx_gl + r_gl)]
+            if p_gl.size > 0:
+                sample_patches.append(p_gl.reshape(-1, 3))
+
+    # Fallback bei fehlenden Landmarks
+    if not sample_patches:
+        cy1, cy2 = max(0, y + int(h * 0.35)), min(img_h, y + int(h * 0.60))
+        cx1, cx2 = max(0, x + int(w * 0.30)), min(img_w, x + int(w * 0.70))
+        center_patch = img_rgb[cy1:cy2, cx1:cx2]
+        if center_patch.size > 0:
+            sample_patches.append(center_patch.reshape(-1, 3))
+
+    if not sample_patches:
+        return "#D8B29C"
+
+    all_px = np.vstack(sample_patches)
+
+    r = all_px[:, 0].astype(float)
+    g = all_px[:, 1].astype(float)
+    b = all_px[:, 2].astype(float)
+    brightness = (r + g + b) / 3.0
+
+    # Ausschluss von Glanzlichtern (> 235), tiefen Schatten (< 55)
+    # und unnatürlichen Farbtönen (Menschliche Haut: R > G >= B)
+    valid_mask = (
+        (brightness >= 55) &
+        (brightness <= 235) &
+        (r > g * 0.95) &
+        (g >= b * 0.82)
+    )
+
+    valid_px = all_px[valid_mask]
+    if len(valid_px) < 12:
+        valid_px = all_px
+
+    med = np.median(valid_px, axis=0).astype(int)
+
+    # Sanfte Korrektur bei extremem Studiolicht / Trikot-Rotreflexionen
+    # Verhindert, dass helle europäische Haut lehmrot oder graurot wird
+    mr, mg, mb = float(med[0]), float(med[1]), float(med[2])
+    if mr > mg * 1.45:
+        mg = min(255.0, mg * 1.08)
+        mb = min(255.0, mb * 1.08)
+        med = np.array([mr, mg, mb], dtype=int)
+
+    return f"#{int(med[0]):02X}{int(med[1]):02X}{int(med[2]):02X}"
+
+
+def extract_hair_color(aligned_rgb: np.ndarray, skin_hex: str = None) -> str:
+    """
+    Extrahiert die natürliche Grundhaarfarbe aus der oberen Kopfzone (Y: 160-390, X: 340-684).
+    Filtert Hautpixel, Glanzlichter und Hintergrund aus und ermittelt die dominante Grundfarbe
+    mittels robustem Perzentil-Sampling.
+    """
+    hair_patch = aligned_rgb[160:390, 340:684]
+    if hair_patch.size == 0:
+        return "#1A1A1A"
+
+    # Hintergrund-Ausschluss (Weiß/Grau > 238 in allen Kanälen)
+    non_bg = (hair_patch[:, :, 0] < 238) | (hair_patch[:, :, 1] < 238) | (hair_patch[:, :, 2] < 238)
+    px = hair_patch[non_bg]
+    if len(px) == 0:
+        return "#1A1A1A"
+
+    r = px[:, 0].astype(float)
+    g = px[:, 1].astype(float)
+    b = px[:, 2].astype(float)
+    brightness = (r + g + b) / 3.0
+
+    skin_r, skin_g, skin_b = 210, 160, 130
+    if skin_hex and skin_hex.startswith("#") and len(skin_hex) == 7:
+        try:
+            skin_r = int(skin_hex[1:3], 16)
+            skin_g = int(skin_hex[3:5], 16)
+            skin_b = int(skin_hex[5:7], 16)
+        except ValueError:
+            pass
+
+    skin_dist = np.sqrt((r - skin_r)**2 + (g - skin_g)**2 + (b - skin_b)**2)
+    is_skin_or_highlight = (skin_dist < 42.0) | ((r > 165) & (g > 125) & (b > 95) & (r > b + 15) & (brightness > 130)) | (brightness > 230)
+    hair_px = px[~is_skin_or_highlight]
+
+    if len(hair_px) < 40:
+        hair_px = px[brightness < 215]
+        if len(hair_px) == 0:
+            hair_px = px
+
+    base_color = np.percentile(hair_px, 35, axis=0).astype(int)
+    base_color = np.clip(base_color, 18, 225)
+    return f"#{int(base_color[0]):02X}{int(base_color[1]):02X}{int(base_color[2]):02X}"
+
+
+def predict_hair_archetype(aligned_rgb: np.ndarray, skin_hex: str = None) -> tuple:
+    """
+    Klassifiziert automatisch den Haartyp aus dem kanonisch ausgerichteten UV-Gesichtsbild (1024x1024).
+    Gibt (archetype_name, stats_dict) zurück.
+    """
+    skin_r, skin_g, skin_b = 210, 160, 130
+    if skin_hex and skin_hex.startswith("#") and len(skin_hex) == 7:
+        try:
+            skin_r = int(skin_hex[1:3], 16)
+            skin_g = int(skin_hex[3:5], 16)
+            skin_b = int(skin_hex[5:7], 16)
+        except ValueError:
+            pass
+
+    def get_hair_mask(patch):
+        r = patch[:, :, 0].astype(float)
+        g = patch[:, :, 1].astype(float)
+        b = patch[:, :, 2].astype(float)
+        brightness = (r + g + b) / 3.0
+        non_bg = (brightness < 235)
+        skin_dist = np.sqrt((r - skin_r)**2 + (g - skin_g)**2 + (b - skin_b)**2)
+        is_skin = (skin_dist < 42.0) | ((r > 165) & (g > 125) & (b > 95) & (r > b + 15) & (brightness > 130))
+        return non_bg & (~is_skin)
+
+    # 1. Top hair patch Y: 140-380, X: 320-704
+    top_patch = aligned_rgb[140:380, 320:704]
+    top_mask = get_hair_mask(top_patch)
+    top_ratio = float(np.mean(top_mask))
+
+    # 2. High volume patch Y: 60-220, X: 360-664
+    high_patch = aligned_rgb[60:220, 360:664]
+    high_mask = get_hair_mask(high_patch)
+    high_ratio = float(np.mean(high_mask))
+
+    # 3. Side patches Y: 260-480 (Links: 220-340, Rechts: 684-804)
+    side_l_mask = get_hair_mask(aligned_rgb[260:480, 220:340])
+    side_r_mask = get_hair_mask(aligned_rgb[260:480, 684:804])
+    side_ratio = float((np.mean(side_l_mask) + np.mean(side_r_mask)) / 2.0)
+
+    # 4. Textur & Locken via Laplacian auf erodierter Haarmaske
+    gray_top = cv2.cvtColor(top_patch, cv2.COLOR_RGB2GRAY)
+    kernel = np.ones((7, 7), np.uint8)
+    eroded_mask = cv2.erode(top_mask.astype(np.uint8), kernel)
+    lap = cv2.Laplacian(gray_top, cv2.CV_64F)
+    if np.sum(eroded_mask) > 100:
+        masked_lap_var = float(np.var(lap[eroded_mask > 0]))
+    else:
+        masked_lap_var = 0.0
+
+    # 5. Oberste Haargrenze (TopY)
+    col_hair = get_hair_mask(aligned_rgb[0:450, 320:704])
+    hair_rows = np.where(np.sum(col_hair, axis=1) > 20)[0]
+    top_y = int(hair_rows[0]) if len(hair_rows) > 0 else 450
+
+    # Regelbasierte Zuordnung zu den 6 Archetyp-Gruppen
+    if top_ratio < 0.40 or (high_ratio < 0.02 and top_y > 220):
+        # Gruppe 1: 01_SHORT_FADE
+        if top_ratio < 0.25:
+            archetype = "fade_buzzcut_clean"
+        elif masked_lap_var < 500:
+            archetype = "fade_crew_caesar"
+        else:
+            archetype = "fade_box_crop"
+    elif high_ratio > 0.28 or top_y < 155:
+        # Gruppe 3 oder Gruppe 5 (Afro / Volumen / Quiff)
+        if masked_lap_var > 600:
+            if side_ratio > 0.70:
+                archetype = "afro_ringlets_sphere"
+            else:
+                archetype = "afro_blowout_taper"
+        else:
+            archetype = "quiff_modern_high"
+    elif masked_lap_var > 850:
+        # Gruppe 2: 02_TEXTURED_CROP (Broccoli / Curls)
+        if top_ratio > 0.50:
+            archetype = "crop_broccoli_fade"
+        else:
+            archetype = "crop_messy_texture"
+    elif side_ratio > 0.45:
+        # Gruppe 4: 04_CLASSIC_PARTED (Flow / Seitenscheitel)
+        if masked_lap_var < 400:
+            archetype = "part_side_flow"
+        else:
+            archetype = "crop_messy_texture"
+    else:
+        if masked_lap_var > 500:
+            archetype = "crop_forward_mop"
+        else:
+            archetype = "part_side_flow"
+
+    archetype_short = resolve_to_short_id(archetype)
+    stats = {
+        "archetype": archetype_short,
+        "raw_archetype": archetype,
+        "top_ratio": round(top_ratio, 3),
+        "high_ratio": round(high_ratio, 3),
+        "side_ratio": round(side_ratio, 3),
+        "lap_var": round(masked_lap_var, 1),
+        "top_y": top_y
+    }
+    return archetype_short, stats
+
+
+def update_or_create_player_config(
+    player_name: str,
+    club_name: str,
+    skin_hex: str,
+    hair_type: str,
+    hair_hex: str = "#1A1A1A",
+    force_hair: bool = False,
+    custom_height_cm: int = None,
+    custom_number: int = None,
+    custom_role: str = None,
+    custom_preferred_foot: str = None,
+    league_name: str = "bundesliga",
+) -> tuple:
+    """
+    Erstellt oder aktualisiert die JSON-Config für den Spieler in:
+    1. leagues/{league_name}/{club_name}/configs/players/{player_name}.json (neue Liga-Struktur)
+    2. config/players/{club_name}/{player_name}.json (Legacy & Engine Sync)
+    Migriert alte Platzhalter-IDs (z.B. hair13) automatisch auf den neuen semantischen Archetyp
+    und trägt die reale Spielergröße (height_cm) ein.
+    Gibt (final_hair_type, final_height_cm) zurück.
+    """
+    club_subdir = club_name.strip() if club_name else ""
+    legacy_target_dir = os.path.join(PLAYERS_CONFIG_DIR, club_subdir) if club_subdir else PLAYERS_CONFIG_DIR
+    os.makedirs(legacy_target_dir, exist_ok=True)
+    legacy_cfg_file = os.path.join(legacy_target_dir, f"{player_name}.json")
+
+    leagues_target_dir = os.path.join(LEAGUES_DIR, league_name, club_subdir, "configs", "players") if club_subdir else os.path.join(LEAGUES_DIR, league_name, "configs", "players")
+    leagues_cfg_file = os.path.join(leagues_target_dir, f"{player_name}.json")
+    root_fallback_file = os.path.join(PLAYERS_CONFIG_DIR, f"{player_name}.json")
+    
+    existing_cfg = {}
+    load_source = None
+    if os.path.exists(leagues_cfg_file):
+        load_source = leagues_cfg_file
+    elif os.path.exists(legacy_cfg_file):
+        load_source = legacy_cfg_file
+    elif os.path.exists(root_fallback_file):
+        load_source = root_fallback_file
+
+    if load_source:
+        try:
+            with open(load_source, "r", encoding="utf-8") as f:
+                existing_cfg = json.load(f)
+        except Exception as e:
+            print(f"[WARN] Konnte bestehende Config fuer {player_name} nicht lesen: {e}")
+
+    face_rel_path = f"assets/heads/{club_name}/{player_name}.png" if club_name else f"assets/heads/{player_name}.png"
+
+    # Haartyp bestimmen: Falls bereits manuell gesetzt und kein Legacy-Wert, beibehalten
+    existing_hair = existing_cfg.get("hair", {})
+    current_type = existing_hair.get("type", "").strip().lower()
+    
+    if force_hair or not current_type or current_type in LEGACY_HAIR_IDS:
+        final_hair_type = resolve_to_short_id(hair_type)
+    else:
+        final_hair_type = resolve_to_short_id(existing_hair.get("type"))
+
+    # Spielergröße (height_cm) ermitteln
+    final_height_cm = existing_cfg.get("height_cm")
+    if final_height_cm is None or final_height_cm <= 0:
+        if custom_height_cm is not None and custom_height_cm > 0:
+            final_height_cm = custom_height_cm
+        else:
+            role_str = str(custom_role or existing_cfg.get("role", "outfield")).lower()
+            is_gk = "gk" in role_str or "keeper" in role_str or "goalkeeper" in role_str or player_name in ("kolke", "zetterer", "hein", "schlager", "smarkalev", "bredlow", "seimen")
+            final_height_cm = KNOWN_PLAYER_HEIGHTS.get(player_name, 188 if is_gk else 182)
+
+    # Rolle & Nummer bestimmen
+    determined_role = existing_cfg.get("role")
+    if not determined_role or determined_role == "outfield" and custom_role == "gk":
+        determined_role = custom_role or "outfield"
+
+    determined_number = existing_cfg.get("number", 0)
+    if (determined_number is None or determined_number == 0) and custom_number:
+        determined_number = custom_number
+
+    is_gk = "gk" in str(determined_role).lower()
+
+    # Starker Fuß (preferred_foot / strong_foot)
+    determined_foot = existing_cfg.get("preferred_foot") or existing_cfg.get("strong_foot")
+    if custom_preferred_foot:
+        determined_foot = custom_preferred_foot
+    elif not determined_foot:
+        determined_foot = "right"
+
+    # Körpertyp (Statur in Blender: standard, slim, muscular, stocky)
+    existing_body_type = existing_cfg.get("body_type") or existing_cfg.get("body_shape")
+    if existing_body_type:
+        determined_body_type = str(existing_body_type).strip().lower()
+        if determined_body_type == "athletic":
+            determined_body_type = "standard"
+    else:
+        pos_str = str(existing_cfg.get("position", "")).lower()
+        if any(k in pos_str for k in ["flügel", "winger", "linksaußen", "rechtsaußen"]):
+            determined_body_type = "slim"
+        elif any(k in pos_str for k in ["innenverteidiger", "abwehr", "iv", "defensives mittelfeld"]):
+            determined_body_type = "muscular"
+        elif any(k in pos_str for k in ["mittelstürmer", "stürmer", "center forward", "torjäger", "brecher"]):
+            determined_body_type = "stocky"
+        else:
+            determined_body_type = "standard"
+
+    # Saubere Standard-Struktur (SSOT)
+    new_cfg = {
+        "player_id": existing_cfg.get("player_id", player_name),
+        "player_ident": existing_cfg.get("player_ident", player_name),
+        "role": determined_role,
+        "club_id": club_name or existing_cfg.get("club_id", ""),
+        "kit_id": existing_cfg.get("kit_id", "home"),
+        "number": int(determined_number or 0),
+        "height_cm": int(final_height_cm),
+        "body_type": determined_body_type,
+        "preferred_foot": determined_foot,
+        "strong_foot": determined_foot,
+        "face_texture": face_rel_path,
+        "skin": {
+            "tint_hex": skin_hex
+        },
+        "hair": {
+            "type": final_hair_type,
+            "tint_hex": hair_hex
+        },
+        "gloves": existing_cfg.get("gloves", {
+            "tint_hex": "#000000" if is_gk else skin_hex
+        }),
+        "hands": existing_cfg.get("hands", {
+            "tint_hex": "#000000" if is_gk else skin_hex
+        }),
+        "shoes": existing_cfg.get("shoes", {
+            "tint_hex": "#000000"
+        })
+    }
+
+    # Zusätzliche benutzerdefinierte Felder (z.B. render_id, scale, etc.) beibehalten
+    for k, v in existing_cfg.items():
+        if k not in new_cfg:
+            new_cfg[k] = v
+
+    if "skin" in existing_cfg and isinstance(existing_cfg["skin"], dict):
+        new_cfg["skin"]["tint_hex"] = skin_hex
+    if "gloves" in existing_cfg and isinstance(existing_cfg["gloves"], dict):
+        new_cfg["gloves"]["tint_hex"] = "#000000" if is_gk else skin_hex
+    if "hands" in existing_cfg and isinstance(existing_cfg["hands"], dict):
+        new_cfg["hands"]["tint_hex"] = "#000000" if is_gk else skin_hex
+    if "hair" in existing_cfg and isinstance(existing_cfg["hair"], dict):
+        new_cfg["hair"]["type"] = final_hair_type
+        new_cfg["hair"]["tint_hex"] = hair_hex
+
+    # 1. Speichern in leagues/<league>/<club>/configs/players/ (neue Primär-Struktur)
+    if os.path.isdir(os.path.join(LEAGUES_DIR, league_name, club_subdir)):
+        os.makedirs(leagues_target_dir, exist_ok=True)
+        leagues_cfg = dict(new_cfg)
+        leagues_cfg["face_texture"] = f"leagues/{league_name}/{club_name}/assets/heads/{player_name}.png"
+        with open(leagues_cfg_file, "w", encoding="utf-8") as f:
+            json.dump(leagues_cfg, f, indent=2, ensure_ascii=False)
+
+    # 2. Speichern in config/players/<club>/ (Legacy & Engine-Kompatibilität)
+    with open(legacy_cfg_file, "w", encoding="utf-8") as f:
+        json.dump(new_cfg, f, indent=2, ensure_ascii=False)
+
+    display_rel = os.path.relpath(leagues_cfg_file, LEAGUES_DIR) if os.path.exists(leagues_cfg_file) else os.path.relpath(legacy_cfg_file, PLAYERS_CONFIG_DIR)
+    print(f"   [CONFIG] Player Config: {display_rel} (Size: {final_height_cm}cm, Hair: {final_hair_type} {hair_hex})")
+    return final_hair_type, int(final_height_cm)
+
+
+def _compute_weighted_similarity_matrix(src_pts: np.ndarray, dst_pts: np.ndarray, weights: np.ndarray) -> np.ndarray:
+    """
+    Berechnet die optimale gewichtete 2D-Ähnlichkeitstransformation (Umeyama / Procrustes):
+    s * R * x + t (Isotrope Skalierung, Rotation, Translation ohne anomale Scherkräfte).
+    """
+    w_norm = weights / np.sum(weights)
+    src_c = np.sum(src_pts * w_norm[:, None], axis=0)
+    dst_c = np.sum(dst_pts * w_norm[:, None], axis=0)
+
+    src_d = src_pts - src_c
+    dst_d = dst_pts - dst_c
+
+    H = np.zeros((2, 2))
+    for i in range(len(weights)):
+        H += w_norm[i] * np.outer(src_d[i], dst_d[i])
+
+    U, S, Vt = np.linalg.svd(H)
+    R = Vt.T @ U.T
+    if np.linalg.det(R) < 0:
+        Vt[1, :] *= -1
+        R = Vt.T @ U.T
+
+    var_src = np.sum(w_norm * np.sum(src_d**2, axis=1))
+    scale = (S[0] + S[1]) / max(1e-6, var_src)
+
+    T = dst_c - scale * (R @ src_c)
+    M = np.zeros((2, 3), dtype=np.float32)
+    M[:2, :2] = scale * R
+    M[:2, 2] = T
+    return M
+
+
+def align_face_to_uv(
+    img_rgb: np.ndarray,
+    face_info: dict,
+    target_left_eye=TARGET_LEFT_EYE,
+    target_right_eye=TARGET_RIGHT_EYE,
+    target_nose=TARGET_NOSE,
+    target_mouth_left=TARGET_MOUTH_LEFT,
+    target_mouth_right=TARGET_MOUTH_RIGHT,
+    target_mouth_center=TARGET_MOUTH_CENTER,
+    target_eye_center=TARGET_EYE_CENTER,
+    target_eye_dist=TARGET_EYE_DIST,
+    output_size=OUTPUT_CANVAS_SIZE
+) -> np.ndarray:
+    """
+    Richtet das Gesicht mittels gewichteter 5-Punkt Ähnlichkeitstransformation (Procrustes / Umeyama)
+    exakt an den kanonischen Blender UV-Map Landmark-Koordinaten aus.
+    Verankert primär die starre Schädelgeometrie (Augen und Nasenspitze auf Y=660),
+    sodass mimische Mundverzerrungen (Lachen, variierende Mundhöhe) die 3D-Nase nicht verschieben.
+    Fällt bei verdeckten Landmarks nahtlos auf 3-Punkt oder 2-Punkt zurück.
+    """
+    kp = face_info.get('keypoints', {})
+    lx, ly = float(kp.get('left_eye', (0, 0))[0]), float(kp.get('left_eye', (0, 0))[1])
+    rx, ry = float(kp.get('right_eye', (0, 0))[0]), float(kp.get('right_eye', (0, 0))[1])
+    nx, ny = float(kp.get('nose', (0, 0))[0]), float(kp.get('nose', (0, 0))[1])
+    mlx, mly = float(kp.get('mouth_left', (0, 0))[0]), float(kp.get('mouth_left', (0, 0))[1])
+    mrx, mry = float(kp.get('mouth_right', (0, 0))[0]), float(kp.get('mouth_right', (0, 0))[1])
+
+    has_eyes = (lx > 0 and rx > 0)
+    has_nose = (nx > 0 and ny > max(ly, ry))
+    has_mouth = (mlx > 0 and mrx > 0 and min(mly, mry) > ny)
+
+    if has_eyes and has_nose and has_mouth:
+        # Volle 5-Punkt gewichtete Transformation (Nase & Augen stark verankert)
+        src_5 = np.float32([[lx, ly], [rx, ry], [nx, ny], [mlx, mly], [mrx, mry]])
+        dst_5 = np.float32([
+            [target_left_eye[0], target_left_eye[1]],
+            [target_right_eye[0], target_right_eye[1]],
+            [target_nose[0], target_nose[1]],
+            [target_mouth_left[0], target_mouth_left[1]],
+            [target_mouth_right[0], target_mouth_right[1]],
+        ])
+        weights = np.array([1.2, 1.2, 2.5, 0.4, 0.4], dtype=np.float32)
+        M = _compute_weighted_similarity_matrix(src_5, dst_5, weights)
+    elif has_eyes and has_nose:
+        # 3-Punkt Cranial Anker (Augen + Nase)
+        src_3 = np.float32([[lx, ly], [rx, ry], [nx, ny]])
+        dst_3 = np.float32([
+            [target_left_eye[0], target_left_eye[1]],
+            [target_right_eye[0], target_right_eye[1]],
+            [target_nose[0], target_nose[1]],
+        ])
+        weights = np.array([1.0, 1.0, 2.0], dtype=np.float32)
+        M = _compute_weighted_similarity_matrix(src_3, dst_3, weights)
+    elif has_eyes and has_mouth:
+        # Fallback 3-Punkt Augen + Mund-Zentrum
+        mx, my = (mlx + mrx) / 2.0, (mly + mry) / 2.0
+        src_pts = np.float32([[lx, ly], [rx, ry], [mx, my]])
+        dst_pts = np.float32([
+            [target_left_eye[0], target_left_eye[1]],
+            [target_right_eye[0], target_right_eye[1]],
+            [target_mouth_center[0], target_mouth_center[1]]
+        ])
+        M = cv2.getAffineTransform(src_pts, dst_pts)
+    elif has_eyes:
+        # Fallback 2-Punkt Augenrotation + Skalierung
+        cur_eye_center = ((lx + rx) / 2.0, (ly + ry) / 2.0)
+        cur_eye_dist = np.linalg.norm(np.array([rx, ry]) - np.array([lx, ly]))
+        target_dist = float(np.linalg.norm(np.array(target_right_eye) - np.array(target_left_eye)))
+        scale = target_dist / max(10.0, float(cur_eye_dist))
+
+        dY = ry - ly
+        dX = rx - lx
+        angle = float(np.degrees(np.arctan2(dY, dX)))
+
+        target_center = (
+            (target_left_eye[0] + target_right_eye[0]) / 2.0,
+            (target_left_eye[1] + target_right_eye[1]) / 2.0
+        )
+
+        M = cv2.getRotationMatrix2D(cur_eye_center, angle, scale)
+        M[0, 2] += (target_center[0] - cur_eye_center[0])
+        M[1, 2] += (target_center[1] - cur_eye_center[1])
+    else:
+        # Identity Fallback
+        M = np.float32([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+    aligned_rgb = cv2.warpAffine(
+        img_rgb, M, output_size,
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(255, 255, 255)
+    )
+    return aligned_rgb
+
+
+def generate_squad_overview(output_dir: str, club_name: str, squad_items: list, league_name: str = "bundesliga") -> str:
+    """
+    Erstellt ein professionelles Squad-Overview Kontaktraster (_squad_overview.png)
+    mit Gesicht-Thumbnail, Name, Größe (height_cm), Frisur, Haut- und Haarfarbfeld.
+    Synchronisiert automatisch zwischen leagues/<league>/<club>/assets/heads/ und assets/heads/<club>/.
+    """
+    if not squad_items:
+        return None
+
+    squad_items = sorted(squad_items, key=lambda x: x["name"])
+
+    cols = 6
+    num_players = len(squad_items)
+    rows = (num_players + cols - 1) // cols
+
+    cell_w = 260
+    cell_h = 320
+    thumb_size = 180
+    margin = 30
+    header_h = 90
+
+    total_w = margin * 2 + cols * cell_w
+    total_h = margin * 2 + header_h + rows * cell_h
+
+    canvas = Image.new("RGBA", (total_w, total_h), (22, 24, 28, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    try:
+        font_title = ImageFont.truetype("arial.ttf", 36)
+        font_name = ImageFont.truetype("arialbd.ttf", 16)
+        font_meta = ImageFont.truetype("arial.ttf", 13)
+        font_code = ImageFont.truetype("consola.ttf", 12)
+    except IOError:
+        font_title = font_name = font_meta = font_code = ImageFont.load_default()
+
+    club_title = club_name.replace("_", " ").upper()
+    draw.text((margin, margin), f"OVERTURBO SQUAD SCOUT -- {club_title}", fill=(240, 240, 240, 255), font=font_title)
+    draw.text((margin, margin + 46), f"Automatisierte Gesichts-, Haut- und Frisuren-Pipeline ({num_players} Spieler)", fill=(160, 165, 175, 255), font=font_meta)
+    draw.line([(margin, margin + 75), (total_w - margin, margin + 75)], fill=(50, 55, 65, 255), width=2)
+
+    for idx, p in enumerate(squad_items):
+        r = idx // cols
+        c = idx % cols
+        x0 = margin + c * cell_w
+        y0 = margin + header_h + r * cell_h
+
+        card_rect = [x0 + 4, y0 + 4, x0 + cell_w - 8, y0 + cell_h - 8]
+        draw.rounded_rectangle(card_rect, radius=8, fill=(30, 33, 38, 255), outline=(48, 52, 60, 255), width=1)
+
+        head_path = p.get("head_path")
+        if head_path and os.path.exists(head_path):
+            try:
+                head_img = Image.open(head_path).convert("RGBA")
+                head_img = head_img.resize((thumb_size, thumb_size), Image.Resampling.LANCZOS)
+                thumb_x = x0 + (cell_w - thumb_size) // 2
+                thumb_y = y0 + 12
+                canvas.paste(head_img, (thumb_x, thumb_y), head_img)
+            except Exception:
+                pass
+
+        info_y = y0 + thumb_size + 18
+        name_str = p.get("name", "Unknown").upper()
+        draw.text((x0 + 16, info_y), name_str, fill=(255, 255, 255, 255), font=font_name)
+
+        height_cm = p.get("height_cm", 182)
+        hair_type = p.get("hair_type", "default")
+        hair_clean = hair_type.replace("_", " ")
+        draw.text((x0 + 16, info_y + 22), f"{height_cm} cm | {hair_clean}", fill=(110, 200, 255, 255), font=font_meta)
+
+        skin_hex = p.get("skin_hex", "#D8B29C")
+        hair_hex = p.get("hair_hex", "#1A1A1A")
+        swatch_y = info_y + 44
+        swatch_size = 14
+        
+        try:
+            draw.rectangle([x0 + 16, swatch_y, x0 + 16 + swatch_size, swatch_y + swatch_size], fill=skin_hex, outline=(120, 120, 120, 255))
+        except Exception:
+            pass
+        draw.text((x0 + 16 + swatch_size + 6, swatch_y - 1), f"Skin {skin_hex}", fill=(180, 180, 180, 255), font=font_code)
+
+        h_swatch_x = x0 + 130
+        try:
+            draw.rectangle([h_swatch_x, swatch_y, h_swatch_x + swatch_size, swatch_y + swatch_size], fill=hair_hex, outline=(120, 120, 120, 255))
+        except Exception:
+            pass
+        draw.text((h_swatch_x + swatch_size + 6, swatch_y - 1), f"Hair {hair_hex}", fill=(180, 180, 180, 255), font=font_code)
+
+    overview_path = os.path.join(output_dir, "_squad_overview.png")
+    canvas.save(overview_path, "PNG")
+    print(f"   [OVERVIEW] Squad-Kontaktraster erfolgreich erstellt: {overview_path}")
+
+    # Dual-Sync / Mirroring
+    try:
+        if "leagues" in output_dir:
+            if club_name:
+                legacy_dir = os.path.join(BASE_OUTPUT_DIR, club_name)
+                os.makedirs(legacy_dir, exist_ok=True)
+                canvas.save(os.path.join(legacy_dir, "_squad_overview.png"), "PNG")
+        else:
+            if club_name:
+                leagues_head_dir = os.path.join(LEAGUES_DIR, league_name, club_name, "assets", "heads")
+                if os.path.isdir(os.path.join(LEAGUES_DIR, league_name, club_name)):
+                    os.makedirs(leagues_head_dir, exist_ok=True)
+                    canvas.save(os.path.join(leagues_head_dir, "_squad_overview.png"), "PNG")
+    except Exception as e:
+        print(f"   [WARN] Kontaktraster-Mirroring fehlgeschlagen: {e}")
+
+    return overview_path
+
+
+def process_portrait(
+    img_path: str,
+    output_dir: str,
+    player_name: str,
+    club_name: str = "",
+    league_name: str = "bundesliga",
+    force: bool = False,
+    custom_height_cm: int = None,
+    custom_number: int = None,
+    custom_role: str = None,
+    custom_preferred_foot: str = None,
+) -> dict:
+    os.makedirs(output_dir, exist_ok=True)
+    out_path = os.path.join(output_dir, f"{player_name}.png")
+
+    mirror_paths = []
+    if "leagues" in output_dir:
+        if club_name:
+            legacy_dir = os.path.join(BASE_OUTPUT_DIR, club_name)
+            os.makedirs(legacy_dir, exist_ok=True)
+            mirror_paths.append(os.path.join(legacy_dir, f"{player_name}.png"))
+    else:
+        if club_name:
+            leagues_head_dir = os.path.join(LEAGUES_DIR, league_name, club_name, "assets", "heads")
+            if os.path.isdir(os.path.join(LEAGUES_DIR, league_name, club_name)):
+                os.makedirs(leagues_head_dir, exist_ok=True)
+                mirror_paths.append(os.path.join(leagues_head_dir, f"{player_name}.png"))
+    
+    # Smart Fast-Path: Wenn die Textur bereits existiert und nicht erzwungen wird,
+    # analysieren wir direkt die fertige Textur (extrem schnell, kein MTCNN/Rembg noetig!)
+    if os.path.exists(out_path) and not force:
+        try:
+            existing_img = Image.open(out_path).convert("RGB")
+            aligned_rgb = np.array(existing_img)
+            
+            # Priorisiere neue Ligastruktur beim Einlesen bestehender Configs
+            cfg_path = os.path.join(LEAGUES_DIR, league_name, club_name, "configs", "players", f"{player_name}.json")
+            if not os.path.exists(cfg_path):
+                cfg_path = os.path.join(PLAYERS_CONFIG_DIR, club_name, f"{player_name}.json")
+            
+            # Hautfarbe direkt aus der UV-Kopftextur (Stirn/Nase) ermitteln
+            skin_hex = extract_skin_from_aligned_texture(aligned_rgb)
+            existing_hair_type = None
+            if os.path.exists(cfg_path):
+                with open(cfg_path, "r", encoding="utf-8") as f:
+                    cfg_data = json.load(f)
+                    existing_hair_type = cfg_data.get("hair", {}).get("type")
+
+            predicted_hair, stats = predict_hair_archetype(aligned_rgb, skin_hex=skin_hex)
+            hair_hex = extract_hair_color(aligned_rgb, skin_hex=skin_hex)
+            
+            # Config aktualisieren (migriert Legacy-IDs & synchronisiert Größe)
+            final_hair, final_height = update_or_create_player_config(
+                player_name,
+                club_name,
+                skin_hex,
+                predicted_hair,
+                hair_hex=hair_hex,
+                custom_height_cm=custom_height_cm,
+                custom_number=custom_number,
+                custom_role=custom_role,
+                custom_preferred_foot=custom_preferred_foot,
+                league_name=league_name,
+            )
+
+            # Spiegeln, falls am alternativen Pfad noch nicht vorhanden
+            for mp in mirror_paths:
+                if not os.path.exists(mp):
+                    shutil.copy2(out_path, mp)
+            
+            print(f"   [SKIP-FAST] Textur existiert bereits: {player_name}.png ({final_height}cm, Hair: {final_hair})")
+            return {
+                "name": player_name,
+                "head_path": out_path,
+                "height_cm": final_height,
+                "skin_hex": skin_hex,
+                "hair_type": final_hair,
+                "hair_hex": hair_hex
+            }
+        except Exception as e:
+            print(f"   [WARN] Schnellanalyse fuer {player_name} fehlgeschlagen ({e}), starte Volldetektion...")
+
+    # EXIF-orientierungsfestes Laden mit Pillow
+    try:
+        pil_raw = Image.open(img_path)
+        pil_raw = ImageOps.exif_transpose(pil_raw).convert("RGB")
+        img_rgb = np.array(pil_raw)
+    except Exception as e:
+        print(f"[ERROR] Konnte Bilddatei nicht laden ({img_path}): {e}")
+        return None
+        
+    detector = get_detector()
+    faces = detector.detect_faces(img_rgb)
+    
+    if not faces:
+        print(f"[WARN] Kein Gesicht gefunden bei: {player_name}")
+        return None
+        
+    main_face = max(faces, key=lambda f: f['box'][2] * f['box'][3])
+    
+    # 1. Hautfarbe erkennen
+    skin_hex = extract_skin_color(img_rgb, main_face)
+    print(f"   [SKIN] Erkannte Hautfarbe fuer {player_name}: {skin_hex}")
+
+    # 2. Exakte UV-Map Landmark-Ausrichtung
+    print(f"   [ALIGN] Richte Gesichts-Landmarks exakt auf Blender UV-Map aus...")
+    aligned_rgb = align_face_to_uv(img_rgb, main_face)
+    
+    # 2b. Hautfarbe direkt aus UV-ausgerichteter Kopftextur verfeinern (Stirn/Nase ohne Bart & Trikot)
+    skin_hex = extract_skin_from_aligned_texture(aligned_rgb)
+    print(f"   [SKIN-UV] Kalibrierte Hautfarbe fuer {player_name}: {skin_hex}")
+    
+    # 3. Frisuren-Archetyp automatisch prognostizieren
+    predicted_hair, stats = predict_hair_archetype(aligned_rgb, skin_hex=skin_hex)
+    print(f"   [ARCHETYPE] Prognostizierter Haartyp fuer {player_name}: {predicted_hair} (LapVar: {stats['lap_var']}, TopY: {stats['top_y']})")
+
+    # 4. Haarfarbe aus ausgerichteter Kopfzone erkennen
+    hair_hex = extract_hair_color(aligned_rgb, skin_hex=skin_hex)
+    print(f"   [HAIR] Erkannte Haarfarbe fuer {player_name}: {hair_hex}")
+    
+    crop_pil = Image.fromarray(aligned_rgb)
+    
+    # 5. Hintergrund freistellen mit rembg (falls Modell lokal vorhanden)
+    u2net_path = os.path.expanduser("~/.u2net/u2net.onnx")
+    if os.path.exists(u2net_path):
+        try:
+            from rembg import remove
+            print(f"   [REMBG] Entferne Hintergrund fuer {player_name}...")
+            crop_nobg = remove(crop_pil)
+        except Exception as e:
+            print(f"   [WARN] rembg fehlgeschlagen ({e}), verwende bestehende/ausgerichtete Textur.")
+            crop_nobg = crop_pil
+    else:
+        if os.path.exists(out_path):
+            try:
+                prev_img = Image.open(out_path)
+                if prev_img.mode == "RGBA":
+                    crop_nobg = crop_pil.convert("RGBA")
+                    if prev_img.size == crop_nobg.size:
+                        crop_nobg.putalpha(prev_img.split()[3])
+                else:
+                    crop_nobg = crop_pil
+            except Exception:
+                crop_nobg = crop_pil
+        else:
+            crop_nobg = crop_pil
+    
+    # 6. Skin-Bleed Canvas & RGBA Alpha-Preservation (Eliminiert weisse Raender)
+    def _hex_to_rgb(h: str) -> tuple:
+        h = str(h).lstrip('#')
+        if len(h) == 6:
+            try:
+                return tuple(int(h[i:i+2], 16) for i in (0, 2, 4))
+            except ValueError:
+                pass
+        return (216, 178, 156)
+
+    skin_rgb = _hex_to_rgb(skin_hex)
+
+    if crop_nobg.mode == "RGBA" or len(crop_nobg.split()) == 4:
+        alpha_arr = np.array(crop_nobg.split()[3])
+
+        # Weicher Alpha-Übergang an den Kanten (eliminiert harte 1-Pixel Treppeneffekte)
+        blurred_alpha = cv2.GaussianBlur(alpha_arr, (9, 9), 2.5)
+        final_alpha = np.maximum(alpha_arr, (blurred_alpha * 0.85).astype(np.uint8))
+
+        # Sanfter Nacken-Fade (Y=860..1024) für nahtlosen Übergang in den 3D-Körper
+        neck_fade = np.ones(alpha_arr.shape, dtype=np.float32)
+        for y_row in range(860, min(1024, alpha_arr.shape[0])):
+            neck_fade[y_row, :] = max(0.0, 1.0 - (y_row - 860) / float(1024 - 860))
+        final_alpha = (final_alpha.astype(np.float32) * neck_fade).astype(np.uint8)
+
+        # Skin-Bleed Canvas: Hintergrund mit skin_rgb füllen, damit transparente Kanten perfekt überblenden
+        skin_canvas = Image.new("RGB", crop_nobg.size, skin_rgb)
+        skin_canvas.paste(crop_nobg, mask=Image.fromarray(alpha_arr))
+        final_head = skin_canvas.convert("RGBA")
+        final_head.putalpha(Image.fromarray(final_alpha))
+    else:
+        final_head = crop_nobg.convert("RGBA")
+        
+    if final_head.size != OUTPUT_CANVAS_SIZE:
+        final_head = final_head.resize(OUTPUT_CANVAS_SIZE, Image.Resampling.LANCZOS)
+        
+    final_head.save(out_path, "PNG")
+    for mp in mirror_paths:
+        try:
+            final_head.save(mp, "PNG")
+        except Exception:
+            pass
+    print(f"   [OK] Textur exportiert (Smart RGBA + Skin-Bleed): {out_path}")
+
+    # 6. Player Config JSON erstellen / aktualisieren
+    final_hair, final_height = update_or_create_player_config(
+        player_name,
+        club_name,
+        skin_hex,
+        predicted_hair,
+        hair_hex=hair_hex,
+        custom_height_cm=custom_height_cm,
+        custom_number=custom_number,
+        custom_role=custom_role,
+        custom_preferred_foot=custom_preferred_foot,
+        league_name=league_name,
+    )
+
+    return {
+        "name": player_name,
+        "head_path": out_path,
+        "height_cm": final_height,
+        "skin_hex": skin_hex,
+        "hair_type": final_hair,
+        "hair_hex": hair_hex
+    }
+
+
+# --- MAIN LOOP ---
+IGNORE_FOLDERS = {"logo", "logos", "wappen", "badges", "archive", "temp", ".done"}
+
+def run_cropper(
+    target_club: str = None,
+    target_league: str = "bundesliga",
+    target_player: str = None,
+    auto_done: bool = False,
+    force: bool = False,
+    use_ligainsider: bool = False
+):
+    """
+    Hauptverarbeitungsroutine fuer Gesichter und Spielerkonfigurationen.
+    Arbeitet primaer auf der neuen, kompakten leagues/-Struktur:
+      leagues/<league>/<club>/
+        assets/raw/ -> Originalportraets
+        assets/heads/ -> Gecroppte 1024x1024 Alpha-Texturen & _squad_overview.png
+        configs/club.json
+        configs/players/<player>.json
+    Bietet vollstaendige Rueckwaertskompatibilitaet und Synchronisation mit assets/heads/ und config/players/.
+    """
+    if use_ligainsider:
+        try:
+            from engine.scripts.ligainsider_scout import scout_club, LIGAINSIDER_CLUBS
+            print(f"\n[LIGAINSIDER] Lade aktuelle Rohdaten & Spielerdaten von ligainsider.de...")
+            eff_league = target_league if target_league and target_league.lower() != "all" else "bundesliga"
+            if target_club:
+                scout_club(target_club, crop=False, force=force, league=eff_league)
+            else:
+                for cid in LIGAINSIDER_CLUBS:
+                    scout_club(cid, crop=False, force=force, league=eff_league)
+        except Exception as e:
+            print(f"[WARN] LigaInsider-Scouting fehlgeschlagen oder unterbrochen: {e}")
+
+    found_any = False
+    valid_exts = {".jpg", ".jpeg", ".png", ".webp"}
+
+    # 1. Suche in leagues/
+    leagues_to_scan = []
+    if target_league and target_league.lower() != "all":
+        leagues_to_scan.append(target_league.lower())
+    elif os.path.isdir(LEAGUES_DIR):
+        leagues_to_scan = [
+            d for d in os.listdir(LEAGUES_DIR)
+            if os.path.isdir(os.path.join(LEAGUES_DIR, d)) and not d.startswith(".")
+        ]
+
+    for league in leagues_to_scan:
+        league_path = os.path.join(LEAGUES_DIR, league)
+        if not os.path.isdir(league_path):
+            continue
+
+        club_dirs = [
+            d for d in os.listdir(league_path)
+            if os.path.isdir(os.path.join(league_path, d)) and d.lower() not in IGNORE_FOLDERS and not d.startswith(".")
+        ]
+
+        for club_name in sorted(club_dirs):
+            if target_club and club_name.lower() != target_club.lower():
+                continue
+
+            club_dir = os.path.join(league_path, club_name)
+            raw_dir = os.path.join(club_dir, "assets", "raw")
+            heads_dir = os.path.join(club_dir, "assets", "heads")
+            os.makedirs(heads_dir, exist_ok=True)
+
+            img_files = []
+            if os.path.isdir(raw_dir):
+                img_files = sorted([
+                    os.path.join(raw_dir, fn)
+                    for fn in os.listdir(raw_dir)
+                    if os.path.splitext(fn)[1].lower() in valid_exts and "_squad_overview" not in fn
+                ])
+
+            # Auch Legacy-Ordner pruefen, falls dort neue Bilder hinterlegt wurden
+            legacy_club_dir = os.path.join(CLUBS_DIR, club_name)
+            if os.path.isdir(legacy_club_dir):
+                legacy_imgs = [
+                    os.path.join(legacy_club_dir, fn)
+                    for fn in os.listdir(legacy_club_dir)
+                    if os.path.splitext(fn)[1].lower() in valid_exts and "_squad_overview" not in fn
+                ]
+                if legacy_imgs:
+                    os.makedirs(raw_dir, exist_ok=True)
+                    for limg in legacy_imgs:
+                        dst_raw = os.path.join(raw_dir, os.path.basename(limg))
+                        if not os.path.exists(dst_raw):
+                            shutil.copy2(limg, dst_raw)
+                            if dst_raw not in img_files:
+                                img_files.append(dst_raw)
+                    if auto_done:
+                        legacy_done_dir = os.path.join(CLUBS_DIR, ".done", club_name)
+                        os.makedirs(legacy_done_dir, exist_ok=True)
+                        for limg in legacy_imgs:
+                            shutil.move(limg, os.path.join(legacy_done_dir, os.path.basename(limg)))
+
+            if not img_files:
+                # Falls in raw keine Bilder sind, pruefe ob in heads bereits Bilder existieren
+                if os.path.isdir(heads_dir):
+                    existing_heads = [
+                        os.path.join(heads_dir, fn)
+                        for fn in os.listdir(heads_dir)
+                        if os.path.splitext(fn)[1].lower() in valid_exts and "_squad_overview" not in fn
+                    ]
+                    if existing_heads:
+                        img_files = existing_heads
+
+            if img_files:
+                found_any = True
+                print(f"\n[LEAGUE: {league.upper()}] Verarbeite Club: {club_name} ({len(img_files)} Spieler/Portraets)")
+
+                squad_items = []
+                for img_path in sorted(img_files):
+                    raw_name = os.path.splitext(os.path.basename(img_path))[0]
+                    if "team" in raw_name.lower():
+                        continue
+                    player_name = clean_player_name(raw_name)
+                    if target_player and player_name.lower() != target_player.lower():
+                        continue
+                    res = process_portrait(
+                        img_path=img_path,
+                        output_dir=heads_dir,
+                        player_name=player_name,
+                        club_name=club_name,
+                        league_name=league,
+                        force=force
+                    )
+                    if res:
+                        squad_items.append(res)
+
+                if squad_items and not target_player:
+                    generate_squad_overview(heads_dir, club_name, squad_items, league_name=league)
+
+    # 2. Pruefe Legacy assets/clubs/ fuer Vereine, die noch nicht in leagues/ existieren
+    if os.path.isdir(CLUBS_DIR):
+        legacy_dirs = [
+            d for d in os.listdir(CLUBS_DIR)
+            if os.path.isdir(os.path.join(CLUBS_DIR, d)) and d.lower() not in IGNORE_FOLDERS and not d.startswith(".")
+        ]
+        for club_name in legacy_dirs:
+            if target_club and club_name.lower() != target_club.lower():
+                continue
+            # Wenn Club bereits oben ueber leagues/ abgedeckt wurde, ueberspringen
+            league_club_dir = os.path.join(LEAGUES_DIR, target_league or "bundesliga", club_name)
+            if os.path.isdir(league_club_dir):
+                continue
+
+            club_folder = os.path.join(CLUBS_DIR, club_name)
+            img_files = sorted([
+                os.path.join(club_folder, fn)
+                for fn in os.listdir(club_folder)
+                if os.path.splitext(fn)[1].lower() in valid_exts and "_squad_overview" not in fn
+            ])
+            if img_files:
+                found_any = True
+                eff_league = target_league or "bundesliga"
+                new_raw_dir = os.path.join(LEAGUES_DIR, eff_league, club_name, "assets", "raw")
+                new_heads_dir = os.path.join(LEAGUES_DIR, eff_league, club_name, "assets", "heads")
+                os.makedirs(new_raw_dir, exist_ok=True)
+                os.makedirs(new_heads_dir, exist_ok=True)
+
+                print(f"\n[MIGRATE & CROP] Verarbeite neuen Legacy-Club: {club_name} -> leagues/{eff_league}/{club_name}/")
+                for img_p in img_files:
+                    shutil.copy2(img_p, os.path.join(new_raw_dir, os.path.basename(img_p)))
+
+                squad_items = []
+                for img_path in img_files:
+                    raw_name = os.path.splitext(os.path.basename(img_path))[0]
+                    if "team" in raw_name.lower():
+                        continue
+                    player_name = clean_player_name(raw_name)
+                    if target_player and player_name.lower() != target_player.lower():
+                        continue
+                    res = process_portrait(
+                        img_path=img_path,
+                        output_dir=new_heads_dir,
+                        player_name=player_name,
+                        club_name=club_name,
+                        league_name=eff_league,
+                        force=force
+                    )
+                    if res:
+                        squad_items.append(res)
+
+                if squad_items and not target_player:
+                    generate_squad_overview(new_heads_dir, club_name, squad_items, league_name=eff_league)
+
+                if auto_done:
+                    done_dir = os.path.join(CLUBS_DIR, ".done", club_name)
+                    os.makedirs(done_dir, exist_ok=True)
+                    for fn in os.listdir(club_folder):
+                        shutil.move(os.path.join(club_folder, fn), os.path.join(done_dir, fn))
+
+    if not found_any:
+        print(f"[WARN] Keine Portraets oder Clubs gefunden (Target-Club: '{target_club}', League: '{target_league}').")
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(
+        description="Overturbo Team Cropper & Face Alignment Pipeline (leagues/ SSOT)"
+    )
+    parser.add_argument(
+        "club_pos",
+        nargs="?",
+        default=None,
+        help="Optional: Club Identifier (z.B. werder_bremen, vfb_stuttgart)",
+    )
+    parser.add_argument(
+        "--club",
+        "-c",
+        dest="club_opt",
+        default=None,
+        help="Club Identifier (z.B. werder_bremen)",
+    )
+    parser.add_argument(
+        "--player",
+        "-p",
+        default=None,
+        help="Optional: Nur einen bestimmten Spieler verarbeiten (z.B. arthur)",
+    )
+    parser.add_argument(
+        "--league",
+        "-l",
+        default="bundesliga",
+        help="Liga (Standard: bundesliga, oder 'all')",
+    )
+    parser.add_argument(
+        "--force",
+        "-f",
+        action="store_true",
+        help="Erzwingt Neuberechnung von Landmark-Alignment & Rembg Freistellung",
+    )
+    parser.add_argument(
+        "--auto-done",
+        "--done",
+        action="store_true",
+        help="Verschiebt verarbeitete Legacy-Dateien in .done Ordner",
+    )
+    parser.add_argument(
+        "--ligainsider",
+        "--scout",
+        action="store_true",
+        help="Laedt vor dem Croppen fehlende/aktuelle Bilder & Metadaten live von ligainsider.de herunter",
+    )
+    args = parser.parse_args()
+    target_club = args.club_opt or args.club_pos
+    run_cropper(
+        target_club=target_club,
+        target_league=args.league,
+        target_player=args.player,
+        auto_done=args.auto_done,
+        force=args.force,
+        use_ligainsider=args.ligainsider
+    )

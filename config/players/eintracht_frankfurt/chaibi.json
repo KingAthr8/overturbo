@@ -1,0 +1,28 @@
+{
+  "player_id": "chaibi",
+  "player_ident": "chaibi",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/chaibi.png",
+  "skin": {
+    "tint_hex": "#AE7B66"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#141212"
+  },
+  "gloves": {
+    "tint_hex": "#AE7B66"
+  },
+  "hands": {
+    "tint_hex": "#AE7B66"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

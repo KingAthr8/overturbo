@@ -1,0 +1,28 @@
+{
+  "player_id": "silas",
+  "player_ident": "silas",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 189,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/silas.png",
+  "skin": {
+    "tint_hex": "#563F37"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#563F37"
+  },
+  "hands": {
+    "tint_hex": "#563F37"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

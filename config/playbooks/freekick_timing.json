@@ -1,0 +1,219 @@
+{
+  "description": "Freikick-Timing, Wand-Parameter, GK-Positionen, Kalibrierung. SSOT — ohne Code-Änderung justierbar.",
+  "timing": {
+    "shooter_idle_pre_sec": 1.0,
+    "tts_extra_idle_sec": 3.0,
+    "post_goal_tail_sec": 0.5,
+    "tts_duration_extra_sec": 4.0,
+    "celebration_run_x": 500.0,
+    "gk_goal_delay_sec": 0.35
+  },
+  "camera": {
+    "default_zoom_9_16": 1.75,
+    "corner_pan_x_px": 100.0,
+    "target_pan_y_px": -45.0,
+    "impact_hold_sec": 0.25,
+    "impact_zoom_boost": 0.08,
+    "front_view_center_y": 685.0,
+    "side_view_pan_x": -120.0,
+    "smart_framing_enabled": true,
+    "smart_framing_ref_dx_px": 300.0,
+    "smart_framing_edge_margin_pct": 0.18,
+    "smart_framing_actor_padding_px": 35.0,
+    "smart_framing_bottom_margin_pct": 0.12,
+    "smart_framing_target_top_margin_px": 60.0
+  },
+  "camera_fallback": {
+    "front_view": {
+      "zoom_start": 1.4,
+      "zoom_contact": 1.45,
+      "zoom_ball": 1.4,
+      "zoom_celebration_start": 1.45,
+      "zoom_celebration_end": 1.5
+    },
+    "side_view": {
+      "zoom_start": 1.4,
+      "zoom_contact_start": 1.6,
+      "zoom_contact_ball": 1.8,
+      "zoom_ball_flight": 1.3,
+      "zoom_celebration_start": 1.5,
+      "zoom_celebration_end": 1.6
+    }
+  },
+  "gk_positioning": {
+    "gk_spawn_right_corner_x": 1374.0,
+    "gk_spawn_left_corner_x": 1185.0,
+    "gk_spawn_center_x": 1280.0,
+    "gk_spawn_y": 706.5,
+    "goal_dive_ratio": 0.5
+  },
+  "wall": {
+    "placement_ratio": 0.38,
+    "step_x_px": 100.0,
+    "step_x_px_diag": 90.0,
+    "step_y_px": 3.0,
+    "target_y_logical": 7.5,
+    "count_by_distance_m": [
+      {
+        "max_m": 22.0,
+        "count": 5
+      },
+      {
+        "max_m": 28.0,
+        "count": 4
+      },
+      {
+        "max_m": 35.0,
+        "count": 3
+      },
+      {
+        "max_m": 45.0,
+        "count": 2
+      },
+      {
+        "max_m": 99.0,
+        "count": 1
+      }
+    ],
+    "step_x_px_side": 88.0,
+    "spacing_m_side": 0.65,
+    "side_cam_max_distance_depth_m": 16.5,
+    "side_cam_min_lateral_m": 20.16,
+    "diag_cam_min_lateral_m": 9.5,
+    "diag_cam_min_angle_deg": 20.0,
+    "side_view_wall_far_y_m": -5.0,
+    "side_view_shooter_diag_max_depth_m": 20.0,
+    "side_view_shooter_diag_min_tilt_deg": 15.0
+  },
+  "shot": {
+    "curve_multiplier": 20.0,
+    "lange_ecke_curve_mul": 1.5,
+    "target_y_logical_offset": 3.5,
+    "target_jitter_x": 0.5,
+    "target_jitter_y": 0.3,
+    "spawn_y_offset_px": 0.0
+  },
+  "rebound": {
+    "effective_gravity_px": 820.0,
+    "header_arc_min_px": 130.0,
+    "header_arc_max_px": 250.0,
+    "volley_arc_min_px": 60.0,
+    "volley_arc_max_px": 150.0,
+    "receive_arc_min_px": 50.0,
+    "receive_arc_max_px": 130.0
+  },
+  "projection_override": {
+    "y_goal_line": 706.5,
+    "y_bottom": 1296.0,
+    "scale_min": 0.5,
+    "scale_max": 1.0
+  },
+  "distance_calibration": {
+    "zenith_factor": 0.1,
+    "zenith_min": 0.8,
+    "zenith_max": 4.5,
+    "width_px_at_y745": 806.0,
+    "width_px_at_y795": 1098.0,
+    "width_m_reference": 34.0,
+    "field_width_m": 68.0,
+    "field_width_logical": 130.0,
+    "y_anchors": [
+      [
+        706.5,
+        0.0
+      ],
+      [
+        741.0,
+        5.5
+      ],
+      [
+        780.7,
+        11.0
+      ],
+      [
+        823.5,
+        16.5
+      ],
+      [
+        855.0,
+        20.1
+      ],
+      [
+        895.0,
+        24.3
+      ],
+      [
+        955.0,
+        30.0
+      ],
+      [
+        1015.0,
+        35.0
+      ],
+      [
+        1080.0,
+        40.0
+      ],
+      [
+        1133.5,
+        43.35
+      ],
+      [
+        1296.0,
+        52.5
+      ]
+    ]
+  },
+  "choreography": {
+    "shooter": [
+      {
+        "action_id": "idle",
+        "duration_sec": "{shooter_idle_pre}",
+        "loop_allowed": true
+      },
+      {
+        "action_id": "{shooter_action_id}",
+        "duration_sec": "{free_kick_dur}",
+        "events": [
+          {
+            "event_id": "kick_contact",
+            "frame": "{shooter_contact_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{shooter_route_x}",
+            "y": "{shooter_route_y}"
+          },
+          {
+            "t": "{free_kick_dur}",
+            "x": "{shooter_route_x}",
+            "y": "{shooter_route_y}"
+          }
+        ]
+      },
+      {
+        "action_id": "idle",
+        "duration_sec": "{post_kick_idle}",
+        "loop_allowed": true
+      }
+    ]
+  },
+  "layoff": {
+    "passer_approach_dur_sec": 0.0,
+    "ball_roll_dur_sec": 0.45,
+    "offset_x_px": 110.0,
+    "offset_y_px": -15.0,
+    "passer_runout_dur_sec": 0.6
+  },
+  "cross": {
+    "zenith_px": 320.0,
+    "curve_px": 45.0
+  }
+}

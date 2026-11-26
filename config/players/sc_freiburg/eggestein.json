@@ -1,0 +1,28 @@
+{
+  "player_id": "eggestein",
+  "player_ident": "eggestein",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/sc_freiburg/eggestein.png",
+  "skin": {
+    "tint_hex": "#BD856F"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#271B14"
+  },
+  "gloves": {
+    "tint_hex": "#BD856F"
+  },
+  "hands": {
+    "tint_hex": "#BD856F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

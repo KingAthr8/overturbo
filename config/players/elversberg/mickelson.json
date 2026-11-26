@@ -1,0 +1,28 @@
+{
+  "player_id": "mickelson",
+  "player_ident": "mickelson",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 179,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/elversberg/mickelson.png",
+  "skin": {
+    "tint_hex": "#CC9C85"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#181412"
+  },
+  "gloves": {
+    "tint_hex": "#CC9C85"
+  },
+  "hands": {
+    "tint_hex": "#CC9C85"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "ilicevic",
+  "player_ident": "ilicevic",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 175,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/eintracht_frankfurt/ilicevic.png",
+  "skin": {
+    "tint_hex": "#C28B7B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1C1712"
+  },
+  "gloves": {
+    "tint_hex": "#C28B7B"
+  },
+  "hands": {
+    "tint_hex": "#C28B7B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

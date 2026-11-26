@@ -1,0 +1,103 @@
+{
+  "canvas": {
+    "w": 781,
+    "h": 365
+  },
+  "position": "top_left",
+  "margin_x": 40,
+  "margin_y": 20,
+  "clock": {
+    "center_x": 130.0,
+    "center_y": 36.5,
+    "fontsize": "44",
+    "color": "black"
+  },
+  "home_score": {
+    "center_x": 388.5,
+    "center_y": 40.0,
+    "fontsize": "50",
+    "color": "black"
+  },
+  "away_score": {
+    "center_x": 659.0,
+    "center_y": 40.0,
+    "fontsize": "50",
+    "color": "black"
+  },
+  "home_flag": {
+    "center_x": 388.5,
+    "center_y": 210.0,
+    "size": "180"
+  },
+  "away_flag": {
+    "center_x": 659.0,
+    "center_y": 210.0,
+    "size": "180"
+  },
+  "home_team_text": {
+    "center_x": 388.5,
+    "center_y": 341.0,
+    "fontsize": "26"
+  },
+  "away_team_text": {
+    "center_x": 659.0,
+    "center_y": 341.0,
+    "fontsize": "26"
+  },
+  "info_text": {
+    "x": "({out_w}-text_w)/2",
+    "y": "50",
+    "fontsize": "50",
+    "color": "black"
+  },
+  "team_styles": {
+    "GER": {
+      "bg": "white",
+      "fg": "black"
+    },
+    "FRA": {
+      "bg": "blue",
+      "fg": "white"
+    },
+    "ENG": {
+      "bg": "white",
+      "fg": "black"
+    },
+    "ESP": {
+      "bg": "red",
+      "fg": "white"
+    },
+    "POR": {
+      "bg": "red",
+      "fg": "white"
+    },
+    "ITA": {
+      "bg": "blue",
+      "fg": "white"
+    },
+    "ARG": {
+      "bg": "#75AADB",
+      "fg": "black"
+    },
+    "BRA": {
+      "bg": "yellow",
+      "fg": "black"
+    },
+    "NED": {
+      "bg": "orange",
+      "fg": "black"
+    },
+    "BEL": {
+      "bg": "red",
+      "fg": "white"
+    },
+    "CRO": {
+      "bg": "red",
+      "fg": "white"
+    },
+    "default": {
+      "bg": "black@0.8",
+      "fg": "white"
+    }
+  }
+}

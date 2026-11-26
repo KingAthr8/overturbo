@@ -1,0 +1,28 @@
+{
+  "player_id": "guenther",
+  "player_ident": "guenther",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 181,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/elversberg/guenther.png",
+  "skin": {
+    "tint_hex": "#C69581"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#4A3B2D"
+  },
+  "gloves": {
+    "tint_hex": "#C69581"
+  },
+  "hands": {
+    "tint_hex": "#C69581"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

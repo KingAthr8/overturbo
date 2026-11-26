@@ -1,0 +1,28 @@
+{
+  "player_id": "buelter",
+  "player_ident": "buelter",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/buelter.png",
+  "skin": {
+    "tint_hex": "#C79184"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4D3829"
+  },
+  "gloves": {
+    "tint_hex": "#C79184"
+  },
+  "hands": {
+    "tint_hex": "#C79184"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

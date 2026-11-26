@@ -1,0 +1,28 @@
+{
+  "player_id": "beier",
+  "player_ident": "beier",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 185,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/beier.png",
+  "skin": {
+    "tint_hex": "#D1A28D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#644D38"
+  },
+  "gloves": {
+    "tint_hex": "#D1A28D"
+  },
+  "hands": {
+    "tint_hex": "#D1A28D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

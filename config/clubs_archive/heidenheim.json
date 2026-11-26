@@ -1,0 +1,61 @@
+{
+  "club_id": "heidenheim",
+  "display_name": "1. FC Heidenheim 1846",
+  "stadium_colors": {
+    "primary": "#003B7B",
+    "secondary": "#E30613"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#E30613",
+      "shorts": "#003B7B",
+      "socks": "#E30613",
+      "numbers_color": "white",
+      "club_badge": "heidenheim",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#003B7B",
+      "stripe_scale": 6.0,
+      "trim_color": "#003B7B",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#E30613",
+      "socks_trim": "#003B7B"
+    },
+    "away": {
+      "shirt": "#003B7B",
+      "shorts": "#003B7B",
+      "socks": "#003B7B",
+      "numbers_color": "white",
+      "club_badge": "heidenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#E30613",
+      "shorts_trim": "#E30613",
+      "socks_trim": "#E30613"
+    },
+    "gk": {
+      "shirt": "#00E676",
+      "shorts": "#00E676",
+      "socks": "#00E676",
+      "numbers_color": "black",
+      "club_badge": "heidenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#FFEB3B",
+      "shorts": "#FFEB3B",
+      "socks": "#FFEB3B",
+      "numbers_color": "black",
+      "club_badge": "heidenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    }
+  },
+  "badge_shape": "shield",
+  "badge_code": "FCH",
+  "founding_year": "1846",
+  "stars": 0
+}

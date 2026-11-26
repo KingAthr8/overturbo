@@ -1,0 +1,28 @@
+{
+  "player_id": "abraha",
+  "player_ident": "abraha",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/abraha.png",
+  "skin": {
+    "tint_hex": "#9C704C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#9C704C"
+  },
+  "hands": {
+    "tint_hex": "#9C704C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

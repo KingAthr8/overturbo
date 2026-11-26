@@ -1,0 +1,28 @@
+{
+  "player_id": "raum",
+  "player_ident": "raum",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 181,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/rb_leipzig/raum.png",
+  "skin": {
+    "tint_hex": "#BD8976"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3F362A"
+  },
+  "gloves": {
+    "tint_hex": "#BD8976"
+  },
+  "hands": {
+    "tint_hex": "#BD8976"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

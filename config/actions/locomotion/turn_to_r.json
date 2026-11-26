@@ -1,0 +1,165 @@
+{
+  "action_id": "turn_to_r",
+  "blender_action": "turn_to_r",
+  "description": "Turn to Pitch Right.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 29
+  },
+  "playbook": {
+    "chain_at_frame": 30
+  },
+  "motion_class": "turn",
+  "semantic_role": "turn",
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.4,
+        "y": 744.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 523.7,
+        "y": 558.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.6,
+        "y": 751.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 500.3,
+        "y": 558.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.9,
+        "y": 749.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 562.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.1,
+        "y": 746.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 554.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.7,
+        "y": 746.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 520.4,
+        "y": 561.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.1,
+        "y": 744.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 555.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.9,
+        "y": 751.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 561.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.2,
+        "y": 749.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 29,
+        "anchor": "root",
+        "x": 503.6,
+        "y": 555.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "gruda",
+  "player_ident": "gruda",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 10,
+  "height_cm": 178,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/rb_leipzig/gruda.png",
+  "skin": {
+    "tint_hex": "#C0927C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#161312"
+  },
+  "gloves": {
+    "tint_hex": "#C0927C"
+  },
+  "hands": {
+    "tint_hex": "#C0927C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

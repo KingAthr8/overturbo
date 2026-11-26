@@ -1,0 +1,28 @@
+{
+  "player_id": "moreira",
+  "player_ident": "moreira",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/moreira.png",
+  "skin": {
+    "tint_hex": "#D0A085"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#201B14"
+  },
+  "gloves": {
+    "tint_hex": "#D0A085"
+  },
+  "hands": {
+    "tint_hex": "#D0A085"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

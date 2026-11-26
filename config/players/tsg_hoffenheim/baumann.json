@@ -1,0 +1,28 @@
+{
+  "player_id": "baumann",
+  "player_ident": "baumann",
+  "role": "gk",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/baumann.png",
+  "skin": {
+    "tint_hex": "#C1907A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#3D3328"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

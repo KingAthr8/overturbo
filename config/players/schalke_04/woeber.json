@@ -1,0 +1,28 @@
+{
+  "player_id": "woeber",
+  "player_ident": "woeber",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 188,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/schalke_04/woeber.png",
+  "skin": {
+    "tint_hex": "#C89383"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#27231D"
+  },
+  "gloves": {
+    "tint_hex": "#C89383"
+  },
+  "hands": {
+    "tint_hex": "#C89383"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

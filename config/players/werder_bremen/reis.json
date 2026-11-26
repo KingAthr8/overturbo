@@ -1,0 +1,29 @@
+{
+  "player_id": "reis",
+  "player_ident": "reis",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/reis.png",
+  "skin": {
+    "tint_hex": "#DDB18D"
+  },
+  "hair": {
+    "type": "short_6",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#DDB18D"
+  },
+  "hands": {
+    "tint_hex": "#DDB18D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

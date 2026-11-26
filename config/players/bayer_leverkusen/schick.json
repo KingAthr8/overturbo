@@ -1,0 +1,28 @@
+{
+  "player_id": "schick",
+  "player_ident": "schick",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 191,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayer_leverkusen/schick.png",
+  "skin": {
+    "tint_hex": "#D89C80"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#322920"
+  },
+  "gloves": {
+    "tint_hex": "#D89C80"
+  },
+  "hands": {
+    "tint_hex": "#D89C80"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

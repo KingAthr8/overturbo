@@ -1,0 +1,29 @@
+{
+  "player_id": "undav",
+  "player_ident": "undav",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 179,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/undav.png",
+  "skin": {
+    "tint_hex": "#FCCEA0"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#FCCEA0"
+  },
+  "hands": {
+    "tint_hex": "#FCCEA0"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

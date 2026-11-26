@@ -1,0 +1,28 @@
+{
+  "player_id": "fernandes",
+  "player_ident": "fernandes",
+  "role": "gk",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/fernandes.png",
+  "skin": {
+    "tint_hex": "#BA8E72"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#21211D"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

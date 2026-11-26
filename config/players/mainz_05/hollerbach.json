@@ -1,0 +1,28 @@
+{
+  "player_id": "hollerbach",
+  "player_ident": "hollerbach",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 181,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/hollerbach.png",
+  "skin": {
+    "tint_hex": "#CF9C8B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#554231"
+  },
+  "gloves": {
+    "tint_hex": "#CF9C8B"
+  },
+  "hands": {
+    "tint_hex": "#CF9C8B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

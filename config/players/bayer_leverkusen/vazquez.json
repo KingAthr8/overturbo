@@ -1,0 +1,28 @@
+{
+  "player_id": "vazquez",
+  "player_ident": "vazquez",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 173,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/vazquez.png",
+  "skin": {
+    "tint_hex": "#C1886D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1C1A18"
+  },
+  "gloves": {
+    "tint_hex": "#C1886D"
+  },
+  "hands": {
+    "tint_hex": "#C1886D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

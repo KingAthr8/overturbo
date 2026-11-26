@@ -1,0 +1,28 @@
+{
+  "player_id": "goetze",
+  "player_ident": "goetze",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/goetze.png",
+  "skin": {
+    "tint_hex": "#BE8476"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2B221C"
+  },
+  "gloves": {
+    "tint_hex": "#BE8476"
+  },
+  "hands": {
+    "tint_hex": "#BE8476"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

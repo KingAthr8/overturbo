@@ -1,0 +1,28 @@
+{
+  "player_id": "huebers",
+  "player_ident": "huebers",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/huebers.png",
+  "skin": {
+    "tint_hex": "#C48E7D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#352314"
+  },
+  "gloves": {
+    "tint_hex": "#C48E7D"
+  },
+  "hands": {
+    "tint_hex": "#C48E7D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "stalmach",
+  "player_ident": "stalmach",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 16,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/stalmach.png",
+  "skin": {
+    "tint_hex": "#DBAF94"
+  },
+  "hair": {
+    "type": "quiff_2",
+    "tint_hex": "#1D1D18"
+  },
+  "gloves": {
+    "tint_hex": "#DBAF94"
+  },
+  "hands": {
+    "tint_hex": "#DBAF94"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

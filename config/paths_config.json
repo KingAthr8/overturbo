@@ -1,0 +1,61 @@
+{
+  "project_root": ".",
+
+  "external": {
+    "blender_exe": "C:/Program Files/Blender Foundation/Blender 5.3/blender.exe",
+    "ffmpeg": "ffmpeg",
+    "ui_font": "C:/Windows/Fonts/bahnschrift.ttf"
+  },
+
+  "blend_files": {
+    "action": "blender/player.blend",
+    "tpose": "blender/player.blend",
+    "field": "blender/field.blend",
+    "head": "blender/head.blend"
+  },
+
+  "render_profiles": {
+    "16:9": { "w": 2560, "h": 1440 },
+    "9:16": { "w": 1440, "h": 2560 },
+    "1:1":  { "w": 1440, "h": 1440 }
+  },
+
+  "default_blend_key": "action",
+
+  "directories": {
+    "jobs_root": "jobs",
+    "assets_root": "assets",
+    "output_root": "jobs/output_tmp",
+    "playbooks_dir": "playbooks",
+    "pipeline_dir": "pipeline",
+    "engine_dir": "engine",
+    
+    "players_dir": "config/players",
+    "clubs_dir": "config/clubs",
+    "actions_dir": "config/actions",
+    "props_dir": "config/props",
+    "prop_modes_dir": "config/prop_modes",
+    "templates_dir": "config/templates",
+    "trajectories_dir": "config/trajectories",
+    
+    "resolvers_dir": "pipeline/resolvers",
+    "physics_dir": "pipeline/physics",
+    
+    "background_defs_dir": "config/backgrounds",
+    "background_assets_dir": "assets/backgrounds",
+    "overlays_dir": "assets/overlays",
+    
+    "actions_output_dir": "assets/actions",
+    "videos_output_dir": "matchday",
+    "timelines_dir": "jobs/timelines"
+  },
+
+  "files": {
+    "scene_map_json": "config/scene_map.json",
+    "player_metrics_json": "config/player_metrics.json",
+    "camera_presets_json": "config/camera_presets.json",
+    "engine_run_py": "engine/run_job.py",
+    "worker_composite_layers_py": "engine/worker_composite_layers.py",
+    "python_exe": ".venv/Scripts/python.exe"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "gebel",
+  "player_ident": "gebel",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 175,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/rb_leipzig/gebel.png",
+  "skin": {
+    "tint_hex": "#C8957A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#584B37"
+  },
+  "gloves": {
+    "tint_hex": "#C8957A"
+  },
+  "hands": {
+    "tint_hex": "#C8957A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "wojcik",
+  "player_ident": "wojcik",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/wojcik.png",
+  "skin": {
+    "tint_hex": "#CFA790"
+  },
+  "hair": {
+    "type": "mid_3",
+    "tint_hex": "#817555"
+  },
+  "gloves": {
+    "tint_hex": "#CFA790"
+  },
+  "hands": {
+    "tint_hex": "#CFA790"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

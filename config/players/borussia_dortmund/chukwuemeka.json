@@ -1,0 +1,28 @@
+{
+  "player_id": "chukwuemeka",
+  "player_ident": "chukwuemeka",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/chukwuemeka.png",
+  "skin": {
+    "tint_hex": "#805844"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121317"
+  },
+  "gloves": {
+    "tint_hex": "#805844"
+  },
+  "hands": {
+    "tint_hex": "#805844"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

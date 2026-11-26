@@ -1,0 +1,28 @@
+{
+  "player_id": "brackelmann",
+  "player_ident": "brackelmann",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 196,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/fc_augsburg/brackelmann.png",
+  "skin": {
+    "tint_hex": "#BE9280"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2A1F17"
+  },
+  "gloves": {
+    "tint_hex": "#BE9280"
+  },
+  "hands": {
+    "tint_hex": "#BE9280"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "uno",
+  "player_ident": "uno",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/uno.png",
+  "skin": {
+    "tint_hex": "#CC9376"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4B3623"
+  },
+  "gloves": {
+    "tint_hex": "#CC9376"
+  },
+  "hands": {
+    "tint_hex": "#CC9376"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

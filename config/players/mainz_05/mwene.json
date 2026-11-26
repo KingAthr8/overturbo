@@ -1,0 +1,28 @@
+{
+  "player_id": "mwene",
+  "player_ident": "mwene",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 170,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/mwene.png",
+  "skin": {
+    "tint_hex": "#A36C4A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151212"
+  },
+  "gloves": {
+    "tint_hex": "#A36C4A"
+  },
+  "hands": {
+    "tint_hex": "#A36C4A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

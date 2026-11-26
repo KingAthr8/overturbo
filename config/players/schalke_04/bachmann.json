@@ -1,0 +1,28 @@
+{
+  "player_id": "bachmann",
+  "player_ident": "bachmann",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 196,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/bachmann.png",
+  "skin": {
+    "tint_hex": "#C48C6F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2F2B24"
+  },
+  "gloves": {
+    "tint_hex": "#C48C6F"
+  },
+  "hands": {
+    "tint_hex": "#C48C6F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

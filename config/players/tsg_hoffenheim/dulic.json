@@ -1,0 +1,28 @@
+{
+  "player_id": "dulic",
+  "player_ident": "dulic",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 187,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/tsg_hoffenheim/dulic.png",
+  "skin": {
+    "tint_hex": "#CA9F7B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#CA9F7B"
+  },
+  "hands": {
+    "tint_hex": "#CA9F7B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

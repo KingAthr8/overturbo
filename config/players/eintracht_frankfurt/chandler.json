@@ -1,0 +1,28 @@
+{
+  "player_id": "chandler",
+  "player_ident": "chandler",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/chandler.png",
+  "skin": {
+    "tint_hex": "#9E694C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#29241F"
+  },
+  "gloves": {
+    "tint_hex": "#9E694C"
+  },
+  "hands": {
+    "tint_hex": "#9E694C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

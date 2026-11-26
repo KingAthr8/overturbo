@@ -1,0 +1,28 @@
+{
+  "player_id": "honorat",
+  "player_ident": "honorat",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/honorat.png",
+  "skin": {
+    "tint_hex": "#BA8467"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#BA8467"
+  },
+  "hands": {
+    "tint_hex": "#BA8467"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

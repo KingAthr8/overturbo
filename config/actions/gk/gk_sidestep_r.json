@@ -1,0 +1,205 @@
+{
+  "action_id": "gk_sidestep_r",
+  "id": "gk_sidestep_r",
+  "description": "Goalkeeper sidestep to HIS right.",
+  "blender_action": "gk_sidestep_r",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 17
+  },
+  "motion_class": "gk_locomotion",
+  "semantic_role": "gk_positioning",
+  "tags": [
+    "gk",
+    "sidestep",
+    "locomotion",
+    "positioning"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "goalkeeper",
+      "keeper"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "contact_anchor": {
+        "frame": 0,
+        "x": 512.6,
+        "y": 489.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.2,
+        "y": 749.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 566.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "contact_anchor": {
+        "frame": 0,
+        "x": 511.4,
+        "y": 489.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.8,
+        "y": 746.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 575.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_right": {
+      "contact_anchor": {
+        "frame": 0,
+        "x": 527.5,
+        "y": 475.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.4,
+        "y": 746.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 500.3,
+        "y": 571.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "contact_anchor": {
+        "frame": 0,
+        "x": 496.5,
+        "y": 475.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.6,
+        "y": 749.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 523.7,
+        "y": 571.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 511.9,
+        "y": 749.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 568.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 516.6,
+        "y": 747.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 503.6,
+        "y": 568.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 507.4,
+        "y": 747.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 520.4,
+        "y": 573.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 512.1,
+        "y": 745.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 17,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 574.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "hubs": {
+    "start_hub": "HUB_GK",
+    "end_hub": "HUB_GK"
+  }
+}

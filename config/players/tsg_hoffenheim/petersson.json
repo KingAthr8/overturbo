@@ -1,0 +1,28 @@
+{
+  "player_id": "petersson",
+  "player_ident": "petersson",
+  "role": "gk",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 36,
+  "height_cm": 195,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/petersson.png",
+  "skin": {
+    "tint_hex": "#C79F8E"
+  },
+  "hair": {
+    "type": "quiff_2",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

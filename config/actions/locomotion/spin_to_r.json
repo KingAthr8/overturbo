@@ -1,0 +1,309 @@
+{
+  "action_id": "spin_to_r",
+  "blender_action": "spin_to_r",
+  "description": "360 Spin Move to Pitch Right (Ronaldo Chop).",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 39,
+    "contact_frame": 16,
+    "contact_frames": [
+      8,
+      16
+    ]
+  },
+  "playbook": {
+    "use_frames": [
+      0,
+      30
+    ],
+    "chain_to": "fast_run_r_ball",
+    "chain_at_frame": 30
+  },
+  "dribble": {
+    "foot": "right",
+    "ball_visibility_sequence": []
+  },
+  "ball_foil": {
+    "contacts": [
+      {
+        "frame": 8,
+        "foot": "right",
+        "description": "Erster Kontakt unter dem rechten Führungsfuß"
+      },
+      {
+        "frame": 16,
+        "foot": "left",
+        "description": "Zweiter Kontakt mit der linken Hacke (Chop in Folgerichtung)"
+      }
+    ],
+    "bounce_map": {
+      "CAM_back": "diagonal_bwd_r",
+      "CAM_front": "diagonal_bwd_r",
+      "CAM_side_right": "backward_only",
+      "CAM_side_left": "backward_only"
+    }
+  },
+  "anchors_by_view": {
+    "CAM_back": {
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 522.0,
+          "y": 875.0
+        },
+        "left": {
+          "x": 522.0,
+          "y": 895.0
+        }
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.3,
+        "y": 765.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 591.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front": {
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 492.0,
+          "y": 925.0
+        },
+        "left": {
+          "x": 537.0,
+          "y": 905.0
+        }
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.5,
+        "y": 731.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 582.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_right": {
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 552.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 502.0,
+          "y": 890.0
+        }
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 470.5,
+        "y": 744.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 500.3,
+        "y": 587.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 472.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 522.0,
+          "y": 890.0
+        }
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 553.7,
+        "y": 751.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 523.7,
+        "y": 586.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 547.2,
+        "y": 738.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 584.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 472.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 522.0,
+          "y": 890.0
+        }
+      }
+    },
+    "CAM_front_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 488.9,
+        "y": 733.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 503.6,
+        "y": 584.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 552.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 502.0,
+          "y": 890.0
+        }
+      }
+    },
+    "CAM_back_left": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 535.6,
+        "y": 762.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 520.4,
+        "y": 589.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 472.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 522.0,
+          "y": 890.0
+        }
+      }
+    },
+    "CAM_back_right": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 476.3,
+        "y": 757.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 39,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 590.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "canvas": {
+        "w": 1024,
+        "h": 1080
+      },
+      "anchors": {
+        "right": {
+          "x": 552.0,
+          "y": 885.0
+        },
+        "left": {
+          "x": 502.0,
+          "y": 890.0
+        }
+      }
+    }
+  },
+  "hubs": {
+    "start_hub": "HUB_RUN",
+    "end_hub": "HUB_RUN"
+  }
+}

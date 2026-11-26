@@ -1,0 +1,28 @@
+{
+  "player_id": "poulsen",
+  "player_ident": "poulsen",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 192,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/poulsen.png",
+  "skin": {
+    "tint_hex": "#B4876B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#393831"
+  },
+  "gloves": {
+    "tint_hex": "#B4876B"
+  },
+  "hands": {
+    "tint_hex": "#B4876B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

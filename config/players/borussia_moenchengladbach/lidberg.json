@@ -1,0 +1,28 @@
+{
+  "player_id": "lidberg",
+  "player_ident": "lidberg",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/lidberg.png",
+  "skin": {
+    "tint_hex": "#CA9781"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#725940"
+  },
+  "gloves": {
+    "tint_hex": "#CA9781"
+  },
+  "hands": {
+    "tint_hex": "#CA9781"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

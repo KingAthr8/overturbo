@@ -1,0 +1,28 @@
+{
+  "player_id": "diks",
+  "player_ident": "diks",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/diks.png",
+  "skin": {
+    "tint_hex": "#C08B71"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C08B71"
+  },
+  "hands": {
+    "tint_hex": "#C08B71"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

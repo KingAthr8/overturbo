@@ -1,0 +1,28 @@
+{
+  "player_id": "matanovic",
+  "player_ident": "matanovic",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 195,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/sc_freiburg/matanovic.png",
+  "skin": {
+    "tint_hex": "#C7937A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#191818"
+  },
+  "gloves": {
+    "tint_hex": "#C7937A"
+  },
+  "hands": {
+    "tint_hex": "#C7937A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

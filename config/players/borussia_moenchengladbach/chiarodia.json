@@ -1,0 +1,28 @@
+{
+  "player_id": "chiarodia",
+  "player_ident": "chiarodia",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 188,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_moenchengladbach/chiarodia.png",
+  "skin": {
+    "tint_hex": "#B17A5C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#B17A5C"
+  },
+  "hands": {
+    "tint_hex": "#B17A5C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

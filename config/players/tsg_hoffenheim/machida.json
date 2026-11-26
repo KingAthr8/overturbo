@@ -1,0 +1,28 @@
+{
+  "player_id": "machida",
+  "player_ident": "machida",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 190,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/tsg_hoffenheim/machida.png",
+  "skin": {
+    "tint_hex": "#CBA17F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#CBA17F"
+  },
+  "hands": {
+    "tint_hex": "#CBA17F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

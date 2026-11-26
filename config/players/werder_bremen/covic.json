@@ -1,0 +1,25 @@
+{
+  "player_id": "covic",
+  "player_ident": "covic",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 182,
+  "face_texture": "assets/heads/werder_bremen/covic.png",
+  "skin": {
+    "tint_hex": "#E8A693"
+  },
+  "hair": {
+    "type": "mid_4",
+    "tint_hex": "#1E1512"
+  },
+  "gloves": {
+    "tint_hex": "#E8A693"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "preferred_foot": "right",
+  "strong_foot": "right"
+}

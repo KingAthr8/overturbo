@@ -1,0 +1,28 @@
+{
+  "player_id": "bakayoko",
+  "player_ident": "bakayoko",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 179,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/rb_leipzig/bakayoko.png",
+  "skin": {
+    "tint_hex": "#543E33"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151716"
+  },
+  "gloves": {
+    "tint_hex": "#543E33"
+  },
+  "hands": {
+    "tint_hex": "#543E33"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

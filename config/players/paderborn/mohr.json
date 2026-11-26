@@ -1,0 +1,28 @@
+{
+  "player_id": "mohr",
+  "player_ident": "mohr",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 179,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/paderborn/mohr.png",
+  "skin": {
+    "tint_hex": "#CFA08E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#34281A"
+  },
+  "gloves": {
+    "tint_hex": "#CFA08E"
+  },
+  "hands": {
+    "tint_hex": "#CFA08E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

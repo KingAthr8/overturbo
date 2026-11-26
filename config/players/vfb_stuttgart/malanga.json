@@ -1,0 +1,29 @@
+{
+  "player_id": "malanga",
+  "player_ident": "malanga",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 43,
+  "height_cm": 179,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/malanga.png",
+  "skin": {
+    "tint_hex": "#825635"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#825635"
+  },
+  "hands": {
+    "tint_hex": "#825635"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "kurucay",
+  "player_ident": "kurucay",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/kurucay.png",
+  "skin": {
+    "tint_hex": "#C48F77"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#161612"
+  },
+  "gloves": {
+    "tint_hex": "#C48F77"
+  },
+  "hands": {
+    "tint_hex": "#C48F77"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

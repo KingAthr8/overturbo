@@ -1,0 +1,96 @@
+{
+  "club_id": "bayer_leverkusen",
+  "display_name": "Bayer 04 Leverkusen",
+  "stadium_colors": {
+    "primary": "#E32221",
+    "secondary": "#000000"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#000000",
+      "shorts": "#000000",
+      "socks": "#000000",
+      "numbers_color": "white",
+      "club_badge": "bayer_leverkusen",
+      "shirt_pattern": "center_band",
+      "shirt_secondary": "#E32219",
+      "trim_color": "#E32219",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#E32219",
+      "socks_trim": "#E32219",
+      "captain_armband": "#E32219"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "bayer_leverkusen",
+      "shirt_pattern": "sash",
+      "shirt_secondary": "#E32219",
+      "trim_color": "#000000",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#E32219",
+      "socks_trim": "#E32219",
+      "captain_armband": "#000000"
+    },
+    "gk": {
+      "shirt": "#FFEB3B",
+      "shorts": "#FFEB3B",
+      "socks": "#FFEB3B",
+      "numbers_color": "black",
+      "club_badge": "bayer_leverkusen",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#E32219"
+    },
+    "gk_away": {
+      "shirt": "#00E676",
+      "shorts": "#00E676",
+      "socks": "#00E676",
+      "numbers_color": "black",
+      "club_badge": "bayer_leverkusen",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    }
+  },
+  "squad": {
+    "formation": "5-4-3",
+    "gk": "flekken",
+    "defense": [
+      "quansah",
+      "tapsoba",
+      "medina",
+      "bade",
+      "gutierrez"
+    ],
+    "midfield": [
+      "andrich",
+      "fernandez",
+      "maza",
+      "garcia"
+    ],
+    "attack": [
+      "hofmann",
+      "tillman",
+      "schick"
+    ]
+  },
+  "roster": {
+    "gk": "flekken",
+    "match_squad_gk": [
+      "flekken"
+    ],
+    "captain": "andrich"
+  },
+  "badge_shape": "shield",
+  "badge_code": "B04",
+  "founding_year": "1904",
+  "stars": 1,
+  "captain": "andrich"
+}

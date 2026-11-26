@@ -1,0 +1,28 @@
+{
+  "player_id": "flekken",
+  "player_ident": "flekken",
+  "role": "gk",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 195,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/bayer_leverkusen/flekken.png",
+  "skin": {
+    "tint_hex": "#D19B87"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#463829"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

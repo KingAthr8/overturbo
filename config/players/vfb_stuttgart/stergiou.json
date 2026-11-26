@@ -1,0 +1,29 @@
+{
+  "player_id": "stergiou",
+  "player_ident": "stergiou",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 181,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/stergiou.png",
+  "skin": {
+    "tint_hex": "#EFC295"
+  },
+  "hair": {
+    "type": "short_6",
+    "tint_hex": "#25211C"
+  },
+  "gloves": {
+    "tint_hex": "#EFC295"
+  },
+  "hands": {
+    "tint_hex": "#EFC295"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

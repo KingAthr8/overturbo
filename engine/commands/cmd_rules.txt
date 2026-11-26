@@ -1,0 +1,29 @@
+OVERTURBO - BLENDER COMMAND RULES (V2 ENGINE)
+
+Diese Datei definiert den absoluten Minimal-Standard für Blender-Commands 
+(cmd_action.py, cmd_render.py) in der V2 Architektur.
+
+1. DUMMER WORKER (Keine Platzierungs-Logik!):
+   Blender weiß nichts von der Pitch-Geometrie, Playbooks oder FFmpeg. 
+   Ein Command lädt nur das Job-JSON, wendet Farben/Animationen an und rendert. 
+   Der Spieler steht in Blender IMMER exakt bei den Koordinaten (0,0,0).
+
+2. CONFIG LOADING (DIR-MAPS):
+   Es gibt keine monolithischen "players.json" mehr. Spieler und Clubs werden aus 
+   einzelnen JSONs in den Pfaden von `paths_config.json` via `_load_dir_map()` geladen.
+   
+3. CACHE FIRST (SMART DEEP-CHECK):
+   Bevor `bpy` Operationen ausgeführt werden, MUSS der Cache geprüft werden.
+   - Existiert der Zielordner und hat er die erwartete Frame-Anzahl?
+   - Sind das ERSTE und LETZTE Bild valide PNGs (Prüfung auf IEND-Chunk)?
+   Wenn ja -> Return / Render komplett überspringen!
+
+4. COLOR & MATERIAL WORKFLOW:
+   - Kits: via `resolve_kit_hexes_v2(clubs, club_id, kit_id)` auflösen.
+   - Tinting: via `_apply_rgb()` und `set_material_rgb` anwenden.
+   - Haut, Haare, Iris, Schuhe, Handschuhe kommen aus der Player-Config. 
+   - Trikots, Hosen, Stutzen kommen aus der Club-Config.
+
+5. ANIMATION & RENDER:
+   - Action-Config auflösen, dem Rig zuweisen, `scene.frame_start` & `end` setzen.
+   - Rendern IMMER über die Helfer in `engine.blender_core.render_frames`.

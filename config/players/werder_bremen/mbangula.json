@@ -1,0 +1,25 @@
+{
+  "player_id": "mbangula",
+  "player_ident": "mbangula",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 171,
+  "face_texture": "assets/heads/werder_bremen/mbangula.png",
+  "skin": {
+    "tint_hex": "#A35E3F"
+  },
+  "hair": {
+    "type": "dreads_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A35E3F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "preferred_foot": "right",
+  "strong_foot": "right"
+}

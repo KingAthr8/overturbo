@@ -1,0 +1,1156 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OverTurbo – Visual Hair Picker</title>
+  <style>
+    :root {
+      --bg: #0e1217;
+      --card-bg: #181f2a;
+      --card-hover: #222b3a;
+      --card-active: rgba(0, 255, 204, 0.12);
+      --border: #293444;
+      --border-active: #00ffcc;
+      --text-main: #f0f4f8;
+      --text-sub: #8e9fb2;
+      --accent: #00ffcc;
+      --accent-glow: 0 0 15px rgba(0, 255, 204, 0.4);
+      --danger: #ff4757;
+      --cat-short: #3498db;
+      --cat-mid: #2ecc71;
+      --cat-quiff: #f39c12;
+      --cat-part: #9b59b6;
+      --cat-afro: #e74c3c;
+      --cat-dreads: #1abc9c;
+      --cat-bald: #95a5a6;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text-main);
+      height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    /* TOP HEADER */
+    header {
+      background: #141a24;
+      border-bottom: 1px solid var(--border);
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      z-index: 10;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand h1 {
+      font-size: 19px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #fff;
+    }
+    .brand span {
+      background: linear-gradient(135deg, var(--accent), #00b894);
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+    }
+    .club-select-wrap {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    select {
+      background: #1f2735;
+      color: #fff;
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+      outline: none;
+    }
+    select:focus { border-color: var(--accent); }
+
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .toggle-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-sub);
+      cursor: pointer;
+    }
+    .toggle-wrap input { cursor: pointer; accent-color: var(--accent); }
+    .badge-counter {
+      background: #1c2533;
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-sub);
+    }
+    .badge-counter strong { color: var(--accent); }
+
+    /* MAIN CONTAINER */
+    main {
+      flex: 1;
+      display: flex;
+      overflow: hidden;
+    }
+
+    /* LEFT SIDEBAR: PLAYER CARD */
+    .player-panel {
+      width: 480px;
+      min-width: 480px;
+      background: #131923;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      padding: 20px;
+      overflow-y: auto;
+      gap: 16px;
+    }
+    .player-nav-btns {
+      display: flex;
+      gap: 8px;
+    }
+    .btn-nav {
+      flex: 1;
+      background: #1c2533;
+      color: var(--text-main);
+      border: 1px solid var(--border);
+      padding: 8px 12px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+    }
+    .btn-nav:hover {
+      background: #273448;
+      border-color: var(--text-sub);
+    }
+    .player-image-wrap {
+      width: 100%;
+      height: 460px;
+      background: #090c10;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+    .player-image-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      filter: drop-shadow(0 10px 20px rgba(0,0,0,0.6));
+      transition: transform 0.2s ease;
+    }
+    .player-image-wrap:hover img {
+      transform: scale(1.02);
+    }
+    .role-badge {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(0, 0, 0, 0.7);
+      backdrop-filter: blur(8px);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      color: var(--accent);
+      border: 1px solid rgba(0, 255, 204, 0.3);
+    }
+    .number-badge {
+      position: absolute;
+      top: 10px;
+      left: 70px;
+      background: rgba(255, 255, 255, 0.1);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .zoom-badge {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(14, 18, 23, 0.85);
+      backdrop-filter: blur(8px);
+      padding: 4px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      color: #cbd5e1;
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      z-index: 4;
+      pointer-events: none;
+      transition: all 0.15s ease;
+    }
+    .player-image-wrap:hover .zoom-badge {
+      color: var(--accent);
+      border-color: var(--accent);
+      background: rgba(14, 18, 23, 0.95);
+    }
+    .img-mode-badge {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      right: 10px;
+      background: rgba(14, 18, 23, 0.88);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 6px;
+      transition: all 0.15s ease;
+      z-index: 5;
+    }
+    .img-mode-badge:hover {
+      background: rgba(28, 38, 52, 0.95);
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+    .player-info h2 {
+      font-size: 20px;
+      font-weight: 800;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+    .player-info p {
+      font-size: 13px;
+      color: var(--text-sub);
+    }
+
+    /* CURRENT HAIR STATUS BOX */
+    .current-hair-box {
+      background: #18202c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+    .current-hair-thumb {
+      width: 54px;
+      height: 54px;
+      background: #0d121a;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    .current-hair-thumb img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+    }
+    .current-hair-meta {
+      flex: 1;
+    }
+    .current-hair-meta .lbl {
+      font-size: 11px;
+      color: var(--text-sub);
+      text-transform: uppercase;
+      font-weight: 700;
+      letter-spacing: 0.5px;
+    }
+    .current-hair-meta .val {
+      font-size: 15px;
+      font-weight: 800;
+      color: var(--accent);
+      margin-top: 2px;
+    }
+    .current-hair-meta .name {
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    /* BODY TYPE SECTION */
+    .body-type-section {
+      background: #18202c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .body-type-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .body-type-hdr span {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-sub);
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+    .active-body-badge {
+      background: rgba(0, 255, 204, 0.15);
+      color: var(--accent);
+      border: 1px solid rgba(0, 255, 204, 0.3);
+      padding: 2px 8px;
+      border-radius: 4px;
+      font-size: 11px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+    }
+    .body-type-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 8px;
+    }
+    .btn-body-type {
+      background: #131923;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+      cursor: pointer;
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      transition: all 0.15s ease;
+      outline: none;
+    }
+    .btn-body-type:hover {
+      background: #1e2837;
+      border-color: #4a5d78;
+    }
+    .btn-body-type.active {
+      background: rgba(0, 255, 204, 0.12);
+      border-color: var(--accent);
+      box-shadow: 0 0 10px rgba(0, 255, 204, 0.25);
+    }
+    .btn-body-type .b-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #fff;
+    }
+    .btn-body-type.active .b-title {
+      color: var(--accent);
+    }
+    .btn-body-type .b-desc {
+      font-size: 10px;
+      color: var(--text-sub);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 100%;
+    }
+
+    /* COLOR PICKER SECTION */
+    .color-section {
+      background: #18202c;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .color-section-hdr {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .color-section-hdr span {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-sub);
+      text-transform: uppercase;
+    }
+    .color-picker-input-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    input[type="color"] {
+      -webkit-appearance: none;
+      border: none;
+      width: 32px;
+      height: 32px;
+      border-radius: 8px;
+      cursor: pointer;
+      background: transparent;
+    }
+    input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
+    input[type="color"]::-webkit-color-swatch {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+    }
+    .color-hex-input {
+      flex: 1;
+      background: #131923;
+      border: 1px solid var(--border);
+      color: #fff;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-size: 13px;
+      font-family: monospace;
+      outline: none;
+    }
+    .color-presets {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .color-swatch {
+      width: 26px;
+      height: 26px;
+      border-radius: 6px;
+      cursor: pointer;
+      border: 1px solid rgba(255,255,255,0.2);
+      transition: transform 0.1s;
+    }
+    .color-swatch:hover { transform: scale(1.15); border-color: #fff; }
+
+    /* RIGHT CONTENT: GALLERY */
+    .gallery-panel {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg);
+      overflow: hidden;
+    }
+    .cat-bar {
+      padding: 12px 24px;
+      background: #121720;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+    }
+    .cat-pill {
+      background: #1c2533;
+      border: 1px solid var(--border);
+      color: var(--text-sub);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .cat-pill:hover { color: #fff; border-color: var(--text-sub); }
+    .cat-pill.active {
+      background: var(--accent);
+      color: #000;
+      border-color: var(--accent);
+      font-weight: 800;
+    }
+
+    /* GRID */
+    .hair-grid-wrap {
+      flex: 1;
+      overflow-y: auto;
+      padding: 20px 24px;
+    }
+    .hair-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+      gap: 16px;
+    }
+    .hair-card {
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      cursor: pointer;
+      position: relative;
+      transition: all 0.15s ease;
+    }
+    .hair-card:hover {
+      background: var(--card-hover);
+      border-color: #4a5d78;
+      transform: translateY(-2px);
+    }
+    .hair-card.selected {
+      border-color: var(--border-active);
+      background: var(--card-active);
+      box-shadow: var(--accent-glow);
+    }
+    .card-hotkey {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: #253142;
+      color: #a0aec0;
+      font-size: 11px;
+      font-weight: 800;
+      padding: 2px 7px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+    }
+    .hair-card.selected .card-hotkey {
+      background: var(--accent);
+      color: #000;
+    }
+    .hair-thumb-img {
+      width: 100%;
+      height: 160px;
+      object-fit: contain;
+      filter: drop-shadow(0 6px 12px rgba(0,0,0,0.5));
+      margin-bottom: 8px;
+    }
+    .hair-card-meta {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+    .hair-cat-tag {
+      font-size: 10px;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #fff;
+    }
+    .hair-id-tag {
+      font-size: 13px;
+      font-weight: 800;
+      color: var(--accent);
+    }
+    .hair-card h3 {
+      font-size: 14px;
+      font-weight: 700;
+      color: #fff;
+      margin-bottom: 2px;
+    }
+    .hair-card p {
+      font-size: 11px;
+      color: var(--text-sub);
+      line-height: 1.3;
+    }
+
+    /* LIGHTBOX MODAL */
+    .lightbox {
+      display: none;
+      position: fixed;
+      top: 0; left: 0; width: 100vw; height: 100vh;
+      background: rgba(5, 8, 12, 0.92);
+      backdrop-filter: blur(12px);
+      z-index: 200;
+      align-items: center;
+      justify-content: center;
+      cursor: zoom-out;
+    }
+    .lightbox.active {
+      display: flex;
+    }
+    .lightbox-content {
+      position: relative;
+      max-width: 90vw;
+      max-height: 90vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      cursor: default;
+    }
+    .lightbox-content img {
+      max-width: 85vw;
+      max-height: 85vh;
+      border-radius: 12px;
+      box-shadow: 0 25px 60px rgba(0,0,0,0.9);
+      border: 1px solid var(--border);
+      object-fit: contain;
+    }
+    .lightbox-close {
+      position: absolute;
+      top: -46px;
+      right: 0;
+      background: rgba(255,255,255,0.15);
+      border: 1px solid var(--border);
+      color: #fff;
+      font-size: 20px;
+      width: 38px;
+      height: 38px;
+      border-radius: 50%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: all 0.15s ease;
+    }
+    .lightbox-close:hover {
+      background: var(--danger);
+      border-color: var(--danger);
+    }
+    .lightbox-caption {
+      margin-top: 12px;
+      color: #cbd5e1;
+      font-size: 15px;
+      font-weight: 700;
+    }
+
+    /* TOAST NOTIFICATION */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: #10b981;
+      color: #fff;
+      padding: 10px 20px;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 700;
+      box-shadow: 0 10px 25px rgba(0,0,0,0.5);
+      transform: translateY(100px);
+      opacity: 0;
+      transition: all 0.25s ease;
+      z-index: 100;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .toast.show {
+      transform: translateY(0);
+      opacity: 1;
+    }
+
+    /* SHORTCUTS FOOTER */
+    footer {
+      background: #11151c;
+      border-top: 1px solid var(--border);
+      padding: 8px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12px;
+      color: var(--text-sub);
+    }
+    .shortcuts-list {
+      display: flex;
+      gap: 16px;
+    }
+    kbd {
+      background: #1f2735;
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 4px;
+      color: #fff;
+      font-size: 11px;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- HEADER -->
+  <header>
+    <div class="brand">
+      <h1>OVERTURBO <span>HAIR & BODY PICKER</span></h1>
+      <div class="club-select-wrap">
+        <select id="clubSelect" onchange="loadPlayers()"></select>
+      </div>
+    </div>
+    <div class="header-controls">
+      <label class="toggle-wrap">
+        <input type="checkbox" id="autoNextToggle" checked>
+        Auto-Next nach Klick
+      </label>
+      <div class="badge-counter" id="progressCounter">Lade...</div>
+    </div>
+  </header>
+
+  <!-- MAIN -->
+  <main>
+    <!-- LEFT: PLAYER CARD -->
+    <aside class="player-panel">
+      <div class="player-nav-btns">
+        <button class="btn-nav" onclick="prevPlayer()">◀ Zurück <kbd>←</kbd></button>
+        <button class="btn-nav" onclick="nextPlayer()">Weiter ▶ <kbd>→</kbd></button>
+      </div>
+
+      <div class="player-image-wrap" onclick="openLightbox()" title="Klicken für XXL-Großansicht">
+        <div class="role-badge" id="playerRole">ST</div>
+        <div class="number-badge" id="playerNumber">#7</div>
+        <div class="zoom-badge">🔍 Großansicht</div>
+        <img id="playerFaceImg" src="" alt="Player Photo">
+        <button class="img-mode-badge" id="imgModeToggle" onclick="event.stopPropagation(); toggleImgMode()" title="Zwischen LigaInsider-Original und Blender-UV umschalten">
+          📷 LigaInsider Original
+        </button>
+      </div>
+
+      <div class="player-info">
+        <h2 id="playerName">Spieler</h2>
+        <p id="playerMeta">Größe: 180cm | ID: player</p>
+      </div>
+
+      <!-- BODY TYPE SECTION (STATUR IN BLENDER) -->
+      <div class="body-type-section">
+        <div class="body-type-hdr">
+          <span>Körpertyp (Statur in Blender)</span>
+          <span class="active-body-badge" id="activeBodyBadge">ATHLETIC</span>
+        </div>
+        <div class="body-type-grid">
+          <button class="btn-body-type active" id="btnBody_standard" onclick="assignBodyType('standard')">
+            <span class="b-title">Athletic</span>
+            <span class="b-desc">Standard (180 cm)</span>
+          </button>
+          <button class="btn-body-type" id="btnBody_slim" onclick="assignBodyType('slim')">
+            <span class="b-title">Slim</span>
+            <span class="b-desc">Wendig & Drahtig</span>
+          </button>
+          <button class="btn-body-type" id="btnBody_muscular" onclick="assignBodyType('muscular')">
+            <span class="b-title">Muscular</span>
+            <span class="b-desc">Kraftpaket (V-Taper)</span>
+          </button>
+          <button class="btn-body-type" id="btnBody_stocky" onclick="assignBodyType('stocky')">
+            <span class="b-title">Stocky</span>
+            <span class="b-desc">Bullig & Kompakt</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- CURRENT HAIR BOX -->
+      <div class="current-hair-box">
+        <div class="current-hair-thumb">
+          <img id="currentHairThumb" src="" alt="">
+        </div>
+        <div class="current-hair-meta">
+          <div class="lbl">Aktuelle Frisur</div>
+          <div class="val" id="currentHairId">-</div>
+          <div class="name" id="currentHairName">-</div>
+        </div>
+      </div>
+
+      <!-- COLOR SECTION -->
+      <div class="color-section">
+        <div class="color-section-hdr">
+          <span>Haarfarbe (Hex Tint)</span>
+        </div>
+        <div class="color-picker-input-wrap">
+          <input type="color" id="hairColorPicker" onchange="onColorChange(this.value)">
+          <input type="text" id="hairColorHex" class="color-hex-input" onchange="onColorChange(this.value)">
+        </div>
+        <div class="color-presets">
+          <div class="color-swatch" style="background: #1A1A1A;" title="Schwarz (#1A1A1A)" onclick="onColorChange('#1A1A1A')"></div>
+          <div class="color-swatch" style="background: #2C1E18;" title="Dunkelbraun (#2C1E18)" onclick="onColorChange('#2C1E18')"></div>
+          <div class="color-swatch" style="background: #4A3525;" title="Kastanie / Mittelbraun (#4A3525)" onclick="onColorChange('#4A3525')"></div>
+          <div class="color-swatch" style="background: #8C734B;" title="Dunkelblond (#8C734B)" onclick="onColorChange('#8C734B')"></div>
+          <div class="color-swatch" style="background: #B59A57;" title="Goldblond (#B59A57)" onclick="onColorChange('#B59A57')"></div>
+          <div class="color-swatch" style="background: #D9D2B8;" title="Hellblond / Platin (#D9D2B8)" onclick="onColorChange('#D9D2B8')"></div>
+          <div class="color-swatch" style="background: #8A3319;" title="Kupfer / Rot (#8A3319)" onclick="onColorChange('#8A3319')"></div>
+          <div class="color-swatch" style="background: #7A7A7A;" title="Grau / Silber (#7A7A7A)" onclick="onColorChange('#7A7A7A')"></div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- RIGHT: HAIR GALLERY -->
+    <section class="gallery-panel">
+      <!-- CATEGORY FILTER BAR -->
+      <div class="cat-bar" id="catBar"></div>
+
+      <!-- GRID OF CARDS -->
+      <div class="hair-grid-wrap">
+        <div class="hair-grid" id="hairGrid"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- TOAST NOTIFICATION -->
+  <div class="toast" id="toast">✔ Gespeichert!</div>
+
+  <!-- FOOTER -->
+  <footer>
+    <div class="shortcuts-list">
+      <span><kbd>←</kbd> <kbd>→</kbd> Spieler wechseln</span>
+      <span><kbd>1</kbd>–<kbd>6</kbd> Kachel-Schnellwahl</span>
+      <span><kbd>B</kbd> Glatze / Bald</span>
+      <span><kbd>Enter</kbd> Nächster</span>
+    </div>
+    <div>OverTurbo Player Suite</div>
+  </footer>
+
+  <!-- LIGHTBOX / GROSSANSICHT MODAL -->
+  <div class="lightbox" id="lightbox" onclick="closeLightbox()">
+    <div class="lightbox-content" onclick="event.stopPropagation()">
+      <button class="lightbox-close" onclick="closeLightbox()" title="Schließen (ESC)">✕</button>
+      <img id="lightboxImg" src="" alt="Großansicht">
+      <div class="lightbox-caption" id="lightboxCaption"></div>
+    </div>
+  </div>
+
+  <script>
+    let catalog = [];
+    let categories = [];
+    let players = [];
+    let currentIndex = 0;
+    let activeCategory = "all";
+
+    const catColors = {
+      short: "#3498db",
+      mid: "#2ecc71",
+      quiff: "#f39c12",
+      part: "#9b59b6",
+      afro: "#e74c3c",
+      dreads: "#1abc9c",
+      bald: "#95a5a6"
+    };
+
+    async function init() {
+      // 1. Load catalog
+      const catRes = await fetch("/api/catalog");
+      const catData = await catRes.json();
+      categories = catData.categories;
+      catalog = catData.items;
+
+      renderCatBar();
+
+      // 2. Load clubs
+      const clubsRes = await fetch("/api/clubs");
+      const clubs = await clubsRes.json();
+      const clubSel = document.getElementById("clubSelect");
+      clubSel.innerHTML = "";
+      clubs.forEach(c => {
+        const opt = document.createElement("option");
+        opt.value = c.id;
+        opt.textContent = `${c.name} (${c.player_count})`;
+        clubSel.appendChild(opt);
+      });
+
+      if (clubs.length > 0) {
+        clubSel.value = clubs[0].id;
+        await loadPlayers();
+      }
+    }
+
+    function renderCatBar() {
+      const bar = document.getElementById("catBar");
+      bar.innerHTML = "";
+      categories.forEach(cat => {
+        const pill = document.createElement("div");
+        pill.className = "cat-pill" + (cat.key === activeCategory ? " active" : "");
+        pill.textContent = cat.label;
+        pill.onclick = () => {
+          activeCategory = cat.key;
+          renderCatBar();
+          renderHairGrid();
+        };
+        bar.appendChild(pill);
+      });
+    }
+
+    async function loadPlayers() {
+      const clubId = document.getElementById("clubSelect").value;
+      const res = await fetch(`/api/players/${clubId}`);
+      players = await res.json();
+      currentIndex = 0;
+      updatePlayerView();
+    }
+
+    let currentImgMode = "raw"; // 'raw' (LigaInsider) by default!
+
+    function toggleImgMode() {
+      currentImgMode = (currentImgMode === "raw") ? "cutout" : "raw";
+      updatePlayerImage();
+    }
+
+    function updatePlayerImage() {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      const faceImg = document.getElementById("playerFaceImg");
+      const toggleBtn = document.getElementById("imgModeToggle");
+
+      if (currentImgMode === "raw" && p.raw_url) {
+        faceImg.src = p.raw_url;
+        faceImg.style.display = "block";
+        if (toggleBtn) {
+          toggleBtn.style.display = "flex";
+          toggleBtn.innerHTML = "📷 LigaInsider Original <span style='opacity:0.6;font-size:10px;'>(Klick für Cutout)</span>";
+        }
+      } else if (p.face_url) {
+        faceImg.src = p.face_url;
+        faceImg.style.display = "block";
+        if (toggleBtn) {
+          toggleBtn.style.display = "flex";
+          toggleBtn.innerHTML = "👤 Blender UV Cutout <span style='opacity:0.6;font-size:10px;'>(Klick für Original)</span>";
+        }
+      } else if (p.raw_url) {
+        faceImg.src = p.raw_url;
+        faceImg.style.display = "block";
+        if (toggleBtn) {
+          toggleBtn.style.display = "flex";
+          toggleBtn.innerHTML = "📷 LigaInsider Original";
+        }
+      } else {
+        faceImg.src = p.preview_url || "/assets/ui/hair_thumbs/bald.png";
+        if (toggleBtn) toggleBtn.style.display = "none";
+      }
+    }
+
+    function openLightbox() {
+      const faceImg = document.getElementById("playerFaceImg");
+      if (!faceImg || !faceImg.src) return;
+      const lb = document.getElementById("lightbox");
+      const lbImg = document.getElementById("lightboxImg");
+      const p = players[currentIndex];
+      lbImg.src = faceImg.src;
+      const modeLabel = currentImgMode === "raw" ? "LigaInsider Original-Porträt" : "Blender UV Cutout";
+      document.getElementById("lightboxCaption").textContent = `${p.name} (#${p.number || "-"} ${p.role}) — ${modeLabel}`;
+      lb.classList.add("active");
+    }
+
+    function closeLightbox() {
+      const lb = document.getElementById("lightbox");
+      if (lb) lb.classList.remove("active");
+    }
+
+    window.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") closeLightbox();
+    });
+
+    function updatePlayerView() {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+
+      document.getElementById("progressCounter").innerHTML = `Spieler: <strong>${currentIndex + 1} / ${players.length}</strong>`;
+      document.getElementById("playerName").textContent = p.name;
+      document.getElementById("playerMeta").textContent = `Größe: ${p.height_cm} cm | ID: ${p.player_id}`;
+      document.getElementById("playerRole").textContent = p.role;
+      document.getElementById("playerNumber").textContent = p.number ? `#${p.number}` : "-";
+
+      updatePlayerImage();
+
+      // Current hair
+      document.getElementById("currentHairId").textContent = p.hair_type;
+      document.getElementById("currentHairName").textContent = p.hair_name;
+      document.getElementById("currentHairThumb").src = `/assets/ui/hair_thumbs/${p.hair_type}.png`;
+
+      // Body Type
+      const bodyType = (p.body_type || "standard").toLowerCase();
+      const badgeLabels = {
+        standard: "ATHLETIC",
+        slim: "SLIM",
+        muscular: "MUSCULAR",
+        stocky: "STOCKY"
+      };
+      document.getElementById("activeBodyBadge").textContent = badgeLabels[bodyType] || bodyType.toUpperCase();
+
+      ["standard", "slim", "muscular", "stocky"].forEach(bt => {
+        const btn = document.getElementById(`btnBody_${bt}`);
+        if (btn) {
+          if (bt === bodyType) {
+            btn.classList.add("active");
+          } else {
+            btn.classList.remove("active");
+          }
+        }
+      });
+
+      // Hair Color
+      const hairColor = p.hair_tint_hex || "#1A1A1A";
+      document.getElementById("hairColorPicker").value = hairColor;
+      document.getElementById("hairColorHex").value = hairColor;
+
+      renderHairGrid();
+    }
+
+    function renderHairGrid() {
+      const grid = document.getElementById("hairGrid");
+      grid.innerHTML = "";
+
+      const currentP = players[currentIndex];
+      const filtered = activeCategory === "all" ? catalog : catalog.filter(i => i.category === activeCategory);
+
+      filtered.forEach((item, idx) => {
+        const isSelected = (currentP && currentP.hair_type === item.id);
+        const card = document.createElement("div");
+        card.className = "hair-card" + (isSelected ? " selected" : "");
+        card.onclick = () => assignHair(item.id);
+
+        const hotkey = (idx < 6) ? `[${idx + 1}]` : "";
+        const catColor = catColors[item.category] || "#666";
+
+        card.innerHTML = `
+          ${hotkey ? `<span class="card-hotkey">${hotkey}</span>` : ""}
+          <img class="hair-thumb-img" src="${item.thumb_url}" alt="${item.name}">
+          <div class="hair-card-meta">
+            <span class="hair-cat-tag" style="background: ${catColor};">${item.category_label}</span>
+            <span class="hair-id-tag">${item.id}</span>
+          </div>
+          <h3>${item.name}</h3>
+          <p>${item.desc}</p>
+        `;
+        grid.appendChild(card);
+      });
+    }
+
+    async function assignHair(hairId) {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      const clubId = document.getElementById("clubSelect").value;
+      const hairHex = document.getElementById("hairColorHex").value || "#1A1A1A";
+
+      try {
+        const res = await fetch("/api/player/update_hair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            club_id: clubId,
+            player_id: p.player_id,
+            hair_type: hairId,
+            hair_tint_hex: hairHex
+          })
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          p.hair_type = data.hair_type;
+          p.hair_name = data.hair_name;
+          p.hair_tint_hex = data.hair_tint_hex;
+
+          showToast(`✔ ${p.name}: ${data.hair_name} (${data.hair_type})`);
+          updatePlayerView();
+
+          const autoNext = document.getElementById("autoNextToggle").checked;
+          if (autoNext) {
+            setTimeout(() => nextPlayer(), 200);
+          }
+        }
+      } catch (err) {
+        console.error("Fehler beim Speichern:", err);
+      }
+    }
+
+    async function assignBodyType(bodyType) {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      const clubId = document.getElementById("clubSelect").value;
+
+      try {
+        const res = await fetch("/api/player/update_body_type", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            club_id: clubId,
+            player_id: p.player_id,
+            body_type: bodyType
+          })
+        });
+
+        if (res.ok) {
+          const data = await res.json();
+          p.body_type = data.body_type;
+          showToast(`✔ ${p.name}: Körpertyp '${data.body_type.toUpperCase()}' gespeichert!`);
+          updatePlayerView();
+        }
+      } catch (err) {
+        console.error("Fehler beim Speichern des Körpertyps:", err);
+      }
+    }
+
+    async function onColorChange(hex) {
+      document.getElementById("hairColorPicker").value = hex;
+      document.getElementById("hairColorHex").value = hex;
+
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      const clubId = document.getElementById("clubSelect").value;
+
+      try {
+        await fetch("/api/player/update_hair", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            club_id: clubId,
+            player_id: p.player_id,
+            hair_type: p.hair_type,
+            hair_tint_hex: hex
+          })
+        });
+        p.hair_tint_hex = hex;
+        showToast(`✔ Haarfarbe aktualisiert: ${hex}`);
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function prevPlayer() {
+      if (currentIndex > 0) {
+        currentIndex--;
+        updatePlayerView();
+      }
+    }
+
+    function nextPlayer() {
+      if (currentIndex < players.length - 1) {
+        currentIndex++;
+        updatePlayerView();
+      }
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById("toast");
+      t.textContent = msg;
+      t.classList.add("show");
+      setTimeout(() => t.classList.remove("show"), 1800);
+    }
+
+    // Keyboard hotkeys
+    window.addEventListener("keydown", (e) => {
+      if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") return;
+
+      if (e.key === "ArrowLeft") {
+        prevPlayer();
+      } else if (e.key === "ArrowRight" || e.key === "Enter" || e.key === " ") {
+        nextPlayer();
+      } else if (e.key >= "1" && e.key <= "6") {
+        const filtered = activeCategory === "all" ? catalog : catalog.filter(i => i.category === activeCategory);
+        const idx = parseInt(e.key) - 1;
+        if (idx < filtered.length) {
+          assignHair(filtered[idx].id);
+        }
+      } else if (e.key.toLowerCase() === "b") {
+        assignHair("bald");
+      }
+    });
+
+    init();
+  </script>
+</body>
+</html>

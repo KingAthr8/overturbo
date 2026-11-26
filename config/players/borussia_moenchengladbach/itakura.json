@@ -1,0 +1,28 @@
+{
+  "player_id": "itakura",
+  "player_ident": "itakura",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/itakura.png",
+  "skin": {
+    "tint_hex": "#E7A38E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#241714"
+  },
+  "gloves": {
+    "tint_hex": "#E7A38E"
+  },
+  "hands": {
+    "tint_hex": "#E7A38E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

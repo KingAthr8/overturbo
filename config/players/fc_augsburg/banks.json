@@ -1,0 +1,28 @@
+{
+  "player_id": "banks",
+  "player_ident": "banks",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 193,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/banks.png",
+  "skin": {
+    "tint_hex": "#A3715C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A3715C"
+  },
+  "hands": {
+    "tint_hex": "#A3715C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

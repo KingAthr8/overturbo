@@ -1,0 +1,28 @@
+{
+  "player_id": "vidovic",
+  "player_ident": "vidovic",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/vidovic.png",
+  "skin": {
+    "tint_hex": "#E4A98E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#32291F"
+  },
+  "gloves": {
+    "tint_hex": "#E4A98E"
+  },
+  "hands": {
+    "tint_hex": "#E4A98E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

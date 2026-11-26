@@ -1,0 +1,48 @@
+{
+  "description": "Physik-Parameter für animierte Netzbewegung (nach Tor) und Fahnen-Wobble. SSOT.",
+  "net_wobble_front_view": {
+    "description": "SSOT-Parameter für die physikalische 2.5D Mesh-Warp Tornetz-Simulation (Front View).",
+    "duration_sec": 1.0,
+    "fps": 30,
+    "frequency_hz": 3.8,
+    "damping_gamma": 3.2,
+    "wave_speed_px_per_sec": 160.0,
+    "wave_frequency_hz": 4.5,
+    "ball_dome_radius_px": 14.0,
+    "boundary_clamping_ramp_px": 6.0,
+    "zones": [
+      "top_right",
+      "top_left",
+      "bottom_right",
+      "bottom_left",
+      "middle_high",
+      "middle"
+    ]
+  },
+  "net_jiggle": {
+    "high": {
+      "amplitude": 25.0,
+      "freq_hz": 2.0,
+      "decay": 1.5
+    },
+    "low": {
+      "amplitude": 5.0,
+      "freq_hz": 2.0,
+      "decay": 1.5
+    }
+  },
+  "flag_wobble": {
+    "16_9": {
+      "scale_mul": 0.7,
+      "scale_y": 0.6,
+      "amplitude_y": 6.0,
+      "freq_hz": 4.0
+    },
+    "9_16": {
+      "scale_mul": 0.35,
+      "scale_y": 0.4,
+      "amplitude_y": 15.0,
+      "freq_hz": 4.0
+    }
+  }
+}

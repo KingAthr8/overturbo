@@ -1,0 +1,28 @@
+{
+  "player_id": "burkardt",
+  "player_ident": "burkardt",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 181,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/burkardt.png",
+  "skin": {
+    "tint_hex": "#CE998C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#6F5841"
+  },
+  "gloves": {
+    "tint_hex": "#CE998C"
+  },
+  "hands": {
+    "tint_hex": "#CE998C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

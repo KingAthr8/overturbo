@@ -1,0 +1,29 @@
+{
+  "player_id": "demirovic",
+  "player_ident": "demirovic",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 185,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/demirovic.png",
+  "skin": {
+    "tint_hex": "#EBBE98"
+  },
+  "hair": {
+    "type": "short_2",
+    "tint_hex": "#393027"
+  },
+  "gloves": {
+    "tint_hex": "#EBBE98"
+  },
+  "hands": {
+    "tint_hex": "#EBBE98"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

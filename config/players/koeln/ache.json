@@ -1,0 +1,28 @@
+{
+  "player_id": "ache",
+  "player_ident": "ache",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/ache.png",
+  "skin": {
+    "tint_hex": "#573C34"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#181412"
+  },
+  "gloves": {
+    "tint_hex": "#573C34"
+  },
+  "hands": {
+    "tint_hex": "#573C34"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

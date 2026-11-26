@@ -1,0 +1,23 @@
+{
+  "scenario_id": "penalty_panenka",
+  "title": "Elfmeter: Frecher Panenka-Heber in die Mitte",
+  "description": "Elfmeter vom Punkt. Der Torwart taucht in eine Ecke ab, während der Schütze den Ball lässig mittig lupft.",
+  "event_type": "penalty",
+  "shot_modifier": "panenka",
+  "coord_system": "statsbomb_120_80",
+  "start_x": 108.0,
+  "start_y": 40.0,
+  "target": "goal_middle",
+  "outcome": "goal",
+  "shooter_id": "fullkrug",
+  "goalkeeper_id": "bredlow",
+  "home_team": "werder_bremen",
+  "away_team": "vfb_stuttgart",
+  "attacking_team": "werder_bremen",
+  "defending_team": "vfb_stuttgart",
+  "home_kit": "away",
+  "away_kit": "away",
+  "aspect_ratio": "9:16",
+  "ambient_crowd": "full",
+  "broadcast_overlay_style": "bundesliga_creator"
+}

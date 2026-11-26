@@ -1,0 +1,93 @@
+{
+  "club_id": "fc_augsburg",
+  "display_name": "FC Augsburg",
+  "stadium_colors": {
+    "primary": "#BA122B",
+    "secondary": "#007D48"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "fc_augsburg",
+      "shirt_pattern": "sash",
+      "shirt_secondary": "#007D48",
+      "trim_color": "#BA3733",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#007D48",
+      "socks_trim": "#BA3733",
+      "captain_armband": "#BA122B"
+    },
+    "away": {
+      "shirt": "#007D48",
+      "shorts": "#007D48",
+      "socks": "#007D48",
+      "numbers_color": "white",
+      "club_badge": "fc_augsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk": {
+      "shirt": "#FFD600",
+      "shorts": "#FFD600",
+      "socks": "#FFD600",
+      "numbers_color": "black",
+      "club_badge": "fc_augsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#BA122B"
+    },
+    "gk_away": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "fc_augsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#008542"
+    }
+  },
+  "squad": {
+    "formation": "4-4-3",
+    "gk": "dahmen",
+    "defense": [
+      "bah",
+      "gouweleeuw",
+      "brackelmann",
+      "matsima"
+    ],
+    "midfield": [
+      "fellhauer",
+      "massengo",
+      "rieder",
+      "behrens"
+    ],
+    "attack": [
+      "kade",
+      "gregoritsch",
+      "ribeiro"
+    ]
+  },
+  "roster": {
+    "gk": "dahmen",
+    "match_squad_gk": [
+      "dahmen"
+    ],
+    "captain": "gouweleeuw"
+  },
+  "badge_shape": "shield",
+  "badge_code": "FCA",
+  "founding_year": "1907",
+  "stars": 0,
+  "captain": "gouweleeuw"
+}

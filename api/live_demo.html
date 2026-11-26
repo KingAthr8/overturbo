@@ -1,0 +1,1284 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OverTurbo • B2B Live-Ticker Demo (HTML5/Canvas Weg 2)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;600;700;800;900&family=JetBrains+Mono:wght@500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg-dark: #07090e;
+      --card-bg: rgba(18, 24, 38, 0.85);
+      --card-border: rgba(255, 255, 255, 0.08);
+      --primary: #00f2fe;
+      --accent: #4facfe;
+      --green-live: #00e676;
+      --gold: #ffb300;
+      --text: #f0f4f8;
+      --text-muted: #8a99ad;
+      --shadow: 0 16px 40px rgba(0, 0, 0, 0.6);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-dark);
+      background-image: radial-gradient(circle at 50% 0%, #152238 0%, #07090e 70%);
+      color: var(--text);
+      font-family: 'Outfit', sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      overflow-x: hidden;
+    }
+
+    /* Top Navigation Header */
+    header {
+      background: rgba(10, 14, 23, 0.85);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--card-border);
+      padding: 12px 24px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      position: sticky;
+      top: 0;
+      z-index: 100;
+    }
+
+    .brand-logo {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+    }
+
+    .logo-badge {
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #000;
+      font-weight: 900;
+      font-size: 14px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      letter-spacing: 0.5px;
+    }
+
+    .logo-title {
+      font-size: 20px;
+      font-weight: 800;
+      color: #fff;
+      letter-spacing: -0.5px;
+    }
+
+    .logo-subtitle {
+      font-size: 12px;
+      color: var(--green-live);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }
+
+    /* White-Label Branding Switcher */
+    .branding-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(255, 255, 255, 0.05);
+      padding: 4px 8px;
+      border-radius: 10px;
+      border: 1px solid var(--card-border);
+    }
+
+    .branding-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      text-transform: uppercase;
+      font-weight: 700;
+      margin-right: 4px;
+    }
+
+    .brand-btn {
+      background: transparent;
+      border: 1px solid transparent;
+      color: var(--text-muted);
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.2s ease;
+    }
+
+    .brand-btn:hover {
+      color: #fff;
+      background: rgba(255, 255, 255, 0.08);
+    }
+
+    .brand-btn.active {
+      background: linear-gradient(135deg, var(--primary), var(--accent));
+      color: #000;
+      box-shadow: 0 2px 10px rgba(0, 242, 254, 0.3);
+    }
+
+    .custom-brand-input {
+      background: rgba(0, 0, 0, 0.4);
+      border: 1px solid var(--card-border);
+      color: #fff;
+      padding: 5px 8px;
+      border-radius: 6px;
+      font-size: 12px;
+      width: 110px;
+      font-family: inherit;
+    }
+
+    /* Telemetry Header */
+    .telemetry-badge {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      background: rgba(0, 230, 118, 0.08);
+      border: 1px solid rgba(0, 230, 118, 0.3);
+      padding: 6px 14px;
+      border-radius: 20px;
+      color: var(--green-live);
+    }
+
+    .telemetry-item {
+      display: flex;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .telemetry-item span.val {
+      color: #fff;
+      font-weight: 700;
+    }
+
+    /* Main Container Grid */
+    main {
+      flex: 1;
+      display: grid;
+      grid-template-columns: 460px 1fr;
+      gap: 32px;
+      max-width: 1560px;
+      margin: 0 auto;
+      padding: 24px;
+      width: 100%;
+      align-items: start;
+    }
+
+    @media (max-width: 1024px) {
+      main {
+        grid-template-columns: 1fr;
+        justify-items: center;
+      }
+    }
+
+    /* 9:16 Phone Device Stage */
+    .player-column {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      width: 100%;
+    }
+
+    .phone-mockup {
+      width: 380px;
+      height: 675px;
+      background: #000;
+      border-radius: 36px;
+      padding: 12px;
+      box-shadow: 0 25px 60px rgba(0, 0, 0, 0.8), 0 0 0 2px rgba(255, 255, 255, 0.12);
+      position: relative;
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .phone-notch {
+      position: absolute;
+      top: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 90px;
+      height: 18px;
+      background: #000;
+      border-radius: 10px;
+      z-index: 40;
+    }
+
+    .canvas-wrapper {
+      position: relative;
+      width: 100%;
+      height: 100%;
+      border-radius: 26px;
+      overflow: hidden;
+      background: #0a0e17;
+    }
+
+    #gameCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+      object-fit: cover;
+    }
+
+    /* Floating View Switcher inside Phone */
+    .view-toggle-pill {
+      position: absolute;
+      top: 14px;
+      right: 14px;
+      z-index: 30;
+      background: rgba(0, 0, 0, 0.65);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.2);
+      border-radius: 20px;
+      display: flex;
+      padding: 3px;
+    }
+
+    .view-pill-btn {
+      background: transparent;
+      border: none;
+      color: #ccc;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 14px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      transition: all 0.2s ease;
+    }
+
+    .view-pill-btn.active {
+      background: #fff;
+      color: #000;
+      box-shadow: 0 2px 8px rgba(255, 255, 255, 0.3);
+    }
+
+    /* Scorebug UI Overlay (Canvas Top) */
+    .overlay-scorebug {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      z-index: 30;
+      background: rgba(10, 14, 23, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 8px;
+      padding: 6px 10px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 11px;
+      font-weight: 800;
+    }
+
+    .overlay-scorebug .badge-live {
+      background: #ff0055;
+      color: #fff;
+      font-size: 8px;
+      font-weight: 900;
+      padding: 2px 4px;
+      border-radius: 3px;
+      text-transform: uppercase;
+      animation: pulse 1.5s infinite;
+    }
+
+    .overlay-scorebug .teams {
+      color: #fff;
+      letter-spacing: 0.5px;
+    }
+
+    .overlay-scorebug .brand-tag {
+      color: var(--primary);
+      font-size: 9px;
+      border-left: 1px solid rgba(255, 255, 255, 0.2);
+      padding-left: 6px;
+    }
+
+    /* Lower-Third Celebration Badge Overlay (Canvas Bottom) */
+    .overlay-lowerthird {
+      position: absolute;
+      bottom: 24px;
+      left: 16px;
+      right: 16px;
+      z-index: 30;
+      background: linear-gradient(135deg, rgba(14, 20, 32, 0.95), rgba(7, 10, 16, 0.95));
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(0, 242, 254, 0.35);
+      border-radius: 12px;
+      padding: 10px 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      transform: translateY(120%);
+      transition: transform 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.7);
+    }
+
+    .overlay-lowerthird.visible {
+      transform: translateY(0);
+    }
+
+    .lt-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .lt-title {
+      font-size: 15px;
+      font-weight: 900;
+      color: #fff;
+      letter-spacing: -0.3px;
+    }
+
+    .lt-meta {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 10px;
+      font-weight: 700;
+      color: var(--primary);
+      text-transform: uppercase;
+      background: rgba(0, 242, 254, 0.12);
+      padding: 2px 6px;
+      border-radius: 4px;
+    }
+
+    .lt-subtitle {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    /* Player Controls Bar */
+    .controls-card {
+      width: 380px;
+      margin-top: 16px;
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 18px;
+      padding: 14px 18px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .scrubber-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .scrubber-slider {
+      flex: 1;
+      accent-color: var(--primary);
+      cursor: pointer;
+      height: 6px;
+    }
+
+    .time-display {
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 11px;
+      color: var(--text-muted);
+      min-width: 80px;
+      text-align: right;
+    }
+
+    .btn-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .playback-btns {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .ctrl-btn {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid var(--card-border);
+      color: #fff;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.2s ease;
+    }
+
+    .ctrl-btn:hover {
+      background: rgba(255, 255, 255, 0.16);
+      transform: translateY(-1px);
+    }
+
+    .ctrl-btn.active {
+      background: var(--primary);
+      color: #000;
+    }
+
+    /* Showcase Selection & Pitch Details */
+    .details-column {
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .section-card {
+      background: var(--card-bg);
+      border: 1px solid var(--card-border);
+      border-radius: 20px;
+      padding: 24px;
+      box-shadow: var(--shadow);
+    }
+
+    .section-title {
+      font-size: 18px;
+      font-weight: 800;
+      color: #fff;
+      margin-bottom: 6px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .section-desc {
+      font-size: 13px;
+      color: var(--text-muted);
+      margin-bottom: 20px;
+      line-height: 1.5;
+    }
+
+    .scenarios-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 12px;
+    }
+
+    .scenario-card {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--card-border);
+      border-radius: 12px;
+      padding: 14px;
+      cursor: pointer;
+      transition: all 0.25s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .scenario-card:hover {
+      border-color: rgba(0, 242, 254, 0.4);
+      background: rgba(0, 242, 254, 0.05);
+      transform: translateY(-2px);
+    }
+
+    .scenario-card.active {
+      background: linear-gradient(135deg, rgba(0, 242, 254, 0.12), rgba(79, 172, 254, 0.06));
+      border-color: var(--primary);
+      box-shadow: 0 4px 20px rgba(0, 242, 254, 0.15);
+    }
+
+    .scenario-badge {
+      align-self: flex-start;
+      font-size: 9px;
+      font-weight: 800;
+      text-transform: uppercase;
+      padding: 3px 6px;
+      border-radius: 4px;
+      letter-spacing: 0.5px;
+    }
+
+    .badge-bundesliga {
+      background: rgba(255, 179, 0, 0.18);
+      color: var(--gold);
+      border: 1px solid rgba(255, 179, 0, 0.3);
+    }
+
+    .badge-special {
+      background: rgba(0, 242, 254, 0.15);
+      color: var(--primary);
+      border: 1px solid rgba(0, 242, 254, 0.35);
+    }
+
+    .badge-standard {
+      background: rgba(255, 255, 255, 0.08);
+      color: var(--text-muted);
+      border: 1px solid var(--card-border);
+    }
+
+    .scenario-name {
+      font-size: 14px;
+      font-weight: 800;
+      color: #fff;
+    }
+
+    .scenario-info {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* B2B Strategic USP Cards */
+    .b2b-features-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 16px;
+    }
+
+    @media (max-width: 768px) {
+      .b2b-features-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .feature-card {
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--card-border);
+      border-radius: 14px;
+      padding: 16px;
+    }
+
+    .feature-icon {
+      font-size: 24px;
+      margin-bottom: 8px;
+    }
+
+    .feature-title {
+      font-size: 13px;
+      font-weight: 800;
+      color: #fff;
+      margin-bottom: 4px;
+    }
+
+    .feature-desc {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.4;
+    }
+
+    /* Loading overlay */
+    .loading-overlay {
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      bottom: 0;
+      background: rgba(7, 9, 14, 0.85);
+      backdrop-filter: blur(8px);
+      z-index: 50;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 12px;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s ease;
+    }
+
+    .loading-overlay.active {
+      opacity: 1;
+      pointer-events: auto;
+    }
+
+    .spinner {
+      width: 36px;
+      height: 36px;
+      border: 3px solid rgba(0, 242, 254, 0.2);
+      border-top-color: var(--primary);
+      border-radius: 50%;
+      animation: spin 0.8s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    @keyframes pulse {
+      0%, 100% { opacity: 1; }
+      50% { opacity: 0.5; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top Header Navigation -->
+  <header>
+    <a href="#" class="brand-logo">
+      <span class="logo-badge">LIVE ENGINE</span>
+      <div>
+        <div class="logo-title">OverTurbo • B2B Showcase</div>
+        <div class="logo-subtitle">HTML5/Canvas Web-Player (Weg 2)</div>
+      </div>
+    </a>
+
+    <!-- White-Label Branding Live Switcher -->
+    <div class="branding-bar">
+      <span class="branding-label">Client Brand:</span>
+      <button class="brand-btn active" data-brand="@LIGAINSIDER">@LIGAINSIDER</button>
+      <button class="brand-btn" data-brand="@KICKBASE">@KICKBASE</button>
+      <button class="brand-btn" data-brand="@ONEFOOTBALL">@ONEFOOTBALL</button>
+      <button class="brand-btn" data-brand="@OVERTURBO">@OVERTURBO</button>
+      <input type="text" id="customBrandInput" class="custom-brand-input" placeholder="Custom @..." maxlength="16">
+    </div>
+
+    <!-- Live Telemetry Badge -->
+    <div class="telemetry-badge">
+      <div class="telemetry-item">
+        <span>Compile:</span>
+        <span class="val" id="compileTimeVal">-- ms</span>
+      </div>
+      <div class="telemetry-item">
+        <span>Payload:</span>
+        <span class="val" id="payloadSizeVal">-- KB</span>
+      </div>
+      <div class="telemetry-item">
+        <span>Mode:</span>
+        <span class="val">Canvas 60fps</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Showcase Grid -->
+  <main>
+    <!-- Left Column: 9:16 Interactive Phone Player -->
+    <div class="player-column">
+      <div class="phone-mockup">
+        <div class="phone-notch"></div>
+
+        <div class="canvas-wrapper">
+          <!-- Canvas Element -->
+          <canvas id="gameCanvas" width="720" height="1280"></canvas>
+
+          <!-- Floating Camera View Switcher -->
+          <div class="view-toggle-pill">
+            <button class="view-pill-btn active" id="viewFrontBtn">🥅 Front View</button>
+            <button class="view-pill-btn" id="viewSideBtn">📺 Side View</button>
+          </div>
+
+          <!-- In-Player Scorebug -->
+          <div class="overlay-scorebug">
+            <span class="badge-live">LIVE</span>
+            <span class="teams" id="scorebugTeams">VFB 1 : 0 SVW</span>
+            <span class="brand-tag" id="scorebugBrand">@LIGAINSIDER</span>
+          </div>
+
+          <!-- Lower-Third Celebration Badge -->
+          <div class="overlay-lowerthird" id="lowerThirdBadge">
+            <div class="lt-header">
+              <span class="lt-title" id="ltPlayer">DENIZ UNDAV</span>
+              <span class="lt-meta" id="ltMeta">14.2M • ABGEFÄLSCHT</span>
+            </div>
+            <div class="lt-subtitle" id="ltClub">VfB Stuttgart • 82' Minute</div>
+          </div>
+
+          <!-- Loading Spinner -->
+          <div class="loading-overlay" id="loadingOverlay">
+            <div class="spinner"></div>
+            <span style="font-size: 11px; color: var(--text-muted); font-weight: 700;">Engine kompiliert Szene...</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Controls Card -->
+      <div class="controls-card">
+        <div class="scrubber-row">
+          <input type="range" id="timelineScrubber" class="scrubber-slider" min="0" max="6.5" step="0.01" value="0">
+          <span class="time-display" id="timeDisplay">0.00s / 6.00s</span>
+        </div>
+
+        <div class="btn-row">
+          <div class="playback-btns">
+            <button class="ctrl-btn" id="playPauseBtn">▶ Play</button>
+            <button class="ctrl-btn" id="speedBtn">1.0x</button>
+            <button class="ctrl-btn" id="restartBtn">↺ Reset</button>
+          </div>
+          <button class="ctrl-btn" id="audioToggleBtn">🔊 SFX Ein</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Right Column: Scenarios Catalog & Strategic B2B Benefits -->
+    <div class="details-column">
+      <!-- Scenarios Selector -->
+      <div class="section-card">
+        <h2 class="section-title">⚽ B2B Showcase-Szenarien</h2>
+        <p class="section-desc">
+          Wähle ein Szenario aus, um die Echtzeit-Berechnung und Wiedergabe im HTML5-Canvas zu testen.
+          Jede Szene wird serverseitig in Millisekunden kompiliert und als ultrakompaktes Manifest ausgeliefert.
+        </p>
+
+        <div class="scenarios-grid" id="scenariosGrid">
+          <!-- Dynamically populated via /api/v1/live-demo/scenarios -->
+        </div>
+      </div>
+
+      <!-- Strategic B2B Value Proposition (Weg 2) -->
+      <div class="section-card">
+        <h2 class="section-title">🚀 Warum Weg 2 (HTML5/Canvas) für Liveticker & Fantasy gewinnt</h2>
+        <p class="section-desc">
+          Im Vergleich zum serverseitigen MP4-Rendering (Weg 1) revolutioniert der interaktive Canvas-Player
+          die Auslieferung an Millionen gleichzeitiger App-Nutzer:
+        </p>
+
+        <div class="b2b-features-grid">
+          <div class="feature-card">
+            <div class="feature-icon">⚡</div>
+            <h3 class="feature-title">100x Weniger Bandbreite</h3>
+            <p class="feature-desc">
+              Statt 3.5 MB pro MP4-Clip werden nur <strong>~33 KB JSON-Payload</strong> übertragen.
+              Spart massive CDN-Kosten bei Toren mit Millionen Push-Abrufen.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-icon">🎨</div>
+            <h3 class="feature-title">Sofortiges White-Labeling</h3>
+            <p class="feature-desc">
+              Sponsoren, Club-Logos und App-Branding (z. B. Kickbase, OneFootball) werden direkt im Client
+              gerendert – ohne dass der Server das Video neu berechnen muss.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-icon">🎥</div>
+            <h3 class="feature-title">Instant Multi-Angle Toggle</h3>
+            <p class="feature-desc">
+              Nutzer schalten während des Fluges oder der Wiederholung nahtlos zwischen TV-Seitenkamera und
+              Hintertor-Kamera um, ohne den Zeitstrahl zu unterbrechen.
+            </p>
+          </div>
+        </div>
+      </div>
+    </div>
+  </main>
+
+  <!-- HTML5 Canvas Engine & WebAudio Script -->
+  <script>
+    // --- APP STATE ---
+    const state = {
+      activeScenario: "rebound_post_tapin",
+      activeView: "front_view",
+      activeBrand: "@LIGAINSIDER",
+      playbackSpeed: 1.0,
+      isPlaying: false,
+      currentTime: 0.0,
+      duration: 6.0,
+      bundle: null,
+      audioMuted: false,
+      scenarios: []
+    };
+
+    // --- DOM ELEMENTS ---
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+    const scrubber = document.getElementById("timelineScrubber");
+    const timeDisplay = document.getElementById("timeDisplay");
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const speedBtn = document.getElementById("speedBtn");
+    const restartBtn = document.getElementById("restartBtn");
+    const audioToggleBtn = document.getElementById("audioToggleBtn");
+    const viewFrontBtn = document.getElementById("viewFrontBtn");
+    const viewSideBtn = document.getElementById("viewSideBtn");
+    const compileTimeVal = document.getElementById("compileTimeVal");
+    const payloadSizeVal = document.getElementById("payloadSizeVal");
+    const scorebugBrand = document.getElementById("scorebugBrand");
+    const scorebugTeams = document.getElementById("scorebugTeams");
+    const lowerThirdBadge = document.getElementById("lowerThirdBadge");
+    const ltPlayer = document.getElementById("ltPlayer");
+    const ltMeta = document.getElementById("ltMeta");
+    const ltClub = document.getElementById("ltClub");
+    const loadingOverlay = document.getElementById("loadingOverlay");
+    const scenariosGrid = document.getElementById("scenariosGrid");
+    const customBrandInput = document.getElementById("customBrandInput");
+
+    // --- ASSET CACHE ---
+    const imageCache = new Map();
+    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
+    const audioBufferCache = new Map();
+    const activeAudioNodes = [];
+
+    function loadImage(url) {
+      if (!url) return null;
+      if (imageCache.has(url)) return imageCache.get(url);
+      const img = new Image();
+      img.src = url;
+      imageCache.set(url, img);
+      return img;
+    }
+
+    async function loadAudioBuffer(url) {
+      if (!url) return null;
+      if (audioBufferCache.has(url)) return audioBufferCache.get(url);
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const arrayBuf = await res.arrayBuffer();
+        const audioBuf = await audioContext.decodeAudioData(arrayBuf);
+        audioBufferCache.set(url, audioBuf);
+        return audioBuf;
+      } catch (err) {
+        console.warn("Audio load error:", url, err);
+        return null;
+      }
+    }
+
+    // --- BUNDLE LOADER ---
+    async function fetchBundle(scenarioId, view, brand) {
+      loadingOverlay.classList.add("active");
+      try {
+        const url = `/api/v1/live-demo/bundle/${scenarioId}?view=${view}&brand=${encodeURIComponent(brand)}`;
+        const res = await fetch(url);
+        if (!res.ok) throw new Error("Fehler beim Laden des Bundles");
+        const bundle = await res.json();
+        state.bundle = bundle;
+        state.duration = bundle.duration_sec || 6.0;
+        scrubber.max = state.duration;
+
+        // Telemetrie aktualisieren
+        compileTimeVal.textContent = `${bundle.compile_time_ms.toFixed(1)} ms`;
+        payloadSizeVal.textContent = `${bundle.payload_size_kb.toFixed(1)} KB`;
+
+        // UI Metadata aktualisieren
+        const ge = bundle.goal_event || {};
+        scorebugTeams.textContent = `${(ge.home_team || "VFB").toUpperCase().substring(0,3)} 1 : 0 ${(ge.away_team || "SVW").toUpperCase().substring(0,3)}`;
+        scorebugBrand.textContent = bundle.brand || state.activeBrand;
+
+        ltPlayer.textContent = (ge.scorer || "DENIZ UNDAV").toUpperCase();
+        ltMeta.textContent = ge.badge_text || `${ge.distance_m?.toFixed(1) || 16.0}M • ${ge.finish_label || "TOR"}`;
+        ltClub.textContent = `${(ge.home_team || "VfB Stuttgart").replace("_", " ")} • ${ge.minute || "64'"} Minute`;
+
+        // Preload assets
+        if (bundle.background) loadImage(bundle.background);
+        if (bundle.ball && bundle.ball.sprite) loadImage(bundle.ball.sprite);
+        for (const l of (bundle.layers || [])) {
+          if (l.fallback_sprite) loadImage(l.fallback_sprite);
+        }
+        for (const ac of (bundle.audio_cues || [])) {
+          if (ac.src) loadAudioBuffer(ac.src);
+        }
+
+        // View Toggle Buttons aktualisieren
+        if (view.includes("side")) {
+          viewSideBtn.classList.add("active");
+          viewFrontBtn.classList.remove("active");
+        } else {
+          viewFrontBtn.classList.add("active");
+          viewSideBtn.classList.remove("active");
+        }
+
+        renderFrame(state.currentTime);
+      } catch (err) {
+        console.error("Bundle Fetch Error:", err);
+      } finally {
+        loadingOverlay.classList.remove("active");
+      }
+    }
+
+    // --- AUDIO SYSTEM ---
+    let playedCues = new Set();
+
+    function triggerAudioCues(t, prevT) {
+      if (state.audioMuted || !state.bundle || !state.bundle.audio_cues) return;
+      if (audioContext.state === "suspended") {
+        audioContext.resume();
+      }
+
+      for (const cue of state.bundle.audio_cues) {
+        if (cue.t > prevT && cue.t <= t && !playedCues.has(cue.t)) {
+          playedCues.add(cue.t);
+          playAudioCue(cue);
+        }
+      }
+    }
+
+    async function playAudioCue(cue) {
+      const buf = await loadAudioBuffer(cue.src);
+      if (!buf) return;
+      const source = audioContext.createBufferSource();
+      const gain = audioContext.createGain();
+      source.buffer = buf;
+      gain.gain.value = cue.volume || 0.8;
+      source.connect(gain);
+      gain.connect(audioContext.destination);
+      source.start(0);
+      activeAudioNodes.push(source);
+    }
+
+    function resetAudioTriggers() {
+      playedCues.clear();
+      for (const s of activeAudioNodes) {
+        try { s.stop(); } catch (e) {}
+      }
+      activeAudioNodes.length = 0;
+    }
+
+    // --- INTERPOLATION HELPERS ---
+    function interpolate(k0, k1, t) {
+      if (!k1 || k0.t === k1.t) return k0;
+      const f = Math.max(0, Math.min(1, (t - k0.t) / (k1.t - k0.t)));
+      return {
+        x: k0.x + (k1.x - k0.x) * f,
+        y: k0.y + (k1.y - k0.y) * f,
+        ground_y: (k0.ground_y || k0.y) + ((k1.ground_y || k1.y) - (k0.ground_y || k0.y)) * f,
+        zoom: (k0.zoom || 1.0) + ((k1.zoom || 1.0) - (k0.zoom || 1.0)) * f,
+        z: (k0.z || 0.0) + ((k1.z || 0.0) - (k0.z || 0.0)) * f,
+      };
+    }
+
+    function sampleTrack(keyframes, t) {
+      if (!keyframes || keyframes.length === 0) return null;
+      if (t <= keyframes[0].t) return keyframes[0];
+      if (t >= keyframes[keyframes.length - 1].t) return keyframes[keyframes.length - 1];
+      for (let i = 0; i < keyframes.length - 1; i++) {
+        if (t >= keyframes[i].t && t <= keyframes[i + 1].t) {
+          return interpolate(keyframes[i], keyframes[i + 1], t);
+        }
+      }
+      return keyframes[0];
+    }
+
+    // --- MAIN CANVAS RENDERER ---
+    function renderFrame(t) {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (!state.bundle) return;
+
+      const camKeys = state.bundle.camera?.keyframes || [];
+      const cam = sampleTrack(camKeys, t) || { x: 1280, y: 720, zoom: 1.0 };
+
+      // 1. World Camera Transform: 9:16 Viewport Framing
+      ctx.save();
+      const baseScale = (canvas.width / 1440) * (cam.zoom || 1.0);
+      ctx.translate(canvas.width / 2, canvas.height / 2);
+      ctx.scale(baseScale, baseScale);
+      ctx.translate(-cam.x, -cam.y);
+
+      // 2. Background Plate
+      if (state.bundle.background) {
+        const bgImg = loadImage(state.bundle.background);
+        if (bgImg && bgImg.complete && bgImg.naturalWidth > 0) {
+          ctx.drawImage(bgImg, 0, 0, 2560, 1440);
+        } else {
+          // Fallback Field Grid
+          ctx.fillStyle = "#1e4d2b";
+          ctx.fillRect(0, 0, 2560, 1440);
+        }
+      }
+
+      // 3. Collect Visible Entities & Dynamic Painter's Z-Sorting
+      const renderables = [];
+
+      // Collect Players
+      for (const layer of (state.bundle.layers || [])) {
+        if (t >= layer.t_start && t <= layer.t_end) {
+          const pos = sampleTrack(layer.keyframes, t);
+          if (pos) {
+            renderables.push({
+              type: "player",
+              layer: layer,
+              x: pos.x,
+              y: pos.y,
+              ground_y: pos.ground_y || pos.y,
+              z_index: pos.ground_y || layer.z_index || 1000,
+            });
+          }
+        }
+      }
+
+      // Collect Ball
+      if (state.bundle.ball && state.bundle.ball.keyframes) {
+        const bPos = sampleTrack(state.bundle.ball.keyframes, t);
+        if (bPos) {
+          renderables.push({
+            type: "ball",
+            ball: state.bundle.ball,
+            x: bPos.x,
+            y: bPos.y,
+            ground_y: bPos.ground_y || bPos.y,
+            z: bPos.z || 0.0,
+            z_index: (bPos.ground_y || bPos.y) + 5, // Draw slightly above ground contact
+          });
+        }
+      }
+
+      // Sort by Z-Index / Ground Y
+      renderables.sort((a, b) => a.z_index - b.z_index);
+
+      // 4. Render 55° Shadow Projections & Entities
+      for (const ent of renderables) {
+        if (ent.type === "player") {
+          renderPlayerShadow(ctx, ent.x, ent.ground_y, ent.layer.scale_mul || 1.0);
+          renderPlayerSprite(ctx, ent.layer, ent.x, ent.y);
+        } else if (ent.type === "ball") {
+          renderBallShadow(ctx, ent.x, ent.ground_y, ent.ball.scale_mul || 0.0732, ent.z);
+          renderBall(ctx, ent.ball, ent.x, ent.y);
+        }
+      }
+
+      ctx.restore();
+
+      // 5. In-Canvas Overlay Elements (Celebration Lower-Third trigger)
+      const tGoal = state.bundle.goal_event?.t_goal || 1.8;
+      if (t >= tGoal + 0.3) {
+        lowerThirdBadge.classList.add("visible");
+      } else {
+        lowerThirdBadge.classList.remove("visible");
+      }
+    }
+
+    // --- SHADOW & SPRITE DRAWING HELPERS ---
+    function renderPlayerShadow(ctx, gx, gy, scaleMul) {
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(-55 * Math.PI / 180);
+      ctx.scale(1.0, 0.35); // 55° shadow angle squash
+      ctx.beginPath();
+      const r = 24 * scaleMul;
+      ctx.ellipse(0, 0, r, r * 0.5, 0, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(0, 0, 0, 0.45)";
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function renderPlayerSprite(ctx, layer, x, y) {
+      const spriteUrl = layer.fallback_sprite || layer.sprite;
+      const img = loadImage(spriteUrl);
+      const w = 180 * (layer.scale_mul || 1.0);
+      const h = 260 * (layer.scale_mul || 1.0);
+
+      if (img && img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, x - w / 2, y - h * 0.85, w, h);
+      } else {
+        // High-Quality Dynamic Vector Player Silhouette Fallback
+        ctx.save();
+        ctx.translate(x, y - 60);
+        ctx.fillStyle = layer.club_id.includes("stuttgart") ? "#e10600" : "#008751";
+        ctx.beginPath();
+        ctx.arc(0, -35, 12, 0, Math.PI * 2); // Head
+        ctx.fill();
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(-14, -20, 28, 45); // Torso
+        ctx.restore();
+      }
+    }
+
+    function renderBallShadow(ctx, gx, gy, scaleMul, heightZ) {
+      ctx.save();
+      ctx.translate(gx, gy);
+      ctx.rotate(-55 * Math.PI / 180);
+      ctx.scale(1.0, 0.38);
+      ctx.beginPath();
+      const shadowR = Math.max(4, (14 - heightZ * 0.05) * (scaleMul / 0.0732));
+      const opacity = Math.max(0.1, 0.5 - heightZ * 0.002);
+      ctx.ellipse(0, 0, shadowR, shadowR * 0.6, 0, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(0, 0, 0, ${opacity})`;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function renderBall(ctx, ball, x, y) {
+      const img = loadImage(ball.sprite);
+      const size = 32 * (ball.scale_mul / 0.0732);
+      if (img && img.complete && img.naturalWidth > 0) {
+        ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
+      } else {
+        // Fallback Soccer Ball Sphere with 3D gradient
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(x, y, size / 2, 0, Math.PI * 2);
+        const grad = ctx.createRadialGradient(x - size * 0.2, y - size * 0.2, size * 0.1, x, y, size * 0.5);
+        grad.addColorStop(0, "#ffffff");
+        grad.addColorStop(0.7, "#dddddd");
+        grad.addColorStop(1, "#888888");
+        ctx.fillStyle = grad;
+        ctx.fill();
+        ctx.lineWidth = 1.5;
+        ctx.strokeStyle = "#333";
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // --- GAME LOOP (60 FPS) ---
+    let lastTimestamp = 0;
+
+    function gameLoop(timestamp) {
+      if (!lastTimestamp) lastTimestamp = timestamp;
+      const dt = (timestamp - lastTimestamp) / 1000;
+      lastTimestamp = timestamp;
+
+      if (state.isPlaying) {
+        const prevT = state.currentTime;
+        state.currentTime += dt * state.playbackSpeed;
+
+        if (state.currentTime >= state.duration) {
+          state.currentTime = state.duration;
+          state.isPlaying = false;
+          playPauseBtn.textContent = "↺ Replay";
+        }
+
+        scrubber.value = state.currentTime;
+        timeDisplay.textContent = `${state.currentTime.toFixed(2)}s / ${state.duration.toFixed(2)}s`;
+        triggerAudioCues(state.currentTime, prevT);
+        renderFrame(state.currentTime);
+      }
+
+      requestAnimationFrame(gameLoop);
+    }
+
+    // --- PLAYBACK CONTROLS ---
+    function togglePlay() {
+      if (state.currentTime >= state.duration) {
+        state.currentTime = 0.0;
+        resetAudioTriggers();
+      }
+      state.isPlaying = !state.isPlaying;
+      playPauseBtn.textContent = state.isPlaying ? "❚❚ Pause" : "▶ Play";
+    }
+
+    playPauseBtn.addEventListener("click", togglePlay);
+
+    scrubber.addEventListener("input", (e) => {
+      state.currentTime = parseFloat(e.target.value);
+      resetAudioTriggers();
+      timeDisplay.textContent = `${state.currentTime.toFixed(2)}s / ${state.duration.toFixed(2)}s`;
+      renderFrame(state.currentTime);
+    });
+
+    speedBtn.addEventListener("click", () => {
+      if (state.playbackSpeed === 1.0) {
+        state.playbackSpeed = 0.5;
+        speedBtn.textContent = "0.5x Slow";
+        speedBtn.classList.add("active");
+      } else {
+        state.playbackSpeed = 1.0;
+        speedBtn.textContent = "1.0x";
+        speedBtn.classList.remove("active");
+      }
+    });
+
+    restartBtn.addEventListener("click", () => {
+      state.currentTime = 0.0;
+      scrubber.value = 0.0;
+      resetAudioTriggers();
+      timeDisplay.textContent = `0.00s / ${state.duration.toFixed(2)}s`;
+      renderFrame(0.0);
+      if (!state.isPlaying) {
+        playPauseBtn.textContent = "▶ Play";
+      }
+    });
+
+    audioToggleBtn.addEventListener("click", () => {
+      state.audioMuted = !state.audioMuted;
+      audioToggleBtn.textContent = state.audioMuted ? "🔇 SFX Aus" : "🔊 SFX Ein";
+      audioToggleBtn.classList.toggle("active", !state.audioMuted);
+    });
+
+    // Camera Switch Buttons
+    viewFrontBtn.addEventListener("click", () => {
+      if (state.activeView !== "front_view") {
+        state.activeView = "front_view";
+        fetchBundle(state.activeScenario, "front_view", state.activeBrand);
+      }
+    });
+
+    viewSideBtn.addEventListener("click", () => {
+      if (state.activeView !== "side_view") {
+        state.activeView = "side_view";
+        fetchBundle(state.activeScenario, "side_view", state.activeBrand);
+      }
+    });
+
+    // Branding Live Switcher Buttons
+    document.querySelectorAll(".brand-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        document.querySelectorAll(".brand-btn").forEach(b => b.classList.remove("active"));
+        btn.classList.add("active");
+        state.activeBrand = btn.dataset.brand;
+        scorebugBrand.textContent = state.activeBrand;
+      });
+    });
+
+    customBrandInput.addEventListener("input", (e) => {
+      const val = e.target.value.trim();
+      if (val) {
+        document.querySelectorAll(".brand-btn").forEach(b => b.classList.remove("active"));
+        state.activeBrand = val.startsWith("@") ? val : `@${val}`;
+        scorebugBrand.textContent = state.activeBrand;
+      }
+    });
+
+    // Spacebar play/pause
+    window.addEventListener("keydown", (e) => {
+      if (e.code === "Space" && e.target.tagName !== "INPUT") {
+        e.preventDefault();
+        togglePlay();
+      }
+    });
+
+    // --- POPULATE SCENARIOS CATALOG ---
+    async function loadScenariosCatalog() {
+      try {
+        const res = await fetch("/api/v1/live-demo/scenarios");
+        const data = await res.json();
+        state.scenarios = data.scenarios || [];
+
+        scenariosGrid.innerHTML = "";
+        for (const sc of state.scenarios) {
+          const card = document.createElement("div");
+          card.className = `scenario-card ${sc.id === state.activeScenario ? "active" : ""}`;
+          card.dataset.id = sc.id;
+
+          let badgeClass = "badge-standard";
+          if (sc.category.includes("Bundesliga")) badgeClass = "badge-bundesliga";
+          else if (sc.category.includes("Sonderfälle")) badgeClass = "badge-special";
+
+          card.innerHTML = `
+            <span class="scenario-badge ${badgeClass}">${sc.category.split(" ")[0]}</span>
+            <div class="scenario-name">${sc.title}</div>
+            <div class="scenario-info">${sc.description}</div>
+          `;
+
+          card.addEventListener("click", () => {
+            document.querySelectorAll(".scenario-card").forEach(c => c.classList.remove("active"));
+            card.classList.add("active");
+            state.activeScenario = sc.id;
+            state.currentTime = 0.0;
+            resetAudioTriggers();
+            fetchBundle(sc.id, state.activeView, state.activeBrand);
+          });
+
+          scenariosGrid.appendChild(card);
+        }
+      } catch (err) {
+        console.error("Error loading scenarios catalog:", err);
+      }
+    }
+
+    // --- INITIALIZATION ---
+    async function init() {
+      await loadScenariosCatalog();
+      await fetchBundle(state.activeScenario, state.activeView, state.activeBrand);
+      requestAnimationFrame(gameLoop);
+    }
+
+    init();
+  </script>
+</body>
+</html>

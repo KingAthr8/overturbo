@@ -1,0 +1,28 @@
+{
+  "player_id": "sticker",
+  "player_ident": "sticker",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/sticker.png",
+  "skin": {
+    "tint_hex": "#C9937E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#352D22"
+  },
+  "gloves": {
+    "tint_hex": "#C9937E"
+  },
+  "hands": {
+    "tint_hex": "#C9937E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

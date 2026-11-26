@@ -1,0 +1,28 @@
+{
+  "player_id": "nandja",
+  "player_ident": "nandja",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 43,
+  "height_cm": 195,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/nandja.png",
+  "skin": {
+    "tint_hex": "#675143"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#675143"
+  },
+  "hands": {
+    "tint_hex": "#675143"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

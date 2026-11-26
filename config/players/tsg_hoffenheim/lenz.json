@@ -1,0 +1,28 @@
+{
+  "player_id": "lenz",
+  "player_ident": "lenz",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 32,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/lenz.png",
+  "skin": {
+    "tint_hex": "#C18D74"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C18D74"
+  },
+  "hands": {
+    "tint_hex": "#C18D74"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

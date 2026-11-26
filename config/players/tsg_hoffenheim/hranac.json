@@ -1,0 +1,28 @@
+{
+  "player_id": "hranac",
+  "player_ident": "hranac",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/hranac.png",
+  "skin": {
+    "tint_hex": "#CF9E85"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2B221B"
+  },
+  "gloves": {
+    "tint_hex": "#CF9E85"
+  },
+  "hands": {
+    "tint_hex": "#CF9E85"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

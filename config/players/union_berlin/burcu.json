@@ -1,0 +1,28 @@
+{
+  "player_id": "burcu",
+  "player_ident": "burcu",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 178,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/burcu.png",
+  "skin": {
+    "tint_hex": "#C69272"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#141513"
+  },
+  "gloves": {
+    "tint_hex": "#C69272"
+  },
+  "hands": {
+    "tint_hex": "#C69272"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

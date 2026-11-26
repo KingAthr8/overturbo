@@ -1,0 +1,28 @@
+{
+  "player_id": "ayhan",
+  "player_ident": "ayhan",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 43,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/ayhan.png",
+  "skin": {
+    "tint_hex": "#C18C6B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C18C6B"
+  },
+  "hands": {
+    "tint_hex": "#C18C6B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

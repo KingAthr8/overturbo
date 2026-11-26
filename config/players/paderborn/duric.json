@@ -1,0 +1,28 @@
+{
+  "player_id": "duric",
+  "player_ident": "duric",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 181,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/duric.png",
+  "skin": {
+    "tint_hex": "#CFA287"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#554434"
+  },
+  "gloves": {
+    "tint_hex": "#CFA287"
+  },
+  "hands": {
+    "tint_hex": "#CFA287"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

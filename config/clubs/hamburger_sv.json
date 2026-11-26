@@ -1,0 +1,92 @@
+{
+  "club_id": "hamburger_sv",
+  "display_name": "Hamburger SV",
+  "stadium_colors": {
+    "primary": "#005CA9",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FFFFFF",
+      "shorts": "#CC0000",
+      "socks": "#003399",
+      "numbers_color": "black",
+      "club_badge": "hamburger_sv",
+      "shirt_pattern": "solid",
+      "trim_color": "#003399",
+      "shorts_trim": "#003399",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#005CA9"
+    },
+    "away": {
+      "shirt": "#005CA9",
+      "shorts": "#005CA9",
+      "socks": "#005CA9",
+      "numbers_color": "white",
+      "club_badge": "hamburger_sv",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#001E42",
+      "stripe_scale": 6.0,
+      "trim_color": "#FFFFFF",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#ED1C24"
+    },
+    "gk": {
+      "shirt": "#00E676",
+      "shorts": "#00E676",
+      "socks": "#00E676",
+      "numbers_color": "black",
+      "club_badge": "hamburger_sv",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#005CA9"
+    },
+    "gk_away": {
+      "shirt": "#FF1744",
+      "shorts": "#FF1744",
+      "socks": "#FF1744",
+      "numbers_color": "white",
+      "club_badge": "hamburger_sv",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#ED1C24"
+    }
+  },
+  "squad": {
+    "formation": "3-3-3",
+    "gk": "fernandes",
+    "defense": [
+      "nandja",
+      "bornauw",
+      "omari"
+    ],
+    "midfield": [
+      "ouahdi",
+      "adeline",
+      "vieira"
+    ],
+    "attack": [
+      "poulsen",
+      "daka",
+      "groenbaek"
+    ]
+  },
+  "roster": {
+    "gk": "fernandes",
+    "match_squad_gk": [
+      "fernandes"
+    ],
+    "captain": "fernandes"
+  },
+  "badge_shape": "diamond",
+  "badge_code": "HSV",
+  "founding_year": "1887",
+  "stars": 1,
+  "captain": "fernandes"
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "tapsoba",
+  "player_ident": "tapsoba",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 12,
+  "height_cm": 192,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/tapsoba.png",
+  "skin": {
+    "tint_hex": "#6B4E3F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#6B4E3F"
+  },
+  "hands": {
+    "tint_hex": "#6B4E3F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

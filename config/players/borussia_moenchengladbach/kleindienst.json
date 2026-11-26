@@ -1,0 +1,28 @@
+{
+  "player_id": "kleindienst",
+  "player_ident": "kleindienst",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 195,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/borussia_moenchengladbach/kleindienst.png",
+  "skin": {
+    "tint_hex": "#C08A70"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C08A70"
+  },
+  "hands": {
+    "tint_hex": "#C08A70"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

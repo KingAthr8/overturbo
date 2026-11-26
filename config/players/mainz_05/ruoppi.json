@@ -1,0 +1,28 @@
+{
+  "player_id": "ruoppi",
+  "player_ident": "ruoppi",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/ruoppi.png",
+  "skin": {
+    "tint_hex": "#D7A48C"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#95704D"
+  },
+  "gloves": {
+    "tint_hex": "#D7A48C"
+  },
+  "hands": {
+    "tint_hex": "#D7A48C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

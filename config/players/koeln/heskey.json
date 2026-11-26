@@ -1,0 +1,28 @@
+{
+  "player_id": "heskey",
+  "player_ident": "heskey",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 184,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/heskey.png",
+  "skin": {
+    "tint_hex": "#825A41"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#181816"
+  },
+  "gloves": {
+    "tint_hex": "#825A41"
+  },
+  "hands": {
+    "tint_hex": "#825A41"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

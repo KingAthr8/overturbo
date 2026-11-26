@@ -1,0 +1,28 @@
+{
+  "player_id": "hansen",
+  "player_ident": "hansen",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/hansen.png",
+  "skin": {
+    "tint_hex": "#DEA18F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#866E4B"
+  },
+  "gloves": {
+    "tint_hex": "#DEA18F"
+  },
+  "hands": {
+    "tint_hex": "#DEA18F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

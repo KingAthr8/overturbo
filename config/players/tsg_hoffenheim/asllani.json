@@ -1,0 +1,28 @@
+{
+  "player_id": "asllani",
+  "player_ident": "asllani",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 188,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/tsg_hoffenheim/asllani.png",
+  "skin": {
+    "tint_hex": "#CC997F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1F1A12"
+  },
+  "gloves": {
+    "tint_hex": "#CC997F"
+  },
+  "hands": {
+    "tint_hex": "#CC997F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

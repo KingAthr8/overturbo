@@ -1,0 +1,27 @@
+{
+  "player_id": "manuel_neuer",
+  "player_ident": "manuel_neuer",
+  "role": "gk",
+  "render_id": "neuer",
+  "club_id": "keeper_green",
+  "kit_id": "home",
+  "number": 1,
+  "face_texture": "assets/heads/germany/manuel_neuer.png",
+  "skin": {
+    "tint_hex": "#C0A390FF"
+  },
+  "hair": {
+    "type": "hair01",
+    "tint_hex": "#1A1A1A"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000FF"
+  },
+  "height_cm": 193,
+  "hands": {
+    "tint_hex": "#000000"
+  }
+}

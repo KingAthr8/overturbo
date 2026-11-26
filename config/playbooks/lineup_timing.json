@@ -1,0 +1,96 @@
+{
+  "description": "Lineup-Timeline Timing, Kamera-Zooms, Formation-Offsets. SSOT.",
+  "timing": {
+    "total_duration_front_sec": 30.0,
+    "total_duration_side_sec": 16.0,
+    "title_intro_sec": 2.0,
+    "player_scale_side_mul": 2.0,
+    "player_scale_front_mul": 2.5,
+    "player_intro": {
+      "dwell_time_per_player_sec": 1.4,
+      "glide_time_between_players_sec": 0.55,
+      "row_transition_sec": 0.35,
+      "pre_buffer_sec": 0.1
+    },
+    "zoom_transition_sec": 1.5,
+    "pan_sweep_duration_sec": 3.5,
+    "recenter_duration_sec": 0.8,
+    "final_hold_sec": 1.4,
+    "zoom_out_duration_sec": 5.0,
+    "summary_start_offset_sec": 0.5
+  },
+  "side_camera": {
+    "9_16": {
+      "zoom": 1.45,
+      "y": "auto",
+      "far_line_top_margin_px": 260.0
+    },
+    "16_9": {
+      "zoom": 1.0,
+      "x": 1280.0,
+      "y": 720.0
+    }
+  },
+  "camera": {
+    "16_9": {
+      "intro_zoom_mul": 1.0,
+      "compensate_depth": false,
+      "intro_off_y": 0.0,
+      "base_chest_offset_px": 0.0,
+      "out_zoom_1": 1.0,
+      "out_zoom_2": 1.0,
+      "pan_x_start": 0.0,
+      "pan_x_end": 0.0
+    },
+    "9_16": {
+      "intro_zoom_mul": 2.0,
+      "compensate_depth": true,
+      "ref_player_scale": 1.2,
+      "max_intro_zoom": 3.6,
+      "intro_off_y": -40.0,
+      "base_chest_offset_px": -60.0,
+      "out_zoom_1": 1.0,
+      "out_zoom_2": 1.0,
+      "pan_x_start": -750.0,
+      "pan_x_end": 750.0,
+      "target_apparent_scale": 1.2,
+      "min_intro_zoom": 1.8,
+      "focal_center_ratio": 0.46
+    }
+  },
+  "name_badge": {
+    "enabled": true,
+    "offset_y_multiplier": 430.0,
+    "fontsize": 30,
+    "fontname": "Impact"
+  },
+  "formation": {
+    "side_home_offset_x_px": 40.0,
+    "row_x_offsets": [
+      0.0,
+      0.0,
+      0.0,
+      0.0
+    ]
+  },
+  "ball": {
+    "center_offset_x_px": 1.0,
+    "center_offset_y_px": -7.0
+  },
+  "choreography": {
+    "player_intro": [
+      {
+        "action_id": "idle",
+        "duration_sec": "{intro_dur}",
+        "loop_allowed": true
+      }
+    ],
+    "player_zoomout": [
+      {
+        "action_id": "idle",
+        "duration_sec": "{zoomout_dur}",
+        "loop_allowed": true
+      }
+    ]
+  }
+}

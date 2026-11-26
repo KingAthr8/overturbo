@@ -1,0 +1,28 @@
+{
+  "player_id": "caci",
+  "player_ident": "caci",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 184,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/mainz_05/caci.png",
+  "skin": {
+    "tint_hex": "#D7967E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#D7967E"
+  },
+  "hands": {
+    "tint_hex": "#D7967E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

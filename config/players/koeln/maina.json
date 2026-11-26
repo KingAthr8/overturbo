@@ -1,0 +1,28 @@
+{
+  "player_id": "maina",
+  "player_ident": "maina",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 37,
+  "height_cm": 173,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/maina.png",
+  "skin": {
+    "tint_hex": "#9A6B50"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#171714"
+  },
+  "gloves": {
+    "tint_hex": "#9A6B50"
+  },
+  "hands": {
+    "tint_hex": "#9A6B50"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

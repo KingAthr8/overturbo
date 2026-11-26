@@ -1,0 +1,28 @@
+{
+  "player_id": "obermair",
+  "player_ident": "obermair",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 182,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/obermair.png",
+  "skin": {
+    "tint_hex": "#C8957A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C8957A"
+  },
+  "hands": {
+    "tint_hex": "#C8957A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

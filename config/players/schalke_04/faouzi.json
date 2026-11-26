@@ -1,0 +1,28 @@
+{
+  "player_id": "faouzi",
+  "player_ident": "faouzi",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 177,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/faouzi.png",
+  "skin": {
+    "tint_hex": "#CE987A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1B1A17"
+  },
+  "gloves": {
+    "tint_hex": "#CE987A"
+  },
+  "hands": {
+    "tint_hex": "#CE987A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

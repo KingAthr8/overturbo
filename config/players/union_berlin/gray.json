@@ -1,0 +1,28 @@
+{
+  "player_id": "gray",
+  "player_ident": "gray",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 32,
+  "height_cm": 197,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/gray.png",
+  "skin": {
+    "tint_hex": "#5C4336"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#5C4336"
+  },
+  "hands": {
+    "tint_hex": "#5C4336"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

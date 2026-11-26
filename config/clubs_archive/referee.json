@@ -1,0 +1,12 @@
+{
+  "club_id": "referee",
+  "default": {
+    "shirt": "#111111",
+    "shorts": "#111111",
+    "socks": "#111111"
+  },
+  "badge_shape": "banner",
+  "badge_code": "REF",
+  "founding_year": "DFB",
+  "stars": 0
+}

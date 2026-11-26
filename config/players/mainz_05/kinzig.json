@@ -1,0 +1,28 @@
+{
+  "player_id": "kinzig",
+  "player_ident": "kinzig",
+  "role": "gk",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/kinzig.png",
+  "skin": {
+    "tint_hex": "#D1998D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#281A12"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

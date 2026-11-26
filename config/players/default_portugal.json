@@ -1,0 +1,20 @@
+{
+  "player_id": "default_portugal",
+  "player_ident": "default_portugal",
+  "role": "outfield",
+  "render_id": "portugal_player",
+  "club_id": "portugal",
+  "kit_id": "home",
+  "number": 9,
+  "head_object": "franz_kokott",
+  "height_cm": 180,
+  "skin": {
+    "tint_hex": "#C79983FF"
+  },
+  "gloves": {
+    "tint_hex": "#C79983FF"
+  },
+  "shoes": {
+    "tint_hex": "#FFFFFF"
+  }
+}

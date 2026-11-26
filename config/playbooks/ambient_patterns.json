@@ -1,0 +1,580 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "description": "SSOT Konfiguration fuer Ambient Squad Patterns (Taktische Platz-Belebung fuer Corner, Freekick, Penalty & Open Play).",
+  "version": "1.0.0",
+  "safe_distance_corridor_m": 2.8,
+  "safe_distance_corridor_px": 90.0,
+  "patterns": {
+    "corner": {
+      "pattern_id": "corner_box_pack",
+      "description": "Box-Besetzung bei Ecken: Manndeckungs-Paare (Angreifer + Verteidiger in ~1.2m Abstand), Raumverteidiger im 5m-Raum und Rueckraum-Absicherung an der 16m-Kante.",
+      "light": [
+        {
+          "slot_id": "corner_np_att",
+          "slot_name": "Kurzer Pfosten Angreifer",
+          "role": "attacker",
+          "lx": -47.0,
+          "ly": 3.8,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": -0.8},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "corner_np_def",
+          "slot_name": "Kurzer Pfosten Manndecker",
+          "role": "defender",
+          "lx": -48.0,
+          "ly": 4.5,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.0, "dy": -0.6},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "corner_zonal_def",
+          "slot_name": "5m Raumverteidiger",
+          "role": "defender",
+          "lx": -49.2,
+          "ly": 0.0,
+          "mirror_with_side": false,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": 0.5, "dy": 0.0},
+          "reaction_offset_sec": 0.30
+        },
+        {
+          "slot_id": "corner_pen_att",
+          "slot_name": "Zentrum / 11m Angreifer",
+          "role": "attacker",
+          "lx": -41.5,
+          "ly": -2.5,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.5},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "corner_edge_def",
+          "slot_name": "16m Kante Rueckraum Verteidiger",
+          "role": "defender",
+          "lx": -35.5,
+          "ly": 0.0,
+          "mirror_with_side": false,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.0, "dy": 0.0},
+          "reaction_offset_sec": 0.25
+        }
+      ],
+      "full": [
+        {
+          "slot_id": "corner_np_att",
+          "slot_name": "Kurzer Pfosten Angreifer",
+          "role": "attacker",
+          "lx": -47.0,
+          "ly": 3.8,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": -0.8},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "corner_np_def",
+          "slot_name": "Kurzer Pfosten Manndecker",
+          "role": "defender",
+          "lx": -48.0,
+          "ly": 4.5,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.0, "dy": -0.6},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "corner_zonal_def",
+          "slot_name": "5m Raumverteidiger",
+          "role": "defender",
+          "lx": -49.2,
+          "ly": 0.0,
+          "mirror_with_side": false,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": 0.5, "dy": 0.0},
+          "reaction_offset_sec": 0.30
+        },
+        {
+          "slot_id": "corner_fp_att",
+          "slot_name": "Langer Pfosten / 11m Angreifer",
+          "role": "attacker",
+          "lx": -41.5,
+          "ly": -2.5,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.5},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "corner_fp_def",
+          "slot_name": "Langer Pfosten Manndecker",
+          "role": "defender",
+          "lx": -42.5,
+          "ly": -3.4,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": 0.4},
+          "reaction_offset_sec": 0.24
+        },
+        {
+          "slot_id": "corner_edge_att",
+          "slot_name": "16m Halbraum Rueckraum Angreifer",
+          "role": "attacker",
+          "lx": -35.0,
+          "ly": -6.0,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.8, "dy": 0.8},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "corner_edge_def",
+          "slot_name": "16m Kante Zentrum Absicherung",
+          "role": "defender",
+          "lx": -35.5,
+          "ly": 0.0,
+          "mirror_with_side": false,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.0, "dy": 0.0},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "corner_edge_def_wide",
+          "slot_name": "16m Kante Kurzer Halbraum Absicherung",
+          "role": "defender",
+          "lx": -35.2,
+          "ly": 6.5,
+          "mirror_with_side": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -1.8, "dy": -0.5},
+          "reaction_offset_sec": 0.28
+        }
+      ]
+    },
+    "freekick": {
+      "pattern_id": "freekick_edge_line",
+      "description": "Kette an der 16m-Kante auf der mauerabgewandten Seite (spiegelsymmetrisch zu y0) plus Rueckraum-Sechser (~22-25m).",
+      "light": [
+        {
+          "slot_id": "fk_line_att_1",
+          "slot_name": "16m Kante Angreifer 1 (Zentrum)",
+          "role": "attacker",
+          "lx": -36.0,
+          "ly": 2.0,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "cross_runner": true,
+          "shift_vector_m": {"dx": -3.2, "dy": 0.3},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "fk_line_def_1",
+          "slot_name": "16m Kante Verteidiger 1",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": 4.2,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.8, "dy": 0.2},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "fk_line_att_2",
+          "slot_name": "16m Kante Angreifer 2 (Halbraum)",
+          "role": "attacker",
+          "lx": -36.0,
+          "ly": 6.8,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.2},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "fk_line_def_2",
+          "slot_name": "16m Kante Verteidiger 2 (Halbraum)",
+          "role": "defender",
+          "lx": -36.6,
+          "ly": 9.2,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": -0.3},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "fk_rear_def",
+          "slot_name": "Rueckraum Absicherung (~23m Sechser)",
+          "role": "defender",
+          "lx": -29.5,
+          "ly": 3.0,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.2, "dy": 0.0},
+          "reaction_offset_sec": 0.30
+        }
+      ],
+      "full": [
+        {
+          "slot_id": "fk_line_att_1",
+          "slot_name": "16m Kante Angreifer 1 (Zentrum)",
+          "role": "attacker",
+          "lx": -36.0,
+          "ly": 2.0,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "cross_runner": true,
+          "shift_vector_m": {"dx": -3.2, "dy": 0.3},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "fk_line_def_1",
+          "slot_name": "16m Kante Verteidiger 1",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": 4.2,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.8, "dy": 0.2},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "fk_line_att_2",
+          "slot_name": "16m Kante Angreifer 2 (Halbraum)",
+          "role": "attacker",
+          "lx": -36.0,
+          "ly": 6.8,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.2},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "fk_line_def_2",
+          "slot_name": "16m Kante Verteidiger 2 (Halbraum)",
+          "role": "defender",
+          "lx": -36.6,
+          "ly": 9.2,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": -0.3},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "fk_line_def_center",
+          "slot_name": "16m Kante Verteidiger Zentrum",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": 0.0,
+          "mirror_with_fk_opp": false,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": 0.0},
+          "reaction_offset_sec": 0.24
+        },
+        {
+          "slot_id": "fk_line_att_wide",
+          "slot_name": "16m Kante Aussenstuerzer",
+          "role": "attacker",
+          "lx": -36.0,
+          "ly": 11.8,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.8, "dy": -0.5},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "fk_rear_def",
+          "slot_name": "Rueckraum Absicherung (~23m Sechser)",
+          "role": "defender",
+          "lx": -29.5,
+          "ly": 3.0,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.2, "dy": 0.0},
+          "reaction_offset_sec": 0.30
+        },
+        {
+          "slot_id": "fk_rear_att",
+          "slot_name": "Rueckraum Zweiter Ball (~24m Angreifer)",
+          "role": "attacker",
+          "lx": -28.5,
+          "ly": -4.0,
+          "mirror_with_fk_opp": true,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": 0.5},
+          "reaction_offset_sec": 0.26
+        }
+      ]
+    },
+    "penalty": {
+      "pattern_id": "penalty_arc_line",
+      "description": "Staffelung strikt ausserhalb des 16m-Raums und des 9.15m-Teilkreises (lx ~ -35.2m bis -32.5m): Abwechselnd Angreifer und Verteidiger.",
+      "light": [
+        {
+          "slot_id": "pen_arc_att_1",
+          "slot_name": "Halbkreis Angreifer Rechts",
+          "role": "attacker",
+          "lx": -32.5,
+          "ly": 3.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.4},
+          "reaction_offset_sec": 0.16
+        },
+        {
+          "slot_id": "pen_arc_def_1",
+          "slot_name": "Halbkreis Verteidiger Links",
+          "role": "defender",
+          "lx": -32.5,
+          "ly": -3.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.4},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "pen_arc_def_2",
+          "slot_name": "Halbkreis Verteidiger Rechts Aussen",
+          "role": "defender",
+          "lx": -33.9,
+          "ly": 6.0,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.6},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "pen_arc_att_2",
+          "slot_name": "Halbkreis Angreifer Links Aussen",
+          "role": "attacker",
+          "lx": -33.9,
+          "ly": -6.0,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.6},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "pen_edge_def_r",
+          "slot_name": "16m Kante Verteidiger Rechts",
+          "role": "defender",
+          "lx": -35.2,
+          "ly": 8.8,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.2, "dy": -0.8},
+          "reaction_offset_sec": 0.25
+        }
+      ],
+      "full": [
+        {
+          "slot_id": "pen_arc_att_1",
+          "slot_name": "Halbkreis Angreifer Rechts",
+          "role": "attacker",
+          "lx": -32.5,
+          "ly": 3.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.4},
+          "reaction_offset_sec": 0.16
+        },
+        {
+          "slot_id": "pen_arc_def_1",
+          "slot_name": "Halbkreis Verteidiger Links",
+          "role": "defender",
+          "lx": -32.5,
+          "ly": -3.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.4},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "pen_arc_def_2",
+          "slot_name": "Halbkreis Verteidiger Rechts Aussen",
+          "role": "defender",
+          "lx": -33.9,
+          "ly": 6.0,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": -0.6},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "pen_arc_att_2",
+          "slot_name": "Halbkreis Angreifer Links Aussen",
+          "role": "attacker",
+          "lx": -33.9,
+          "ly": -6.0,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.5, "dy": 0.6},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "pen_edge_def_r",
+          "slot_name": "16m Kante Verteidiger Rechts",
+          "role": "defender",
+          "lx": -35.2,
+          "ly": 8.8,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.2, "dy": -0.8},
+          "reaction_offset_sec": 0.25
+        },
+        {
+          "slot_id": "pen_edge_att_l",
+          "slot_name": "16m Kante Angreifer Links",
+          "role": "attacker",
+          "lx": -35.2,
+          "ly": -8.8,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.2, "dy": 0.8},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "pen_edge_def_far_r",
+          "slot_name": "16m Kante Weite Absicherung Rechts",
+          "role": "defender",
+          "lx": -35.0,
+          "ly": 12.8,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": -1.0},
+          "reaction_offset_sec": 0.28
+        },
+        {
+          "slot_id": "pen_edge_att_far_l",
+          "slot_name": "16m Kante Weite Absicherung Links",
+          "role": "attacker",
+          "lx": -35.0,
+          "ly": -12.8,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": 1.0},
+          "reaction_offset_sec": 0.22
+        }
+      ]
+    },
+    "open_play": {
+      "pattern_id": "tactical_shell",
+      "description": "Taktische Begleit-Kette im Open Play: Mitverschiebende Kettenverteidiger an der 16m-Kante (Shift-Faktor 0.6) und mitlaufende Angreifer (2. Pfosten / Rueckraum).",
+      "light": [
+        {
+          "slot_id": "op_chain_def_center",
+          "slot_name": "Ketten-Verteidiger Zentrum",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": 0.0,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": 0.0},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "op_chain_def_side",
+          "slot_name": "Ketten-Verteidiger Halbraum",
+          "role": "defender",
+          "lx": -36.0,
+          "ly": 5.0,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": -0.5},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "op_second_post_att",
+          "slot_name": "Zweiter Pfosten Angreifer",
+          "role": "attacker",
+          "lx": -40.5,
+          "ly": -5.5,
+          "ball_shift_factor": 0.3,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": 1.0},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "op_rear_six_att",
+          "slot_name": "Rueckraum-Sechser Angreifer",
+          "role": "attacker",
+          "lx": -28.5,
+          "ly": 1.0,
+          "ball_shift_factor": 0.5,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.8, "dy": 0.0},
+          "reaction_offset_sec": 0.24
+        }
+      ],
+      "full": [
+        {
+          "slot_id": "op_chain_def_left",
+          "slot_name": "Ketten-Verteidiger Links",
+          "role": "defender",
+          "lx": -36.0,
+          "ly": -6.0,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": 0.8},
+          "reaction_offset_sec": 0.22
+        },
+        {
+          "slot_id": "op_chain_def_center_l",
+          "slot_name": "Ketten-Verteidiger Zentrum-Links",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": -1.5,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": 0.2},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "op_chain_def_center_r",
+          "slot_name": "Ketten-Verteidiger Zentrum-Rechts",
+          "role": "defender",
+          "lx": -36.5,
+          "ly": 3.0,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": -0.3},
+          "reaction_offset_sec": 0.20
+        },
+        {
+          "slot_id": "op_chain_def_right",
+          "slot_name": "Ketten-Verteidiger Rechts",
+          "role": "defender",
+          "lx": -36.0,
+          "ly": 8.0,
+          "ball_shift_factor": 0.6,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.5, "dy": -0.8},
+          "reaction_offset_sec": 0.24
+        },
+        {
+          "slot_id": "op_second_post_att",
+          "slot_name": "Zweiter Pfosten Angreifer",
+          "role": "attacker",
+          "lx": -40.5,
+          "ly": -5.5,
+          "ball_shift_factor": 0.3,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -3.0, "dy": 1.0},
+          "reaction_offset_sec": 0.18
+        },
+        {
+          "slot_id": "op_rear_six_att",
+          "slot_name": "Rueckraum-Sechser Angreifer",
+          "role": "attacker",
+          "lx": -28.5,
+          "ly": 1.0,
+          "ball_shift_factor": 0.5,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.8, "dy": 0.0},
+          "reaction_offset_sec": 0.24
+        },
+        {
+          "slot_id": "op_rear_cover_def",
+          "slot_name": "Rueckraum-Absicherung Verteidiger",
+          "role": "defender",
+          "lx": -27.0,
+          "ly": 4.5,
+          "ball_shift_factor": 0.5,
+          "behavior": "react_goal",
+          "shift_vector_m": {"dx": -2.0, "dy": -0.2},
+          "reaction_offset_sec": 0.28
+        }
+      ]
+    }
+  }
+}

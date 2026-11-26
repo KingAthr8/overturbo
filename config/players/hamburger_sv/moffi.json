@@ -1,0 +1,28 @@
+{
+  "player_id": "moffi",
+  "player_ident": "moffi",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 188,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/hamburger_sv/moffi.png",
+  "skin": {
+    "tint_hex": "#725749"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121213"
+  },
+  "gloves": {
+    "tint_hex": "#725749"
+  },
+  "hands": {
+    "tint_hex": "#725749"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

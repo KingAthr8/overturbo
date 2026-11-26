@@ -1,0 +1,149 @@
+{
+  "version": "1.0.0",
+  "description": "SSOT configuration for mapping live match event feeds (Opta, StatsBomb, FotMob) to OverTurbo Playbooks and 2.5D Canvas coordinates.",
+  "pitch_dimensions": {
+    "length_meters": 105.0,
+    "width_meters": 68.0,
+    "penalty_spot_dist_meters": 11.0,
+    "goal_width_meters": 7.32,
+    "goal_height_meters": 2.44
+  },
+  "coordinate_systems": {
+    "normalized_100": {
+      "desc": "Opta / FotMob normalized percentage grid (0..100 x 0..100, 100=attacking goal)",
+      "x_min": 0.0,
+      "x_max": 100.0,
+      "y_min": 0.0,
+      "y_max": 100.0,
+      "invert_y": true
+    },
+    "statsbomb_120_80": {
+      "desc": "StatsBomb standard pitch in yards (0..120 x 0..80, 120=attacking goal)",
+      "x_min": 0.0,
+      "x_max": 120.0,
+      "y_min": 0.0,
+      "y_max": 80.0,
+      "invert_y": true
+    },
+    "logical_meters": {
+      "desc": "OverTurbo internal SSOT pitch space centered at (0, 0) [-52.5..52.5 x -34.0..34.0]",
+      "x_min": -52.5,
+      "x_max": 52.5,
+      "y_min": -34.0,
+      "y_max": 34.0,
+      "invert_y": false
+    }
+  },
+  "goal_target_thresholds": {
+    "high_z_meters": 1.45,
+    "center_y_tolerance_meters": 1.25,
+    "slots": {
+      "top_left": "goal_left_corner",
+      "top_right": "goal_right_corner",
+      "top_center": "goal_middle_high",
+      "bottom_left": "goal_left_down",
+      "bottom_right": "goal_right_down",
+      "bottom_center": "goal_middle"
+    }
+  },
+  "event_type_rules": {
+    "penalty": {
+      "playbook_type": "penalty",
+      "default_view": "front_view",
+      "default_distance_meters": 11.0
+    },
+    "freekick": {
+      "playbook_type": "freekick",
+      "default_view": "front_view",
+      "wall_required_distance_meters": 16.0
+    },
+    "corner": {
+      "playbook_type": "corner",
+      "default_view": "side_view"
+    },
+    "open_play": {
+      "playbook_type": "open_play",
+      "default_view": "side_view"
+    }
+  },
+  "shot_modifier_mappings": {
+    "panenka": {
+      "shot_style": "panenka",
+      "ball_trajectory": "panenka",
+      "ball_flight_duration": 1.25
+    },
+    "chip": {
+      "shot_style": "placed",
+      "ball_trajectory": "chip",
+      "ball_flight_duration": 1.15
+    },
+    "lob": {
+      "shot_style": "placed",
+      "ball_trajectory": "chip",
+      "ball_flight_duration": 1.15
+    },
+    "power": {
+      "shot_style": "power",
+      "ball_trajectory": "power",
+      "ball_flight_duration": 0.80
+    },
+    "layoff": {
+      "delivery_type": "layoff",
+      "ball_trajectory": "power"
+    },
+    "short_corner": {
+      "delivery_type": "short"
+    },
+    "through_ball": {
+      "pass_style": "through_ball"
+    },
+    "tackle": {
+      "action_type": "tackle"
+    }
+  },
+  "ai_camera_director": {
+    "enabled": true,
+    "thresholds": {
+      "central_box_dist_meters": 20.0,
+      "central_box_max_angle_deg": 35.0,
+      "wing_min_abs_y_meters": 15.0,
+      "distance_shot_min_meters": 25.0
+    },
+    "default_views": {
+      "close_central": "front_view",
+      "wings_or_distance": "side_view"
+    },
+    "replays": {
+      "goal_replay_view": "side_to_front_replay"
+    }
+  },
+  "smart_camera_framing": {
+    "default_weights": {
+      "ball": 0.50,
+      "shooter": 0.35,
+      "gk": 0.15
+    },
+    "damping_factor": 0.35,
+    "padding_px": 120.0,
+    "margin_multiplier": 1.15,
+    "canvas_dimensions": {
+      "width": 1920.0,
+      "height": 1080.0
+    }
+  },
+  "vector_azimuth": {
+    "stillstand_tolerance": 0.001,
+    "screen_theta_cam_deg": -90.0,
+    "quadrants": {
+      "back": [-45.0, 45.0],
+      "side_right": [45.0, 135.0],
+      "front": [135.0, -135.0],
+      "side_left": [-135.0, -45.0]
+    }
+  },
+  "ball_3d_projection": {
+    "scale_z": 1.0,
+    "default_apex_chip": 2.2,
+    "default_apex_flank": 3.5
+  }
+}

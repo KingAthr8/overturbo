@@ -1,0 +1,201 @@
+from pathlib import Path
+import pytest
+from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+@pytest.fixture
+def base_lineup_pb():
+    return {
+        "playbook_type": "lineup",
+        "out_name": "lineup_test",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "cast": {
+            "home_team": {
+                "formation": "4-3-3",
+                "gk": "default_gk_home",
+                "players": [f"default_h{i}" for i in range(10)]
+            },
+            "away_team": {
+                "formation": "4-3-3",
+                "gk": "default_gk_away",
+                "players": [f"default_a{i}" for i in range(10)]
+            }
+        }
+    }
+
+def test_lineup_front_view_home_routing_and_views(base_lineup_pb):
+    """Front view home must only show home team with CAM_front and GK in goal."""
+    pb = dict(base_lineup_pb)
+    pb["view"] = "front_view"
+    pb["view_id"] = "front_view"
+    pb["goal_side"] = "home"
+    pb["is_away_goal"] = False
+
+    tl = generate_timeline_from_playbook(pb)
+    assert tl["render"]["view_id"] == "front_view"
+    assert tl["render"]["focus_team"] == "home"
+
+    # All intro entities must be home team, facing CAM_front
+    intros = [e for e in tl["entities"] if "intro" in e["entity_id"]]
+    assert len(intros) == 11
+    for ent in intros:
+        assert ent["club_id"] == "werder_bremen"
+        assert ent["view"] == "CAM_front"
+        # X coordinates must be on screen (canvas width 2560)
+        assert 100.0 < ent["spawn_offset"]["x"] < 2460.0
+
+    # GK (intro_0) must be centered in the goal mouth
+    gk = [e for e in intros if e["entity_id"] == "home_intro_0"][0]
+    assert abs(gk["spawn_offset"]["x"] - 1282.5) < 5.0
+    assert 710.0 < gk["spawn_offset"]["y"] < 750.0  # Goal line depth
+
+def test_lineup_front_view_away_routing_and_views(base_lineup_pb):
+    """Front view away must only show away team with CAM_front and GK in goal."""
+    pb = dict(base_lineup_pb)
+    pb["view"] = "front_view"
+    pb["view_id"] = "front_view"
+    pb["goal_side"] = "away"
+    pb["is_away_goal"] = True
+
+    tl = generate_timeline_from_playbook(pb)
+    assert tl["render"]["view_id"] == "front_view"
+    assert tl["render"]["focus_team"] == "away"
+
+    # All intro entities must be away team, facing CAM_front
+    intros = [e for e in tl["entities"] if "intro" in e["entity_id"]]
+    assert len(intros) == 11
+    for ent in intros:
+        assert ent["club_id"] == "vfb_stuttgart"
+        assert ent["view"] == "CAM_front"
+        assert 100.0 < ent["spawn_offset"]["x"] < 2460.0
+
+    # GK (intro_0) must be centered in the goal mouth
+    gk = [e for e in intros if e["entity_id"] == "away_intro_0"][0]
+    assert abs(gk["spawn_offset"]["x"] - 1282.5) < 5.0
+    assert 710.0 < gk["spawn_offset"]["y"] < 750.0
+
+def test_lineup_side_view_camera_and_positions(base_lineup_pb):
+    """Side view must frame the pitch with calibrated Y to avoid bottom empty lawn."""
+    pb = dict(base_lineup_pb)
+    pb["view"] = "side_view"
+    pb["view_id"] = "side_view"
+    pb["goal_side"] = "home"
+
+    tl = generate_timeline_from_playbook(pb)
+    cam = tl["camera_track"]
+    assert len(cam) >= 2
+    # Calibrated 9:16 lineup side zoom (softened to ~1.45 to capture all players)
+    assert 1.30 <= cam[0]["zoom"] <= 1.60
+    # Y position pulled upwards (around 890-940) to center players and give headroom on far touchline
+    assert 890.0 <= cam[0]["y"] <= 940.0
+
+def test_lineup_fullwidth_formation_header(base_lineup_pb):
+    """Full-width formation header in 9:16 portrait spans entire 1440px width at x=0, y=160."""
+    from pipeline.resolvers.ui_resolver import build_ui_elements
+    from PIL import Image
+
+    pb = dict(base_lineup_pb)
+    pb["view"] = "front_view"
+    pb["view_id"] = "front_view"
+    pb["aspect_ratio"] = "9:16"
+
+    assets_root = Path("assets")
+    bg_ctx = {
+        "view_id": "front_view",
+        "canvas": {"w": 2560, "h": 1440}
+    }
+    render_cfg = {
+        "playbook_type": "lineup",
+        "aspect_ratio": "9:16",
+        "view_id": "front_view",
+        "focus_team": "home",
+        "home_team": "werder_bremen",
+        "home_formation": "4-3-3"
+    }
+    paths_cfg = {"ui_font": "C:/Windows/Fonts/bahnschrift.ttf"}
+
+    ui_elements = build_ui_elements(render_cfg, paths_cfg, assets_root, bg_ctx)
+    overlays = [e for e in ui_elements if e.get("type") == "overlay"]
+    assert len(overlays) == 2
+
+    # 1. Hero Start Card (first 2 seconds)
+    hero_card = overlays[0]
+    assert hero_card["x"] == "0"
+    assert hero_card["y"] == "140"
+    assert "hero_p.png" in hero_card["src"]
+    hero_img = Image.open(hero_card["src"])
+    assert hero_img.size == (1440, 440)
+
+    # 2. Formation Top Bar (Overview Phase at the end)
+    top_bar = overlays[1]
+    assert top_bar["x"] == "0"
+    assert top_bar["y"] == "160"
+    assert "full_p.png" in top_bar["src"]
+    card_img = Image.open(top_bar["src"])
+    assert card_img.size == (1440, 140)
+
+
+def test_lineup_badges_and_player_scaling(base_lineup_pb):
+    """Front view badges must be enlarged, positioned below boots, and players scaled by 1.45x."""
+    from PIL import Image
+
+    pb = dict(base_lineup_pb)
+    pb["view"] = "front_view"
+    pb["view_id"] = "front_view"
+    pb["aspect_ratio"] = "9:16"
+
+    tl = generate_timeline_from_playbook(pb)
+    assert tl["render"]["player_scale"] == 2.50
+    badge_layers = tl["render"].get("badge_layers", [])
+    assert len(badge_layers) == 11
+
+    # Check badge physical image dimensions (h_target = 54)
+    first_badge_png = badge_layers[0]["png"]
+    b_img = Image.open(first_badge_png)
+    assert b_img.size[1] == 54
+    assert b_img.size[0] >= 190
+
+    # Check badge placement below boots and scaled by 1.12
+    for b in badge_layers:
+        assert b["placement"]["scale_mul"] > 0.2
+        # Badge y position should be safely below player foot position
+        pos = b["anim"]["pos"][0]
+        assert pos["y"] > 700.0
+
+def test_lineup_front_view_ending_sequence(base_lineup_pb):
+    """Front view must complete full zoom-out, pan sweep, recenter, and hero hold without clipping."""
+    pb = dict(base_lineup_pb)
+    pb["view"] = "front_view"
+    pb["view_id"] = "front_view"
+    pb["aspect_ratio"] = "9:16"
+
+    tl = generate_timeline_from_playbook(pb)
+    cam = tl["camera_track"]
+
+    # Verify no identical timestamps with different zooms (no zero-duration snap cuts)
+    timestamps = [kf["t"] for kf in cam]
+    assert len(timestamps) == len(set(timestamps)), "Found duplicate timestamps in camera_track!"
+
+    # Verify smooth ending keyframes
+    last_4 = cam[-4:]
+    # 1. Zoom-out completion
+    assert last_4[0]["zoom"] == 1.0
+    assert last_4[0]["offset_x"] < -500.0  # At left edge
+    assert last_4[0]["ease"] == "ease_in_out"
+
+    # 2. Sweep across to right edge
+    assert last_4[1]["zoom"] == 1.0
+    assert last_4[1]["offset_x"] > 500.0   # At right edge
+    assert last_4[1]["ease"] == "linear"
+
+    # 3. Recenter to center of pitch
+    assert last_4[2]["zoom"] == 1.0
+    assert last_4[2]["offset_x"] == 0.0
+    assert last_4[2]["ease"] == "ease_in_out"
+
+    # 4. Final hero hold at center
+    assert last_4[3]["zoom"] == 1.0
+    assert last_4[3]["offset_x"] == 0.0
+    assert last_4[3]["t"] == tl["duration_sec"]
+    assert 29.5 <= tl["duration_sec"] <= 31.0

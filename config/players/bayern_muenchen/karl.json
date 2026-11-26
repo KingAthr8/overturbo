@@ -1,0 +1,28 @@
+{
+  "player_id": "karl",
+  "player_ident": "karl",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 42,
+  "height_cm": 168,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayern_muenchen/karl.png",
+  "skin": {
+    "tint_hex": "#CD957F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#362416"
+  },
+  "gloves": {
+    "tint_hex": "#CD957F"
+  },
+  "hands": {
+    "tint_hex": "#CD957F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

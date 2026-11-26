@@ -1,0 +1,103 @@
+{
+  "club_id": "portugal",
+  "kits": {
+    "home": {
+      "shirt": "#DA291C",
+      "shorts": "#006600",
+      "socks": "#DA291C",
+      "numbers_color": "gold",
+      "club_badge": "portugal",
+      "shirt_pattern": "contrast_sleeves",
+      "sleeve_color": "#006600",
+      "trim_color": "#006600",
+      "shorts_trim": "#DA291C",
+      "socks_trim": "#006600"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "red",
+      "club_badge": "portugal",
+      "shirt_pattern": "solid",
+      "trim_color": "#006600",
+      "shorts_trim": "#006600",
+      "socks_trim": "#DA291C"
+    },
+    "gk": {
+      "shirt": "#FFD700",
+      "shorts": "#FFD700",
+      "socks": "#FFD700",
+      "numbers_color": "black",
+      "club_badge": "portugal",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#000000",
+      "shorts": "#000000",
+      "socks": "#000000",
+      "numbers_color": "white",
+      "club_badge": "portugal",
+      "shirt_pattern": "solid",
+      "trim_color": "#DA291C",
+      "shorts_trim": "#DA291C",
+      "socks_trim": "#DA291C"
+    }
+  },
+  "roster": {
+    "gk": "default_portugal",
+    "freekick_taker": "cristiano_ronaldo",
+    "penalty_taker": "cristiano_ronaldo",
+    "field_players": [
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "cristiano_ronaldo",
+      "default_portugal",
+      "default_portugal"
+    ],
+    "goalkeepers": [
+      "default_portugal"
+    ],
+    "defenders": [
+      "default_portugal"
+    ],
+    "midfielders": [
+      "default_portugal"
+    ],
+    "attackers": [
+      "cristiano_ronaldo"
+    ]
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "default_portugal",
+    "defense": [
+      "default_portugal",
+      "default_portugal",
+      "default_portugal",
+      "default_portugal"
+    ],
+    "midfield": [
+      "default_portugal",
+      "default_portugal",
+      "default_portugal"
+    ],
+    "attack": [
+      "default_portugal",
+      "default_portugal",
+      "cristiano_ronaldo"
+    ]
+  },
+  "badge_shape": "shield",
+  "badge_code": "POR",
+  "founding_year": "1914",
+  "stars": 1
+}

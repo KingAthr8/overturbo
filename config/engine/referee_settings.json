@@ -1,0 +1,31 @@
+{
+  "description": "Steuerzentrale und SSOT fuer Schiedsrichter-Positionierung, Ansichten und Offsets im OverTurbo Engine Pipeline System.",
+  "enabled": false,
+  "referee_id": "default_referee",
+  "positions": {
+    "side_view": [
+      {
+        "role": "linesman_far",
+        "log_x": -15.0,
+        "log_y": -34.0,
+        "view": "CAM_front",
+        "screen_offset_y": -3.0
+      },
+      {
+        "role": "linesman_near",
+        "log_x": 15.0,
+        "log_y": 34.0,
+        "view": "CAM_back",
+        "screen_offset_y": 10.0
+      },
+      {
+        "role": "main_referee",
+        "log_x": 0.0,
+        "log_y": 0.0,
+        "view": "CAM_front",
+        "screen_offset_y": 0.0
+      }
+    ],
+    "front_view": []
+  }
+}

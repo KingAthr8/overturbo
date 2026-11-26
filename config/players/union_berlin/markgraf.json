@@ -1,0 +1,28 @@
+{
+  "player_id": "markgraf",
+  "player_ident": "markgraf",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 172,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/markgraf.png",
+  "skin": {
+    "tint_hex": "#CF9E80"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1A1412"
+  },
+  "gloves": {
+    "tint_hex": "#CF9E80"
+  },
+  "hands": {
+    "tint_hex": "#CF9E80"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

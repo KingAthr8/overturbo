@@ -1,0 +1,28 @@
+{
+  "player_id": "kiala",
+  "player_ident": "kiala",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/kiala.png",
+  "skin": {
+    "tint_hex": "#A57458"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A57458"
+  },
+  "hands": {
+    "tint_hex": "#A57458"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

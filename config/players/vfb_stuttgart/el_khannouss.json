@@ -1,0 +1,29 @@
+{
+  "player_id": "el_khannouss",
+  "player_ident": "el_khannouss",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 180,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/el_khannouss.png",
+  "skin": {
+    "tint_hex": "#EABB8C"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#201B16"
+  },
+  "gloves": {
+    "tint_hex": "#EABB8C"
+  },
+  "hands": {
+    "tint_hex": "#EABB8C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

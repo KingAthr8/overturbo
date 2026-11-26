@@ -1,0 +1,226 @@
+{
+  "version": "1.0.0",
+  "description": "SSOT Action Library Manifest for OverTurbo. Defines role-based action mappings, camera configurations, bone tracking targets, and hub state machines.",
+  "default_cameras": [
+    "CAM_front",
+    "CAM_back",
+    "CAM_side_left",
+    "CAM_side_right",
+    "CAM_front_left",
+    "CAM_front_right",
+    "CAM_back_left",
+    "CAM_back_right"
+  ],
+  "cardinal_cameras": [
+    "CAM_front",
+    "CAM_back",
+    "CAM_side_left",
+    "CAM_side_right"
+  ],
+  "diagonal_cameras": [
+    "CAM_front_left",
+    "CAM_front_right",
+    "CAM_back_left",
+    "CAM_back_right"
+  ],
+  "default_resolution": {
+    "width": 512,
+    "height": 512,
+    "fallback_width": 1920,
+    "fallback_height": 1080
+  },
+  "bone_targets": {
+    "sole_center": {
+      "left": "foot.l",
+      "right": "foot.r",
+      "ground_plane_z": 0.0,
+      "description": "Center of sole ground contact point"
+    },
+    "hand_center": {
+      "left": "hand.l",
+      "right": "hand.r",
+      "description": "Center between hands for goalkeeper catches or blocks"
+    },
+    "head_top": {
+      "bone": "head.x",
+      "forehead_offset": [
+        0.0,
+        -0.12,
+        0.05
+      ],
+      "description": "Crown of head / forehead contact for headers"
+    },
+    "root": {
+      "bone": "c_root_master.x",
+      "fallback_bones": [
+        "c_root.x",
+        "root.x"
+      ],
+      "description": "Root master anchor for character position and drift checks"
+    }
+  },
+  "roles": {
+    "outfield": {
+      "description": "Actions applicable to outfield players (field players). Contains 37 actions across celebration, defense, locomotion, passive, and shoots.",
+      "action_count": 37,
+      "actions": [
+        "celebrate",
+        "jump",
+        "jump_block",
+        "slide_tackle",
+        "wall_jump",
+        "bind_ground_to_idle",
+        "bind_ground_to_run",
+        "bind_idle_to_run",
+        "bind_run_to_idle",
+        "fast_run",
+        "fast_turn_180",
+        "get_tackled",
+        "raise_arms",
+        "receive_l",
+        "receive_r",
+        "run_to_idle",
+        "spin_to_l",
+        "spin_to_r",
+        "turn_to_l",
+        "turn_to_r",
+        "turn_to_run_l",
+        "turn_to_run_r",
+        "disappointed",
+        "idle",
+        "preview_pose",
+        "tpose",
+        "chip_l",
+        "chip_r",
+        "free_kick_l",
+        "free_kick_r",
+        "header",
+        "pass_l",
+        "pass_r",
+        "powershot_l",
+        "powershot_r",
+        "scissor_kick_l",
+        "scissor_kick_r"
+      ]
+    },
+    "gk": {
+      "description": "Actions specific to goalkeepers. Contains 20 goalkeeper actions including rush locomotion and roll transitions.",
+      "action_count": 20,
+      "actions": [
+        "bind_gk_ball_to_idle",
+        "bind_gk_idle_to_ball",
+        "fast_run",
+        "gk_block_short_l",
+        "gk_block_short_r",
+        "gk_falling",
+        "gk_grab_down_l",
+        "gk_grab_down_r",
+        "gk_idle",
+        "gk_idle_ball",
+        "gk_jump_catch_l",
+        "gk_jump_catch_r",
+        "gk_jump_l",
+        "gk_jump_r",
+        "gk_jump_short_l",
+        "gk_jump_short_r",
+        "gk_sidestep_l",
+        "gk_sidestep_r",
+        "roll_to_sit_left",
+        "roll_to_sit_right"
+      ]
+    }
+  },
+  "categories": {
+    "celebration": [
+      "celebrate"
+    ],
+    "defense": [
+      "jump",
+      "jump_block",
+      "slide_tackle",
+      "wall_jump"
+    ],
+    "gk": [
+      "bind_gk_ball_to_idle",
+      "bind_gk_idle_to_ball",
+      "gk_block_short_l",
+      "gk_block_short_r",
+      "gk_falling",
+      "gk_grab_down_l",
+      "gk_grab_down_r",
+      "gk_idle",
+      "gk_idle_ball",
+      "gk_jump_catch_l",
+      "gk_jump_catch_r",
+      "gk_jump_l",
+      "gk_jump_r",
+      "gk_jump_short_l",
+      "gk_jump_short_r",
+      "gk_sidestep_l",
+      "gk_sidestep_r",
+      "roll_to_sit_left",
+      "roll_to_sit_right"
+    ],
+    "locomotion": [
+      "bind_ground_to_idle",
+      "bind_ground_to_run",
+      "bind_idle_to_run",
+      "bind_run_to_idle",
+      "fast_run",
+      "fast_turn_180",
+      "get_tackled",
+      "raise_arms",
+      "receive_l",
+      "receive_r",
+      "run_to_idle",
+      "spin_to_l",
+      "spin_to_r",
+      "turn_to_l",
+      "turn_to_r",
+      "turn_to_run_l",
+      "turn_to_run_r"
+    ],
+    "passive": [
+      "disappointed",
+      "idle",
+      "preview_pose",
+      "tpose"
+    ],
+    "shoots": [
+      "chip_l",
+      "chip_r",
+      "free_kick_l",
+      "free_kick_r",
+      "header",
+      "pass_l",
+      "pass_r",
+      "powershot_l",
+      "powershot_r",
+      "scissor_kick_l",
+      "scissor_kick_r"
+    ]
+  },
+  "hubs": {
+    "HUB_IDLE": {
+      "description": "Standard standing idle pose for outfield players."
+    },
+    "HUB_RUN": {
+      "description": "Continuous running cycle pose for outfield players."
+    },
+    "HUB_GK": {
+      "description": "Goalkeeper ready stance pose without ball."
+    },
+    "HUB_GK_BALL": {
+      "description": "Goalkeeper stance holding ball."
+    },
+    "GROUND_FIELD": {
+      "description": "Outfield player lying on field turf after tackle."
+    },
+    "GROUND_GK": {
+      "description": "Goalkeeper lying on turf after dive or block."
+    },
+    "GROUND_SIT": {
+      "description": "Goalkeeper sitting up after dive."
+    }
+  }
+}

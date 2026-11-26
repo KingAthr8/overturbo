@@ -1,0 +1,28 @@
+{
+  "player_id": "bensebaini",
+  "player_ident": "bensebaini",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 5,
+  "height_cm": 187,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_dortmund/bensebaini.png",
+  "skin": {
+    "tint_hex": "#C69375"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#191716"
+  },
+  "gloves": {
+    "tint_hex": "#C69375"
+  },
+  "hands": {
+    "tint_hex": "#C69375"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

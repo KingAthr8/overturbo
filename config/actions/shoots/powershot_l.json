@@ -1,0 +1,240 @@
+{
+  "action_id": "powershot_l",
+  "blender_action": "powershot_l",
+  "description": "Vollspannschuss (Power Shot) - Left Foot.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 40,
+    "contact_frame": 13
+  },
+  "anchors_by_view": {
+    "CAM_side_right": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 526.2,
+        "y": 675.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 470.5,
+        "y": 744.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 500.3,
+        "y": 587.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 497.3,
+        "y": 721.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 553.7,
+        "y": 751.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 523.7,
+        "y": 586.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 453.7,
+        "y": 692.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.3,
+        "y": 765.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 591.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 570.8,
+        "y": 703.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.5,
+        "y": 731.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 582.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 543.7,
+        "y": 718.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 547.2,
+        "y": 738.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 584.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 563.1,
+        "y": 685.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 488.9,
+        "y": 733.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 503.6,
+        "y": 584.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 459.9,
+        "y": 710.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 535.6,
+        "y": 762.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 520.4,
+        "y": 589.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "contact_anchor": {
+        "frame": 13,
+        "anchor": "sole_center",
+        "x": 481.3,
+        "y": 678.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 476.3,
+        "y": 757.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 40,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 590.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "motion_class": "kick",
+  "semantic_role": "power_shot",
+  "tags": [
+    "grounded",
+    "kick",
+    "power_shot",
+    "ball_strike"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": true,
+    "supports_ball": true
+  },
+  "hubs": {
+    "start_hub": "HUB_RUN",
+    "end_hub": "HUB_RUN"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "fernandez",
+  "player_ident": "fernandez",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 178,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayer_leverkusen/fernandez.png",
+  "skin": {
+    "tint_hex": "#CB9672"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151716"
+  },
+  "gloves": {
+    "tint_hex": "#CB9672"
+  },
+  "hands": {
+    "tint_hex": "#CB9672"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

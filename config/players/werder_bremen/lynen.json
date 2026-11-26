@@ -1,0 +1,29 @@
+{
+  "player_id": "lynen",
+  "player_ident": "lynen",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/lynen.png",
+  "skin": {
+    "tint_hex": "#F0C499"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#4D402D"
+  },
+  "gloves": {
+    "tint_hex": "#F0C499"
+  },
+  "hands": {
+    "tint_hex": "#F0C499"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "machino",
+  "player_ident": "machino",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 185,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/machino.png",
+  "skin": {
+    "tint_hex": "#C89876"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C89876"
+  },
+  "hands": {
+    "tint_hex": "#C89876"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

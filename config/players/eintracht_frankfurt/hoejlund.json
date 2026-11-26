@@ -1,0 +1,28 @@
+{
+  "player_id": "hoejlund",
+  "player_ident": "hoejlund",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 184,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/hoejlund.png",
+  "skin": {
+    "tint_hex": "#C58D79"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#6F543B"
+  },
+  "gloves": {
+    "tint_hex": "#C58D79"
+  },
+  "hands": {
+    "tint_hex": "#C58D79"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "kuehn",
+  "player_ident": "kuehn",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 174,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_moenchengladbach/kuehn.png",
+  "skin": {
+    "tint_hex": "#D5927E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1C1312"
+  },
+  "gloves": {
+    "tint_hex": "#D5927E"
+  },
+  "hands": {
+    "tint_hex": "#D5927E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

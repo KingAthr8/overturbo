@@ -1,0 +1,1125 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+engine/pipeline/resolvers/ambient_actors.py
+
+Zentraler Resolver fuer Ambient Squad Patterns (taktische Platz-Belebung).
+Fuegt deterministisch, ressourcenschonend und mit harten Sicherheitsregeln
+vorgerenderte Hintergrund-Akteure fuer Corner, Freekick, Penalty und Open Play ein.
+
+Schutzregeln (SSOT):
+  1. Automatische Kader-Ziehung aus dem ready-Pool (keine Duplikat-IDs zwischen Hero, Mauer und Ambient).
+  2. No-Spawn Exclusion Corridor (Mindestabstand >= 2.8m / ~90px zu Ball-Trajektorien und Hero-Wegen).
+  3. 8-Kamera-Blickausrichtung via resolve_actor_view_from_vectors(..., use_eight_way=True).
+  4. Max. 2 Segmente pro Ambient-Spieler (Phase A: Idle facing ball; Phase B: taktischer Shift / Jubel / Enttaeuschung).
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Set, Tuple
+
+from pipeline.core.vector_math import resolve_actor_view_from_vectors
+from pipeline.physics.player_physics import get_player_scale
+
+_CONFIG_CACHE: Optional[Dict[str, Any]] = None
+
+
+def load_ambient_patterns_config(project_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Laedt die SSOT-Musterkonfiguration aus config/playbooks/ambient_patterns.json."""
+    global _CONFIG_CACHE
+    if _CONFIG_CACHE is not None:
+        return _CONFIG_CACHE
+
+    root = project_root or Path(__file__).resolve().parents[3]
+    cfg_file = root / "config" / "playbooks" / "ambient_patterns.json"
+    if cfg_file.is_file():
+        try:
+            with open(cfg_file, "r", encoding="utf-8-sig") as f:
+                _CONFIG_CACHE = json.load(f)
+                return _CONFIG_CACHE
+        except Exception:
+            pass
+
+    _CONFIG_CACHE = {"safe_distance_corridor_m": 2.8, "safe_distance_corridor_px": 90.0, "patterns": {}}
+    return _CONFIG_CACHE
+
+
+def _get_ready_outfield_players(
+    club_id: str,
+    preferred_kit: str,
+    project_root: Path,
+    role: str = "attacker"
+) -> List[Tuple[str, str, str]]:
+    """
+    Ermittelt verfuegbare, fertig vorgerenderte Feldspieler aus assets/actions.
+    Beachtet bevorzugtes Kit und den 'away'-Fallback.
+    Gibt (player_id, resolved_club, resolved_kit) zurueck.
+    Sortiert Spieler nach ihrer taktischen Rolle (Defenders fuer defender, Attackers fuer attacker).
+    """
+    actions_root = project_root / "assets" / "actions"
+    club_actions_dir = actions_root / club_id
+    club_json = project_root / "config" / "clubs" / f"{club_id}.json"
+
+    roster_role_order: List[str] = []
+    if club_json.is_file():
+        try:
+            with open(club_json, "r", encoding="utf-8-sig") as f:
+                cdata = json.load(f)
+                roster = cdata.get("roster", {})
+                if role == "defender":
+                    roster_role_order = roster.get("defenders", []) + roster.get("midfielders", []) + roster.get("field_players", [])
+                else:
+                    roster_role_order = roster.get("attackers", []) + roster.get("midfielders", []) + roster.get("field_players", [])
+        except Exception:
+            pass
+
+    found_players: Dict[str, Tuple[str, str]] = {}  # player_id -> (resolved_club, resolved_kit)
+
+    def _scan_kit_dir(c_id: str, kit_name: str):
+        kdir = actions_root / c_id / kit_name
+        if kdir.is_dir():
+            for pdir in kdir.iterdir():
+                if pdir.is_dir() and (pdir / "idle").is_dir():
+                    pid = pdir.name
+                    # Filter out goalkeepers if known
+                    if pid.startswith("gk_") or pid in ("hein", "bredlow", "schlager", "kolke", "kobel", "neuer"):
+                        continue
+                    if pid not in found_players:
+                        found_players[pid] = (c_id, kit_name)
+
+    # 1. Preferred club and kit
+    if preferred_kit:
+        _scan_kit_dir(club_id, preferred_kit)
+    # 2. Away fallback
+    _scan_kit_dir(club_id, "away")
+    # 3. Home fallback
+    _scan_kit_dir(club_id, "home")
+
+    # If club has no ready actions on disk, fallback to known clubs (werder_bremen, vfb_stuttgart)
+    if not found_players:
+        for fallback_club in ("vfb_stuttgart", "werder_bremen"):
+            _scan_kit_dir(fallback_club, "away")
+            _scan_kit_dir(fallback_club, "home")
+
+    # Order candidates by tactical role preferences
+    ordered: List[Tuple[str, str, str]] = []
+    for pid in roster_role_order:
+        if pid in found_players:
+            c_id, k_id = found_players[pid]
+            if (pid, c_id, k_id) not in ordered:
+                ordered.append((pid, c_id, k_id))
+
+    # Add remaining found players
+    for pid, (c_id, k_id) in found_players.items():
+        if (pid, c_id, k_id) not in ordered:
+            ordered.append((pid, c_id, k_id))
+
+    return ordered
+
+
+def _point_to_segment_distance(
+    px: float, py: float,
+    x1: float, y1: float,
+    x2: float, y2: float
+) -> Tuple[float, float, float]:
+    """
+    Berechnet die kuerzeste Distanz von Punkt P=(px, py) zum Liniensegment (x1, y1)-(x2, y2).
+    Gibt (dist, closest_x, closest_y) zurueck.
+    """
+    dx = x2 - x1
+    dy = y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-6:
+        return math.hypot(px - x1, py - y1), x1, y1
+
+    u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    cx = x1 + u * dx
+    cy = y1 + u * dy
+    return math.hypot(px - cx, py - cy), cx, cy
+
+
+def _extract_corridor_segments(
+    timeline: Dict[str, Any],
+    pitch: Any,
+    max_hero_t: Optional[float] = None
+) -> List[Tuple[float, float, float, float]]:
+    """
+    Sammelt alle 2D-Schuss-, Pass-, Flanken- und Hero-Laufbahnsegmente in Screen-Koordinaten.
+    """
+    segments: List[Tuple[float, float, float, float]] = []
+
+    # 1. Ball Trajectory Segments from timeline props
+    for prop in timeline.get("props", []):
+        if prop.get("prop_entity_id") == "ball" or prop.get("prop_id", "").startswith("ball"):
+            for mode in prop.get("mode_timeline", []):
+                pos_keys = mode.get("anim", {}).get("pos", [])
+                if len(pos_keys) >= 2:
+                    for i in range(len(pos_keys) - 1):
+                        p0 = pos_keys[i]
+                        p1 = pos_keys[i + 1]
+                        x0, y0 = float(p0.get("x", 0.0)), float(p0.get("y", 0.0))
+                        x1, y1 = float(p1.get("x", 0.0)), float(p1.get("y", 0.0))
+                        if math.hypot(x1 - x0, y1 - y0) > 1.0:
+                            segments.append((x0, y0, x1, y1))
+
+    # 2. Hero Player Run Paths & Silhouettes from timeline entities
+    goal_ev_tl = timeline.get("goal_event", {}) or {}
+    is_deflected_tl = bool(goal_ev_tl.get("is_deflected") or goal_ev_tl.get("shot_modifier") == "deflected")
+
+    for ent in timeline.get("entities", []):
+        if ent.get("is_ambient"):
+            continue
+        sp_off = ent.get("spawn_offset", {})
+        cur_x = float(sp_off.get("x", 0.0))
+        cur_y = float(sp_off.get("y", 0.0))
+        eid_l = str(ent.get("entity_id", "")).lower()
+        is_scorer = any(k in eid_l for k in ("shooter", "striker", "scorer", "fullkrug"))
+        is_gk = ("gk" in eid_l) or (str(ent.get("entity_type", "")).lower() == "goalkeeper")
+
+        for act in ent.get("actions", []):
+            act_id = str(act.get("action_id", "")).lower()
+            t0 = act.get("t_start")
+            routes = act.get("routes", [])
+            # Scorer celebration & deflection/tackle blocks must always stay in exclusion corridor
+            is_block_act = ("slide_tackle" in act_id) or (is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r", "disappointed"))
+            skip_for_time = (not is_scorer and not is_block_act and max_hero_t is not None and t0 is not None and float(t0) >= max_hero_t)
+
+            if len(routes) >= 2:
+                for i in range(len(routes) - 1):
+                    r0 = routes[i]
+                    r1 = routes[i + 1]
+                    x0 = cur_x + float(r0.get("x", 0.0))
+                    y0 = cur_y + float(r0.get("y", 0.0))
+                    x1 = cur_x + float(r1.get("x", 0.0))
+                    y1 = cur_y + float(r1.get("y", 0.0))
+                    if not skip_for_time and math.hypot(x1 - x0, y1 - y0) > 3.0:
+                        segments.append((x0, y0, x1, y1))
+
+                end_x = cur_x + float(routes[-1].get("x", 0.0))
+                end_y = cur_y + float(routes[-1].get("y", 0.0))
+            else:
+                end_x, end_y = cur_x, cur_y
+
+            # Volle Silhouetten-Exklusion fuer Grätschen (slide_tackle ~170px horizontal)
+            # und Deflection-Verteidiger (body_block / receive_l/r ~135px horizontal)
+            # (einzelnes horizontales Segment ohne Kreuz-Sattelpunkt!)
+            if "slide_tackle" in act_id:
+                segments.append((end_x - 170.0, end_y, end_x + 170.0, end_y))
+            elif is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r"):
+                segments.append((end_x - 135.0, end_y, end_x + 135.0, end_y))
+
+            cur_x, cur_y = end_x, end_y
+
+    return segments
+
+
+def _enforce_corridor_exclusion(
+    sx: float, sy: float,
+    segments: List[Tuple[float, float, float, float]],
+    min_dist_px: float = 90.0,
+    max_iters: int = 10,
+    min_sy: Optional[float] = None,
+) -> Tuple[float, float]:
+    """
+    Prueft den Mindestabstand zu allen Schuss- und Laufbahnkorridoren.
+    Liegt der Punkt innerhalb eines Korridors, wird er orthogonal herausverschoben,
+    bis zu JEDEM Segment ein sicherer Abstand von mindestens min_dist_px eingehalten wird.
+    """
+    cur_x, cur_y = sx, sy
+    safe_target_dist = min_dist_px + 12.0  # z.B. 102px Puffer
+
+    for _ in range(max_iters):
+        worst_dist = 999999.0
+        worst_seg: Optional[Tuple[float, float, float, float, float, float]] = None
+
+        for x1, y1, x2, y2 in segments:
+            dist, cx, cy = _point_to_segment_distance(cur_x, cur_y, x1, y1, x2, y2)
+            if dist < worst_dist:
+                worst_dist = dist
+                worst_seg = (x1, y1, x2, y2, cx, cy)
+
+        if worst_dist >= min_dist_px or worst_seg is None:
+            break
+
+        x1, y1, x2, y2, cx, cy = worst_seg
+        seg_dx = x2 - x1
+        seg_dy = y2 - y1
+        seg_len = math.hypot(seg_dx, seg_dy)
+
+        if seg_len < 1e-4:
+            nx, ny = 0.0, 1.0
+        else:
+            nx = -seg_dy / seg_len
+            ny = seg_dx / seg_len
+
+        vx = cur_x - cx
+        vy = cur_y - cy
+        dot = vx * nx + vy * ny
+
+        if dot < 0:
+            nx = -nx
+            ny = -ny
+        elif dot == 0.0:
+            if ny > 0:
+                nx = -nx
+                ny = -ny
+
+        # Boundary guard: niemals hinter die Torlinie / in die Tribuene schieben
+        if min_sy is not None and (cy + ny * safe_target_dist < min_sy):
+            nx, ny = -nx, -ny
+
+        cur_x = cx + nx * safe_target_dist
+        cur_y = cy + ny * safe_target_dist
+        if min_sy is not None and cur_y < min_sy:
+            cur_y = min_sy
+
+    return cur_x, cur_y
+
+
+
+# ── Verhaltens-Bausteine (Behaviour Track) ──────────────────────────────────
+
+_RUN_TO_IDLE_DUR = 0.933      # 28 Frames @ 30fps (config/actions/locomotion/run_to_idle.json)
+_RUN_TO_IDLE_DECEL_M = 0.6    # Auslauf-Strecke waehrend run_to_idle (verhindert Rutschen/Moonwalk)
+_BRIDGE_DUR = round(8.0 / 30.0, 3)
+
+
+def _hash_jitter(seed: str, lo: float, hi: float) -> float:
+    """Deterministischer Pseudo-Zufall (stabil ueber Laeufe & Golden Master)."""
+    h = 2166136261
+    for ch in seed:
+        h = ((h ^ ord(ch)) * 16777619) & 0xFFFFFFFF
+    return lo + (hi - lo) * ((h % 10007) / 10006.0)
+
+
+def _min_corridor_dist(sx: float, sy: float, segments: List[Tuple[float, float, float, float]]) -> float:
+    if not segments:
+        return 1e9
+    return min(_point_to_segment_distance(sx, sy, *s)[0] for s in segments)
+
+
+def _entity_pos_at(ent: Dict[str, Any], t_query: float) -> Tuple[float, float]:
+    """Screen-Position einer Entity zum Zeitpunkt t (Routes sind relativ pro Action & kumulativ)."""
+    sp = ent.get("spawn_offset", {}) or {}
+    cx, cy = float(sp.get("x", 0.0)), float(sp.get("y", 0.0))
+    t_cur = 0.0
+    for act in ent.get("actions", []) or []:
+        dur = float(act.get("duration_sec") or 0.0)
+        t0 = float(act["t_start"]) if act.get("t_start") is not None else t_cur
+        routes = act.get("routes") or []
+        end_x = float(routes[-1].get("x", 0.0)) if routes else 0.0
+        end_y = float(routes[-1].get("y", 0.0)) if routes else 0.0
+        if t_query < t0 + dur:
+            local_t = max(0.0, t_query - t0)
+            px, py = 0.0, 0.0
+            for i in range(len(routes) - 1):
+                r0, r1 = routes[i], routes[i + 1]
+                ta, tb = float(r0.get("t", 0.0)), float(r1.get("t", 0.0))
+                if local_t <= tb or i == len(routes) - 2:
+                    u = 0.0 if tb - ta < 1e-6 else max(0.0, min(1.0, (local_t - ta) / (tb - ta)))
+                    px = float(r0.get("x", 0.0)) + u * (float(r1.get("x", 0.0)) - float(r0.get("x", 0.0)))
+                    py = float(r0.get("y", 0.0)) + u * (float(r1.get("y", 0.0)) - float(r0.get("y", 0.0)))
+                    break
+            return cx + px, cy + py
+        cx += end_x
+        cy += end_y
+        t_cur = t0 + dur
+    return cx, cy
+
+
+class _BehaviourTrack:
+    """
+    Baut eine lueckenlose, physikalisch plausible Action-Kette fuer einen Ambient-Spieler.
+    - Laeufe enden IMMER mit run_to_idle (Auslauf) statt abruptem Stopp -> kein Moonwalk/Rutschen.
+    - Laufrichtung & Kamera-View stammen aus demselben logischen Vektor -> kein Rueckwaertslaufen.
+    - Jubel (raise_arms ab Frame 28 im Stand bzw. direkt aus dem Lauf) -> kein kollektives
+      'Anlauf-Zucken' durch bind_idle_to_run-Bridges.
+    """
+
+    def __init__(self, pitch: Any, view_id: str, spawn_s: Tuple[float, float], spawn_l: Tuple[float, float], idle_view: str):
+        self.pitch = pitch
+        self.view_id = view_id
+        self.spawn_s = spawn_s
+        self.pos_l = spawn_l
+        self.off = (0.0, 0.0)
+        self.t = 0.0
+        self.view = idle_view
+        self.running = False
+        self._prev_l = spawn_l
+        self.actions: List[Dict[str, Any]] = []
+
+    def _append(
+        self,
+        action_id: str,
+        dur: float,
+        view: str,
+        dx: float = 0.0,
+        dy: float = 0.0,
+        loop: bool = False,
+        start_frame: Optional[int] = None,
+    ) -> None:
+        dur = round(max(0.05, dur), 3)
+        act: Dict[str, Any] = {
+            "action_id": action_id,
+            "duration_sec": dur,
+            "view": view,
+            "t_start": round(self.t, 3),
+            "loop_allowed": loop,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": dur, "x": round(dx, 2), "y": round(dy, 2)},
+            ],
+        }
+        if start_frame is not None:
+            act["start_frame"] = int(start_frame)
+        self.actions.append(act)
+        self.t = round(self.t + dur, 3)
+        self.off = (self.off[0] + dx, self.off[1] + dy)
+
+    def _screen_delta_to(self, target_l: Tuple[float, float]) -> Tuple[float, float]:
+        tx, ty = self.pitch.logical_to_screen(target_l[0], target_l[1])
+        return (tx - (self.spawn_s[0] + self.off[0]), ty - (self.spawn_s[1] + self.off[1]))
+
+    def _view_towards(self, target_l: Tuple[float, float], fallback: str) -> str:
+        return resolve_actor_view_from_vectors(
+            pos_start=self.pos_l, pos_end=target_l, camera_view=self.view_id,
+            coord_system="logical", fallback_view=fallback, use_eight_way=True,
+        )
+
+    def look_at(self, target_l: Tuple[float, float]) -> None:
+        if not self.running:
+            self.view = resolve_actor_view_from_vectors(
+                pos_start=self.pos_l, pos_end=self.pos_l, camera_view=self.view_id,
+                look_at_pos=target_l, coord_system="logical", fallback_view=self.view, use_eight_way=True,
+            )
+
+    def stop(self) -> None:
+        """Natuerlicher Auslauf aus dem Sprint (run_to_idle) in Laufrichtung."""
+        if not self.running:
+            return
+        last = self.actions[-1]
+        vx = float(last["routes"][-1]["x"])
+        vy = float(last["routes"][-1]["y"])
+        n = math.hypot(vx, vy)
+        dx = dy = 0.0
+        if n > 1e-3:
+            # Auslauf-Distanz in Screen-Pixeln anhand der logischen Laufrichtung skalieren
+            dlx = self.pos_l[0] - self._prev_l[0]
+            dly = self.pos_l[1] - self._prev_l[1]
+            dn = math.hypot(dlx, dly)
+            if dn > 1e-3:
+                tgt = (self.pos_l[0] + dlx / dn * _RUN_TO_IDLE_DECEL_M, self.pos_l[1] + dly / dn * _RUN_TO_IDLE_DECEL_M)
+                dx, dy = self._screen_delta_to(tgt)
+                self.pos_l = tgt
+        self._append("run_to_idle", _RUN_TO_IDLE_DUR, self.view, dx, dy)
+        self.running = False
+
+    def hold_until(self, t_end: float, look_target: Optional[Tuple[float, float]] = None) -> None:
+        if self.running:
+            self.stop()
+        if look_target is not None:
+            self.look_at(look_target)
+        rem = t_end - self.t
+        if rem > 0.04:
+            if (
+                self.actions
+                and self.actions[-1].get("action_id") == "idle"
+                and self.actions[-1].get("view") == self.view
+                and abs(float((self.actions[-1].get("routes") or [{}])[-1].get("x", 0.0))) < 1e-3
+                and abs(float((self.actions[-1].get("routes") or [{}])[-1].get("y", 0.0))) < 1e-3
+            ):
+                last = self.actions[-1]
+                new_dur = round(float(last["duration_sec"]) + rem, 3)
+                last["duration_sec"] = new_dur
+                last["routes"] = [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": new_dur, "x": 0.0, "y": 0.0},
+                ]
+                self.t = round(float(last.get("t_start", 0.0)) + new_dur, 3)
+            else:
+                self._append("idle", rem, self.view, loop=True)
+
+    def run_to(self, t_start: float, target_l: Tuple[float, float], speed_mps: float, t_latest_end: Optional[float] = None) -> None:
+        """Sprint zum Ziel; die letzte Strecke wird vom Auslauf (run_to_idle) abgedeckt."""
+        # Mindest-Idle vor dem Lauf, damit die Hub-Bridge (bind_idle_to_run) sauber herausgeschnitten werden kann
+        if self.running:
+            self.stop()
+        t_start = max(t_start, self.t + _BRIDGE_DUR + 0.2)
+        self.hold_until(t_start)
+        dl = math.hypot(target_l[0] - self.pos_l[0], target_l[1] - self.pos_l[1])
+        if dl < 0.8:
+            return
+        run_l = max(0.3, dl - _RUN_TO_IDLE_DECEL_M)
+        ux, uy = (target_l[0] - self.pos_l[0]) / dl, (target_l[1] - self.pos_l[1]) / dl
+        dur = run_l / max(1.0, speed_mps)
+        if t_latest_end is not None and self.t + dur > t_latest_end:
+            dur = max(0.35, t_latest_end - self.t)
+            run_l = min(run_l, dur * speed_mps)
+        run_end_l = (self.pos_l[0] + ux * run_l, self.pos_l[1] + uy * run_l)
+        self.view = self._view_towards(run_end_l, self.view)
+        dx, dy = self._screen_delta_to(run_end_l)
+        self._prev_l = self.pos_l
+        self.pos_l = run_end_l
+        self._append("fast_run", dur, self.view, dx, dy, loop=True)
+        self.running = True
+
+    def finish(self, action_id: str, t_start: float, total: float, look_target: Optional[Tuple[float, float]] = None) -> None:
+        """Abschluss-Reaktion (raise_arms ab Frame 28 direkt aus dem Stand, disappointed/idle)."""
+        if self.running:
+            self.stop()
+        self.hold_until(t_start)
+        if look_target is not None:
+            self.look_at(look_target)
+        if total - self.t > 0.05:
+            if action_id == "raise_arms":
+                self._append("raise_arms", total - self.t, self.view, loop=False, start_frame=28)
+            elif action_id == "idle":
+                self.hold_until(total, look_target)
+            else:
+                self._append(action_id, total - self.t, self.view, loop=False)
+
+
+def _lateral_safe_spot(
+    pitch: Any,
+    lx: float,
+    ly: float,
+    segments: List[Tuple[float, float, float, float]],
+    min_px: float,
+    occupied: List[Tuple[float, float]],
+    prefer_sign: float,
+) -> Tuple[float, float, float]:
+    """Sucht auf GLEICHER Tiefe (lx = Abseitslinie) die naechste seitliche Position ausserhalb aller Korridore."""
+    for k in range(0, 18):
+        signs = (1.0,) if k == 0 else (prefer_sign, -prefer_sign)
+        for sgn in signs:
+            cand_ly = ly + sgn * k * 0.9
+            if abs(cand_ly) > 30.0:
+                continue
+            sx, sy = pitch.logical_to_screen(lx, cand_ly)
+            if _min_corridor_dist(sx, sy, segments) < min_px:
+                continue
+            if any(math.hypot(sx - ox, sy - oy) < 42.0 for ox, oy in occupied):
+                continue
+            return sx, sy, cand_ly
+    sx, sy = pitch.logical_to_screen(lx, ly)
+    return sx, sy, ly
+
+
+def inject_ambient_actors(
+    timeline: Dict[str, Any],
+    playbook: Any,
+    pitch: Any,
+    bg_ctx: Optional[Dict[str, Any]] = None
+) -> Dict[str, Any]:
+    """
+    Zentraler Resolver-Einstiegspunkt:
+    Injiziert deterministisch taktische Hintergrund-Akteure gemaess SSOT-Konfiguration.
+
+    Verhaltensmodell (v2, 'weniger ist mehr'):
+      * Vor dem Schuss: ruhige taktische Grundordnung, Blick auf den Ball.
+      * FK-Flanke: Verteidiger halten die Abseitslinie auf Hoehe des Strikers; ein Teil der
+        Kette (inkl. Manndecker des Strikers) laeuft mit dem Flankenball Richtung eigenes Tor zurueck.
+        Genau ein Angreifer (cross_runner) startet in den Strafraum.
+      * Nach dem Tor: zeitlich gestaffelte Reaktionen aus dem Stand. Angreifer jubeln ohne
+        kollektives Anlauf-Zucken (raise_arms ab Frame 28); Verteidiger zeigen Enttaeuschung.
+    """
+    ambient_setting = getattr(playbook, "ambient_crowd", "off")
+    if ambient_setting == "off" or str(ambient_setting).lower() in ("off", "none", "false", ""):
+        return timeline
+
+    # ── STATSBOMB 360 FREEZE-FRAME PLAYMOBIL RESOLVER ─────────────────────────
+    # Falls der Feed echte 360-Spielerkoordinaten (freeze_frame) mitliefert,
+    # nutzen wir vorrangig den datengetriebenen Playmobil-Resolver statt künstlicher Slots!
+    has_freeze_frame = bool(
+        getattr(playbook, "freeze_frame", None)
+        or getattr(playbook, "freeze_frame_t0", None)
+        or getattr(playbook, "freeze_frame_t1", None)
+        or getattr(playbook, "freeze_frames", None)
+        or (isinstance(playbook, dict) and (
+            playbook.get("freeze_frame")
+            or playbook.get("freeze_frame_t0")
+            or playbook.get("freeze_frame_t1")
+            or playbook.get("freeze_frames")
+        ))
+    )
+    if has_freeze_frame:
+        try:
+            from pipeline.resolvers.freeze_frame_resolver import resolve_freeze_frame_ambient_actors
+            res = resolve_freeze_frame_ambient_actors(timeline, playbook, pitch, bg_ctx)
+            if res is not None:
+                return res
+        except Exception:
+            # Bei Fehler sauberer Fallback auf SSOT-Slots
+            pass
+
+    density = "full" if str(ambient_setting).lower() == "full" else "light"
+
+    bg_ctx = bg_ctx or {}
+    paths_cfg = bg_ctx.get("paths_cfg", {})
+    project_root = Path(paths_cfg.get("project_root", Path(__file__).resolve().parents[3]))
+
+    cfg = load_ambient_patterns_config(project_root)
+    patterns = cfg.get("patterns", {})
+    min_corridor_px = float(cfg.get("safe_distance_corridor_px", 90.0))
+    beh_cfg = cfg.get("behaviour", {}) or {}
+
+    playbook_type = getattr(playbook, "playbook_type", "open_play")
+    pattern_data = patterns.get(playbook_type) or patterns.get("open_play", {})
+    if not pattern_data:
+        return timeline
+
+    slots: List[Dict[str, Any]] = [dict(s) for s in pattern_data.get(density, [])]
+    if not slots:
+        return timeline
+
+    # 1. Bereits verwendete Spieler (Hero-Akteure, Mauer, GK)
+    used_player_ids: Set[str] = set()
+    for ent in timeline.get("entities", []):
+        pid = ent.get("player_id")
+        if pid:
+            used_player_ids.add(str(pid))
+
+    cast = getattr(playbook, "cast", None)
+    if cast:
+        for attr in ("shooter", "gk", "passer", "striker", "kicker"):
+            p_val = getattr(cast, attr, None)
+            if p_val:
+                used_player_ids.add(str(p_val))
+        for attr in ("wall", "defenders"):
+            arr_val = getattr(cast, attr, None)
+            if isinstance(arr_val, list):
+                for p_id in arr_val:
+                    if p_id:
+                        used_player_ids.add(str(p_id))
+
+    # 2. Kader-Pools
+    atk_club = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "") or "werder_bremen"
+    def_club = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "") or "vfb_stuttgart"
+    if def_club == "portugal" and getattr(playbook, "away_team", "") and getattr(playbook, "away_team", "") != "portugal":
+        def_club = playbook.away_team
+    atk_kit = getattr(playbook, "home_kit", "home")
+    def_kit = getattr(playbook, "away_kit", "away")
+
+    atk_pool = _get_ready_outfield_players(atk_club, atk_kit, project_root, role="attacker")
+    def_pool = _get_ready_outfield_players(def_club, def_kit, project_root, role="defender")
+
+    world = timeline.get("world", {})
+    view_id = str(
+        timeline.get("view_id")
+        or world.get("view_id")
+        or bg_ctx.get("view_id")
+        or getattr(playbook, "view_id", None)
+        or getattr(playbook, "view", "side_view")
+    )
+    is_side_view = ("side" in view_id.lower())
+    is_front = ("front" in view_id.lower() or "cam_front" in view_id.lower() or getattr(pitch, "is_front", False))
+    is_away_goal = bool(
+        getattr(playbook, "is_away_goal", False)
+        or getattr(playbook, "goal_side", "") == "away"
+        or world.get("goal_side") == "away"
+        or "away" in view_id.lower()
+    )
+    direction = 1.0 if (is_side_view and is_away_goal) else -1.0
+    goal_x = 52.5 if (is_side_view and is_away_goal) else -52.5
+    total_duration = float(
+        timeline.get("duration_sec")
+        or (timeline.get("render", {}) or {}).get("duration_sec")
+        or world.get("duration_sec")
+        or 6.0
+    )
+
+    # 3. Ball: Startposition, Schuss- und Kontaktzeitpunkte
+    #    t_kick    = erster Zeitpunkt, an dem sich der Ball bewegt (robust ggue. Modus-Namen)
+    #    t_contact = Beginn des naechsten Ball-Segments danach (z.B. Kopfball nach Flanke)
+    ball_sx, ball_sy = 960.0, 720.0
+    found_initial_ball = False
+    moving_starts: List[float] = []
+    for prop in timeline.get("props", []):
+        if prop.get("prop_entity_id") == "ball" or str(prop.get("prop_id", "")).startswith("ball"):
+            for m in prop.get("mode_timeline", []):
+                pos_list = m.get("anim", {}).get("pos", [])
+                if pos_list and not found_initial_ball:
+                    ball_sx = float(pos_list[0].get("x", ball_sx))
+                    ball_sy = float(pos_list[0].get("y", ball_sy))
+                    found_initial_ball = True
+                moved = any(
+                    math.hypot(float(k.get("x", 0.0)) - float(pos_list[0].get("x", 0.0)),
+                               float(k.get("y", 0.0)) - float(pos_list[0].get("y", 0.0))) > 2.0
+                    for k in pos_list
+                ) if pos_list else False
+                if moved or m.get("prop_mode_id") in ("ball_flight", "ball_cross_arc"):
+                    moving_starts.append(float(m.get("t_start", 0.0)))
+            break
+    moving_starts = sorted(set(round(t, 3) for t in moving_starts))
+    t_kick = moving_starts[0] if moving_starts else 1.2
+
+    try:
+        ball_l = tuple(pitch.screen_to_logical(ball_sx, ball_sy))
+    except Exception:
+        ball_l = (-36.0, 0.0)
+
+    goal_evt = timeline.get("goal_event") or timeline.get("render", {}).get("goal_event") or {}
+    is_goal = bool(goal_evt.get("is_goal", getattr(playbook, "is_goal", True)))
+    if "t_goal" in goal_evt:
+        t_goal = float(goal_evt["t_goal"])
+    elif "t_goal" in timeline:
+        t_goal = float(timeline["t_goal"])
+    else:
+        t_goal = round(min(total_duration - 1.0, max(t_kick + 0.6, 2.4)), 3)
+    t_contact = moving_starts[1] if len(moving_starts) > 1 else t_goal
+    goal_center_l = (goal_x, 0.0)
+
+    entities_by_id = {str(e.get("entity_id")): e for e in timeline.get("entities", [])}
+
+    # Torschuetze & Jubel-Treffpunkt
+    scorer_ent = None
+    for cand in (goal_evt.get("scorer_id"), "player_striker", "player_shooter", "player_attacker"):
+        if cand and cand in entities_by_id:
+            scorer_ent = entities_by_id[cand]
+            break
+    celeb_l: Optional[Tuple[float, float]] = None
+    if scorer_ent is not None:
+        try:
+            fx, fy = _entity_pos_at(scorer_ent, total_duration)
+            celeb_l = tuple(pitch.screen_to_logical(fx, fy))
+        except Exception:
+            celeb_l = None
+
+    # FK-Flanke & Striker (Abseitslinie)
+    delivery_type = str(getattr(playbook, "delivery_type", "")).lower()
+    is_cross_scene = (playbook_type == "freekick" and delivery_type == "cross")
+    is_penalty_scene = (playbook_type == "penalty")
+    striker_ent = entities_by_id.get("player_striker")
+    striker_spawn_l: Optional[Tuple[float, float]] = None
+    striker_contact_l: Optional[Tuple[float, float]] = None
+    if striker_ent is not None:
+        try:
+            sp = striker_ent.get("spawn_offset", {})
+            striker_spawn_l = tuple(pitch.screen_to_logical(float(sp["x"]), float(sp["y"])))
+            cx, cy = _entity_pos_at(striker_ent, t_contact)
+            striker_contact_l = tuple(pitch.screen_to_logical(cx, cy))
+        except Exception:
+            striker_spawn_l = striker_contact_l = None
+    offside_lx = striker_spawn_l[0] if (is_cross_scene and striker_spawn_l) else None
+    ball_side_sign = 1.0 if ball_l[1] >= 0.0 else -1.0
+
+    corner_side = getattr(playbook, "corner_side", "left")
+    corner_sign = 1.0 if corner_side == "left" else -1.0
+    click_y = float(getattr(playbook, "click_y", 0.0))
+    fk_opp_sign = -1.0 if click_y >= 0.0 else 1.0
+
+    # 4. Korridore & radiale Deflection-/Tackle-Schutzzonen
+    corridor_segments = _extract_corridor_segments(timeline, pitch, max_hero_t=t_kick + 0.4)
+    existing_spawn_positions: List[Tuple[float, float]] = []
+    block_exclusion_zones: List[Tuple[float, float, float]] = []  # (cx, cy, min_radius_px)
+    is_deflected_scene = bool(goal_evt.get("is_deflected") or goal_evt.get("shot_modifier") == "deflected")
+    for ent in timeline.get("entities", []):
+        sp = ent.get("spawn_offset", {})
+        if "x" in sp and "y" in sp:
+            ex_x, ex_y = float(sp["x"]), float(sp["y"])
+            existing_spawn_positions.append((ex_x, ex_y))
+            # Auch Endpositionen von Hero-Akteuren (z.B. abfälschender Verteidiger) schützen
+            if not ent.get("is_ambient"):
+                cx, cy = ex_x, ex_y
+                eid_l = str(ent.get("entity_id", "")).lower()
+                is_gk_ent = ("gk" in eid_l) or (str(ent.get("entity_type", "")).lower() == "goalkeeper")
+                is_sc_ent = any(k in eid_l for k in ("shooter", "striker", "scorer"))
+                for act in ent.get("actions", []):
+                    aid_l = str(act.get("action_id", "")).lower()
+                    rts = act.get("routes") or []
+                    if rts:
+                        cx += float(rts[-1].get("x", 0.0))
+                        cy += float(rts[-1].get("y", 0.0))
+                    if "slide_tackle" in aid_l:
+                        block_exclusion_zones.append((cx, cy, 175.0))
+                    elif is_deflected_scene and not is_gk_ent and not is_sc_ent and aid_l in ("receive_l", "receive_r"):
+                        block_exclusion_zones.append((cx, cy, 135.0))
+                if math.hypot(cx - ex_x, cy - ex_y) > 5.0:
+                    existing_spawn_positions.append((cx, cy))
+
+    # ── Pass 1: Platzierung ────────────────────────────────────────────────
+    placed: List[Dict[str, Any]] = []
+    for slot in slots:
+        role = slot.get("role", "attacker")
+        target_pool = atk_pool if role == "attacker" else def_pool
+        chosen_club = atk_club if role == "attacker" else def_club
+        chosen_kit = atk_kit if role == "attacker" else def_kit
+
+        chosen_pid: Optional[str] = None
+        for cand_pid, cand_club, cand_kit in target_pool:
+            if cand_pid not in used_player_ids:
+                chosen_pid, chosen_club, chosen_kit = cand_pid, cand_club, cand_kit
+                used_player_ids.add(cand_pid)
+                break
+        if not chosen_pid:
+            chosen_pid = f"ambient_{role}_{len(placed) + 1}"
+            used_player_ids.add(chosen_pid)
+
+        raw_lx = float(slot.get("lx", -40.0))
+        raw_ly = float(slot.get("ly", 0.0))
+        if slot.get("mirror_with_side", False):
+            raw_ly *= corner_sign
+        elif slot.get("mirror_with_fk_opp", False):
+            raw_ly *= fk_opp_sign
+        if "ball_shift_factor" in slot:
+            raw_ly += float(slot["ball_shift_factor"]) * ((ball_sy - 720.0) / 20.0)
+
+        # Variiere Y-Tiefe / lx (Tiefe im Spielfeld) jedes Slots um mindestens +-1.5m bis 3.0m
+        # damit niemals mehrere Ambient-Spieler auf derselben Tiefen-Linie (Zinnsoldaten) stehen!
+        slot_idx = len(placed)
+        if playbook_type == "open_play":
+            depth_jitter = ((slot_idx % 3) - 1.0) * 2.2
+            raw_lx += depth_jitter
+            lat_jitter = (((slot_idx // 3) % 2) * 2.0 - 1.0) * 1.5
+            raw_ly += lat_jitter
+
+        is_line_slot = offside_lx is not None and raw_lx < -32.0
+        if is_line_slot:
+            # Abseitslinie: Angreifer UND Verteidiger stehen auf Hoehe des Strikers.
+            # Verteidiger minimal torseitig (0.3m), niemals tief im 5er.
+            line_lx = offside_lx + (0.3 * direction if role == "defender" else 0.0)
+            prefer = 1.0 if raw_ly >= 0.0 else -1.0
+            safe_sx, safe_sy, _ = _lateral_safe_spot(
+                pitch, line_lx, raw_ly, corridor_segments, min_corridor_px, existing_spawn_positions, prefer
+            )
+        else:
+            dist_from_goal = abs(-52.5 - raw_lx)
+            eff_lx = goal_x - dist_from_goal * direction
+            raw_sx, raw_sy = pitch.logical_to_screen(eff_lx, raw_ly)
+            for ex_x, ex_y in existing_spawn_positions:
+                if math.hypot(raw_sx - ex_x, raw_sy - ex_y) < 35.0:
+                    raw_sx += 40.0 * (1.0 if raw_sx >= ex_x else -1.0)
+                    raw_sy += 20.0 * (1.0 if raw_sy >= ex_y else -1.0)
+            safe_sx, safe_sy = _enforce_corridor_exclusion(
+                raw_sx, raw_sy, corridor_segments, min_dist_px=min_corridor_px, max_iters=10,
+                min_sy=718.0 if is_front else None,
+            )
+            # Entflechtung von bereits platzierten Akteuren & radialen Deflection-Schutzzonen
+            for _ in range(6):
+                too_close = False
+                for bx, by, br in block_exclusion_zones:
+                    d_blk = math.hypot(safe_sx - bx, safe_sy - by)
+                    if d_blk < br:
+                        too_close = True
+                        if d_blk > 1e-3:
+                            ux = (safe_sx - bx) / d_blk
+                            uy = (safe_sy - by) / d_blk
+                        else:
+                            ux, uy = (1.0 if safe_sx >= bx else -1.0), 0.4
+                        # In front_view niemals in die Torwart-Hechtzone (y < 758px) nach oben drücken!
+                        if is_front and (by + uy * (br + 15.0) < 762.0):
+                            uy = max(0.35, abs(uy))
+                            ux = (1.0 if ux >= 0.0 else -1.0) * max(0.55, abs(ux))
+                            norm_u = math.hypot(ux, uy)
+                            ux, uy = ux / norm_u, uy / norm_u
+                        safe_sx = bx + ux * (br + 15.0)
+                        safe_sy = by + uy * (br + 15.0)
+                        break
+                if too_close:
+                    continue
+                for ex_x, ex_y in existing_spawn_positions:
+                    if math.hypot(safe_sx - ex_x, safe_sy - ex_y) < 55.0:
+                        too_close = True
+                        sign_x = 1.0 if safe_sx >= ex_x else -1.0
+                        safe_sx += 58.0 * sign_x
+                        if is_front:
+                            safe_sy += 12.0
+                        safe_sx, safe_sy = _enforce_corridor_exclusion(
+                            safe_sx, safe_sy, corridor_segments, min_dist_px=min_corridor_px, max_iters=5,
+                            min_sy=760.0 if is_front else None,
+                        )
+                        break
+                if not too_close:
+                    break
+
+        # Finaler harter Schutz gegen Deflection-/Grätsch-Clipping (drückt seitlich/nach vorne weg vom Tor)
+        for bx, by, br in block_exclusion_zones:
+            d_blk = math.hypot(safe_sx - bx, safe_sy - by)
+            if d_blk < br:
+                if d_blk > 1e-3:
+                    ux = (safe_sx - bx) / d_blk
+                    uy = (safe_sy - by) / d_blk
+                else:
+                    ux, uy = (1.0 if safe_sx >= bx else -1.0), 0.4
+                if is_front and (by + uy * (br + 15.0) < 762.0):
+                    uy = max(0.40, abs(uy))
+                    ux = (1.0 if ux >= 0.0 else -1.0) * max(0.55, abs(ux))
+                    norm_u = math.hypot(ux, uy)
+                    ux, uy = ux / norm_u, uy / norm_u
+                safe_sx = bx + ux * (br + 18.0)
+                safe_sy = by + uy * (br + 18.0)
+
+        # ── Harte Torraum- / GK-Hechtzonen-Sperre (5m-Raum + GK-Hechtkorridor) ──
+        def _clamp_out_of_goal_area(sx_in: float, sy_in: float) -> Tuple[float, float, Tuple[float, float]]:
+            cx_s, cy_s = sx_in, sy_in
+            # 1. Screen-Space GK-Hechtzone in front_view: y >= 758px im zentralen Torbereich x in [1020..1540]
+            if is_front:
+                if 1020.0 <= cx_s <= 1540.0 and cy_s < 758.0:
+                    cy_s = 758.0
+                else:
+                    cy_s = max(726.0, cy_s)
+            try:
+                lx_c, ly_c = pitch.screen_to_logical(cx_s, cy_s)
+            except Exception:
+                lx_c, ly_c = raw_lx, raw_ly
+
+            # 2. Logische Meter-Sperre: niemals im 5m-Raum (<= 5.5m zur Torlinie im zentralen Bereich |ly| <= 10m)
+            # und strikt |lx| <= 47.0m im zentralen Torraum (bzw. |lx| <= 49.5m auf dem Flügel)
+            ly_c = max(-33.0, min(33.0, float(ly_c)))
+            max_abs_lx = 47.0 if abs(ly_c) <= 10.5 else 49.5
+            clamped_logical = False
+            if abs(float(lx_c)) > max_abs_lx:
+                lx_c = max_abs_lx if float(lx_c) > 0 else -max_abs_lx
+                clamped_logical = True
+            if clamped_logical or not is_front:
+                cx_s, cy_s = pitch.logical_to_screen(lx_c, ly_c)
+                if is_front and 1020.0 <= cx_s <= 1540.0 and cy_s < 758.0:
+                    cy_s = 758.0
+                    try:
+                        lx_c, ly_c = pitch.screen_to_logical(cx_s, cy_s)
+                    except Exception:
+                        pass
+            return cx_s, cy_s, (round(float(lx_c), 2), round(float(ly_c), 2))
+
+        safe_sx, safe_sy, pos_l = _clamp_out_of_goal_area(safe_sx, safe_sy)
+
+        # Pairwise Anti-Stacking nach Torraum-Clamp (verhindert Stapeln mehrerer Ambients am selben Punkt)
+        for _ in range(5):
+            stacked = False
+            for ex_x, ex_y in existing_spawn_positions:
+                if math.hypot(safe_sx - ex_x, safe_sy - ex_y) < 55.0:
+                    stacked = True
+                    # Verschiebe seitlich & leicht weg vom Tor (+Y in front_view)
+                    lat_dir = 1.0 if (safe_sx >= ex_x and safe_sx < 1800.0) else -1.0
+                    safe_sx += lat_dir * 68.0
+                    if is_front:
+                        safe_sy += 24.0
+                    # Auch Deflection-Schutzzone respektieren
+                    for bx, by, br in block_exclusion_zones:
+                        if math.hypot(safe_sx - bx, safe_sy - by) < br:
+                            safe_sx = bx + (1.0 if safe_sx >= bx else -1.0) * (br + 20.0)
+                            if is_front:
+                                safe_sy = max(safe_sy, by + 30.0)
+                    safe_sx, safe_sy, pos_l = _clamp_out_of_goal_area(safe_sx, safe_sy)
+                    break
+            if not stacked:
+                break
+
+        # Re-check corridor clearance after goal-area / anti-stacking adjustments (preserves >= 90px safety corridor)
+        if not is_line_slot and corridor_segments:
+            safe_sx, safe_sy = _enforce_corridor_exclusion(
+                safe_sx, safe_sy, corridor_segments, min_dist_px=min_corridor_px, max_iters=6,
+                min_sy=758.0 if (is_front and 1020.0 <= safe_sx <= 1540.0) else (726.0 if is_front else None),
+            )
+            try:
+                pos_l = tuple(round(float(v), 2) for v in pitch.screen_to_logical(safe_sx, safe_sy))
+            except Exception:
+                pass
+
+        # ── Harte Schutzregel fuer Penalty: Niemand im 16er oder Teilkreis ──
+        if is_penalty_scene:
+            pen_spot_lx = goal_x - 11.0 * direction
+            cur_lx, cur_ly = pos_l
+
+            # 1. Strikter 16.5m-Strafraum-Schutz (Mindestabstand >= 16.8m zur Torlinie)
+            min_goal_dist = 16.8
+            dist_goal_x = abs(goal_x - cur_lx)
+            if dist_goal_x < min_goal_dist and abs(cur_ly) <= 20.15:
+                cur_lx = goal_x - min_goal_dist * direction
+
+            # 2. Strikter 9.15m-Teilkreis-Schutz (Mindestabstand >= 9.45m zum Elfmeterpunkt)
+            dist_pen = math.hypot(cur_lx - pen_spot_lx, cur_ly)
+            min_arc_r = 9.45
+            if dist_pen < min_arc_r:
+                scale = min_arc_r / max(0.1, dist_pen)
+                cur_lx = pen_spot_lx + (cur_lx - pen_spot_lx) * scale
+                cur_ly = cur_ly * scale
+                if abs(goal_x - cur_lx) < min_goal_dist and abs(cur_ly) <= 20.15:
+                    cur_lx = goal_x - min_goal_dist * direction
+
+            pos_l = (round(cur_lx, 2), round(cur_ly, 2))
+            safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
+
+        existing_spawn_positions.append((safe_sx, safe_sy))
+
+        placed.append({
+            "slot": slot, "role": role, "pid": chosen_pid, "club": chosen_club, "kit": chosen_kit,
+            "sx": safe_sx, "sy": safe_sy, "pos_l": pos_l, "is_line": is_line_slot,
+        })
+
+    # ── Taktische Abseits-Regel für Angreifer-Ambients im Open Play ──────────
+    # Synthetische Angreifer dürfen niemals näher am Tor stehen als die tiefste
+    # Verteidiger-Position (oder der Ball bei Fernschüssen) — inkl. Re-Clamping nach Korridor-Schub!
+    if playbook_type == "open_play" and placed:
+        def_goal_dists = [abs(goal_x - p["pos_l"][0]) for p in placed if p["role"] == "defender"]
+        def_screen_ys = [p["sy"] for p in placed if p["role"] == "defender"]
+        # Auch Hero-Verteidiger (z.B. abfälschender Verteidiger) in die Abseitslinie einbeziehen
+        for ent in timeline.get("entities", []):
+            if ent.get("is_ambient"):
+                continue
+            eid_l = str(ent.get("entity_id", "")).lower()
+            if "gk" in eid_l or str(ent.get("entity_type", "")).lower() == "goalkeeper":
+                continue
+            if str(ent.get("club_id", "")).lower() == str(def_club).lower():
+                sp = ent.get("spawn_offset", {})
+                if "x" in sp and "y" in sp:
+                    h_sx, h_sy = float(sp["x"]), float(sp["y"])
+                    def_screen_ys.append(h_sy)
+                    try:
+                        h_lx, _ = pitch.screen_to_logical(h_sx, h_sy)
+                        def_goal_dists.append(abs(goal_x - float(h_lx)))
+                    except Exception:
+                        pass
+
+        ball_dist_to_goal = abs(goal_x - float(ball_l[0]))
+        deepest_def_dist = min(def_goal_dists) if def_goal_dists else ball_dist_to_goal
+        # Onside-Grenze: mindestens so weit vom Tor entfernt wie der tiefste Verteidiger (bzw. Ball), +0.6m Puffer
+        min_atk_goal_dist = max(6.0, min(deepest_def_dist, ball_dist_to_goal) + 0.6)
+        min_atk_sy = max(765.0, (min(def_screen_ys) + 8.0) if def_screen_ys else 765.0)
+
+        for p_att in placed:
+            if p_att["role"] != "attacker":
+                continue
+            cur_dist = abs(goal_x - p_att["pos_l"][0])
+            needs_onside_pull = (cur_dist < min_atk_goal_dist) or (is_front and p_att["sy"] < min_atk_sy)
+            if needs_onside_pull:
+                new_lx = round(goal_x - (min_atk_goal_dist + 0.4) * direction, 2)
+                new_ly = p_att["pos_l"][1]
+                new_sx, new_sy = pitch.logical_to_screen(new_lx, new_ly)
+                if is_front and new_sy < min_atk_sy:
+                    new_sy = min_atk_sy
+                    try:
+                        n_lx2, n_ly2 = pitch.screen_to_logical(new_sx, new_sy)
+                        new_lx, new_ly = round(float(n_lx2), 2), round(float(n_ly2), 2)
+                    except Exception:
+                        pass
+                # Deflection-/Grätsch-Schutzzonen & andere Ambients respektieren (nur weg vom Tor schieben!)
+                for bx, by, br in block_exclusion_zones:
+                    if math.hypot(new_sx - bx, new_sy - by) < br:
+                        new_sx = bx + (1.0 if new_sx >= bx else -1.0) * (br + 20.0)
+                        if is_front:
+                            new_sy = max(min_atk_sy, by + 40.0)
+                        try:
+                            n_lx2, n_ly2 = pitch.screen_to_logical(new_sx, new_sy)
+                            new_lx, new_ly = round(float(n_lx2), 2), round(float(n_ly2), 2)
+                        except Exception:
+                            pass
+                p_att["sx"] = new_sx
+                p_att["sy"] = new_sy
+                p_att["pos_l"] = (new_lx, new_ly)
+
+    # Manndecker des Strikers (FK-Flanke): seitlich naechster Linien-Verteidiger
+    marker_idx: Optional[int] = None
+    if is_cross_scene and striker_spawn_l:
+        best = 1e9
+        for i, p in enumerate(placed):
+            if p["role"] == "defender" and p["is_line"]:
+                d = abs(p["pos_l"][1] - striker_spawn_l[1])
+                if d < best:
+                    best, marker_idx = d, i
+
+    track_speed = float(beh_cfg.get("track_back_speed_mps", 6.2))
+
+    # ── Pass 2: Verhalten ──────────────────────────────────────────────────
+    for idx, p in enumerate(placed):
+        slot, role = p["slot"], p["role"]
+        seed = f"{slot.get('slot_id', idx)}|{p['pid']}"
+
+        idle_view = resolve_actor_view_from_vectors(
+            pos_start=(p["sx"], p["sy"]),
+            pos_end=(p["sx"], p["sy"]),
+            camera_view=view_id,
+            look_at_pos=(ball_sx, ball_sy),
+            coord_system="screen",
+            use_eight_way=True,
+        )
+        trk = _BehaviourTrack(pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view)
+        flight_look = striker_contact_l or goal_center_l
+
+        # Phase B: Reaktion auf den Schuss / die Flanke
+        if is_cross_scene and role == "attacker" and slot.get("cross_runner", False):
+            # Einziger Angreifer, der mit der Flanke in den Strafraum startet
+            shift = slot.get("shift_vector_m", {"dx": -3.2, "dy": 0.0})
+            run_depth = max(4.0, abs(float(shift.get("dx", -3.2))) * 2.0)
+            tgt = (p["pos_l"][0] + direction * run_depth, p["pos_l"][1] + float(shift.get("dy", 0.0)))
+            trk.run_to(t_kick + _hash_jitter(seed, 0.02, 0.10), tgt, track_speed, t_latest_end=t_contact)
+            trk.hold_until(min(t_goal, total_duration), look_target=flight_look)
+        elif is_cross_scene and role == "defender" and p["is_line"]:
+            t_react = t_kick + _hash_jitter(seed, 0.10, 0.28)
+            if idx == marker_idx and striker_contact_l:
+                # Manndecker begleitet den Striker zurueck (torseitig, ballabgewandte Schulter)
+                tgt = (striker_contact_l[0] + direction * 0.6, striker_contact_l[1] - ball_side_sign * 1.4)
+                trk.run_to(t_react, tgt, track_speed + 0.4, t_latest_end=t_contact + 0.1)
+            else:
+                # Gesamte Abwehrkette faellt mit dem Flankenball geschlossen Richtung Tor zurueck
+                depth = _hash_jitter(seed, 3.2, 5.5)
+                tgt = (p["pos_l"][0] + direction * depth, p["pos_l"][1] * 0.92)
+                trk.run_to(t_react, tgt, track_speed, t_latest_end=t_contact + 0.3)
+            trk.hold_until(min(t_goal, total_duration), look_target=flight_look)
+        elif is_penalty_scene:
+            # Nach Schussabgabe (t_kick): Kurzer, dynamischer Sprint Richtung Tor in den Sechzehner
+            # (Nachschuss-/Klaerungslauf aller Akteure, gestaffelt nach menschlicher Reaktionszeit)
+            t_react = t_kick + _hash_jitter(seed + "#pen_react", 0.04, 0.16)
+            shift = slot.get("shift_vector_m", {"dx": -3.5, "dy": 0.0})
+            run_depth = _hash_jitter(seed + "#pen_depth", 2.8, 3.8)
+            tgt = (p["pos_l"][0] + direction * run_depth, p["pos_l"][1] * 0.85 + float(shift.get("dy", 0.0)) * 0.3)
+            trk.run_to(t_react, tgt, track_speed, t_latest_end=min(t_goal + 0.35, total_duration - 1.2))
+            trk.hold_until(min(t_goal + 0.3, total_duration), look_target=flight_look)
+        else:
+            trk.hold_until(min(t_goal, total_duration))
+
+        # Phase C: Reaktion auf Tor / kein Tor (zeitlich gestaffelt, direkt aus dem Stand / Auslauf)
+        t_react_goal = round(max(trk.t, min(total_duration - 0.4, t_goal + _hash_jitter(seed + "#goal", 0.22, 0.85))), 3)
+        react_look = celeb_l or goal_center_l
+        if is_penalty_scene:
+            # Spezifisches Penalty-Outcome:
+            # Bei Tor: Angreifer jubeln (raise_arms), Verteidiger trauern (disappointed)
+            # Bei Fehlschuss / Gehalten: Verteidiger jubeln / Erleichterung (raise_arms), Angreifer trauern (disappointed)
+            t_react_outcome = round(max(trk.t, min(total_duration - 0.35, t_goal + _hash_jitter(seed + "#pen_out", 0.12, 0.45))), 3)
+            if is_goal:
+                if role == "attacker":
+                    trk.finish("raise_arms", t_react_outcome, total_duration, look_target=react_look)
+                else:
+                    trk.finish("disappointed", t_react_outcome, total_duration, look_target=goal_center_l)
+            else:
+                if role == "defender":
+                    trk.finish("raise_arms", t_react_outcome, total_duration, look_target=goal_center_l)
+                else:
+                    trk.finish("disappointed", t_react_outcome, total_duration, look_target=goal_center_l)
+        elif is_goal and role == "attacker":
+            trk.finish("raise_arms", t_react_goal, total_duration, look_target=react_look)
+        elif is_goal:
+            trk.finish("disappointed", t_react_goal, total_duration, look_target=goal_center_l)
+        elif role == "attacker":
+            trk.finish("disappointed", t_react_goal, total_duration, look_target=goal_center_l)
+        else:
+            trk.finish("idle", t_react_goal, total_duration, look_target=ball_l)
+
+        # Z-Index & Tiefe
+        safe_sx, safe_sy = p["sx"], p["sy"]
+        scale_mul = get_player_scale(safe_sy, bg_ctx)
+        if is_side_view:
+            far_post_y = min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0])
+            z_idx = round((1500.0 if safe_sy < far_post_y else 3200.0) + safe_sy * 0.1, 2)
+        else:
+            z_idx = round(2000.0 + safe_sy * 0.5, 2)
+
+        timeline.setdefault("entities", []).append({
+            "entity_id": f"player_ambient_{role}_{idx + 1}",
+            "entity_type": "player",
+            "player_id": p["pid"],
+            "club_id": p["club"],
+            "kit_id": p["kit"],
+            "view": idle_view,
+            "spawn_offset": {"x": round(safe_sx, 2), "y": round(safe_sy, 2)},
+            "scale_mul": round(scale_mul, 3),
+            "z_index": z_idx,
+            "use_projection_scale": True,
+            "is_ambient": True,
+            "actions": trk.actions,
+        })
+
+    return timeline

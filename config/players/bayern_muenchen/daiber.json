@@ -1,0 +1,28 @@
+{
+  "player_id": "daiber",
+  "player_ident": "daiber",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 185,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/daiber.png",
+  "skin": {
+    "tint_hex": "#CE9C85"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#191312"
+  },
+  "gloves": {
+    "tint_hex": "#CE9C85"
+  },
+  "hands": {
+    "tint_hex": "#CE9C85"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "eichhorn",
+  "player_ident": "eichhorn",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/eichhorn.png",
+  "skin": {
+    "tint_hex": "#D69F88"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3F2E1E"
+  },
+  "gloves": {
+    "tint_hex": "#D69F88"
+  },
+  "hands": {
+    "tint_hex": "#D69F88"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

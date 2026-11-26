@@ -1,0 +1,28 @@
+{
+  "player_id": "muheim",
+  "player_ident": "muheim",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 182,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/hamburger_sv/muheim.png",
+  "skin": {
+    "tint_hex": "#B88D7E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#24211C"
+  },
+  "gloves": {
+    "tint_hex": "#B88D7E"
+  },
+  "hands": {
+    "tint_hex": "#B88D7E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

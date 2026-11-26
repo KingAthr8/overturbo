@@ -1,0 +1,28 @@
+{
+  "player_id": "remberg",
+  "player_ident": "remberg",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/remberg.png",
+  "skin": {
+    "tint_hex": "#BF9680"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#382F23"
+  },
+  "gloves": {
+    "tint_hex": "#BF9680"
+  },
+  "hands": {
+    "tint_hex": "#BF9680"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

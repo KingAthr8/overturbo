@@ -1,0 +1,24 @@
+{
+  "player_id": "cristiano_ronaldo",
+  "player_ident": "cristiano_ronaldo",
+  "role": "outfield",
+  "render_id": "cr7",
+  "club_id": "portugal",
+  "kit_id": "home",
+  "number": 7,
+  "face_texture": "assets/heads/portugal/cristiano_ronaldo.png",
+  "skin": {
+    "tint_hex": "#C0A390FF"
+  },
+  "hair": {
+    "type": "hair01",
+    "tint_hex": "#1A1A1A"
+  },
+  "gloves": {
+    "tint_hex": "#C0A390FF"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "height_cm": 187
+}

@@ -1,0 +1,780 @@
+import json
+import cv2
+import numpy as np
+from pathlib import Path
+
+from .common import require, normalize_view_id
+
+class Pitch:
+    """
+    Handles the conversion between logical pitch coordinates (in meters) and
+    screen pixel coordinates for a specific camera view.
+
+    This class is the single source of truth for perspective transformation,
+    as defined in docs/rules_scene_placement.md.
+    """
+
+    def __init__(self, bg_ctx: dict):
+        """
+        Initializes the Pitch transformer for a given view.
+
+        Args:
+            bg_ctx (dict): The resolved background context for a specific view.
+        """
+        self.view_id = normalize_view_id(bg_ctx["view_id"])
+        self.original_view_id = bg_ctx.get("original_view_id", self.view_id)
+        self.anchors = bg_ctx["anchors"]
+        self.canvas = bg_ctx["canvas"]
+        self.bg_ctx = bg_ctx
+
+        # SSOT: Pfad relativ zur Skript-Position, kein Hardcoding
+        pitch_cfg_path = Path(__file__).resolve().parents[3] / "config" / "engine" / "pitch.json"
+        with open(pitch_cfg_path, "r", encoding="utf-8") as f:
+            pitch_cfg = json.load(f)
+            
+        self.pitch_length = float(pitch_cfg.get("length", 105.0))
+        self.pitch_width = float(pitch_cfg.get("width", 68.0))
+        
+        self.min_x = -self.pitch_length / 2.0
+        self.max_x = self.pitch_length / 2.0
+        self.min_y = -self.pitch_width / 2.0
+        self.max_y = self.pitch_width / 2.0
+        self.is_away = (
+            "away_goal" in str(self.original_view_id).lower()
+            or bg_ctx.get("goal_side") == "away"
+            or "away" in str(bg_ctx.get("view_id", "")).lower()
+        )
+        self.goal_side = "away" if self.is_away else "home"
+        self.is_front = "goal_front" in self.view_id or "front_view" in self.view_id or "goal_view" in self.view_id
+
+        targets_cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
+        if targets_cfg_path.exists():
+            with open(targets_cfg_path, "r", encoding="utf-8") as f:
+                raw_gt = json.load(f)
+            if self.is_front:
+                front_anchors = raw_gt.get("front_view", {}).get("anchors", {})
+                self.goal_targets = {}
+                for k, v in front_anchors.items():
+                    self.goal_targets[k] = v
+                    self.goal_targets[k.replace(" ", "_")] = v
+            else:
+                side_anchors = raw_gt.get("side_view", {}).get("anchors", {})
+                prefix = "away_" if self.is_away else "home_"
+                prefix_sp = "away " if self.is_away else "home "
+                self.goal_targets = {}
+                for k, v in side_anchors.items():
+                    lk = k.strip().lower()
+                    if lk.startswith(prefix):
+                        core = lk[len(prefix):].replace(" ", "_")
+                        self.goal_targets[core] = v
+                    elif lk.startswith(prefix_sp):
+                        core = lk[len(prefix_sp):].replace(" ", "_")
+                        self.goal_targets[core] = v
+                if "left_down" in self.goal_targets and "right_down" in self.goal_targets and "middle" not in self.goal_targets:
+                    ld = self.goal_targets["left_down"]
+                    rd = self.goal_targets["right_down"]
+                    self.goal_targets["middle"] = {
+                        "x": round((ld["x"] + rd["x"]) / 2.0, 1),
+                        "y": round((ld["y"] + rd["y"]) / 2.0, 1)
+                    }
+                if "left_corner" in self.goal_targets and "right_corner" in self.goal_targets and "middle_high" not in self.goal_targets:
+                    lc = self.goal_targets["left_corner"]
+                    rc = self.goal_targets["right_corner"]
+                    self.goal_targets["middle_high"] = {
+                        "x": round((lc["x"] + rc["x"]) / 2.0, 1),
+                        "y": round((lc["y"] + rc["y"]) / 2.0, 1)
+                    }
+                if "middle" in self.goal_targets:
+                    self.goal_targets["goal_middle"] = self.goal_targets["middle"]
+                if "middle_high" in self.goal_targets:
+                    self.goal_targets["goal_middle_high"] = self.goal_targets["middle_high"]
+        else:
+            self.goal_targets = {}
+
+        self._prepare_transform()
+
+    def _prepare_transform(self):
+        """Pre-calculates the Homography matrix using cv2 based on SSOT anchor mappings."""
+        normalized_view = normalize_view_id(self.view_id)
+        
+        self.is_front = "goal_front" in normalized_view or "front_view" in normalized_view
+        
+        # Determine if we attack the negative x goal (default Home)
+        self.is_away = (
+            "away_goal" in str(self.original_view_id).lower()
+            or self.bg_ctx.get("goal_side") == "away"
+            or "away" in str(self.bg_ctx.get("view_id", "")).lower()
+        )
+
+        config_path = Path(__file__).resolve().parents[3] / "config" / "pitch_anchors.json"
+        with open(config_path, "r", encoding="utf-8") as f:
+            anchors_data = json.load(f)
+
+        if not self.is_front:
+            # Side View Mapping (Dedicated Half-Pitch 3D Box View):
+            # Wir nutzen die ECHTEN, aktuellen 1440p-Anchors aus der pitch_anchors.json
+            view_cfg = anchors_data.get("side_view", {}).get("anchors", {})
+
+            if self.is_away:
+                # Away Half Mapping:
+                tr_x = float(view_cfg.get("away_left_corner", {}).get("x", 1955.0))
+                tr_y = float(view_cfg.get("away_left_corner", {}).get("y", 681.0))
+
+                mid_up_x = float(view_cfg.get("away_mid_side_up", view_cfg.get("mid_side_up", {})).get("x", 595.5))
+                mid_up_y = float(view_cfg.get("away_mid_side_up", view_cfg.get("mid_side_up", {})).get("y", 681.0))
+
+                mid_dn_x = float(view_cfg.get("away_mid_side_down", view_cfg.get("mid_side_down", {})).get("x", 69.0))
+                mid_dn_y = float(view_cfg.get("away_mid_side_down", view_cfg.get("mid_side_down", {})).get("y", 1210.0))
+
+                br_x = float(view_cfg.get("away_right_corner", {}).get("x", 2481.0))
+                br_y = float(view_cfg.get("away_right_corner", {}).get("y", 1210.0))
+
+                c_spot_x = float(view_cfg.get("away_center_spot", view_cfg.get("center_spot", {})).get("x", 406.0))
+                c_spot_y = float(view_cfg.get("away_center_spot", view_cfg.get("center_spot", {})).get("y", 871.0))
+
+                p_spot_x = float(view_cfg.get("away_penalty_spot", view_cfg.get("penalty_spot", {})).get("x", 1782.5))
+                p_spot_y = float(view_cfg.get("away_penalty_spot", view_cfg.get("penalty_spot", {})).get("y", 870.0))
+
+                src = np.array([
+                    [self.max_x, self.min_y],  # 1. TR: Away Goal, Far Side (52.5, -34.0)
+                    [0.0,        self.min_y],  # 2. MID_UP: Center Line, Far Side (0.0, -34.0)
+                    [0.0,        self.max_y],  # 3. MID_DOWN: Center Line, Near Side (0.0, 34.0)
+                    [self.max_x, self.max_y],  # 4. BR: Away Goal, Near Side (52.5, 34.0)
+                    [0.0,        0.0],         # 5. Center Spot (0.0, 0.0)
+                    [41.5,       0.0]          # 6. Penalty Spot (41.5, 0.0)
+                ], dtype=np.float32)
+
+                dst = np.array([
+                    [tr_x, tr_y],
+                    [mid_up_x, mid_up_y],
+                    [mid_dn_x, mid_dn_y],
+                    [br_x, br_y],
+                    [c_spot_x, c_spot_y],
+                    [p_spot_x, p_spot_y]
+                ], dtype=np.float32)
+            else:
+                # Home Half Mapping:
+                tl_x = float(view_cfg.get("home_right_corner", {}).get("x", 604.0))
+                tl_y = float(view_cfg.get("home_right_corner", {}).get("y", 681.0))
+
+                mid_up_x = float(view_cfg.get("mid_side_up", {}).get("x", 1963.5))
+                mid_up_y = float(view_cfg.get("mid_side_up", {}).get("y", 681.0))
+
+                mid_dn_x = float(view_cfg.get("mid_side_down", {}).get("x", 2490.0))
+                mid_dn_y = float(view_cfg.get("mid_side_down", {}).get("y", 1210.0))
+
+                bl_x = float(view_cfg.get("home_left_corner", {}).get("x", 78.0))
+                bl_y = float(view_cfg.get("home_left_corner", {}).get("y", 1210.0))
+
+                c_spot_x = float(view_cfg.get("center_spot", {}).get("x", 2153.0))
+                c_spot_y = float(view_cfg.get("center_spot", {}).get("y", 871.0))
+
+                p_spot_x = float(view_cfg.get("penalty_spot", {}).get("x", 776.5))
+                p_spot_y = float(view_cfg.get("penalty_spot", {}).get("y", 870.0))
+
+                src = np.array([
+                    [self.min_x, self.min_y],  # 1. TL: Home Goal, Far Side (-52.5, -34.0)
+                    [0.0,        self.min_y],  # 2. MID_UP: Center Line, Far Side (0.0, -34.0)
+                    [0.0,        self.max_y],  # 3. MID_DOWN: Center Line, Near Side (0.0, 34.0)
+                    [self.min_x, self.max_y],  # 4. BL: Home Goal, Near Side (-52.5, 34.0)
+                    [0.0,        0.0],         # 5. Center Spot (0.0, 0.0)
+                    [-41.5,      0.0]          # 6. Penalty Spot (-41.5, 0.0)
+                ], dtype=np.float32)
+
+                dst = np.array([
+                    [tl_x, tl_y],
+                    [mid_up_x, mid_up_y],
+                    [mid_dn_x, mid_dn_y],
+                    [bl_x, bl_y],
+                    [c_spot_x, c_spot_y],
+                    [p_spot_x, p_spot_y]
+                ], dtype=np.float32)
+
+            self.matrix, _ = cv2.findHomography(src, dst)
+        else:
+            # Front View Mapping (Dynamisch basierend auf Blickrichtung & 3D Pitch Anchors)
+            view_cfg = anchors_data.get("front_view", {}).get("anchors", {})
+
+            ground_keys = [
+                ("16m_tl", [-52.5, 20.16]),
+                ("16m_tr", [-52.5, -20.16]),
+                ("16m_bl", [-36.0, 20.16]),
+                ("16m_br", [-36.0, -20.16]),
+                ("16m_mid", [-36.0, 0.0]),
+                ("5m_tl", [-52.5, 9.16]),
+                ("5m_tr", [-52.5, -9.16]),
+                ("5m_bl", [-47.0, 9.16]),
+                ("5m_br", [-47.0, -9.16]),
+                ("5m_mid", [-47.0, 0.0]),
+                ("penalty_spot", [-41.5, 0.0]),
+                ("center_circle_top", [-9.15, 0.0]),
+                ("center_halfway", [0.0, 0.0]),
+            ]
+
+            available_keys = [item for item in ground_keys if item[0] in view_cfg]
+            if len(available_keys) >= 4:
+                src_list = []
+                dst_list = []
+                for k, (gx, gy) in available_keys:
+                    src_list.append([gx, gy])
+                    dst_list.append([float(view_cfg[k]["x"]), float(view_cfg[k]["y"])])
+                src = np.array(src_list, dtype=np.float32)
+                dst = np.array(dst_list, dtype=np.float32)
+                self.matrix, _ = cv2.findHomography(src, dst)
+            else:
+                raise ValueError("Nicht genügend gültige Spielfeld-Anker für front_view Homographie vorhanden.")
+
+        self.inv_matrix = np.linalg.inv(self.matrix)
+
+    def logical_to_screen(self, lx: float, ly: float) -> tuple[float, float]:
+        """
+        Converts logical pitch coordinates (meters) to screen pixel coordinates using exact homography.
+        """
+        pt = np.array([[[lx, ly]]], dtype=np.float32)
+        out = cv2.perspectiveTransform(pt, self.matrix)
+        
+        return float(out[0][0][0]), float(out[0][0][1])
+
+    def screen_to_logical(self, sx: float, sy: float) -> tuple[float, float]:
+        """
+        Converts screen pixel coordinates (sx, sy) back to logical pitch coordinates (meters) using inverse homography.
+        """
+        pt = np.array([[[sx, sy]]], dtype=np.float32)
+        out = cv2.perspectiveTransform(pt, self.inv_matrix)
+        return float(out[0][0][0]), float(out[0][0][1])
+
+
+_PITCH_CACHE: dict[tuple[str, str], Pitch] = {}
+
+def get_pitch_for_view(view_id: str, goal_side: str = "home", paths_cfg: dict = None) -> Pitch:
+    norm_view = normalize_view_id(view_id)
+    gs = "away" if str(goal_side).lower() == "away" else "home"
+    cache_key = (norm_view, gs)
+    if cache_key in _PITCH_CACHE:
+        return _PITCH_CACHE[cache_key]
+
+    base_dir = Path(__file__).resolve().parents[3]
+    if paths_cfg is None:
+        from config.path_resolver import load_paths_config
+        paths_cfg = load_paths_config(base_dir / "config" / "paths_config.json")
+    from .background import load_background_config
+    view_cfg = load_background_config(norm_view, paths_cfg)
+    bg_ctx = {
+        "view_id": norm_view,
+        "original_view_id": view_id,
+        "goal_side": gs,
+        "anchors": view_cfg.get("anchors", {}),
+        "canvas": view_cfg.get("canvas", {}),
+        "player_projection": view_cfg.get("player_projection"),
+        "prop_projection": view_cfg.get("prop_projection"),
+        "paths_cfg": paths_cfg,
+    }
+    pitch = Pitch(bg_ctx=bg_ctx)
+    _PITCH_CACHE[cache_key] = pitch
+    return pitch
+
+
+def transform_point_between_views(
+    x: float,
+    y: float,
+    from_view: str,
+    from_goal_side: str,
+    to_view: str,
+    to_goal_side: str,
+    paths_cfg: dict = None,
+) -> tuple[float, float]:
+    """
+    Transforms screen pixel coordinates (x, y) between different camera views
+    while preserving attacker-relative handedness (Chirality Invariance).
+    """
+    from_raw = str(from_view).lower().strip()
+    to_raw = str(to_view).lower().strip()
+
+    from_v = normalize_view_id(from_view)
+    to_v = normalize_view_id(to_view)
+    from_gs = "away" if (str(from_goal_side).lower() == "away" or "away" in from_raw) else "home"
+    to_gs = "away" if (str(to_goal_side).lower() == "away" or "away" in to_raw) else "home"
+
+    if from_v == to_v and from_gs == to_gs:
+        return round(float(x), 2), round(float(y), 2)
+
+    # In front_view, all goal anchors and pitch coordinates are 100% IDENTICAL
+    # between home and away (only the club crest and celebration direction change).
+    if from_v == "front_view" and to_v == "front_view":
+        return round(float(x), 2), round(float(y), 2)
+
+    pitch_from = get_pitch_for_view(from_v, from_gs, paths_cfg)
+    pitch_to = get_pitch_for_view(to_v, to_gs, paths_cfg)
+
+    # 1. Screen to logical in from_view
+    from_lx, from_ly = pitch_from.screen_to_logical(float(x), float(y))
+
+    # 2. Chirality invariance (attacker-relative parity):
+    # Only views where the attacked goal is on the positive X half (side_view:away)
+    # have their goal/pitch axes inverted relative to views where the goal is on the negative X half
+    # (side_view:home, front_view:home, front_view:away).
+    is_from_pos_x = (from_v == "side_view" and from_gs == "away")
+    is_to_pos_x = (to_v == "side_view" and to_gs == "away")
+    reflect = (is_from_pos_x != is_to_pos_x)
+    if reflect:
+        to_lx = -from_lx
+        to_ly = -from_ly
+    else:
+        to_lx = from_lx
+        to_ly = from_ly
+
+    # 3. Logical to screen in to_view
+    to_sx, to_sy = pitch_to.logical_to_screen(to_lx, to_ly)
+    return round(float(to_sx), 2), round(float(to_sy), 2)
+
+
+def transform_cam_between_views(
+    cam_view: str,
+    from_view: str,
+    from_goal_side: str,
+    to_view: str,
+    to_goal_side: str,
+) -> str:
+    """
+    Transforms player viewing angles (CAM_back, CAM_front, CAM_side_left, CAM_side_right)
+    between camera views preserving attacker-relative orientation.
+    """
+    from_raw = str(from_view).lower().strip()
+    to_raw = str(to_view).lower().strip()
+
+    from_v = normalize_view_id(from_view)
+    to_v = normalize_view_id(to_view)
+    from_gs = "away" if (str(from_goal_side).lower() == "away" or "away" in from_raw) else "home"
+    to_gs = "away" if (str(to_goal_side).lower() == "away" or "away" in to_raw) else "home"
+
+    if from_v == to_v and from_gs == to_gs:
+        return cam_view
+
+    # In front_view, all viewing angles are identical between home and away
+    if from_v == "front_view" and to_v == "front_view":
+        return cam_view
+
+    cv_raw = str(cam_view).strip()
+    cv_upper = cv_raw.upper()
+
+    cam_to_rel = {
+        ("front_view", "home"): {
+            "CAM_BACK": "TOWARDS_GOAL",
+            "CAM_FRONT": "AWAY_FROM_GOAL",
+            "CAM_SIDE_RIGHT": "TO_RIGHT_WING",
+            "CAM_SIDE_LEFT": "TO_LEFT_WING",
+            "CAM_BACK_RIGHT": "TOWARDS_GOAL_RIGHT_WING",
+            "CAM_BACK_LEFT": "TOWARDS_GOAL_LEFT_WING",
+            "CAM_FRONT_RIGHT": "AWAY_FROM_GOAL_RIGHT_WING",
+            "CAM_FRONT_LEFT": "AWAY_FROM_GOAL_LEFT_WING",
+        },
+        ("front_view", "away"): {
+            "CAM_BACK": "TOWARDS_GOAL",
+            "CAM_FRONT": "AWAY_FROM_GOAL",
+            "CAM_SIDE_RIGHT": "TO_RIGHT_WING",
+            "CAM_SIDE_LEFT": "TO_LEFT_WING",
+            "CAM_BACK_RIGHT": "TOWARDS_GOAL_RIGHT_WING",
+            "CAM_BACK_LEFT": "TOWARDS_GOAL_LEFT_WING",
+            "CAM_FRONT_RIGHT": "AWAY_FROM_GOAL_RIGHT_WING",
+            "CAM_FRONT_LEFT": "AWAY_FROM_GOAL_LEFT_WING",
+        },
+        ("side_view", "home"): {
+            "CAM_SIDE_LEFT": "TOWARDS_GOAL",
+            "CAM_SIDE_RIGHT": "AWAY_FROM_GOAL",
+            "CAM_BACK": "TO_RIGHT_WING",
+            "CAM_FRONT": "TO_LEFT_WING",
+            "CAM_BACK_LEFT": "TOWARDS_GOAL_RIGHT_WING",
+            "CAM_FRONT_LEFT": "TOWARDS_GOAL_LEFT_WING",
+            "CAM_BACK_RIGHT": "AWAY_FROM_GOAL_RIGHT_WING",
+            "CAM_FRONT_RIGHT": "AWAY_FROM_GOAL_LEFT_WING",
+        },
+        ("side_view", "away"): {
+            "CAM_SIDE_RIGHT": "TOWARDS_GOAL",
+            "CAM_SIDE_LEFT": "AWAY_FROM_GOAL",
+            "CAM_FRONT": "TO_RIGHT_WING",
+            "CAM_BACK": "TO_LEFT_WING",
+            "CAM_FRONT_RIGHT": "TOWARDS_GOAL_RIGHT_WING",
+            "CAM_BACK_RIGHT": "TOWARDS_GOAL_LEFT_WING",
+            "CAM_FRONT_LEFT": "AWAY_FROM_GOAL_RIGHT_WING",
+            "CAM_BACK_LEFT": "AWAY_FROM_GOAL_LEFT_WING",
+        },
+    }
+
+    rel_to_cam = {
+        ("front_view", "home"): {
+            "TOWARDS_GOAL": "CAM_back",
+            "AWAY_FROM_GOAL": "CAM_front",
+            "TO_RIGHT_WING": "CAM_side_right",
+            "TO_LEFT_WING": "CAM_side_left",
+            "TOWARDS_GOAL_RIGHT_WING": "CAM_back_right",
+            "TOWARDS_GOAL_LEFT_WING": "CAM_back_left",
+            "AWAY_FROM_GOAL_RIGHT_WING": "CAM_front_right",
+            "AWAY_FROM_GOAL_LEFT_WING": "CAM_front_left",
+        },
+        ("front_view", "away"): {
+            "TOWARDS_GOAL": "CAM_back",
+            "AWAY_FROM_GOAL": "CAM_front",
+            "TO_RIGHT_WING": "CAM_side_right",
+            "TO_LEFT_WING": "CAM_side_left",
+            "TOWARDS_GOAL_RIGHT_WING": "CAM_back_right",
+            "TOWARDS_GOAL_LEFT_WING": "CAM_back_left",
+            "AWAY_FROM_GOAL_RIGHT_WING": "CAM_front_right",
+            "AWAY_FROM_GOAL_LEFT_WING": "CAM_front_left",
+        },
+        ("side_view", "home"): {
+            "TOWARDS_GOAL": "CAM_side_left",
+            "AWAY_FROM_GOAL": "CAM_side_right",
+            "TO_RIGHT_WING": "CAM_back",
+            "TO_LEFT_WING": "CAM_front",
+            "TOWARDS_GOAL_RIGHT_WING": "CAM_back_left",
+            "TOWARDS_GOAL_LEFT_WING": "CAM_front_left",
+            "AWAY_FROM_GOAL_RIGHT_WING": "CAM_back_right",
+            "AWAY_FROM_GOAL_LEFT_WING": "CAM_front_right",
+        },
+        ("side_view", "away"): {
+            "TOWARDS_GOAL": "CAM_side_right",
+            "AWAY_FROM_GOAL": "CAM_side_left",
+            "TO_RIGHT_WING": "CAM_front",
+            "TO_LEFT_WING": "CAM_back",
+            "TOWARDS_GOAL_RIGHT_WING": "CAM_front_right",
+            "TOWARDS_GOAL_LEFT_WING": "CAM_back_right",
+            "AWAY_FROM_GOAL_RIGHT_WING": "CAM_front_left",
+            "AWAY_FROM_GOAL_LEFT_WING": "CAM_back_left",
+        },
+    }
+
+    from_map = cam_to_rel.get((from_v, from_gs), cam_to_rel.get(("front_view", "home")))
+    rel_dir = from_map.get(cv_upper)
+    if not rel_dir:
+        for k, v in from_map.items():
+            if k in cv_upper or cv_upper in k:
+                rel_dir = v
+                break
+
+    if not rel_dir:
+        return cam_view
+
+    to_map = rel_to_cam.get((to_v, to_gs), rel_to_cam.get(("front_view", "home")))
+    return to_map.get(rel_dir, cam_view)
+
+
+def transform_playbook_between_views(
+    playbook_data: dict,
+    to_view: str,
+    to_goal_side: str,
+    paths_cfg: dict = None,
+) -> dict:
+    """
+    Transforms an entire playbook dict (positions, player tracks, camera views)
+    to a new view and goal side preserving chirality invariance.
+    """
+    import copy
+    pb = copy.deepcopy(playbook_data)
+    from_view = pb.get("view_id") or pb.get("view", "front_view")
+    from_goal_side = pb.get("goal_side") or ("away" if pb.get("is_away_goal") else "home")
+    to_v = normalize_view_id(to_view)
+    to_gs = "away" if str(to_goal_side).lower() == "away" else "home"
+
+    pb["view"] = to_v
+    pb["view_id"] = to_v
+    pb["goal_side"] = to_gs
+    pb["is_away_goal"] = (to_gs == "away")
+
+    # 1. Deadball click coordinates
+    if "click_x" in pb and "click_y" in pb:
+        nx, ny = transform_point_between_views(
+            pb["click_x"], pb["click_y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+        )
+        pb["click_x"] = nx
+        pb["click_y"] = ny
+
+    # 1b. Deadball corner target, short anchor & cross targets
+    if "corner_anchor_target" in pb and isinstance(pb["corner_anchor_target"], dict):
+        cat = pb["corner_anchor_target"]
+        if "x" in cat and "y" in cat:
+            nx, ny = transform_point_between_views(
+                cat["x"], cat["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+            )
+            pb["corner_anchor_target"] = {"x": nx, "y": ny}
+
+    if "short_anchor" in pb and isinstance(pb["short_anchor"], dict):
+        sa = pb["short_anchor"]
+        if "x" in sa and "y" in sa:
+            nx, ny = transform_point_between_views(
+                sa["x"], sa["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+            )
+            pb["short_anchor"] = {"x": nx, "y": ny}
+            if "short_anchor_x" in pb:
+                pb["short_anchor_x"] = nx
+            if "short_anchor_y" in pb:
+                pb["short_anchor_y"] = ny
+    elif (
+        "short_anchor_x" in pb
+        and "short_anchor_y" in pb
+        and pb["short_anchor_x"] is not None
+        and pb["short_anchor_y"] is not None
+    ):
+        nx, ny = transform_point_between_views(
+            pb["short_anchor_x"], pb["short_anchor_y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+        )
+        pb["short_anchor_x"] = nx
+        pb["short_anchor_y"] = ny
+
+    if "freekick_cross_anchor_target" in pb and isinstance(pb["freekick_cross_anchor_target"], dict):
+        fcat = pb["freekick_cross_anchor_target"]
+        if "x" in fcat and "y" in fcat:
+            nx, ny = transform_point_between_views(
+                fcat["x"], fcat["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+            )
+            pb["freekick_cross_anchor_target"] = {"x": nx, "y": ny}
+
+    if "rebound_anchor" in pb and isinstance(pb["rebound_anchor"], dict):
+        ra = pb["rebound_anchor"]
+        if "x" in ra and "y" in ra:
+            nx, ny = transform_point_between_views(
+                ra["x"], ra["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+            )
+            pb["rebound_anchor"] = {"x": nx, "y": ny}
+
+    if "finesse_anchors" in pb and isinstance(pb["finesse_anchors"], dict):
+        for fa_k, fa_pt in pb["finesse_anchors"].items():
+            if isinstance(fa_pt, dict) and "x" in fa_pt and "y" in fa_pt:
+                nx, ny = transform_point_between_views(
+                    fa_pt["x"], fa_pt["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                )
+                pb["finesse_anchors"][fa_k] = {"x": nx, "y": ny}
+
+    # 2. Player tracks (in OpenPlay / Sequencer)
+    if "player_tracks" in pb and isinstance(pb["player_tracks"], dict):
+        for track_id, track in pb["player_tracks"].items():
+            if not isinstance(track, dict):
+                continue
+            if "spawn_pos" in track:
+                sp = track["spawn_pos"]
+                if isinstance(sp, dict) and "x" in sp and "y" in sp:
+                    nx, ny = transform_point_between_views(
+                        sp["x"], sp["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                    )
+                    track["spawn_pos"] = {"x": nx, "y": ny}
+                elif isinstance(sp, (list, tuple)) and len(sp) >= 2:
+                    nx, ny = transform_point_between_views(
+                        sp[0], sp[1], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                    )
+                    track["spawn_pos"] = [nx, ny]
+            if "initial_view" in track:
+                track["initial_view"] = transform_cam_between_views(
+                    track["initial_view"], from_view, from_goal_side, to_v, to_gs
+                )
+            if "actions" in track and isinstance(track["actions"], list):
+                for act in track["actions"]:
+                    if not isinstance(act, dict):
+                        continue
+                    if "target_pos" in act:
+                        tp = act["target_pos"]
+                        if isinstance(tp, dict) and "x" in tp and "y" in tp:
+                            nx, ny = transform_point_between_views(
+                                tp["x"], tp["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                            )
+                            act["target_pos"] = {"x": nx, "y": ny}
+                        elif isinstance(tp, (list, tuple)) and len(tp) >= 2:
+                            nx, ny = transform_point_between_views(
+                                tp[0], tp[1], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                            )
+                            act["target_pos"] = [nx, ny]
+                    if "pass_target" in act:
+                        pt = act["pass_target"]
+                        if isinstance(pt, dict) and "x" in pt and "y" in pt:
+                            nx, ny = transform_point_between_views(
+                                pt["x"], pt["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                            )
+                            act["pass_target"] = {"x": nx, "y": ny}
+                    if "view" in act:
+                        act["view"] = transform_cam_between_views(
+                            act["view"], from_view, from_goal_side, to_v, to_gs
+                        )
+                    if "view_override" in act and act["view_override"] and act["view_override"] != "auto":
+                        act["view_override"] = transform_cam_between_views(
+                            act["view_override"], from_view, from_goal_side, to_v, to_gs
+                        )
+
+    # 3. Sequencer steps (if separate list)
+    if "steps" in pb and isinstance(pb["steps"], list):
+        for step in pb["steps"]:
+            if not isinstance(step, dict):
+                continue
+            for pos_key in ("target_pos", "pass_target", "spawn_pos", "pos"):
+                if pos_key in step:
+                    p = step[pos_key]
+                    if isinstance(p, dict) and "x" in p and "y" in p:
+                        nx, ny = transform_point_between_views(
+                            p["x"], p["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                        )
+                        step[pos_key] = {"x": nx, "y": ny}
+            if "view" in step:
+                step["view"] = transform_cam_between_views(
+                    step["view"], from_view, from_goal_side, to_v, to_gs
+                )
+            if "view_override" in step and step["view_override"] and step["view_override"] != "auto":
+                step["view_override"] = transform_cam_between_views(
+                    step["view_override"], from_view, from_goal_side, to_v, to_gs
+                )
+
+    return pb
+
+
+def transform_timeline_between_views(
+    timeline_data: dict,
+    to_view: str,
+    to_goal_side: str = "home",
+    paths_cfg: dict = None,
+) -> dict:
+    """
+    Transforms an entire timeline dictionary (entities, routes, actions, props, ball trajectory,
+    and camera tracks) between camera views using exact SSOT pitch homography.
+    Guarantees 100% parity across camera views:
+    - Identical timings (t_shot, t_goal)
+    - Identical physical positions on the pitch (e.g. 16m line)
+    - Identical roster and movement trajectories without drift or sliding.
+    """
+    import copy
+    tl = copy.deepcopy(timeline_data)
+
+    from_view = tl.get("world", {}).get("view_id") or tl.get("render", {}).get("view_id", "front_view")
+    from_goal_side = tl.get("world", {}).get("goal_side") or tl.get("render", {}).get("goal_side", "home")
+    to_v = normalize_view_id(to_view)
+    to_gs = "away" if str(to_goal_side).lower() == "away" else "home"
+
+    if from_view == to_v and from_goal_side == to_gs:
+        return tl
+
+    # 1. Update World & Render View Settings
+    if "world" in tl:
+        tl["world"]["view_id"] = to_v
+        tl["world"]["original_view_id"] = f"{to_v}_{to_gs}"
+        tl["world"]["goal_side"] = to_gs
+        tl["world"]["is_away_goal"] = (to_gs == "away")
+
+    if "render" in tl:
+        tl["render"]["view_id"] = to_v
+        tl["render"]["goal_side"] = to_gs
+        tl["render"]["is_away_goal"] = (to_gs == "away")
+
+    # 2. Transform Goal Event Target Anchor Name
+    if "goal_event" in tl and isinstance(tl["goal_event"], dict):
+        ge = tl["goal_event"]
+        target = ge.get("target", "")
+        if to_v == "side_view":
+            prefix = "home_" if to_gs == "home" else "away_"
+            if "right" in target:
+                ge["target"] = f"{prefix}right_corner"
+            elif "left" in target:
+                ge["target"] = f"{prefix}left_corner"
+            else:
+                ge["target"] = f"{prefix}middle"
+
+    # 3. Transform Entities (Spawns, Views, Actions, Routes)
+    for entity in tl.get("entities", []):
+        if not isinstance(entity, dict):
+            continue
+        if "view" in entity:
+            entity["view"] = transform_cam_between_views(
+                entity["view"], from_view, from_goal_side, to_v, to_gs
+            )
+
+        sp = entity.get("spawn_offset")
+        if isinstance(sp, dict) and "x" in sp and "y" in sp:
+            sx = float(sp["x"])
+            sy = float(sp["y"])
+            to_sx, to_sy = transform_point_between_views(
+                sx, sy, from_view, from_goal_side, to_v, to_gs, paths_cfg
+            )
+            entity["spawn_offset"] = {"x": to_sx, "y": to_sy}
+        else:
+            to_sx, to_sy = 0.0, 0.0
+
+        curr_from = (sx, sy)
+        curr_to = (to_sx, to_sy)
+
+        for act in entity.get("actions", []):
+            if not isinstance(act, dict):
+                continue
+            if "view" in act:
+                act["view"] = transform_cam_between_views(
+                    act["view"], from_view, from_goal_side, to_v, to_gs
+                )
+            if "view_override" in act and act["view_override"] and act["view_override"] != "auto":
+                act["view_override"] = transform_cam_between_views(
+                    act["view_override"], from_view, from_goal_side, to_v, to_gs
+                )
+            if act.get("loop") or act.get("loop_allowed"):
+                act["loop"] = True
+                act["loop_allowed"] = True
+
+            routes = act.get("routes")
+            if routes and isinstance(routes, list):
+                new_routes = []
+                for rk in routes:
+                    if not isinstance(rk, dict):
+                        continue
+                    dx = float(rk.get("x", 0.0))
+                    dy = float(rk.get("y", 0.0))
+                    t = rk.get("t")
+                    abs_from_x = curr_from[0] + dx
+                    abs_from_y = curr_from[1] + dy
+                    abs_to_x, abs_to_y = transform_point_between_views(
+                        abs_from_x, abs_from_y, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                    )
+                    dx_new = round(abs_to_x - curr_to[0], 2)
+                    dy_new = round(abs_to_y - curr_to[1], 2)
+                    new_rk = {"t": t, "x": dx_new, "y": dy_new}
+                    if "z" in rk:
+                        new_rk["z"] = rk["z"]
+                    new_routes.append(new_rk)
+                act["routes"] = new_routes
+                if routes:
+                    curr_from = (curr_from[0] + float(routes[-1].get("x", 0.0)), curr_from[1] + float(routes[-1].get("y", 0.0)))
+                    curr_to = (curr_to[0] + float(new_routes[-1].get("x", 0.0)), curr_to[1] + float(new_routes[-1].get("y", 0.0)))
+
+    # 4. Transform Props (Ball Flight & Ground Projection)
+    for prop in tl.get("props", []):
+        if not isinstance(prop, dict):
+            continue
+        if prop.get("prop_entity_id") == "ball":
+            for mode in prop.get("mode_timeline", []):
+                anim = mode.get("anim", {})
+                pos_keys = anim.get("pos", [])
+                new_pos_keys = []
+                for pk in pos_keys:
+                    bx = float(pk["x"])
+                    by = float(pk["y"])
+                    gy = float(pk.get("ground_y", by))
+                    h = gy - by
+                    to_gx, to_gy = transform_point_between_views(
+                        bx, gy, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                    )
+                    new_pk = {
+                        "t": pk["t"],
+                        "x": to_gx,
+                        "y": round(to_gy - h, 2),
+                        "ground_y": to_gy
+                    }
+                    new_pos_keys.append(new_pk)
+                anim["pos"] = new_pos_keys
+
+    # 5. Transform Camera Track
+    if "camera_track" in tl and isinstance(tl["camera_track"], list):
+        for kf in tl["camera_track"]:
+            if not isinstance(kf, dict):
+                continue
+            if "x" in kf and "y" in kf and not kf.get("target_id"):
+                to_cx, to_cy = transform_point_between_views(
+                    kf["x"], kf["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                )
+                kf["x"] = to_cx
+                kf["y"] = to_cy
+            if kf.get("target_id") and "offset_y" in kf:
+                if to_v == "side_view":
+                    kf["offset_y"] = -140.0
+
+    return tl
+

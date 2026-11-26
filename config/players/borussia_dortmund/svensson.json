@@ -1,0 +1,28 @@
+{
+  "player_id": "svensson",
+  "player_ident": "svensson",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 183,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_dortmund/svensson.png",
+  "skin": {
+    "tint_hex": "#C6967C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#76573E"
+  },
+  "gloves": {
+    "tint_hex": "#C6967C"
+  },
+  "hands": {
+    "tint_hex": "#C6967C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

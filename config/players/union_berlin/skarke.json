@@ -1,0 +1,28 @@
+{
+  "player_id": "skarke",
+  "player_ident": "skarke",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 181,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/skarke.png",
+  "skin": {
+    "tint_hex": "#DEAD95"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#443524"
+  },
+  "gloves": {
+    "tint_hex": "#DEAD95"
+  },
+  "hands": {
+    "tint_hex": "#DEAD95"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

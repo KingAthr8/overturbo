@@ -1,0 +1,28 @@
+{
+  "player_id": "konoplya",
+  "player_ident": "konoplya",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/konoplya.png",
+  "skin": {
+    "tint_hex": "#CD9B86"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#674527"
+  },
+  "gloves": {
+    "tint_hex": "#CD9B86"
+  },
+  "hands": {
+    "tint_hex": "#CD9B86"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

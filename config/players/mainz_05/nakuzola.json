@@ -1,0 +1,28 @@
+{
+  "player_id": "nakuzola",
+  "player_ident": "nakuzola",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 191,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/mainz_05/nakuzola.png",
+  "skin": {
+    "tint_hex": "#644232"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#644232"
+  },
+  "hands": {
+    "tint_hex": "#644232"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

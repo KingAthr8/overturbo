@@ -1,0 +1,28 @@
+{
+  "player_id": "guiu",
+  "player_ident": "guiu",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/rb_leipzig/guiu.png",
+  "skin": {
+    "tint_hex": "#E49B90"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1A1412"
+  },
+  "gloves": {
+    "tint_hex": "#E49B90"
+  },
+  "hands": {
+    "tint_hex": "#E49B90"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

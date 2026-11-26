@@ -1,0 +1,346 @@
+{
+  "scenario_id": "real_bundesliga_stuttgart_goal",
+  "title": "VfB Stuttgart vs. Werder Bremen (Führich 39')",
+  "description": "StatsBomb 360 Open Data: Führich sprintet in die Schnittstelle nach Pass von Vagnoman und netzt flach ins linke Eck ein.",
+  "event_id": "statsbomb_3895167_goal_0",
+  "event_type": "open_play",
+  "play_pattern": "regular_play",
+  "coord_system": "statsbomb_120_80",
+  "start_x": 116.1,
+  "start_y": 54.4,
+  "end_x": 115.7,
+  "end_y": 35.5,
+  "goal_mouth_y": 37.7,
+  "goal_mouth_z": 0.0,
+  "target": "goal_left_down",
+  "finish_target": "goal_left_down",
+  "outcome": "goal",
+  "shooter_id": "fuehrich",
+  "passer_id": "vagnoman",
+  "goalkeeper_id": "hein",
+  "defender_id": "stark",
+  "body_part": "right_foot",
+  "shot_modifier": "through_ball",
+  "finish_type": null,
+  "gk_behavior": null,
+  "home_team": "vfb_stuttgart",
+  "away_team": "werder_bremen",
+  "attacking_team": "vfb_stuttgart",
+  "defending_team": "werder_bremen",
+  "home_kit": "home",
+  "away_kit": "away",
+  "xg": null,
+  "commentary_enabled": true,
+  "commentary_volume": 0.85,
+  "view": null,
+  "aspect_ratio": "9:16",
+  "ambient_crowd": "full",
+  "broadcast_overlay_style": "bundesliga_creator",
+  "freeze_frame": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.53657060901637,
+        43.970356746232255
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.92564893043891,
+        37.563154824756424
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        107.85802297160086,
+        53.65765297470667
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        109.68154144522777,
+        42.14038547939491
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        110.74445186633429,
+        45.42659721338934
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        115.27771029779072,
+        40.57866005610822
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        115.39595560818435,
+        49.651509251129795
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        115.69999694824219,
+        35.5
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        116.31683564936935,
+        49.31331241579296
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        117.37103425471085,
+        44.22841911609173
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        117.9597086654079,
+        51.157661914599814
+      ]
+    }
+  ],
+  "freeze_frame_t0": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        103.92105381845442,
+        46.859141987522776
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        105.8061434859715,
+        38.8854205340979
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.45698137036591,
+        43.61719997051894
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        107.42922503813169,
+        57.44395469472003
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        110.40730314400368,
+        46.37470726806147
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        110.48993025415047,
+        41.58512462381579
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        113.36355337444216,
+        35.286608305768524
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        114.84515744804241,
+        53.348041116521976
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        116.0999984741211,
+        54.400001525878906
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        116.58445596317412,
+        51.41138642788498
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        118.38548385918642,
+        47.25748842836343
+      ]
+    }
+  ],
+  "freeze_frame_t1": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.53657060901637,
+        43.970356746232255
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.92564893043891,
+        37.563154824756424
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        107.85802297160086,
+        53.65765297470667
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        109.68154144522777,
+        42.14038547939491
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        110.74445186633429,
+        45.42659721338934
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        115.27771029779072,
+        40.57866005610822
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        115.39595560818435,
+        49.651509251129795
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        115.69999694824219,
+        35.5
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        116.31683564936935,
+        49.31331241579296
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        117.37103425471085,
+        44.22841911609173
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        117.9597086654079,
+        51.157661914599814
+      ]
+    }
+  ],
+  "freeze_frames": null,
+  "scenario_id": "real_bundesliga_3895167_g0",
+  "title": "Bundesliga Replay: Chris Führich (VfB Stuttgart 39:10)",
+  "description": "Echtes Bundesliga-Tor aus StatsBomb 360 Open Data. Vorlage von Josha Mamadou Karaboue Vagnoman ([116.1, 54.4]), Abschluss von Chris Führich ([115.7, 35.5]) -> Torwinkel (goal_left_down)."
+}

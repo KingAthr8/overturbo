@@ -1,0 +1,93 @@
+{
+  "club_id": "paderborn",
+  "display_name": "SC Paderborn 07",
+  "stadium_colors": {
+    "primary": "#004B93",
+    "secondary": "#000000"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#004B93",
+      "shorts": "#000000",
+      "socks": "#004B93",
+      "numbers_color": "white",
+      "club_badge": "paderborn",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#000000",
+      "stripe_scale": 6.0,
+      "trim_color": "#000000",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#004B93",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "paderborn",
+      "shirt_pattern": "solid",
+      "trim_color": "#004B93",
+      "shorts_trim": "#004B93",
+      "socks_trim": "#004B93",
+      "captain_armband": "#00529F"
+    },
+    "gk": {
+      "shirt": "#E30613",
+      "shorts": "#E30613",
+      "socks": "#E30613",
+      "numbers_color": "white",
+      "club_badge": "paderborn",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#FFEA00",
+      "shorts": "#FFEA00",
+      "socks": "#FFEA00",
+      "numbers_color": "black",
+      "club_badge": "paderborn",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#00529F"
+    }
+  },
+  "squad": {
+    "formation": "3-3-4",
+    "gk": "noll",
+    "defense": [
+      "horst",
+      "scheller",
+      "hansen"
+    ],
+    "midfield": [
+      "curda",
+      "baack",
+      "ulrich"
+    ],
+    "attack": [
+      "pieringer",
+      "tigges",
+      "mueller",
+      "marino"
+    ]
+  },
+  "roster": {
+    "gk": "noll",
+    "match_squad_gk": [
+      "noll"
+    ],
+    "captain": "obermair"
+  },
+  "badge_shape": "shield",
+  "badge_code": "SCP",
+  "founding_year": "1907",
+  "stars": 0,
+  "captain": "obermair"
+}

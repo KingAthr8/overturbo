@@ -1,0 +1,28 @@
+{
+  "player_id": "gnabry",
+  "player_ident": "gnabry",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/gnabry.png",
+  "skin": {
+    "tint_hex": "#AD7257"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#191818"
+  },
+  "gloves": {
+    "tint_hex": "#AD7257"
+  },
+  "hands": {
+    "tint_hex": "#AD7257"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

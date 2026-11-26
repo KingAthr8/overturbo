@@ -1,0 +1,28 @@
+{
+  "player_id": "james",
+  "player_ident": "james",
+  "role": "gk",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/james.png",
+  "skin": {
+    "tint_hex": "#BD8A79"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#191512"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

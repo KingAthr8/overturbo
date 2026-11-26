@@ -1,0 +1,28 @@
+{
+  "player_id": "conde",
+  "player_ident": "conde",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 173,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/elversberg/conde.png",
+  "skin": {
+    "tint_hex": "#5A443D"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#787E77"
+  },
+  "gloves": {
+    "tint_hex": "#5A443D"
+  },
+  "hands": {
+    "tint_hex": "#5A443D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

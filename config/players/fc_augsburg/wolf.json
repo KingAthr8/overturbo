@@ -1,0 +1,28 @@
+{
+  "player_id": "wolf",
+  "player_ident": "wolf",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/wolf.png",
+  "skin": {
+    "tint_hex": "#C18D7D"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#6B5341"
+  },
+  "gloves": {
+    "tint_hex": "#C18D7D"
+  },
+  "hands": {
+    "tint_hex": "#C18D7D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

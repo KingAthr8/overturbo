@@ -1,0 +1,29 @@
+{
+  "player_id": "malatini",
+  "player_ident": "malatini",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 191,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/malatini.png",
+  "skin": {
+    "tint_hex": "#C19576"
+  },
+  "hair": {
+    "type": "short_6",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C19576"
+  },
+  "hands": {
+    "tint_hex": "#C19576"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "club_id": "eintracht_frankfurt",
+  "display_name": "Eintracht Frankfurt",
+  "stadium_colors": {
+    "primary": "#E1000F",
+    "secondary": "#000000"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#E1000F",
+      "shorts": "#000000",
+      "socks": "#E1000F",
+      "numbers_color": "white",
+      "club_badge": "eintracht_frankfurt",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#000000",
+      "stripe_scale": 6.0,
+      "trim_color": "#000000",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#E1000F",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "eintracht_frankfurt",
+      "shirt_pattern": "solid",
+      "trim_color": "#E1000F",
+      "shorts_trim": "#000000",
+      "socks_trim": "#E1000F",
+      "captain_armband": "#000000"
+    },
+    "gk": {
+      "shirt": "#FFD700",
+      "shorts": "#FFD700",
+      "socks": "#FFD700",
+      "numbers_color": "black",
+      "club_badge": "eintracht_frankfurt",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#E1000F"
+    },
+    "gk_away": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "eintracht_frankfurt",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    }
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "atubolu",
+    "defense": [
+      "knauff",
+      "collins",
+      "koch",
+      "brassier"
+    ],
+    "midfield": [
+      "doan",
+      "onyedika",
+      "aseko"
+    ],
+    "attack": [
+      "ebnoutalib",
+      "uzun",
+      "burkardt"
+    ]
+  },
+  "roster": {
+    "gk": "atubolu",
+    "match_squad_gk": [
+      "atubolu"
+    ],
+    "captain": "koch"
+  },
+  "badge_shape": "shield",
+  "badge_code": "SGE",
+  "founding_year": "1899",
+  "stars": 1,
+  "captain": "koch"
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "posch",
+  "player_ident": "posch",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/posch.png",
+  "skin": {
+    "tint_hex": "#D9A485"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#3E2D20"
+  },
+  "gloves": {
+    "tint_hex": "#D9A485"
+  },
+  "hands": {
+    "tint_hex": "#D9A485"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

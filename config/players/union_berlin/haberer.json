@@ -1,0 +1,28 @@
+{
+  "player_id": "haberer",
+  "player_ident": "haberer",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/haberer.png",
+  "skin": {
+    "tint_hex": "#CE9A7F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2A2218"
+  },
+  "gloves": {
+    "tint_hex": "#CE9A7F"
+  },
+  "hands": {
+    "tint_hex": "#CE9A7F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "ulreich",
+  "player_ident": "ulreich",
+  "role": "gk",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 192,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/ulreich.png",
+  "skin": {
+    "tint_hex": "#D0967B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2D211B"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "vieira",
+  "player_ident": "vieira",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 170,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/hamburger_sv/vieira.png",
+  "skin": {
+    "tint_hex": "#C8A093"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C8A093"
+  },
+  "hands": {
+    "tint_hex": "#C8A093"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

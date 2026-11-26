@@ -1,0 +1,244 @@
+from __future__ import annotations
+import json
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
+    ("HUB_IDLE", "HUB_RUN"):      ("bind_idle_to_run",     round(8.0 / 30.0, 3),  8),
+    ("HUB_RUN",  "HUB_IDLE"):     ("bind_run_to_idle",     round(8.0 / 30.0, 3),  8),
+    ("GROUND_FIELD", "HUB_RUN"):  ("bind_ground_to_run",  round(12.0 / 30.0, 3), 12),
+    ("GROUND_FIELD", "HUB_IDLE"): ("bind_ground_to_idle", round(12.0 / 30.0, 3), 12),
+    ("HUB_GK", "HUB_GK_BALL"):    ("bind_gk_idle_to_ball", round(8.0 / 30.0, 3),  8),
+    ("HUB_GK_BALL", "HUB_GK"):    ("bind_gk_ball_to_idle", round(8.0 / 30.0, 3),  8),
+}
+
+# Actions that already perform an explicit hub transition and must not be wrapped by another HUB_IDLE<->HUB_RUN bridge
+NATIVE_TRANSITION_ACTIONS = {
+    "run_to_idle",
+    "turn_to_run_l",
+    "turn_to_run_r",
+    "bind_idle_to_run",
+    "bind_run_to_idle",
+    "bind_ground_to_run",
+    "bind_ground_to_idle",
+    "bind_gk_ball_to_idle",
+    "bind_gk_idle_to_ball",
+}
+
+FLEXIBLE_CARVE_ACTIONS = {
+    "idle",
+    "disappointed",
+    "fast_run",
+    "gk_idle",
+    "gk_idle_ball",
+}
+
+_HUB_CACHE: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
+
+
+def _load_hubs_from_disk() -> None:
+    if _HUB_CACHE:
+        return
+    base_dir = Path(__file__).resolve().parents[3] / "config" / "actions"
+    if not base_dir.exists():
+        return
+    for p in base_dir.rglob("*.json"):
+        try:
+            data = json.loads(p.read_text(encoding="utf-8-sig"))
+            aid = str(data.get("action_id") or data.get("id") or data.get("action") or p.stem)
+            hubs = data.get("hubs") or {}
+            sh = hubs.get("start_hub")
+            eh = hubs.get("end_hub")
+            _HUB_CACHE[aid] = (sh, eh)
+            _HUB_CACHE[p.stem] = (sh, eh)
+        except Exception:
+            pass
+
+
+def get_action_hubs(action_id: str) -> Tuple[Optional[str], Optional[str]]:
+    """Returns (start_hub, end_hub) for the given action_id."""
+    if not action_id:
+        return None, None
+    _load_hubs_from_disk()
+    return _HUB_CACHE.get(action_id, (None, None))
+
+
+def resolve_bridge_action(from_action_id: str, to_action_id: str) -> Optional[Tuple[str, float, int]]:
+    """
+    Checks if a bridge action (bind_*) is needed between `from_action_id` and `to_action_id`.
+    Returns (bridge_action_id, duration_sec, frame_count) or None.
+    """
+    if not from_action_id or not to_action_id:
+        return None
+    if from_action_id in NATIVE_TRANSITION_ACTIONS or to_action_id in NATIVE_TRANSITION_ACTIONS:
+        return None
+
+    _, end_hub = get_action_hubs(from_action_id)
+    start_hub, _ = get_action_hubs(to_action_id)
+    if not end_hub or not start_hub or end_hub == start_hub:
+        return None
+
+    return BRIDGE_MAP.get((end_hub, start_hub))
+
+
+def _split_routes_at_end(routes: List[Dict[str, Any]], orig_dur: float, keep_dur: float, bridge_dur: float) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Splits a simple 2-point relative route [0..orig_dur] into [0..keep_dur] and [0..bridge_dur]."""
+    if not routes or orig_dur <= 1e-4:
+        return [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": keep_dur, "x": 0.0, "y": 0.0}], [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": bridge_dur, "x": 0.0, "y": 0.0}]
+    total_dx = float(routes[-1].get("x", 0.0))
+    total_dy = float(routes[-1].get("y", 0.0))
+    ratio = max(0.0, min(1.0, keep_dur / orig_dur))
+    dx1 = round(total_dx * ratio, 2)
+    dy1 = round(total_dy * ratio, 2)
+    dx2 = round(total_dx - dx1, 2)
+    dy2 = round(total_dy - dy1, 2)
+    r1 = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(keep_dur, 3), "x": dx1, "y": dy1}]
+    r2 = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(bridge_dur, 3), "x": dx2, "y": dy2}]
+    return r1, r2
+
+
+def _split_routes_at_start(routes: List[Dict[str, Any]], orig_dur: float, bridge_dur: float, rem_dur: float) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Splits a simple 2-point relative route [0..orig_dur] into [0..bridge_dur] and [0..rem_dur]."""
+    if not routes or orig_dur <= 1e-4:
+        return [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": bridge_dur, "x": 0.0, "y": 0.0}], [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_dur, "x": 0.0, "y": 0.0}]
+    total_dx = float(routes[-1].get("x", 0.0))
+    total_dy = float(routes[-1].get("y", 0.0))
+    ratio = max(0.0, min(1.0, bridge_dur / orig_dur))
+    dx1 = round(total_dx * ratio, 2)
+    dy1 = round(total_dy * ratio, 2)
+    dx2 = round(total_dx - dx1, 2)
+    dy2 = round(total_dy - dy1, 2)
+    r_bridge = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(bridge_dur, 3), "x": dx1, "y": dy1}]
+    r_rem = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(rem_dur, 3), "x": dx2, "y": dy2}]
+    return r_bridge, r_rem
+
+
+def insert_hub_bridges_into_actions(
+    actions: List[Dict[str, Any]],
+    is_goalkeeper: bool = False,
+    default_view: Optional[str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Scans sequential actions of a player entity and automatically inserts `bind_*` bridge actions
+    when `act_prev.end_hub != act_next.start_hub`, carving the bridge duration from the adjacent
+    flexible segment so all ball-contact timestamps (t_kick, t_pass, t_goal) remain 100% invariant.
+    Strictly preserves the Keeper Freeze Rule at the end of GK saves.
+    """
+    if not actions or len(actions) < 2:
+        return actions
+
+    out: List[Dict[str, Any]] = [dict(actions[0])]
+
+    for idx in range(1, len(actions)):
+        act_prev = out[-1]
+        act_next = dict(actions[idx])
+
+        prev_id = str(act_prev.get("action_id") or "")
+        next_id = str(act_next.get("action_id") or "")
+
+        # Freeze Rule Guard: never alter or bridge into/out of a freeze segment (freeze: True or start_frame > 1)
+        if (act_prev.get("freeze") or act_next.get("freeze") or
+            (act_prev.get("start_frame") is not None and int(act_prev.get("start_frame")) > 1) or
+            (act_next.get("start_frame") is not None and int(act_next.get("start_frame")) > 1)):
+            out.append(act_next)
+            continue
+
+        # For Goalkeepers, only bridge between standing GK hubs (HUB_GK <-> HUB_GK_BALL), never after a dive
+        if is_goalkeeper:
+            _, prev_eh = get_action_hubs(prev_id)
+            next_sh, _ = get_action_hubs(next_id)
+            if prev_eh not in ("HUB_GK", "HUB_GK_BALL") or next_sh not in ("HUB_GK", "HUB_GK_BALL"):
+                out.append(act_next)
+                continue
+
+        bridge_info = resolve_bridge_action(prev_id, next_id)
+        if not bridge_info:
+            out.append(act_next)
+            continue
+
+        bridge_id, b_dur, _ = bridge_info
+        prev_dur = float(act_prev.get("duration_sec") or 0.0)
+        next_dur = float(act_next.get("duration_sec") or 0.0)
+        min_rem = 0.15
+
+        can_carve_prev = (prev_id in FLEXIBLE_CARVE_ACTIONS and prev_dur >= (b_dur + min_rem) and len(act_prev.get("routes") or []) <= 2)
+
+        # Strategy 1: Carve from the start of `act_next` if `act_next` is a flexible trailing state (e.g. idle, disappointed, gk_idle_ball)
+        # Ausnahme: Für bind_run_to_idle gehört das Auslaufen zwingend zum vorherigen Lauf (act_prev),
+        # damit der Spieler physikalisch abbremst und nicht auf der Stelle trittschnellt oder rutscht!
+        if (
+            not (bridge_id == "bind_run_to_idle" and can_carve_prev)
+            and next_id in FLEXIBLE_CARVE_ACTIONS
+            and next_dur >= (b_dur + min_rem)
+            and len(act_next.get("routes") or []) <= 2
+        ):
+            rem_dur = round(next_dur - b_dur, 3)
+            r_bridge, r_rem = _split_routes_at_start(act_next.get("routes") or [], next_dur, b_dur, rem_dur)
+            bridge_view = act_next.get("view") or act_prev.get("view") or default_view
+            bridge_act: Dict[str, Any] = {
+                "action_id": bridge_id,
+                "duration_sec": b_dur,
+                "loop": False,
+                "loop_allowed": False,
+                "routes": r_bridge,
+            }
+            if bridge_view:
+                bridge_act["view"] = bridge_view
+            if act_next.get("view_override"):
+                bridge_act["view_override"] = act_next["view_override"]
+            if act_next.get("t_start") is not None:
+                bridge_act["t_start"] = round(float(act_next["t_start"]), 3)
+                act_next["t_start"] = round(float(act_next["t_start"]) + b_dur, 3)
+
+            act_next["duration_sec"] = rem_dur
+            act_next["routes"] = r_rem
+            out.append(bridge_act)
+            out.append(act_next)
+            continue
+
+        # Strategy 2: Carve from the end of `act_prev` if `act_prev` is a flexible leading state (e.g. idle -> fast_run / pass / shot)
+        if prev_id in FLEXIBLE_CARVE_ACTIONS and prev_dur >= (b_dur + min_rem) and len(act_prev.get("routes") or []) <= 2:
+            keep_dur = round(prev_dur - b_dur, 3)
+            r_keep, r_bridge = _split_routes_at_end(act_prev.get("routes") or [], prev_dur, keep_dur, b_dur)
+            bridge_view = act_prev.get("view") or act_next.get("view") or default_view
+            act_prev["duration_sec"] = keep_dur
+            act_prev["routes"] = r_keep
+
+            bridge_act = {
+                "action_id": bridge_id,
+                "duration_sec": b_dur,
+                "loop": False,
+                "loop_allowed": False,
+                "routes": r_bridge,
+            }
+            if bridge_view:
+                bridge_act["view"] = bridge_view
+            if act_prev.get("view_override"):
+                bridge_act["view_override"] = act_prev["view_override"]
+            if act_prev.get("t_start") is not None:
+                bridge_act["t_start"] = round(float(act_prev["t_start"]) + keep_dur, 3)
+
+            out.append(bridge_act)
+            out.append(act_next)
+            continue
+
+        out.append(act_next)
+
+    return out
+
+
+def insert_hub_bridges_into_timeline(tl: Dict[str, Any]) -> Dict[str, Any]:
+    """Applies automatic Hub bridge insertion across all player entities in a timeline."""
+    for ent in tl.get("entities", []):
+        if ent.get("entity_type") != "player":
+            continue
+        eid = str(ent.get("entity_id") or "")
+        is_gk = (eid == "player_gk" or ent.get("role") in ("gk", "keeper", "goalkeeper"))
+        actions = ent.get("actions")
+        if isinstance(actions, list) and len(actions) >= 2:
+            ent["actions"] = insert_hub_bridges_into_actions(
+                actions,
+                is_goalkeeper=is_gk,
+                default_view=ent.get("view"),
+            )
+    return tl

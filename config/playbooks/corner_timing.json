@@ -1,0 +1,47 @@
+{
+  "description": "Corner-Timing, Kamera- und Flugparameter. SSOT \u2014 ohne Code-\u00c4nderung justierbar.",
+  "timing": {
+    "corner_flight_dur_sec": 1.4,
+    "header_flight_dur_sec": 0.5,
+    "post_goal_tail_sec": 0.5,
+    "celebration_run_x": 500.0
+  },
+  "camera": {
+    "default_zoom_9_16": 1.70,
+    "kicker_inward_pan_px": 120.0,
+    "corner_pan_x_px": 100.0,
+    "target_pan_y_px": -45.0,
+    "impact_hold_sec": 0.25,
+    "impact_zoom_boost": 0.08,
+    "front_view_center_y": 685.0,
+    "smart_framing_enabled": true,
+    "smart_framing_ref_dx_px": 500.0,
+    "smart_framing_edge_margin_pct": 0.18,
+    "smart_framing_actor_padding_px": 35.0,
+    "smart_framing_bottom_margin_pct": 0.12,
+    "smart_framing_target_top_margin_px": 60.0
+  },
+  "rebound": {
+    "effective_gravity_px": 820.0,
+    "header_arc_min_px": 130.0,
+    "header_arc_max_px": 250.0,
+    "volley_arc_min_px": 60.0,
+    "volley_arc_max_px": 150.0,
+    "receive_arc_min_px": 50.0,
+    "receive_arc_max_px": 130.0
+  },
+  "short_corner": {
+    "short_pass_flight_dur_sec": 0.45,
+    "receive_dur_sec": 0.35,
+    "turn_dur_sec": 0.35,
+    "cross_dribble_meters": 3.5,
+    "cross_dribble_dur_sec": 0.50,
+    "edge_layoff_pass_speed_px_s": 750.0,
+    "edge_layoff_min_flight_sec": 0.40,
+    "edge_layoff_max_flight_sec": 0.85,
+    "striker_run_in_lead_m": 3.5,
+    "shooter_run_in_offset_m": 7.0,
+    "cut_inside_dribble_min_dur_sec": 0.40,
+    "cut_inside_dribble_max_dur_sec": 1.20
+  }
+}

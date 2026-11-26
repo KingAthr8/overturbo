@@ -1,0 +1,29 @@
+{
+  "player_id": "mittelstaedt_fixed",
+  "player_ident": "mittelstaedt_fixed",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/mittelstaedt_fixed.png",
+  "skin": {
+    "tint_hex": "#CD9378"
+  },
+  "hair": {
+    "type": "quiff_2",
+    "tint_hex": "#503C2C"
+  },
+  "gloves": {
+    "tint_hex": "#CD9378"
+  },
+  "hands": {
+    "tint_hex": "#CD9378"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "body_type": "slim"
+}

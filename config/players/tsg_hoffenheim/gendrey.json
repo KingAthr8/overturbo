@@ -1,0 +1,28 @@
+{
+  "player_id": "gendrey",
+  "player_ident": "gendrey",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 179,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/gendrey.png",
+  "skin": {
+    "tint_hex": "#BF8E6C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#BF8E6C"
+  },
+  "hands": {
+    "tint_hex": "#BF8E6C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

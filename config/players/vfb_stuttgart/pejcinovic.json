@@ -1,0 +1,29 @@
+{
+  "player_id": "pejcinovic",
+  "player_ident": "pejcinovic",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 189,
+  "body_type": "muscular",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/vfb_stuttgart/pejcinovic.png",
+  "skin": {
+    "tint_hex": "#F0C3A0"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#423429"
+  },
+  "gloves": {
+    "tint_hex": "#F0C3A0"
+  },
+  "hands": {
+    "tint_hex": "#F0C3A0"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

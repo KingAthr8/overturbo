@@ -1,0 +1,2123 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import sys
+import subprocess
+import re
+import uuid
+import zlib
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+import numpy as np
+from PIL import Image
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from engine.ffmpeg_expr import escape_ffmpeg_text, safe_expr, piecewise, build_scale_from_y_expr
+
+def load_json(path: str) -> Dict[str, Any]:
+    with open(path, "r", encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def norm_path(p: str) -> str:
+    return os.path.abspath(os.path.normpath(p))
+
+
+def ensure_exists(path: str, msg: str) -> None:
+    if not os.path.exists(path):
+        raise FileNotFoundError(f"{msg}: {path}")
+
+
+
+
+_DETECTED_ENCODER_CONFIG = None
+
+def get_optimal_encoder_args(ffmpeg_cmd: str, job: Dict[str, Any], paths: Dict[str, Any]) -> Tuple[str, List[str]]:
+    """
+    Ermittelt die optimalen FFmpeg-Encoding-Parameter:
+    1. Hardware-Beschleunigung via NVIDIA NVENC (z.B. auf Shadow PC oder RTX-Desktop)
+    2. Hardware-Beschleunigung via Intel QuickSync QSV (auf Intel Core / UHD / Iris iGPU)
+    3. Vollstaendig multithreadetes CPU-Encoding (libx264 mit -threads 0 und -preset veryfast)
+    Ermoeglicht optionalen Override via job['video_encoder'] oder paths['video_encoder'].
+    """
+    global _DETECTED_ENCODER_CONFIG
+
+    explicit = (job.get("video_encoder") or paths.get("video_encoder", "")).strip().lower()
+    if explicit and explicit != "auto":
+        if explicit == "h264_nvenc":
+            return "h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-pix_fmt", "yuv420p"]
+        elif explicit == "h264_qsv":
+            return "h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12"]
+        elif explicit == "libx264":
+            return "libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "0"]
+
+    if _DETECTED_ENCODER_CONFIG is not None:
+        return _DETECTED_ENCODER_CONFIG
+
+    # 1. Test NVIDIA NVENC (256x256 >= NVIDIA minimum hardware frame size 145x49)
+    try:
+        r = subprocess.run(
+            [
+                ffmpeg_cmd, "-y", "-f", "lavfi", "-i", "nullsrc=s=256x256:d=0.05",
+                "-c:v", "h264_nvenc", "-pix_fmt", "yuv420p", "-f", "null", "-",
+            ],
+            capture_output=True, timeout=2.0
+        )
+        if r.returncode == 0:
+            print("[FFmpeg] Hardware-Beschleunigung aktiviert: NVIDIA NVENC (h264_nvenc)", flush=True)
+            _DETECTED_ENCODER_CONFIG = ("h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-pix_fmt", "yuv420p"])
+            return _DETECTED_ENCODER_CONFIG
+    except Exception:
+        pass
+
+    # 2. Test Intel QuickSync (QSV)
+    try:
+        r = subprocess.run(
+            [
+                ffmpeg_cmd, "-y", "-f", "lavfi", "-i", "nullsrc=s=256x256:d=0.05",
+                "-c:v", "h264_qsv", "-pix_fmt", "nv12", "-f", "null", "-",
+            ],
+            capture_output=True, timeout=2.0
+        )
+        if r.returncode == 0:
+            print("[FFmpeg] Hardware-Beschleunigung aktiviert: Intel QuickSync (h264_qsv)", flush=True)
+            _DETECTED_ENCODER_CONFIG = ("h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12"])
+            return _DETECTED_ENCODER_CONFIG
+    except Exception:
+        pass
+
+    # 3. CPU Multi-Threading Fallback (-threads 0 nutzt alle verfuegbaren CPU-Kerne)
+    print("[FFmpeg] Nutze Multi-Threaded libx264 (alle CPU-Kerne)", flush=True)
+    _DETECTED_ENCODER_CONFIG = ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "0"])
+    return _DETECTED_ENCODER_CONFIG
+
+
+STATIC_BG_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def parse_hex_rgb(hex_str: Any, fallback: Tuple[int, int, int] = (27, 127, 73)) -> Tuple[int, int, int]:
+    """Wandelt einen Hex-Farbstring (#RRGGBB oder #RGB) sicher in ein RGB-Tupel (0..255) um."""
+    s = str(hex_str or "").strip().lstrip("#")
+    if len(s) == 3 and all(c in "0123456789abcdefABCDEF" for c in s):
+        s = "".join(c * 2 for c in s)
+    if len(s) == 6 and all(c in "0123456789abcdefABCDEF" for c in s):
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    return fallback
+
+
+def rgb_to_hex(rgb: Tuple[int, int, int]) -> str:
+    return f"#{int(rgb[0]):02X}{int(rgb[1]):02X}{int(rgb[2]):02X}"
+
+
+def _resolve_clubs_dir(paths: Dict[str, Any]) -> Path:
+    explicit = paths.get("clubs_dir")
+    if explicit:
+        p = Path(explicit)
+        if p.is_absolute():
+            return p
+        proj = Path(paths.get("project_root") or Path(__file__).resolve().parent.parent)
+        return proj / p
+    proj_root = paths.get("project_root")
+    base_root = Path(proj_root) if proj_root else Path(__file__).resolve().parent.parent
+    return base_root / "config" / "clubs"
+
+
+def resolve_club_stadium_colors(
+    home_club: Optional[str],
+    paths: Dict[str, Any],
+    job: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, Tuple[int, int, int], Tuple[int, int, int]]:
+    """
+    Ermittelt den normalisierten Club-Slug sowie Primaer- und Sekundaerfarbe (RGB 0..255)
+    aus job['stadium_colors'] oder config/clubs/<home_club>.json (inkl. Kit-Fallback).
+    """
+    raw_club = str(home_club or "").strip().lower().replace(" ", "_").replace("-", "_")
+    safe_club = re.sub(r"[^a-z0-9_]+", "", raw_club).strip("_") or "werder_bremen"
+
+    override = (job or {}).get("stadium_colors")
+    if isinstance(override, dict) and (override.get("primary") or override.get("secondary")):
+        prim = parse_hex_rgb(override.get("primary"), (27, 127, 73))
+        sec = parse_hex_rgb(override.get("secondary"), (255, 255, 255))
+        return safe_club, prim, sec
+
+    clubs_dir = _resolve_clubs_dir(paths)
+    club_file = clubs_dir / f"{safe_club}.json"
+    if not club_file.is_file() and clubs_dir.is_dir():
+        for cand in sorted(clubs_dir.glob("*.json")):
+            stem_norm = cand.stem.lower()
+            if safe_club in stem_norm or stem_norm in safe_club:
+                club_file = cand
+                safe_club = stem_norm
+                break
+
+    if club_file.is_file():
+        try:
+            club_cfg = load_json(str(club_file))
+            sc = club_cfg.get("stadium_colors")
+            if isinstance(sc, dict) and sc.get("primary"):
+                prim = parse_hex_rgb(sc.get("primary"), (27, 127, 73))
+                sec = parse_hex_rgb(sc.get("secondary", "#FFFFFF"), (255, 255, 255))
+                return safe_club, prim, sec
+
+            kits = club_cfg.get("kits") or {}
+            home_kit = kits.get("home") or {}
+            away_kit = kits.get("away") or {}
+            prim = parse_hex_rgb(home_kit.get("shirt", "#1B7F49"), (27, 127, 73))
+            sec = parse_hex_rgb(home_kit.get("shorts", "#FFFFFF"), (255, 255, 255))
+            if prim == sec:
+                away_shirt = away_kit.get("shirt")
+                if away_shirt:
+                    away_rgb = parse_hex_rgb(away_shirt, sec)
+                    if away_rgb != prim:
+                        if prim in ((255, 255, 255), (0, 0, 0)):
+                            prim, sec = away_rgb, prim
+                        else:
+                            sec = away_rgb
+                if prim == sec:
+                    num_col = str(home_kit.get("numbers_color", "white")).strip().lower()
+                    sec = (24, 26, 31) if num_col == "black" else (255, 255, 255)
+            return safe_club, prim, sec
+        except Exception as exc:
+            print(f"[WARN] Konnte Vereinsfarben fuer '{safe_club}' nicht laden: {exc}", flush=True)
+
+    return safe_club, (27, 127, 73), (255, 255, 255)
+
+
+def compute_stadium_plate_hash(
+    bg_files: List[Path],
+    w: int,
+    h: int,
+    extra_files: Optional[List[Path]] = None,
+    extra_meta: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Berechnet einen deterministischen Kurz-Hash ueber Zielaufloesung, beteiligte Hintergrunddateien und Vereinsfarben."""
+    entries = []
+    for f in list(bg_files) + list(extra_files or []):
+        if not f.is_file():
+            continue
+        rp = f.resolve()
+        st = rp.stat()
+        entries.append([f.name, int(st.st_size), round(float(st.st_mtime), 3)])
+    payload_dict: Dict[str, Any] = {"w": int(w), "h": int(h), "files": entries}
+    if extra_meta:
+        payload_dict["meta"] = extra_meta
+    payload = json.dumps(payload_dict, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:12]
+
+
+def _load_resized_rgba_np(path: Path, w: int, h: int) -> np.ndarray:
+    resample_mode = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+    with Image.open(path) as im:
+        rgba = im.convert("RGBA")
+        if rgba.size != (int(w), int(h)):
+            rgba = rgba.resize((int(w), int(h)), resample_mode)
+        return np.array(rgba, dtype=np.uint8)
+
+
+def _tint_stadium_tribune_np(
+    base_rgba: np.ndarray,
+    mask_prim_rgba: Optional[np.ndarray],
+    mask_sec_rgba: Optional[np.ndarray],
+    primary_rgb: Tuple[int, int, int],
+    secondary_rgb: Tuple[int, int, int],
+) -> np.ndarray:
+    """
+    Faerbt die neutral-graustufig gebackene 3D-Tribuene (`tribune_base`) anhand der 3D-Holdout-Masken
+    (`tribune_mask_primary` & `tribune_mask_secondary`) unter vollstaendigem Erhalt von EEVEE-Schattenwurf,
+    Dach-Abschattung, Stoff-Falten und Fan-Varianz ein.
+    """
+    rgb = base_rgba[..., :3].astype(np.float32) / 255.0
+    alpha_out = base_rgba[..., 3:4].astype(np.float32) / 255.0
+    lum = 0.299 * rgb[..., 0] + 0.587 * rgb[..., 1] + 0.114 * rgb[..., 2]
+
+    for mask_arr, target_rgb in ((mask_prim_rgba, primary_rgb), (mask_sec_rgba, secondary_rgb)):
+        if mask_arr is None:
+            continue
+        m_alpha = mask_arr[..., 3].astype(np.float32) / 255.0
+        if not np.any(m_alpha > 0.004):
+            continue
+        m_val = mask_arr[..., 0].astype(np.float32) / 255.0
+        shade = np.clip((lum / 0.54) * (0.76 + 0.28 * m_val), 0.15, 1.34)
+        spec_lift = np.clip((shade - 1.0) * 0.28, 0.0, 0.14)
+        c_vec = np.array(target_rgb, dtype=np.float32) / 255.0
+        tinted = np.clip(
+            c_vec[None, None, :] * np.minimum(shade, 1.08)[..., None] + spec_lift[..., None],
+            0.0,
+            1.0,
+        )
+        w_blend = m_alpha[..., None]
+        rgb = rgb * (1.0 - w_blend) + tinted * w_blend
+        alpha_out = np.maximum(alpha_out, w_blend)
+
+    out = np.empty_like(base_rgba)
+    out[..., :3] = np.clip(np.round(rgb * 255.0), 0, 255).astype(np.uint8)
+    out[..., 3:4] = np.clip(np.round(alpha_out * 255.0), 0, 255).astype(np.uint8)
+    return out
+
+
+def _select_pitch_files_for_stadium_layers(bg_files: List[Path]) -> List[Path]:
+    """Schliesst alte opake Platzhalter-Tribuenen (`1.png`) aus, sobald echte 3D-`stadium_layers` vorliegen."""
+    filtered = [f for f in bg_files if f.stem.lower() != "1"]
+    return filtered if filtered else bg_files
+
+
+def find_prebaked_club_stadium_asset(
+    backgrounds_root: Optional[Path],
+    home_club: Optional[str],
+    plate_view_id: str,
+    w: int,
+    h: int,
+    kind: str = "png",
+) -> Optional[Path]:
+    """
+    Sucht nach vorab gebackenen AOT-Stadion-Assets unter `assets/backgrounds/clubs/<club_slug>/`.
+    Priorisiert dateigenaue Aufloesung vor allgemeinem Master-Asset.
+    """
+    if not home_club or backgrounds_root is None:
+        return None
+    safe_club = re.sub(r"[^a-z0-9_]+", "", str(home_club).lower().replace(" ", "_").replace("-", "_")).strip("_")
+    if not safe_club:
+        return None
+
+    clubs_root = backgrounds_root / "clubs"
+    club_dir = clubs_root / safe_club
+    if not club_dir.is_dir() and clubs_root.is_dir():
+        best_dir: Optional[Path] = None
+        best_len = -1
+        for cand_dir in sorted(clubs_root.iterdir()):
+            if not cand_dir.is_dir():
+                continue
+            dn = cand_dir.name.lower()
+            if (safe_club in dn or dn in safe_club) and len(dn) > best_len:
+                best_dir = cand_dir
+                best_len = len(dn)
+        if best_dir is not None:
+            club_dir = best_dir
+    if not club_dir.is_dir():
+        return None
+
+    if kind == "mp4":
+        candidates = [
+            club_dir / f"{plate_view_id}_{int(w)}x{int(h)}_loop4s.mp4",
+            club_dir / f"{plate_view_id}_loop4s.mp4",
+        ]
+    else:
+        candidates = [
+            club_dir / f"{plate_view_id}_{int(w)}x{int(h)}.png",
+            club_dir / f"{plate_view_id}.png",
+        ]
+
+    for cand in candidates:
+        if cand.is_file() and cand.stat().st_size > 1000:
+            return cand
+    return None
+
+
+def get_or_build_stadium_master_plate(
+    view_id: str,
+    bg_files: List[Path],
+    w: int,
+    h: int,
+    cache_dir: Path,
+    stadium_layers_dir: Optional[Path] = None,
+    home_club: Optional[str] = None,
+    paths: Optional[Dict[str, Any]] = None,
+    job: Optional[Dict[str, Any]] = None,
+) -> Path:
+    """
+    Fuehrt statische Stadion-Hintergrundlayer einmalig in der Zielaufloesung w x h zu einer gecachten
+    Master-Plate zusammen:
+    - Mit `stadium_layers/tribune_base.png`: Vereins-geskinnte 3D-Tribuene + Rasen unter
+      `cache/stadium_plates/<view_id>_<club>_<w>x<h>_<hash>.png`.
+    - Ohne `stadium_layers`: Legacy-Stack unter `cache/stadium_plates/<view_id>_<w>x<h>_<hash>.png`.
+    """
+    safe_view = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(view_id or "view")).strip("_") or "view"
+    has_3d_tribune = (
+        stadium_layers_dir is not None
+        and stadium_layers_dir.is_dir()
+        and (stadium_layers_dir / "tribune_base.png").is_file()
+    )
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    resample_mode = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+
+    if has_3d_tribune:
+        assert stadium_layers_dir is not None
+        club_slug, prim_rgb, sec_rgb = resolve_club_stadium_colors(home_club, paths or {}, job=job)
+        pitch_files = _select_pitch_files_for_stadium_layers(bg_files)
+        base_p = stadium_layers_dir / "tribune_base.png"
+        mask_p = stadium_layers_dir / "tribune_mask_primary.png"
+        mask_s = stadium_layers_dir / "tribune_mask_secondary.png"
+        extra_layer_files = [p for p in (base_p, mask_p, mask_s) if p.is_file()]
+        plate_hash = compute_stadium_plate_hash(
+            pitch_files,
+            w,
+            h,
+            extra_files=extra_layer_files,
+            extra_meta={
+                "club": club_slug,
+                "primary": rgb_to_hex(prim_rgb),
+                "secondary": rgb_to_hex(sec_rgb),
+                "mode": "3d_tribune_v1",
+            },
+        )
+        plate_path = cache_dir / f"{safe_view}_{club_slug}_{int(w)}x{int(h)}_{plate_hash}.png"
+        if plate_path.is_file() and plate_path.stat().st_size > 0:
+            return plate_path
+
+        base_np = _load_resized_rgba_np(base_p, w, h)
+        mp_np = _load_resized_rgba_np(mask_p, w, h) if mask_p.is_file() else None
+        ms_np = _load_resized_rgba_np(mask_s, w, h) if mask_s.is_file() else None
+        skinned_np = _tint_stadium_tribune_np(base_np, mp_np, ms_np, prim_rgb, sec_rgb)
+
+        canvas_rgba = Image.new("RGBA", (int(w), int(h)), (0, 0, 0, 255))
+        canvas_rgba = Image.alpha_composite(canvas_rgba, Image.fromarray(skinned_np, mode="RGBA"))
+        for pf in pitch_files:
+            with Image.open(pf) as im:
+                layer_rgba = im.convert("RGBA")
+                if layer_rgba.size != (int(w), int(h)):
+                    layer_rgba = layer_rgba.resize((int(w), int(h)), resample_mode)
+            canvas_rgba = Image.alpha_composite(canvas_rgba, layer_rgba)
+    else:
+        plate_hash = compute_stadium_plate_hash(bg_files, w, h)
+        if home_club:
+            safe_club = re.sub(r"[^a-z0-9_]+", "", str(home_club).lower().replace("-", "_")).strip("_")
+            plate_name = f"{safe_view}_{safe_club}_{int(w)}x{int(h)}_{plate_hash}.png" if safe_club else f"{safe_view}_{int(w)}x{int(h)}_{plate_hash}.png"
+        else:
+            plate_name = f"{safe_view}_{int(w)}x{int(h)}_{plate_hash}.png"
+        plate_path = cache_dir / plate_name
+        if plate_path.is_file() and plate_path.stat().st_size > 0:
+            return plate_path
+
+        canvas_rgba = Image.new("RGBA", (int(w), int(h)), (0, 0, 0, 255))
+        for bg_file in bg_files:
+            with Image.open(bg_file) as im:
+                layer_rgba = im.convert("RGBA")
+                if layer_rgba.size != (int(w), int(h)):
+                    layer_rgba = layer_rgba.resize((int(w), int(h)), resample_mode)
+            canvas_rgba = Image.alpha_composite(canvas_rgba, layer_rgba)
+
+    plate_rgb = canvas_rgba.convert("RGB")
+    tmp_path = cache_dir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:8]}_{plate_path.name}"
+    try:
+        plate_rgb.save(tmp_path, format="PNG", compress_level=3)
+        os.replace(tmp_path, plate_path)
+    finally:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+
+    return plate_path
+
+
+def get_or_build_stadium_crowd_loop_mp4(
+    view_id: str,
+    bg_files: List[Path],
+    stadium_layers_dir: Path,
+    w: int,
+    h: int,
+    fps: int,
+    cache_dir: Path,
+    ffmpeg_cmd: str,
+    paths: Dict[str, Any],
+    home_club: Optional[str] = None,
+    job: Optional[Dict[str, Any]] = None,
+    loop_duration_sec: float = 4.0,
+) -> Path:
+    """
+    Modus 2 – Lebendiger 4-Sekunden-`.mp4`-Stadion-Loop (Broadcast-Dynamik):
+    Erzeugt pro Verein/View einen nahtlosen 4s-`.mp4`-Loop (wogende Bewegung in den Zuschauer-Reihen,
+    wehende Blockfahnen, dezente Kamerablitze auf den Raengen und animierte LED-Banden) zur Einbindung
+    ueber den `-stream_loop -1` `.mp4`-Background-Pfad.
+    """
+    w_even = int(w) + (int(w) % 2)
+    h_even = int(h) + (int(h) % 2)
+    fps_int = max(1, int(fps or 25))
+    num_frames = max(8, int(round(float(loop_duration_sec) * fps_int)))
+
+    safe_view = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(view_id or "view")).strip("_") or "view"
+    club_slug, prim_rgb, sec_rgb = resolve_club_stadium_colors(home_club, paths or {}, job=job)
+    pitch_files = _select_pitch_files_for_stadium_layers(bg_files)
+
+    base_p = stadium_layers_dir / "tribune_base.png"
+    mask_p = stadium_layers_dir / "tribune_mask_primary.png"
+    mask_s = stadium_layers_dir / "tribune_mask_secondary.png"
+    mask_flags_p = stadium_layers_dir / "tribune_mask_flags.png"
+    mask_crowd_p = stadium_layers_dir / "tribune_mask_crowd.png"
+    mask_led_p = stadium_layers_dir / "tribune_mask_led.png"
+
+    extra_files = [p for p in (base_p, mask_p, mask_s, mask_flags_p, mask_crowd_p, mask_led_p) if p.is_file()]
+    loop_hash = compute_stadium_plate_hash(
+        pitch_files,
+        w_even,
+        h_even,
+        extra_files=extra_files,
+        extra_meta={
+            "club": club_slug,
+            "primary": rgb_to_hex(prim_rgb),
+            "secondary": rgb_to_hex(sec_rgb),
+            "fps": fps_int,
+            "frames": num_frames,
+            "mode": "stadium_loop4s_v1",
+        },
+    )
+
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    loop_path = cache_dir / f"{safe_view}_{club_slug}_{w_even}x{h_even}_{loop_hash}_loop4s.mp4"
+    if loop_path.is_file() and loop_path.stat().st_size > 0:
+        return loop_path
+
+    base_np = _load_resized_rgba_np(base_p, w_even, h_even)
+    mp_np = _load_resized_rgba_np(mask_p, w_even, h_even) if mask_p.is_file() else None
+    ms_np = _load_resized_rgba_np(mask_s, w_even, h_even) if mask_s.is_file() else None
+    skinned_rgba = _tint_stadium_tribune_np(base_np, mp_np, ms_np, prim_rgb, sec_rgb)
+
+    pitch_canvas = Image.new("RGBA", (w_even, h_even), (0, 0, 0, 0))
+    resample_mode = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+    for pf in pitch_files:
+        with Image.open(pf) as im:
+            layer_rgba = im.convert("RGBA")
+            if layer_rgba.size != (w_even, h_even):
+                layer_rgba = layer_rgba.resize((w_even, h_even), resample_mode)
+        pitch_canvas = Image.alpha_composite(pitch_canvas, layer_rgba)
+    pitch_np = np.array(pitch_canvas, dtype=np.uint8)
+
+    master_canvas = Image.new("RGBA", (w_even, h_even), (0, 0, 0, 255))
+    master_canvas = Image.alpha_composite(master_canvas, Image.fromarray(skinned_rgba, mode="RGBA"))
+    master_canvas = Image.alpha_composite(master_canvas, pitch_canvas)
+    static_master_rgb = np.array(master_canvas.convert("RGB"), dtype=np.uint8)
+
+    crowd_a = (_load_resized_rgba_np(mask_crowd_p, w_even, h_even)[..., 3].astype(np.float32) / 255.0) if mask_crowd_p.is_file() else np.zeros((h_even, w_even), dtype=np.float32)
+    flags_a = (_load_resized_rgba_np(mask_flags_p, w_even, h_even)[..., 3].astype(np.float32) / 255.0) if mask_flags_p.is_file() else np.zeros((h_even, w_even), dtype=np.float32)
+    led_a = (_load_resized_rgba_np(mask_led_p, w_even, h_even)[..., 3].astype(np.float32) / 255.0) if mask_led_p.is_file() else np.zeros((h_even, w_even), dtype=np.float32)
+
+    visible_tribune = (pitch_np[..., 3] < 250) | (crowd_a > 0.05) | (flags_a > 0.05) | (led_a > 0.05)
+    ys_active = np.where(np.any(visible_tribune, axis=1))[0]
+    y_end = int(min(h_even, (ys_active[-1] + 6) if len(ys_active) > 0 else (h_even // 2)))
+
+    trib_roi_base = skinned_rgba[:y_end, :, :3].astype(np.float32)
+    pitch_roi_rgb = pitch_np[:y_end, :, :3].astype(np.float32)
+    pitch_roi_a = (pitch_np[:y_end, :, 3:4].astype(np.float32)) / 255.0
+    crowd_roi = np.clip(crowd_a[:y_end, :] * (1.0 - flags_a[:y_end, :]), 0.0, 1.0)
+    flags_roi = flags_a[:y_end, :]
+    led_roi = led_a[:y_end, :]
+
+    x_norm = np.linspace(0.0, 1.0, w_even, dtype=np.float32)[None, :]
+    y_norm = np.linspace(0.0, 1.0, max(1, y_end), dtype=np.float32)[:, None]
+
+    rng_seed = zlib.crc32(f"{safe_view}:{club_slug}".encode("utf-8")) & 0xFFFFFFFF
+    rng_np = np.random.default_rng(rng_seed)
+    cy_candidates, cx_candidates = np.where((crowd_roi > 0.55) & (pitch_roi_a[..., 0] < 0.1))
+    flashes: List[Tuple[int, int, int]] = []
+    if len(cy_candidates) > 0:
+        n_flashes = 22
+        pick_idx = rng_np.choice(len(cy_candidates), size=min(n_flashes, len(cy_candidates)), replace=False)
+        trig_frames = rng_np.integers(0, num_frames, size=len(pick_idx))
+        for idx_p, tf in zip(pick_idx, trig_frames):
+            flashes.append((int(cy_candidates[idx_p]), int(cx_candidates[idx_p]), int(tf)))
+
+    prim_vec = np.array(prim_rgb, dtype=np.float32)
+    sec_vec = np.array(sec_rgb, dtype=np.float32)
+    led_accent = 0.35 * prim_vec + 0.65 * sec_vec
+
+    _, enc_args = get_optimal_encoder_args(ffmpeg_cmd, job or {}, paths or {})
+    tmp_mp4 = cache_dir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:8]}_{loop_path.name}"
+    cmd = [
+        ffmpeg_cmd,
+        "-y",
+        "-nostdin",
+        "-v",
+        "warning",
+        "-f",
+        "rawvideo",
+        "-pix_fmt",
+        "rgb24",
+        "-s",
+        f"{w_even}x{h_even}",
+        "-r",
+        str(fps_int),
+        "-i",
+        "-",
+        *enc_args,
+        "-an",
+        str(tmp_mp4),
+    ]
+
+    frame_buf = static_master_rgb.copy()
+    proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        assert proc.stdin is not None
+        for f_idx in range(num_frames):
+            theta = (2.0 * math.pi * f_idx) / float(num_frames)
+            roi = trib_roi_base.copy()
+
+            if np.any(crowd_roi > 0.1) and y_end > 2:
+                shifted_up = np.vstack([trib_roi_base[2:, :, :], trib_roi_base[-2:, :, :]])
+                bounce_w = (0.5 + 0.5 * np.sin(2.0 * theta - x_norm * 8.0 + y_norm * 5.0)) * crowd_roi
+                roi = roi * (1.0 - 0.55 * bounce_w[..., None]) + shifted_up * (0.55 * bounce_w[..., None])
+                cheer_gain = 1.0 + 0.065 * np.sin(2.0 * theta - x_norm * 6.0) * crowd_roi
+                roi *= cheer_gain[..., None]
+
+            if np.any(flags_roi > 0.05):
+                dx = int(round(3.0 * math.sin(2.0 * theta)))
+                dy = int(round(2.0 * math.cos(2.0 * theta)))
+                warped_flag = np.roll(trib_roi_base, shift=(dy, dx), axis=(0, 1))
+                fold_wave = 1.0 + 0.16 * np.sin(2.0 * theta - x_norm * 26.0 + y_norm * 14.0)
+                warped_flag = np.clip(warped_flag * fold_wave[..., None], 0.0, 255.0)
+                fw = (flags_roi * 0.88)[..., None]
+                roi = roi * (1.0 - fw) + warped_flag * fw
+
+            if np.any(led_roi > 0.05):
+                led_pulse = 0.5 + 0.5 * np.sin(2.0 * theta - x_norm * 14.0)
+                led_glow = roi * (0.92 + 0.20 * led_pulse[..., None]) + (0.22 * led_pulse[..., None]) * led_accent[None, None, :]
+                lw = led_roi[..., None]
+                roi = roi * (1.0 - lw) + led_glow * lw
+
+            for fy, fx, trig in flashes:
+                dt = (f_idx - trig) % num_frames
+                if dt < 4:
+                    strength = 215.0 * (0.42 ** dt)
+                    y0_b, y1_b = max(0, fy - 3), min(y_end, fy + 4)
+                    x0_b, x1_b = max(0, fx - 3), min(w_even, fx + 4)
+                    yy, xx = np.ogrid[y0_b:y1_b, x0_b:x1_b]
+                    kern = np.exp(-((yy - fy) ** 2 + (xx - fx) ** 2) / 3.2).astype(np.float32)
+                    roi[y0_b:y1_b, x0_b:x1_b, :] += (strength * kern)[..., None]
+
+            comp_roi = roi * (1.0 - pitch_roi_a) + pitch_roi_rgb * pitch_roi_a
+            frame_buf[:y_end, :, :] = np.clip(np.round(comp_roi), 0, 255).astype(np.uint8)
+            proc.stdin.write(frame_buf.tobytes())
+
+        proc.stdin.close()
+        stderr_bytes = proc.stderr.read() if proc.stderr else b""
+        rc = proc.wait(timeout=60)
+        if rc != 0:
+            raise RuntimeError(f"FFmpeg stadium loop encode failed (rc={rc}): {stderr_bytes.decode('utf-8', errors='replace')}")
+        os.replace(tmp_mp4, loop_path)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+        if tmp_mp4.exists():
+            try:
+                tmp_mp4.unlink()
+            except OSError:
+                pass
+
+    return loop_path
+
+
+def resolve_stadium_plate_cache_dir(paths: Dict[str, Any]) -> Path:
+    """Ermittelt das Cache-Verzeichnis fuer Stadion-Master-Plates portabel ohne Hardcoding."""
+    explicit_dir = paths.get("stadium_plate_cache_dir")
+    if explicit_dir:
+        return Path(explicit_dir)
+    proj_root = paths.get("project_root")
+    base_root = Path(proj_root) if proj_root else Path(__file__).resolve().parent.parent
+    return base_root / "cache" / "stadium_plates"
+
+
+def _has_time_var(expr: Any) -> bool:
+    """Return True if an FFmpeg expression references the time variable 't'."""
+    return bool(re.search(r"\bt\b", str(expr or "")))
+
+
+def _fold_const_expr(expr: str) -> str:
+    """Evaluate a time-independent arithmetic expression to a compact float literal."""
+    cleaned = str(expr).strip()
+    if _has_time_var(cleaned) or not re.fullmatch(r"[0-9eE+\-*/().\s]+", cleaned):
+        return cleaned
+    try:
+        val = round(float(eval(cleaned, {"__builtins__": {}})), 6)
+        formatted = f"{val:.6f}".rstrip("0").rstrip(".")
+        return formatted or "0"
+    except Exception:
+        return cleaned
+
+
+_FULLSCREEN_BBOX_CACHE: Dict[Tuple[str, int, int, int], Optional[Tuple[int, int, int, int]]] = {}
+
+
+def _get_static_fullscreen_alpha_crop(
+    img_path: str,
+    w: int,
+    h: int,
+    pad_px: int = 4,
+) -> Optional[Tuple[int, int, int, int]]:
+    """
+    For a static fullscreen RGBA image matching `(w, h)` whose non-transparent pixels occupy
+    < 65% of the canvas (e.g. goal net / crossbar masks at ~2% area), return an even-aligned
+    tight `(x, y, cw, ch)` crop box so FFmpeg `overlay` skips 95%+ empty transparent pixels
+    with 100% bit-identical output.
+    """
+    try:
+        st = os.stat(img_path)
+        key = (img_path, st.st_mtime_ns, int(w), int(h))
+        if key in _FULLSCREEN_BBOX_CACHE:
+            return _FULLSCREEN_BBOX_CACHE[key]
+        with Image.open(img_path) as im:
+            if im.size != (int(w), int(h)) or ("A" not in im.getbands()):
+                _FULLSCREEN_BBOX_CACHE[key] = None
+                return None
+            bb = im.getchannel("A").getbbox()
+            if not bb:
+                _FULLSCREEN_BBOX_CACHE[key] = None
+                return None
+            bx0 = max(0, ((bb[0] - pad_px) // 2) * 2)
+            by0 = max(0, ((bb[1] - pad_px) // 2) * 2)
+            bx1 = min(int(w) - (int(w) % 2), ((bb[2] + pad_px + 1) // 2) * 2)
+            by1 = min(int(h) - (int(h) % 2), ((bb[3] + pad_px + 1) // 2) * 2)
+            bw, bh = bx1 - bx0, by1 - by0
+            if bw >= 2 and bh >= 2 and (bw * bh) < int(0.65 * w * h):
+                res = (bx0, by0, bw, bh)
+            else:
+                res = None
+            _FULLSCREEN_BBOX_CACHE[key] = res
+            return res
+    except Exception:
+        return None
+
+
+def _resolve_layer_scale_and_flags(
+    layer: Dict[str, Any],
+    png: str,
+    is_loop: bool,
+    duration: float,
+    preview_png: bool,
+) -> Dict[str, Any]:
+    """Precompute scale expressions and static vs. dynamic properties for a composite layer."""
+    placement = layer.get("placement", {})
+    scale_mul = float(placement.get("scale_mul", 1.0))
+    scale_y_mul = float(placement.get("scale_y", 1.0))
+    use_projection_scale = bool(placement.get("use_projection_scale", False))
+    kind = str(placement.get("kind", "")).strip().lower()
+
+    ts = float(layer.get("t_start", 0.0))
+    te = float(layer.get("t_end", duration))
+
+    anim_cfg = layer.get("anim", {})
+    pos = anim_cfg.get("pos") or None
+    if pos:
+        if "ground_y" in pos[0]:
+            y_world_expr_base = piecewise(pos, "ground_y", "t")
+        else:
+            y_world_expr_base = piecewise(pos, "y", "t")
+    else:
+        y_world_expr_base = "0"
+
+    final_scale_expr = str(scale_mul)
+    if use_projection_scale:
+        projection_cfg = placement.get("scale_from_y")
+        if projection_cfg:
+            proj_expr = build_scale_from_y_expr(y_world_expr_base, projection_cfg, "1.0")
+            final_scale_expr = f"({scale_mul})*({proj_expr})"
+
+    if "scale" in anim_cfg and anim_cfg["scale"]:
+        scale_anim_expr = piecewise(anim_cfg["scale"], "s", "t")
+        final_scale_expr = f"({final_scale_expr})*({scale_anim_expr})"
+
+    final_scale_expr = _fold_const_expr(final_scale_expr)
+    is_dynamic_scale = _has_time_var(final_scale_expr) and (kind != "fullscreen")
+    is_seq = "%04d" in png
+    has_rot = (not is_seq) and bool(anim_cfg.get("rot"))
+    is_static_single = (not is_seq) and (not is_dynamic_scale) and (not has_rot)
+    use_ram_loop = is_seq and is_loop and (not is_dynamic_scale) and (not has_rot) and (not preview_png)
+    use_ram_loop_dyn = is_seq and is_loop and is_dynamic_scale and (not has_rot) and (not preview_png)
+
+    return {
+        "placement": placement,
+        "scale_mul": scale_mul,
+        "scale_y_mul": scale_y_mul,
+        "kind": kind,
+        "ts": ts,
+        "te": te,
+        "anim_cfg": anim_cfg,
+        "pos": pos,
+        "final_scale_expr": final_scale_expr,
+        "is_dynamic_scale": is_dynamic_scale,
+        "is_seq": is_seq,
+        "has_rot": has_rot,
+        "is_static_single": is_static_single,
+        "use_ram_loop": use_ram_loop,
+        "use_ram_loop_dyn": use_ram_loop_dyn,
+    }
+
+
+def _eval_piecewise_kf(keys: List[Dict[str, Any]], field: str, t: float) -> float:
+    """Evaluate a piecewise keyframe track in Python matching `engine.ffmpeg_expr.piecewise`."""
+    if not keys:
+        return 0.0
+    clean = sorted(
+        [(float(k["t"]), float(k[field]), str(k.get("ease", "linear"))) for k in keys if field in k],
+        key=lambda x: x[0],
+    )
+    if not clean:
+        return 0.0
+    if t <= clean[0][0]:
+        return clean[0][1]
+    for i in range(len(clean) - 1):
+        t0, v0, ease0 = clean[i]
+        t1, v1, _ = clean[i + 1]
+        if t <= t1:
+            dt = t1 - t0
+            if dt <= 1e-9:
+                return v1
+            p = max(0.0, min(1.0, (t - t0) / dt))
+            if ease0 == "ease_in_out":
+                fac = 0.5 - 0.5 * math.cos(math.pi * p)
+            elif ease0 == "ease_in":
+                fac = 1.0 - math.cos(0.5 * math.pi * p)
+            elif ease0 == "ease_out":
+                fac = math.sin(0.5 * math.pi * p)
+            else:
+                fac = p
+            return v0 + (v1 - v0) * fac
+    return clean[-1][1]
+
+
+def _camera_viewport_at(
+    cam: Dict[str, Any],
+    w: int,
+    h: int,
+    t: float,
+) -> Tuple[float, float, float, float, float]:
+    """Return `(x0, y0, crop_w, crop_h, eff_zoom)` of the camera frustum in canvas pixels at time `t`."""
+    cam_w = int(cam["w"]) + (int(cam["w"]) % 2)
+    cam_h = int(cam["h"]) + (int(cam["h"]) % 2)
+    base_zoom = max(cam_w / float(w), cam_h / float(h))
+    anim = cam.get("anim") or {}
+    raw_z = _eval_piecewise_kf(anim.get("zoom") or [], "zoom", t) if anim.get("zoom") else 1.0
+    eff_zoom = min(10.0, max(1.0, raw_z)) * base_zoom
+    cx = _eval_piecewise_kf(anim.get("pos") or [], "x", t) if anim.get("pos") else (w * 0.5)
+    cy = _eval_piecewise_kf(anim.get("pos") or [], "y", t) if anim.get("pos") else (h * 0.5)
+    cw = min(float(w), cam_w / eff_zoom)
+    ch = min(float(h), cam_h / eff_zoom)
+    x0 = max(0.0, min(float(w) - cw, cx - cw * 0.5))
+    y0 = max(0.0, min(float(h) - ch, cy - ch * 0.5))
+    return x0, y0, cw, ch, eff_zoom
+
+
+def _compute_layer_camera_visibility(
+    layer: Dict[str, Any],
+    meta: Dict[str, Any],
+    cam: Optional[Dict[str, Any]],
+    w: int,
+    h: int,
+    duration: float,
+    fps: int,
+    margin_px: float = 250.0,
+) -> Optional[Tuple[float, float]]:
+    """
+    Check if a non-fullscreen layer intersects the camera frustum (+ `margin_px`) during `[ts, te]`.
+    Returns:
+      - `None` if guaranteed completely off-screen for the entire `[ts, te]` window (safe to cull).
+      - `(ts, clipped_te)` where `clipped_te <= te` if the layer leaves the frustum permanently
+        before `te` (never shifts `ts` so animation phase stays 100% identical).
+    """
+    if not cam or meta["kind"] == "fullscreen":
+        return (meta["ts"], meta["te"])
+    pos = meta.get("pos")
+    if not pos:
+        return (meta["ts"], meta["te"])
+
+    ts = float(meta["ts"])
+    te = float(meta["te"])
+    t_lo = max(0.0, ts)
+    t_hi = min(float(duration), te)
+    if t_hi < t_lo:
+        return None
+
+    # Include extra slack for bounce/wobble animations if configured
+    anim_cfg = meta.get("anim_cfg") or {}
+    extra_y = 0.0
+    if isinstance(anim_cfg.get("bounce"), dict):
+        extra_y += abs(float(anim_cfg["bounce"].get("amplitude", 0.0)))
+    if isinstance(anim_cfg.get("wobble"), dict):
+        extra_y += abs(float(anim_cfg["wobble"].get("amplitude", 0.0)))
+
+    mx = float(margin_px)
+    my = float(margin_px) + extra_y
+    has_gy = "ground_y" in pos[0]
+
+    step_dt = 1.0 / max(1, int(fps))
+    n_steps = max(2, int(math.ceil((t_hi - t_lo) / step_dt)))
+    last_vis_t: Optional[float] = None
+    for k in range(n_steps + 1):
+        t = t_lo + (t_hi - t_lo) * (k / float(n_steps))
+        px = _eval_piecewise_kf(pos, "x", t)
+        py = _eval_piecewise_kf(pos, "y", t)
+        gy = _eval_piecewise_kf(pos, "ground_y", t) if has_gy else py
+        vx0, vy0, vcw, vch, _ = _camera_viewport_at(cam, w, h, t)
+        vx1 = vx0 + vcw
+        vy1 = vy0 + vch
+        in_x = (vx0 - mx) <= px <= (vx1 + mx)
+        in_y = ((vy0 - my) <= py <= (vy1 + my)) or ((vy0 - my) <= gy <= (vy1 + my))
+        if in_x and in_y:
+            last_vis_t = t
+
+    if last_vis_t is None:
+        return None
+
+    # Keep a small temporal tail pad (3 frames) so exit is always smooth and conservative
+    clipped_te = min(te, last_vis_t + (3.0 / max(1, int(fps))))
+    return (ts, max(ts + (1.0 / max(1, int(fps))), clipped_te))
+
+
+def _append_layer_input_args(
+    args: List[str],
+    png: str,
+    start: int,
+    fps: int,
+    canvas_duration: float,
+    preview_png: bool,
+    is_loop: bool,
+    meta: Dict[str, Any],
+) -> int:
+    """Append optimal FFmpeg input flags for a layer stream (strictly trimmed to active window)."""
+    ts = meta["ts"]
+    te = meta["te"]
+    is_seq = meta["is_seq"]
+    if meta["is_static_single"]:
+        idx = args.count("-i")
+        args += ["-framerate", str(fps), "-i", png]
+        return idx
+
+    active_dur = round(max(1.0 / fps, min(canvas_duration, te) - ts + (2.0 / fps)), 4)
+
+    if meta["use_ram_loop"] or meta.get("use_ram_loop_dyn"):
+        # Decode each frame of the loop sequence AT MOST once (capped at active window duration)
+        if not preview_png:
+            args += ["-t", str(active_dur)]
+        idx = args.count("-i")
+        args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
+        return idx
+
+    if preview_png and ts > 0:
+        args += ["-itsoffset", str(ts)]
+
+    if not preview_png:
+        # Strictly trim ALL active streams (including non-looping sequences!) to [ts, te]
+        args += ["-t", str(active_dur)]
+
+    idx = args.count("-i")
+    if is_seq:
+        if is_loop:
+            args += ["-loop", "1"]
+        args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
+    else:
+        args += ["-loop", "1", "-framerate", str(fps), "-i", png]
+    return idx
+
+
+def _build_camera_segments(
+    zoom_kfs: List[Dict[str, Any]],
+    fps: int,
+    duration: float,
+) -> List[Tuple[str, Optional[float], int, int]]:
+    """
+    Partition `[0, total_frames)` into contiguous `("const", raw_z, f0, f1)` and
+    `("ramp", None, f0, f1)` frame spans with zero gaps and zero overlaps.
+    """
+    total_frames = max(1, int(round(duration * fps)))
+    clean = sorted([(float(k["t"]), float(k["zoom"])) for k in zoom_kfs], key=lambda x: x[0])
+    if not clean:
+        return [("const", 1.0, 0, total_frames)]
+
+    # Build time intervals: (kind, z_val_or_None, t0, t1)
+    intervals: List[Tuple[str, Optional[float], float, float]] = []
+    if clean[0][0] > 1e-6:
+        intervals.append(("const", clean[0][1], 0.0, clean[0][0]))
+    for i in range(len(clean) - 1):
+        t0, z0 = clean[i]
+        t1, z1 = clean[i + 1]
+        if t1 - t0 <= 1e-6:
+            continue
+        if abs(z1 - z0) < 1e-4:
+            intervals.append(("const", z0, t0, t1))
+        else:
+            intervals.append(("ramp", None, t0, t1))
+    if clean[-1][0] < duration + 1e-6:
+        intervals.append(("const", clean[-1][1], clean[-1][0], duration + 1.0))
+
+    # Classify each frame f at exact global timestamp t = f / fps
+    spans: List[Tuple[str, Optional[float], int, int]] = []
+    for f in range(total_frames):
+        t = f / float(fps)
+        f_kind = "const"
+        f_z: Optional[float] = clean[-1][1]
+        matched = False
+        # First check exact match inside any constant interval (boundaries belong to const!)
+        for ikind, iz, it0, it1 in intervals:
+            if ikind == "const" and (it0 - 1e-9) <= t <= (it1 + 1e-9):
+                f_kind = "const"
+                f_z = iz
+                matched = True
+                break
+        if not matched:
+            for ikind, iz, it0, it1 in intervals:
+                if ikind == "ramp" and (it0 - 1e-9) <= t <= (it1 + 1e-9):
+                    f_kind = "ramp"
+                    f_z = None
+                    matched = True
+                    break
+
+        if spans and spans[-1][0] == f_kind and (
+            f_kind == "ramp"
+            or (spans[-1][1] is not None and f_z is not None and abs(spans[-1][1] - f_z) < 1e-4)
+        ):
+            prev = spans[-1]
+            spans[-1] = (prev[0], prev[1], prev[2], f + 1)
+        else:
+            spans.append((f_kind, f_z, f, f + 1))
+
+    return spans
+
+
+def _compute_ramp_roi(
+    cam: Dict[str, Any],
+    w: int,
+    h: int,
+    fps: int,
+    f0: int,
+    f1: int,
+    pad_px: int = 16,
+) -> Tuple[int, int, int, int]:
+    """
+    Compute the tight even source ROI `(roi_x, roi_y, roi_w, roi_h)` inside `w x h`
+    that contains the full camera viewport across all frames `f in [f0, f1)`.
+    """
+    cam_w = int(cam["w"]) + (int(cam["w"]) % 2)
+    cam_h = int(cam["h"]) + (int(cam["h"]) % 2)
+    min_x0, min_y0 = float(w), float(h)
+    max_x1, max_y1 = 0.0, 0.0
+    min_eff_z = 1e9
+
+    for f in range(f0, max(f0 + 1, f1)):
+        t = f / float(fps)
+        x0, y0, cw, ch, eff_z = _camera_viewport_at(cam, w, h, t)
+        min_x0 = min(min_x0, x0)
+        min_y0 = min(min_y0, y0)
+        max_x1 = max(max_x1, x0 + cw)
+        max_y1 = max(max_y1, y0 + ch)
+        min_eff_z = min(min_eff_z, eff_z)
+
+    # Expand by pad_px and align to even coordinates inside [0, w] x [0, h]
+    rx0 = max(0, (int(math.floor(min_x0 - pad_px)) // 2) * 2)
+    ry0 = max(0, (int(math.floor(min_y0 - pad_px)) // 2) * 2)
+    rx1 = min(w - (w % 2), ((int(math.ceil(max_x1 + pad_px)) + 1) // 2) * 2)
+    ry1 = min(h - (h % 2), ((int(math.ceil(max_y1 + pad_px)) + 1) // 2) * 2)
+
+    rw = max(2, rx1 - rx0)
+    rh = max(2, ry1 - ry0)
+
+    # Guarantee scaled ROI is ALWAYS >= cam_w x cam_h even at the minimum zoom of this ramp
+    min_req_w = min(w - (w % 2), ((int(math.ceil((cam_w + 4.0) / max(1e-6, min_eff_z))) + 1) // 2) * 2)
+    min_req_h = min(h - (h % 2), ((int(math.ceil((cam_h + 4.0) / max(1e-6, min_eff_z))) + 1) // 2) * 2)
+    if rw < min_req_w:
+        diff = min_req_w - rw
+        rx0 = max(0, rx0 - ((diff // 2) // 2) * 2)
+        rw = min(w - (w % 2) - rx0, min_req_w)
+        if rw < min_req_w:
+            rx0 = max(0, (w - (w % 2)) - min_req_w)
+            rw = min_req_w
+    if rh < min_req_h:
+        diff = min_req_h - rh
+        ry0 = max(0, ry0 - ((diff // 2) // 2) * 2)
+        rh = min(h - (h % 2) - ry0, min_req_h)
+        if rh < min_req_h:
+            ry0 = max(0, (h - (h % 2)) - min_req_h)
+            rh = min_req_h
+
+    return rx0, ry0, rw, rh
+
+
+def _build_camera_filter_node(
+    fg: List[str],
+    current: str,
+    cam: Dict[str, Any],
+    w: int,
+    h: int,
+    fps: int = 30,
+    duration: float = 0.0,
+    preview_png: bool = False,
+) -> str:
+    """Append optimized pan/zoom camera filter nodes (segmented const-zoom + ROI pre-crop ramps)."""
+    cam_w = int(cam["w"]) + (int(cam["w"]) % 2)
+    cam_h = int(cam["h"]) + (int(cam["h"]) % 2)
+    print(f"[Regisseur] Kamera-Ausgabeformat: {cam_w}x{cam_h}", flush=True)
+
+    cam_x_expr = piecewise(cam["anim"]["pos"], "x")
+    cam_y_expr = piecewise(cam["anim"]["pos"], "y")
+    raw_zoom = _fold_const_expr(piecewise(cam["anim"]["zoom"], "zoom"))
+    base_zoom = max(cam_w / w, cam_h / h)
+
+    if not _has_time_var(raw_zoom):
+        try:
+            raw_zoom_val = min(10.0, max(1.0, float(raw_zoom)))
+        except ValueError:
+            raw_zoom_val = None
+    else:
+        raw_zoom_val = None
+
+    def _emit_const_zoom_chain(in_lbl: str, out_lbl: str, z_raw: float, trim_prefix: str = "", post_setpts: bool = False) -> None:
+        eff_zoom = min(10.0, max(1.0, z_raw)) * base_zoom
+        crop_w_src = max(2, min(w - (w % 2), int(round((cam_w / eff_zoom) / 2.0)) * 2))
+        crop_h_src = max(2, min(h - (h % 2), int(round((cam_h / eff_zoom) / 2.0)) * 2))
+        target_x_src = f"({cam_x_expr})-({crop_w_src}/2.0)"
+        target_y_src = f"({cam_y_expr})-({crop_h_src}/2.0)"
+        limit_x_src = max(0, w - crop_w_src)
+        limit_y_src = max(0, h - crop_h_src)
+        crop_x_safe = safe_expr(f"max(0,min({limit_x_src},{target_x_src}))")
+        crop_y_safe = safe_expr(f"max(0,min({limit_y_src},{target_y_src}))")
+        tail = ",setpts=PTS-STARTPTS" if post_setpts else ""
+        if trim_prefix:
+            fg.append(
+                f"{in_lbl}{trim_prefix},"
+                f"crop=w={crop_w_src}:h={crop_h_src}:x={crop_x_safe}:y={crop_y_safe},"
+                f"scale=w={cam_w}:h={cam_h}:flags=bilinear{tail}{out_lbl}"
+            )
+        else:
+            fg.append(f"{in_lbl}crop=w={crop_w_src}:h={crop_h_src}:x={crop_x_safe}:y={crop_y_safe}[cam_cropped]")
+            fg.append(f"[cam_cropped]scale=w={cam_w}:h={cam_h}:flags=bilinear{tail}{out_lbl}")
+
+    if raw_zoom_val is not None:
+        eff_zoom = raw_zoom_val * base_zoom
+        if abs(eff_zoom - 1.0) < 1e-4 and cam_w == w and cam_h == h:
+            return current
+        _emit_const_zoom_chain(current, "[cam_final]", raw_zoom_val)
+        return "[cam_final]"
+
+    zoom_expr = f"min(10.0, max(1.0, {raw_zoom})) * {base_zoom}"
+
+    def _emit_ramp_chain(
+        in_lbl: str,
+        out_lbl: str,
+        f0: int,
+        f1: int,
+        trim_prefix: str = "",
+        post_setpts: bool = False,
+        named_scaled_lbl: Optional[str] = None,
+    ) -> None:
+        rx0, ry0, rw, rh = _compute_ramp_roi(cam, w, h, fps, f0, f1)
+        use_roi = (rw < w - 16) or (rh < h - 16)
+        tail = ",setpts=PTS-STARTPTS" if post_setpts else ""
+        x_full = f"max(0,min((({w}*({zoom_expr}))-({cam_w})),(({cam_x_expr})*({zoom_expr}))-({cam_w})/2))"
+        y_full = f"max(0,min((({h}*({zoom_expr}))-({cam_h})),(({cam_y_expr})*({zoom_expr}))-({cam_h})/2))"
+
+        if use_roi:
+            sc_w = safe_expr(f"max({cam_w},{rw}*({zoom_expr}))")
+            sc_h = safe_expr(f"max({cam_h},{rh}*({zoom_expr}))")
+            cx_safe = safe_expr(f"max(0,min((({rw}*({zoom_expr}))-({cam_w})),({x_full})-({rx0})*({zoom_expr})))")
+            cy_safe = safe_expr(f"max(0,min((({rh}*({zoom_expr}))-({cam_h})),({y_full})-({ry0})*({zoom_expr})))")
+            pre = f"{trim_prefix},crop=w={rw}:h={rh}:x={rx0}:y={ry0}" if trim_prefix else f"crop=w={rw}:h={rh}:x={rx0}:y={ry0}"
+        else:
+            sc_w = safe_expr(f"max({cam_w},{w}*({zoom_expr}))")
+            sc_h = safe_expr(f"max({cam_h},{h}*({zoom_expr}))")
+            cx_safe = safe_expr(x_full)
+            cy_safe = safe_expr(y_full)
+            pre = trim_prefix
+
+        pre_comma = f"{pre}," if pre else ""
+        if named_scaled_lbl:
+            fg.append(f"{in_lbl}{pre_comma}scale=w={sc_w}:h={sc_h}:eval=frame:flags=fast_bilinear{named_scaled_lbl}")
+            fg.append(f"{named_scaled_lbl}crop=w={cam_w}:h={cam_h}:x={cx_safe}:y={cy_safe}{tail}{out_lbl}")
+        else:
+            fg.append(
+                f"{in_lbl}{pre_comma}scale=w={sc_w}:h={sc_h}:eval=frame:flags=fast_bilinear,"
+                f"crop=w={cam_w}:h={cam_h}:x={cx_safe}:y={cy_safe}{tail}{out_lbl}"
+            )
+
+    # Segmented Camera Pass: constant-zoom spans use fast crop->scale (zero mega-canvas upscale),
+    # short dynamic-zoom ramps scale ONLY their tight union source ROI!
+    if (not preview_png) and duration > 0.0:
+        spans = _build_camera_segments(cam["anim"]["zoom"], fps=fps, duration=duration)
+        if len(spans) == 1 and spans[0][0] == "const" and spans[0][1] is not None:
+            _emit_const_zoom_chain(current, "[cam_final]", spans[0][1])
+            return "[cam_final]"
+        if len(spans) > 1:
+            k_count = len(spans)
+            split_outs = "".join(f"[cam_seg_in_{k}]" for k in range(k_count))
+            fg.append(f"{current}split={k_count}{split_outs}")
+            seg_out_labels: List[str] = []
+            for k, (skind, sz, f0, f1) in enumerate(spans):
+                in_lbl = f"[cam_seg_in_{k}]"
+                out_lbl = f"[cam_seg_out_{k}]"
+                seg_out_labels.append(out_lbl)
+                # Keep global PTS during crop/scale so 't' matches keyframes; reset PTS only before concat!
+                trim_prefix = f"trim=start_frame={f0}:end_frame={f1}" if k < k_count - 1 else f"trim=start_frame={f0}"
+                if skind == "const" and sz is not None:
+                    _emit_const_zoom_chain(in_lbl, out_lbl, sz, trim_prefix=trim_prefix, post_setpts=True)
+                else:
+                    _emit_ramp_chain(in_lbl, out_lbl, f0, f1, trim_prefix=trim_prefix, post_setpts=True)
+            fg.append("".join(seg_out_labels) + f"concat=n={k_count}:v=1:a=0[cam_final]")
+            return "[cam_final]"
+
+    # Single dynamic ramp (or preview_png): ROI pre-crop + dynamic scale without split/concat
+    total_f = max(1, int(round(max(duration, 0.1) * fps)))
+    _emit_ramp_chain(current, "[cam_final]", 0, total_f, named_scaled_lbl="[cam_scaled]")
+    return "[cam_final]"
+
+
+def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: bool = False, preview_sec: float = 0.0) -> Tuple[List[str], str, str]:
+    fps = int(job["fps"])
+    duration = float(job["duration_sec"])
+    out_mp4 = norm_path(job["out_mp4"])
+
+    out_file = out_mp4
+    if preview_png:
+        base, _ = os.path.splitext(out_mp4)
+        out_file = f"{base}.png"
+        preview_sec = float(preview_sec or 0.0)
+
+    canvas = job["canvas"]
+    # Fix for FFmpeg "Padded dimensions cannot be smaller than input": 
+    # Force even dimensions to prevent implicit yuv420p chroma padding
+    w = int(canvas["w"]) + (int(canvas["w"]) % 2)
+    h = int(canvas["h"]) + (int(canvas["h"]) % 2)
+
+    layers: List[Dict[str, Any]] = job["layers"]
+
+
+    global_anchor = job.get("global_anchor", {})
+    if not global_anchor or ("x" not in global_anchor or "y" not in global_anchor):
+        try:
+            pd_path = Path(__file__).resolve().parent.parent / "config" / "engine" / "player_defaults.json"
+            if pd_path.exists():
+                with open(pd_path, "r", encoding="utf-8") as f:
+                    global_anchor = json.load(f).get("anchor", {})
+        except Exception:
+            pass
+    anchor_x = float(global_anchor.get("x", 512.0))
+    anchor_y = float(global_anchor.get("y", 755.0))
+
+    # SSOT Schatten-Parameter für den 55°-Kamerawinkel
+    shadow_defaults = job.get("shadow_defaults", {})
+    if not shadow_defaults:
+        try:
+            pd_path = Path(__file__).resolve().parent.parent / "config" / "engine" / "player_defaults.json"
+            if pd_path.exists():
+                with open(pd_path, "r", encoding="utf-8") as f:
+                    shadow_defaults = json.load(f).get("shadow", {})
+        except Exception:
+            pass
+
+    default_shadow_squash = float(shadow_defaults.get("shadow_squash", 0.25))
+    default_shadow_y_offset = float(shadow_defaults.get("shadow_y_offset", 0.0))
+
+    # Bei Preview-PNG: Bis preview_sec + 1 Frame Canvas generieren
+    fps_canvas = fps
+    canvas_duration = (preview_sec + 1.0 / fps_canvas) if preview_png else duration
+
+    # Empirisch optimale Thread-Balance fuer 8-vCPU-Hosts (kein -threads 1 Decoder-Flaschenhals,
+    # 4 Filter-Threads minimieren Lock-Contention bei 150-200 Filter-Nodes)
+    n_filt_threads = max(2, min(4, os.cpu_count() or 4))
+    args: List[str] = [
+        ffmpeg, "-y", "-nostdin", "-v", "warning",
+        "-filter_threads", str(n_filt_threads), "-filter_complex_threads", str(n_filt_threads),
+    ]
+
+    # -progress pipe:1 nur für MP4 (PNG gibt keinen Frame-Counter aus)
+    if not preview_png:
+        args += ["-progress", "pipe:1"]
+    fg: List[str] = []
+
+    # 1. HINTERGRUND-LAYER (inkl. Stadion-Master-Plate-Caching & 4s-Crowd-Loop)
+    view_name = job.get("view")
+    plate_view_id = str(view_name or "custom_bg")
+    bg_files: List[Path] = []
+    stadium_layers_dir: Optional[Path] = None
+
+    proj_root = Path(paths.get("project_root", "."))
+    backgrounds_root = Path(paths.get("background_assets_dir", "assets/backgrounds"))
+    if not backgrounds_root.is_absolute():
+        backgrounds_root = proj_root / backgrounds_root
+
+    if not view_name:
+        print("[WARN] Kein 'view' im Composite-Job definiert. Hintergrund bleibt schwarz.", flush=True)
+    else:
+        view_dir = backgrounds_root / view_name
+        if view_name == "side_view":
+            goal_side = str(job.get("goal_side") or "home").lower()
+            side_sub = view_dir / f"{goal_side}_side"
+            if side_sub.is_dir():
+                view_dir = side_sub
+                plate_view_id = f"side_view_{goal_side}"
+
+        if not view_dir.is_dir():
+            print(f"[WARN] View-Ordner '{view_dir}' nicht gefunden. Hintergrund bleibt schwarz.", flush=True)
+        else:
+            cand_stad_dir = view_dir / "stadium_layers"
+            if cand_stad_dir.is_dir() and (cand_stad_dir / "tribune_base.png").is_file():
+                stadium_layers_dir = cand_stad_dir
+
+            # Lade alle Hintergrund- und Tor-Layer (1, 2, 3, 4...) als Basis-Stack hinter den Spielern.
+            # Schliesse nur explizite Vordergrund-Masken (*_mask.png / *_overlay.png) aus,
+            # sowie Dateien, die bereits als sortierbare Layer im Job uebergeben werden.
+            layer_png_names = {Path(l.get("png", "")).name for l in layers if l.get("png")}
+            all_files = sorted([f for f in view_dir.iterdir() if f.is_file() and f.suffix.lower() in ['.png', '.jpg', '.jpeg', '.mp4', '.webp']])
+            bg_files = [
+                f for f in all_files
+                if "mask" not in f.stem.lower()
+                and "overlay" not in f.stem.lower()
+                and "preview" not in f.stem.lower()
+                and "goal" not in f.stem.lower()
+                and "net" not in f.stem.lower()
+                and f.stem.lower() != "3"
+                and f.name not in layer_png_names
+            ]
+
+            # If both field_*.png and pitch_*.png exist, prioritize field_*.png and avoid duplicating the pitch base
+            has_field = any("field" in f.stem.lower() for f in bg_files)
+            if has_field:
+                bg_files = [f for f in bg_files if "pitch" not in f.stem.lower()]
+
+            if not bg_files and job.get("bg", {}).get("src"):
+                bg_p = Path(job["bg"]["src"])
+                if bg_p.is_file():
+                    bg_files = [bg_p]
+
+            if not bg_files:
+                print(f"[WARN] Keine Base-Layer-Dateien im View-Ordner '{view_dir}' gefunden.", flush=True)
+
+    home_club = str(
+        job.get("home_club")
+        or (job.get("match_context") or {}).get("home_team")
+        or job.get("home_team")
+        or ""
+    ).strip() or None
+
+    stadium_mode = str(job.get("stadium_mode") or ("loop" if job.get("stadium_loop") else "static")).strip().lower()
+    wants_loop_requested = (stadium_mode == "loop" or bool(job.get("stadium_loop", False))) and not preview_png
+
+    prebaked_loop: Optional[Path] = None
+    if wants_loop_requested and home_club:
+        prebaked_loop = find_prebaked_club_stadium_asset(
+            backgrounds_root=backgrounds_root,
+            home_club=home_club,
+            plate_view_id=plate_view_id,
+            w=w,
+            h=h,
+            kind="mp4",
+        )
+        if prebaked_loop is not None:
+            bg_files = [prebaked_loop]
+
+    wants_stadium_loop = (
+        wants_loop_requested
+        and prebaked_loop is None
+        and stadium_layers_dir is not None
+        and bool(bg_files)
+        and all(f.suffix.lower() in STATIC_BG_EXTS for f in bg_files)
+    )
+
+    if wants_stadium_loop:
+        try:
+            plate_cache_dir = resolve_stadium_plate_cache_dir(paths)
+            loop_mp4_path = get_or_build_stadium_crowd_loop_mp4(
+                view_id=plate_view_id,
+                bg_files=bg_files,
+                stadium_layers_dir=stadium_layers_dir,
+                w=w,
+                h=h,
+                fps=fps_canvas,
+                cache_dir=plate_cache_dir,
+                ffmpeg_cmd=ffmpeg,
+                paths=paths,
+                home_club=home_club,
+                job=job,
+            )
+            bg_files = [loop_mp4_path]
+        except Exception as exc:
+            print(f"[WARN] Stadion-4s-Loop fehlgeschlagen, nutze statischen Master-Plate-Fallback: {exc}", flush=True)
+
+    master_plate_path: Optional[Path] = None
+    if bool(job.get("use_stadium_plate_cache", True)) and home_club and not prebaked_loop:
+        master_plate_path = find_prebaked_club_stadium_asset(
+            backgrounds_root=backgrounds_root,
+            home_club=home_club,
+            plate_view_id=plate_view_id,
+            w=w,
+            h=h,
+            kind="png",
+        )
+
+    can_use_master_plate = (
+        master_plate_path is None
+        and bool(bg_files)
+        and bool(job.get("use_stadium_plate_cache", True))
+        and all(f.suffix.lower() in STATIC_BG_EXTS for f in bg_files)
+    )
+    if can_use_master_plate:
+        try:
+            plate_cache_dir = resolve_stadium_plate_cache_dir(paths)
+            master_plate_path = get_or_build_stadium_master_plate(
+                view_id=plate_view_id,
+                bg_files=bg_files,
+                w=w,
+                h=h,
+                cache_dir=plate_cache_dir,
+                stadium_layers_dir=stadium_layers_dir,
+                home_club=home_club,
+                paths=paths,
+                job=job,
+            )
+        except Exception as exc:
+            print(f"[WARN] Stadion-Master-Plate-Cache fehlgeschlagen, nutze Einzel-Layer-Fallback: {exc}", flush=True)
+            master_plate_path = None
+
+    if master_plate_path is not None:
+        # Decode static master plate ONCE and loop in RAM (avoids 180x PNG disk re-decode)
+        args += [
+            "-framerate", str(fps_canvas),
+            "-i", str(master_plate_path.resolve()),
+        ]
+        try:
+            with Image.open(master_plate_path) as pim_chk:
+                needs_scale = (pim_chk.size != (int(w), int(h)))
+        except Exception:
+            needs_scale = False
+
+        if needs_scale:
+            fg.append(f"[0:v]scale={w}:{h}:flags=bilinear[main]")
+        else:
+            fg.append("[0:v]copy[main]")
+        # Convert the single master plate frame ONCE to yuv420p before RAM-looping
+        # (2.67x less memory bandwidth across 70+ overlays & zero per-frame RGB->YUV conversion)
+        fg.append(
+            f"[main]format=yuv420p,loop=loop=-1:size=1:start=0,setpts=N/({fps_canvas}*TB),trim=duration={canvas_duration}[main_loop]"
+        )
+        current = "[main_loop]"
+    else:
+        args += ["-f", "lavfi", "-i", f"color=c=black:s={w}x{h}:r={fps_canvas}:d={canvas_duration}"]
+        fg.append("[0:v]copy[bg_base]")
+        current_bg = "[bg_base]"
+
+        for bg_file in bg_files:
+            src = str(bg_file.resolve())
+            idx = args.count("-i")
+
+            if src.lower().endswith(".mp4"):
+                args += ["-stream_loop", "-1", "-i", src]
+            else:
+                args += ["-loop", "1", "-i", src]
+
+            fg.append(f"[{idx}:v]scale={w}:{h}[bg_scaled_{idx}]")
+            fg.append(f"{current_bg}[bg_scaled_{idx}]overlay[bg_out_{idx}]")
+            current_bg = f"[bg_out_{idx}]"
+
+        fg.append(f"{current_bg}format=yuv420p[main]")
+        current = "[main]"
+
+    # Berechne den Startindex fuer spaetere Layer-Inputs.
+    # Background-Assets fuegen bereits mehrere -i Inputs hinzu, daher muss
+    # die erste Layer-Input-Nummer relativ zu den bereits vorhandenen Eingaengen sein.
+    layer_input_start = args.count("-i")
+
+    valid_layers: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
+    cam_cfg = job.get("camera")
+    culled_layers = 0
+
+    # Eingaenge anhaengen & vorab analysieren
+    for L in layers:
+        if "png" in L:
+            png = norm_path(L["png"])
+            start = int(L.get("start_number", 1))
+
+        elif "src" in L and isinstance(L["src"], dict):
+            src_type = L["src"].get("type")
+
+            if src_type in ("png_seq", "webp_seq"):
+                png = norm_path(L["src"].get("pattern") or L["src"].get("png") or L["src"].get("webp", ""))
+                start = int(L["src"].get("start_number", 0))
+
+            elif src_type in ("png_single", "webp_single"):
+                png = norm_path(L["src"].get("png") or L["src"].get("webp") or L["src"].get("file", ""))
+                start = 0
+
+            else:
+                raise KeyError(f"Unsupported layer src.type: {src_type}")
+
+        else:
+            raise KeyError("Layer missing png or src")
+
+        if "%04d" in png:
+            test = png.replace("%04d", f"{start:04d}")
+        else:
+            test = png
+
+        # NEU: Fehlende Ordner/Dateien sicher abfangen, statt das Skript crashen zu lassen
+        if not os.path.exists(test):
+            print(f"   [WARN] Layer-Asset FEHLT, Element wird ignoriert: {test}", flush=True)
+            continue
+
+        is_loop = bool(L.get("loop", False))
+        if "src" in L and isinstance(L["src"], dict):
+            is_loop = is_loop or bool(L["src"].get("loop", False))
+
+        meta = _resolve_layer_scale_and_flags(L, png, is_loop, duration, preview_png)
+        meta["test_path"] = test
+
+        # Frustum-Culling & Tail-Visibility-Clipping (spart WebP-Decodes ausserhalb der Kamera + 250px Marge)
+        if cam_cfg and not preview_png:
+            vis_win = _compute_layer_camera_visibility(
+                L, meta, cam_cfg, w, h, duration, fps, margin_px=250.0
+            )
+            if vis_win is None:
+                culled_layers += 1
+                continue
+            meta["te"] = min(meta["te"], vis_win[1])
+
+        # --- Echter Layer Input (Single-Decode: Schatten zweigt via split=2 ab!) ---
+        L["input_idx"] = _append_layer_input_args(
+            args, png, start, fps, canvas_duration, preview_png, is_loop, meta
+        )
+
+        kind_str = meta["kind"]
+        entity_id_str = str(L.get("entity_id", "")).strip().lower()
+        is_ball_prop = (kind_str == "prop_bg") or ("ball" in entity_id_str)
+        pos_anim = meta["pos"]
+        has_ground_y = bool(pos_anim and isinstance(pos_anim, list) and len(pos_anim) > 0 and "ground_y" in pos_anim[0])
+        needs_shadow = any(k in kind_str for k in ("player", "shooter", "goalkeeper", "gk")) or (is_ball_prop and has_ground_y)
+        L["needs_shadow"] = needs_shadow
+        L.pop("shadow_input_idx", None)
+
+        valid_layers.append((L, meta))
+
+    if culled_layers > 0:
+        print(f"[Compositor] Frustum-Culling: {culled_layers} Off-Screen-Layer uebersprungen.", flush=True)
+
+    # Layer bauen
+    for i, (L, meta) in enumerate(valid_layers):
+        idx = L["input_idx"]
+        needs_shadow = bool(L.get("needs_shadow", False))
+
+        placement = meta["placement"]
+        scale_y_mul = meta["scale_y_mul"]
+        kind = meta["kind"]
+        ts = meta["ts"]
+        te = meta["te"]
+        anim_cfg = meta["anim_cfg"]
+        pos = meta["pos"]
+        final_scale_expr = meta["final_scale_expr"]
+        is_dynamic_scale = meta["is_dynamic_scale"]
+        use_ram_loop = meta["use_ram_loop"]
+        use_ram_loop_dyn = bool(meta.get("use_ram_loop_dyn", False))
+        is_static_single = meta["is_static_single"]
+
+        if pos and L.get("entity_id") in ["home_intro_0", "home_player_0"]:
+            print(f"[TRACE] FFmpeg Layer '{L['name']}' initial: x={pos[0]['x']}, y={pos[0]['y']}")
+
+        src_label = f"S{i}"
+        layer_label = f"L{i}"
+        setpts_expr = f"PTS-STARTPTS+{ts}/TB"
+        te_trim = round(max(ts + (2.0 / fps), min(canvas_duration, te) + (2.0 / fps)), 4)
+
+        # Zielgroesse berechnen (Fullscreen ignoriert scale_expr)
+        skip_fullscreen_scale = False
+        fs_crop_box: Optional[Tuple[int, int, int, int]] = None
+        if kind == "fullscreen":
+            scale_w = str(w)
+            scale_h = str(h)
+            try:
+                with Image.open(meta["test_path"]) as fs_im:
+                    if fs_im.size == (int(w), int(h)):
+                        skip_fullscreen_scale = True
+            except Exception:
+                pass
+            if skip_fullscreen_scale and is_static_single and not L.get("flip_x"):
+                fs_crop_box = _get_static_fullscreen_alpha_crop(meta["test_path"], w, h)
+        else:
+            base_w = placement.get("width")
+            base_h = placement.get("height")
+            if base_w is not None:
+                scale_w = f"({base_w})*({final_scale_expr})"
+                if base_h is not None:
+                    scale_h = f"({base_h})*({final_scale_expr})*({scale_y_mul})"
+                else:
+                    scale_h = f"((ih/iw)*({base_w}))*({final_scale_expr})*({scale_y_mul})"
+            else:
+                scale_w = f"iw*({final_scale_expr})"
+                scale_h = f"ih*({final_scale_expr})*({scale_y_mul})"
+
+        scale_w_safe = safe_expr(scale_w)
+        scale_h_safe = safe_expr(scale_h)
+        flip_part = ",hflip" if L.get("flip_x") else ""
+
+        # Native yuva420p pipeline: WebP sprites decode natively to yuva420p, eliminating
+        # expensive yuva420p -> rgba -> yuva420p conversions on every frame.
+        # Only use rgba if a custom RGB colorchannelmixer/alpha adjustment is requested on the sprite.
+        ccm_sprite = placement.get("colorchannelmixer")
+        alpha_val_sprite = float(placement.get("alpha", placement.get("opacity", 1.0)))
+        sprite_needs_rgba = bool(ccm_sprite) or (alpha_val_sprite < 1.0)
+        sprite_pix_fmt = "rgba" if sprite_needs_rgba else "yuva420p"
+
+        echo_stages = [(0.0, 1.0)] # (t_offset, alpha)
+        need_split_after_scale = (len(echo_stages) > 1) or (needs_shadow and not meta["has_rot"])
+        scaled_out = f"[{layer_label}]" if need_split_after_scale else f"[{layer_label}_s0]"
+
+        if use_ram_loop:
+            sc_part = "" if skip_fullscreen_scale else f"scale=w={scale_w_safe}:h={scale_h_safe}:flags=fast_bilinear,"
+            flip_clean = "hflip," if L.get("flip_x") else ""
+            fg.append(
+                f"[{idx}:v]{sc_part}{flip_clean}format={sprite_pix_fmt},"
+                f"loop=loop=-1:size=512:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}"
+                f"{scaled_out}"
+            )
+        elif use_ram_loop_dyn:
+            # Decode loop cycle ONCE into RAM, then apply dynamic depth scaling per frame
+            fg.append(
+                f"[{idx}:v]loop=loop=-1:size=128:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
+                f"scale=w={scale_w_safe}:h={scale_h_safe}:eval=frame:flags=bilinear{flip_part},format={sprite_pix_fmt}"
+                f"{scaled_out}"
+            )
+        elif is_static_single:
+            if skip_fullscreen_scale:
+                crop_part = (
+                    f",crop=w={fs_crop_box[2]}:h={fs_crop_box[3]}:x={fs_crop_box[0]}:y={fs_crop_box[1]}"
+                    if fs_crop_box else ""
+                )
+                fg.append(
+                    f"[{idx}:v]setpts=PTS-STARTPTS{crop_part}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                )
+            else:
+                fg.append(
+                    f"[{idx}:v]setpts=PTS-STARTPTS,"
+                    f"scale=w={scale_w_safe}:h={scale_h_safe}:flags=fast_bilinear{flip_part},format={sprite_pix_fmt}"
+                    f"{scaled_out}"
+                )
+        else:
+            scale_eval_opts = ":eval=frame:flags=bilinear" if is_dynamic_scale else ":flags=fast_bilinear"
+            if meta["has_rot"]:
+                rot_expr_deg = piecewise(anim_cfg["rot"], "r", "t")
+                rot_safe = safe_expr(f"({rot_expr_deg})*PI/180")
+                if needs_shadow:
+                    fg.append(
+                        f"[{idx}:v]setpts={setpts_expr},"
+                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt},"
+                        f"split=2[{src_label}_rot_in][{layer_label}_sh_src]"
+                    )
+                    fg.append(
+                        f"[{src_label}_rot_in]rotate={rot_safe}:ow=iw:oh=ih:c=black@0,format={sprite_pix_fmt}{scaled_out}"
+                    )
+                else:
+                    fg.append(f"[{idx}:v]setpts={setpts_expr},rotate={rot_safe}:ow=iw:oh=ih:c=black@0[{src_label}]")
+                    fg.append(
+                        f"[{src_label}]scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                    )
+            else:
+                if skip_fullscreen_scale:
+                    fg.append(
+                        f"[{idx}:v]setpts={setpts_expr}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                    )
+                else:
+                    fg.append(
+                        f"[{idx}:v]setpts={setpts_expr},"
+                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}"
+                        f"{scaled_out}"
+                    )
+
+        if need_split_after_scale:
+            split_targets = [f"[{layer_label}_s{e}]" for e in range(len(echo_stages))]
+            if needs_shadow:
+                split_targets.append(f"[{layer_label}_sh_src]")
+            fg.append(f"[{layer_label}]split={len(split_targets)}{''.join(split_targets)}")
+
+        for e, (t_offset, alpha) in enumerate(echo_stages):
+            time_var = f"(t{t_offset})" if t_offset != 0.0 else "t"
+
+            if pos:
+                x_world_expr = piecewise(pos, "x", time_var)
+                y_world_expr = piecewise(pos, "y", time_var)
+            else:
+                x_world_expr = "0"
+                y_world_expr = "0"
+
+            # Anker
+            if placement.get("anchor") == "center":
+                ax_expr = "(w/2)"
+                ay_expr = "(h/2)"
+            elif kind == "prop_bg":
+                ax_expr = "(w/2)"
+                ay_expr = "(h/2)"
+            elif kind == "fullscreen":
+                ax_expr = "0"
+                ay_expr = "0"
+            else:
+                ax_expr = f"({anchor_x})*({final_scale_expr})"
+                ay_expr = f"({anchor_y})*({final_scale_expr})"
+
+            if kind == "fullscreen":
+                x_expr = str(fs_crop_box[0]) if fs_crop_box else "0"
+                y_expr = str(fs_crop_box[1]) if fs_crop_box else "0"
+            else:
+                x_expr = f"({x_world_expr})-({ax_expr})"
+                y_expr = f"({y_world_expr})-({ay_expr})"
+
+            # Bounce
+            bounce_cfg = anim_cfg.get("bounce")
+            if bounce_cfg:
+                amp = float(bounce_cfg.get("amplitude", 0.0))
+                freq = float(bounce_cfg.get("freq_hz", 1.0))
+                decay = float(bounce_cfg.get("decay", 1.0))
+                if amp > 0:
+                    t_local = f"({time_var}-{ts})"
+                    bounce_expr = f"abs(sin(PI*{freq}*{t_local}))*{amp}*exp(-{decay}*{t_local})"
+                    y_expr = f"({y_expr})-({bounce_expr})*({final_scale_expr})"
+
+            # Wobble (z.B. fuer kontinuierlich wehende Crowd-Flags)
+            wobble_cfg = anim_cfg.get("wobble")
+            if wobble_cfg:
+                w_amp = float(wobble_cfg.get("amplitude", 0.0))
+                w_freq = float(wobble_cfg.get("freq_hz", 1.0))
+                w_off = float(wobble_cfg.get("offset", 0.0))
+                if w_amp > 0:
+                    wobble_expr = f"sin({time_var}*{w_freq}+{w_off})*{w_amp}"
+                    y_expr = f"({y_expr})+({wobble_expr})*({final_scale_expr})"
+
+            enable_expr = f"between({time_var},{ts},{te})"
+
+            stream_to_overlay = f"[{layer_label}_s{e}]"
+            ccm = placement.get("colorchannelmixer")
+            alpha_val = float(placement.get("alpha", placement.get("opacity", 1.0)))
+            if ccm:
+                fg.append(f"{stream_to_overlay}colorchannelmixer={ccm},format=yuva420p[{layer_label}_a{e}]")
+                stream_to_overlay = f"[{layer_label}_a{e}]"
+            elif alpha_val < 1.0 or alpha < 1.0:
+                eff_a = min(alpha_val, alpha)
+                fg.append(f"{stream_to_overlay}colorchannelmixer=aa={eff_a},format=yuva420p[{layer_label}_a{e}]")
+                stream_to_overlay = f"[{layer_label}_a{e}]"
+
+            x_safe = safe_expr(x_expr)
+            y_safe = safe_expr(y_expr)
+            enable_safe = safe_expr(enable_expr)
+
+            # --- PLAYER SHADOW (SINGLE-DECODE split=2 -> POST-SCALE SQUASH -> COLORCHANNELMIXER) ---
+            if needs_shadow:
+                shadow_label = f"SH_{i}_{e}"
+
+                is_ball_prop = (kind == "prop_bg") or ("ball" in str(L.get("entity_id", "")).lower())
+                fallback_squash = 0.38 if is_ball_prop else default_shadow_squash
+                fallback_y_off = 0.0 if is_ball_prop else default_shadow_y_offset
+                shadow_squash = float(placement.get("shadow_squash", fallback_squash))
+                shadow_y_offset = float(placement.get("shadow_y_offset", fallback_y_off))
+
+                sh_h_safe = safe_expr(f"max(2,round(ih*({shadow_squash})))")
+                sh_eval = ":eval=frame" if is_dynamic_scale else ""
+                sh_ccm = "colorchannelmixer=rr=0:rg=0:rb=0:ra=0:gr=0:gg=0:gb=0:ga=0:br=0:bg=0:bb=0:ba=0:ar=0:ag=0:ab=0:aa=0.45"
+                sh_stream = f"[{shadow_label}_out]"
+
+                fg.append(
+                    f"[{layer_label}_sh_src]scale=w=iw:h={sh_h_safe}{sh_eval}:flags=fast_bilinear,"
+                    f"{sh_ccm},format=yuva420p{sh_stream}"
+                )
+
+                if is_ball_prop and pos and "ground_y" in pos[0]:
+                    # Ball-Schatten: exakt am projizierten Bodenkontaktpunkt (x_world, ground_y)
+                    # Da der Ball zentriert gezeichnet wird, liegt der Schatten mittig bei
+                    # x = x_world - w/2 und y = ground_y - h/2.
+                    sh_ground_y_expr = piecewise(pos, "ground_y", time_var)
+                    sh_x = safe_expr(f"({x_world_expr})-(w/2)")
+                    sh_y = safe_expr(f"({sh_ground_y_expr})-(h/2)+({shadow_y_offset})*({final_scale_expr})")
+                else:
+                    # Schattenposition: exakt am sole_center Bodenkontaktpunkt (ground_y / anchor_y)
+                    sh_foot_x = f"({x_safe}) + ({anchor_x})*({final_scale_expr})"
+                    if pos and "ground_y" in pos[0]:
+                        sh_ground_y_expr = piecewise(pos, "ground_y", time_var)
+                        sh_foot_y = f"({sh_ground_y_expr})"
+                    else:
+                        sh_foot_y = f"({y_safe}) + ({anchor_y})*({final_scale_expr})*{scale_y_mul}"
+
+                    # Der Schatten-Layer ist vertikal um shadow_squash gestaucht.
+                    # Der sole_center Punkt liegt im gestauchten Bild bei (anchor_x, anchor_y * shadow_squash).
+                    sh_x = safe_expr(f"({sh_foot_x}) - ({anchor_x})*({final_scale_expr})")
+                    sh_y = safe_expr(f"({sh_foot_y}) - ({anchor_y})*({final_scale_expr})*({shadow_squash}) + ({shadow_y_offset})*({final_scale_expr})")
+
+                sh_ov_eval = ":eval=init" if (not is_dynamic_scale and not _has_time_var(sh_x) and not _has_time_var(sh_y)) else ""
+                fg.append(
+                    f"{current}{sh_stream}overlay="
+                    f"x={sh_x}:"
+                    f"y={sh_y}:"
+                    f"format=yuv420:"
+                    f"eof_action=repeat{sh_ov_eval}:"
+                    f"enable={enable_safe}"
+                    f"[tmp_sh_{i}_{e}]"
+                )
+                current = f"[tmp_sh_{i}_{e}]"
+
+            # Jeder Layer wird auf den [main] Stream gelegt und das Ergebnis in [tmpX] gespeichert.
+            ov_eval = ":eval=init" if (not is_dynamic_scale and not _has_time_var(x_safe) and not _has_time_var(y_safe)) else ""
+            fg.append(
+                f"{current}{stream_to_overlay}overlay="
+                f"x={x_safe}:"
+                f"y={y_safe}:"
+                f"format=yuv420:"
+                f"eof_action=repeat{ov_eval}:"
+                f"enable={enable_safe}"
+                f"[tmp_{i}_{e}]"
+            )
+
+            current = f"[tmp_{i}_{e}]"
+
+
+    # ==========================================
+    # NEU: DIE REGISSEUR-KAMERA (PAN & ZOOM)
+    # ==========================================
+    if "camera" in job:
+        current = _build_camera_filter_node(
+            fg, current, job["camera"], w, h,
+            fps=fps, duration=duration, preview_png=preview_png,
+        )
+
+    # ==========================================
+    # NEU: DUMME UI-ELEMENTS
+    # ==========================================
+    if "ui_elements" in job:
+        print(f"[Regisseur] Wende {len(job['ui_elements'])} generische UI-Elemente an...", flush=True)
+        for idx, ui in enumerate(job["ui_elements"]):
+            kind = ui["type"]
+            if kind == "drawbox":
+                enable_str = f":enable={safe_expr(ui['enable'])}" if "enable" in ui else ""
+                fg.append(
+                    f"{current}drawbox=x={safe_expr(ui['x'])}:y={safe_expr(ui['y'])}:w={safe_expr(ui['w'])}:h={safe_expr(ui['h'])}:"
+                    f"color={escape_ffmpeg_text(ui['color'])}:t={ui['t']}{enable_str}[with_ui_{idx}]"
+                )
+                current = f"[with_ui_{idx}]"
+            elif kind == "overlay":
+                src_path = norm_path(ui["src"])
+                is_seq = "%" in os.path.basename(src_path)
+                exists = False
+                start_num = int(ui.get("start_number", 1))
+                fps = int(ui.get("framerate", 30))
+                if is_seq:
+                    test_file = src_path.replace("%04d", f"{start_num:04d}").replace("%d", str(start_num))
+                    if not os.path.exists(test_file) and os.path.exists(test_file + ".png"):
+                        src_path += ".png"
+                        test_file += ".png"
+                    exists = os.path.exists(test_file)
+                else:
+                    if not os.path.exists(src_path) and os.path.exists(src_path + ".png"):
+                        src_path += ".png"
+                    exists = os.path.exists(src_path)
+
+                if exists:
+                    idx_ui = args.count("-i")
+                    ui_sw = str(ui.get("scale_w", "iw"))
+                    ui_sh = str(ui.get("scale_h", "ih"))
+                    is_loop = bool(ui.get("loop", False) or ui.get("is_loop", False))
+                    t_start = float(ui.get("t_start", 0.0) or ui.get("itsoffset", 0.0))
+
+                    if is_seq:
+                        seq_args = []
+                        if is_loop:
+                            seq_args += ["-stream_loop", "-1"]
+                        elif t_start > 0:
+                            seq_args += ["-itsoffset", str(t_start)]
+                        seq_args += ["-framerate", str(fps), "-start_number", str(start_num), "-i", src_path]
+                        args += seq_args
+                    else:
+                        if _has_time_var(ui_sw) or _has_time_var(ui_sh) or is_loop:
+                            args += ["-loop", "1", "-i", src_path]
+                        else:
+                            args += ["-i", src_path]
+
+                    enable_str = f":enable={safe_expr(ui['enable'])}" if "enable" in ui else ""
+                    eof_action = ui.get("eof_action", "pass" if (is_seq and not is_loop) else "repeat")
+                    fg.append(f"[{idx_ui}:v]format=rgba,scale={safe_expr(ui_sw)}:{safe_expr(ui_sh)}[ui_src_{idx}]")
+                    fg.append(f"{current}[ui_src_{idx}]overlay=x={safe_expr(ui['x'])}:y={safe_expr(ui['y'])}:eof_action={eof_action}{enable_str}[with_ui_{idx}]")
+                    current = f"[with_ui_{idx}]"
+                else:
+                    print(f"   [WARN] Overlay-Asset FEHLT: {src_path}", flush=True)
+            elif kind == "drawtext":
+                # CRITICAL: Absolute font paths with drive letters (e.g., "C:/...") cause
+                # infinite loops in FFmpeg's drawtext filter parser on Windows.
+                # SOLUTION: We copy the font to the output directory and use a relative filename.
+                fontfile_raw = str(ui['fontfile'])
+                fontfile = os.path.basename(fontfile_raw)
+                if os.path.exists(fontfile_raw):
+                    import shutil
+                    font_dest = os.path.join(os.path.dirname(os.path.abspath(out_mp4)), fontfile)
+                    if not os.path.exists(font_dest):
+                        shutil.copy2(fontfile_raw, font_dest)
+
+                enable_str = f":enable={safe_expr(ui['enable'])}" if "enable" in ui else ""
+                alpha_str = f":alpha={safe_expr(ui['alpha'])}" if "alpha" in ui else ""
+                
+                opt_params = ""
+                if "box" in ui: opt_params += f":box={ui['box']}:boxcolor={escape_ffmpeg_text(ui['boxcolor'])}:boxborderw={ui['boxborderw']}"
+                if "shadowx" in ui: opt_params += f":shadowx={ui['shadowx']}:shadowy={ui['shadowy']}:shadowcolor={escape_ffmpeg_text(ui['shadowcolor'])}"
+                
+                # Text can be static (text='...') or a dynamic timecode
+                if "timecode" in ui:
+                    # Use the high-performance timecode option for game clocks
+                    safe_tc = escape_ffmpeg_text(ui['timecode']).replace(":", "\\:")
+                    text_param = f"timecode={safe_tc}:rate={ui.get('rate', 30)}"
+                else:
+                    # Fallback to standard static text
+                    raw_text = ui.get('text', '')
+                    if raw_text.startswith("%{"):
+                        safe_text = f"'{raw_text}'"
+                    else:
+                        safe_text = escape_ffmpeg_text(raw_text).replace(":", "\\:")
+                    text_param = f"text={safe_text}"
+
+                safe_fontfile = escape_ffmpeg_text(fontfile)
+                fg.append(
+                    f"{current}drawtext=fontfile={safe_fontfile}:{text_param}:"
+                    f"fontcolor={escape_ffmpeg_text(ui['fontcolor'])}:fontsize={ui['fontsize']}:"
+                    f"x={safe_expr(ui['x'])}:y={safe_expr(ui['y'])}{opt_params}{enable_str}{alpha_str}[with_ui_{idx}]"
+                )
+                current = f"[with_ui_{idx}]"
+            elif kind == "subtitles":
+                content = ui.get("content")
+                if content:
+                    ass_path = out_mp4 + ".ass"
+                    # utf-8-sig fuegt eine BOM hinzu, was von vielen Programmen erwartet wird
+                    with open(ass_path, "w", encoding="utf-8-sig") as f:
+                        f.write(content)
+                    
+                    # Relative path to avoid C\:/ infinite loop bug in FFmpeg subtitles filter
+                    ass_filename = os.path.basename(ass_path)
+                    safe_ass_filename = escape_ffmpeg_text(ass_filename)
+                    
+                    fg.append(
+                        f"{current}subtitles=filename={safe_ass_filename}[with_ui_{idx}]"
+                    )
+                    current = f"[with_ui_{idx}]"
+
+    # Bei Preview-PNG: Scale als letzten Filter-Node in den Graphen integrieren.
+    # -vf kann nicht zusammen mit -filter_complex genutzt werden.
+    if preview_png:
+        fg.append(f"{current}scale=iw/2:ih/2[preview_out]")
+        current = "[preview_out]"
+
+    # Filtergraph als String zusammensetzen
+    filter_complex_cmd = ";".join(fg)
+
+    # CRITICAL FIX für Windows: [WinError 206] Dateiname zu lang → Datei nutzen
+    fc_script_path = out_file + ".filter_script.txt"
+
+    with open(fc_script_path, "w", encoding="utf-8") as f:
+        f.write(filter_complex_cmd)
+
+    fc_args = ["-/filter_complex", fc_script_path]
+
+    if preview_png:
+        print(f"[Preview] Extrahiere Frame (t={preview_sec:.2f}s) -> Auflosung: {w//2}x{h//2} (0.5x Res)", flush=True)
+        ss_args = ["-ss", str(preview_sec)] if preview_sec > 0.0 else []
+        args += fc_args + [
+            "-map", current,
+        ] + ss_args + [
+            "-frames:v", "1",
+            "-update", "1",
+            out_file
+        ]
+    else:
+        enc_name, enc_args = get_optimal_encoder_args(ffmpeg, job, paths)
+        args += fc_args + [
+            "-map", current,
+            "-t", str(duration),
+            "-r", str(fps),
+        ] + enc_args + [
+            out_file
+        ]
+
+    return args, filter_complex_cmd, out_file
+
+
+def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, out_path: str) -> None:
+    """
+    Zweistufiger Audio-Mix: Video bleibt unverändert (c:v copy), nur Audio wird gemischt.
+    audio_entries: [{"src": ..., "t_start": ...}, ...]
+    out_path: Endpfad (kann gleich wie video_path sein → überschreiben via temp)
+    """
+    if not audio_entries:
+        return
+
+    valid = []
+    for e in audio_entries:
+        src = norm_path(e.get("src", ""))
+        if src and os.path.exists(src):
+            valid.append({
+                "src": src,
+                "t_start": float(e.get("t_start", 0.0)),
+                "volume": float(e.get("volume", 1.0))
+            })
+        else:
+            print(f"[AudioMix] WARN: Datei nicht gefunden: {src}", flush=True)
+
+    if not valid:
+        return
+
+    # Temp-Pfad für den Misch-Output
+    tmp_path = out_path + ".audio_tmp.mp4"
+
+    cmd = [ffmpeg_cmd, "-nostdin", "-y"]
+    cmd += ["-i", video_path]  # Input 0: Video (ohne Audio)
+
+    # Audio-Inputs
+    for av in valid:
+        cmd += ["-i", av["src"]]
+
+    # Filter: adelay für Timing, volume für Gain, amix zum Mischen
+    filter_parts = []
+    labels = []
+    for i, av in enumerate(valid):
+        label = f"[_ta{i}]"
+        delay_ms = int(round(av["t_start"] * 1000))
+        vol = float(av.get("volume", 1.0))
+        f_chain = []
+        if delay_ms > 0:
+            f_chain.append(f"adelay={delay_ms}|{delay_ms}")
+        else:
+            f_chain.append("anull")
+        if abs(vol - 1.0) > 0.01:
+            f_chain.append(f"volume={vol:.2f}")
+        filter_parts.append(f"[{i+1}:a]{','.join(f_chain)}{label}")
+        labels.append(label)
+
+    if len(labels) == 1:
+        filter_parts[-1] = filter_parts[-1].replace(labels[0], "[_aout]")
+    else:
+        filter_parts.append("".join(labels) + f"amix=inputs={len(labels)}:duration=longest:normalize=0,alimiter=limit=0.92:level=false[_aout]")
+
+    fc_str = ";".join(filter_parts)
+
+    cmd += [
+        "-filter_complex", fc_str,
+        "-map", "0:v",
+        "-map", "[_aout]",
+        "-c:v", "copy",       # kein Re-Encode!
+        "-c:a", "aac",
+        "-b:a", "128k",
+        tmp_path
+    ]
+
+    print(f"[AudioMix] Mische {len(valid)} Audio-Clip(s) in Video...", flush=True)
+    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if r.returncode != 0:
+        print(f"[AudioMix] WARN: FFmpeg Audio-Mix fehlgeschlagen:\n{r.stderr[-1000:]}", flush=True)
+        if os.path.exists(tmp_path):
+            os.remove(tmp_path)
+        return
+
+    # Temp-Datei → Ziel-Datei
+    if os.path.exists(out_path):
+        os.remove(out_path)
+    os.rename(tmp_path, out_path)
+    print(f"[AudioMix] OK → {out_path}", flush=True)
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--job", required=True)
+    ap.add_argument("--paths", required=True)
+    ap.add_argument("--debug", action="store_true")
+    ap.add_argument("--preview_png", action="store_true", help="Rendert nur ein einziges PNG-Vorschaubild statt eines MP4-Videos")
+    ap.add_argument("--preview_sec", type=float, default=0.0, help="Zeitstempel in Sekunden fuer das Vorschau-PNG (z.B. 2.5)")
+    a = ap.parse_args()
+
+    job = load_json(a.job)
+    # SSOT: resolve slim config
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+    from config.path_resolver import load_paths_config
+    paths = load_paths_config(a.paths)
+
+    import shutil
+    ffmpeg_raw = paths.get("ffmpeg", "ffmpeg")
+    
+    # Pruefen, ob FFmpeg als absoluter Pfad existiert oder im globalen System-PATH liegt
+    if not os.path.exists(ffmpeg_raw) and not shutil.which(ffmpeg_raw):
+        raise FileNotFoundError(f"FFmpeg executable wurde weder unter '{ffmpeg_raw}' noch im System-PATH gefunden!")
+        
+    ffmpeg = shutil.which(ffmpeg_raw) if not os.path.exists(ffmpeg_raw) else norm_path(ffmpeg_raw)
+
+    args, fc, out_file = build(job, ffmpeg, paths, a.preview_png, a.preview_sec)
+
+    if a.debug:
+        print("FILTERGRAPH")
+        print(fc)
+        print()
+
+    print(f"[FFmpeg] Starte Rendering ({'Vorschau-PNG' if a.preview_png else 'MP4 Video'}), bitte warten...", flush=True)
+    out_dir_cwd = os.path.dirname(os.path.abspath(out_file))
+    os.makedirs(out_dir_cwd, exist_ok=True)
+
+    if a.preview_png:
+        import time
+        print("\n--- FFMPEG PREVIEW COMMAND ---", flush=True)
+        print(" ".join(str(a) for a in args), flush=True)
+        print("------------------------------\n", flush=True)
+        t_start = time.time()
+        print("[FFmpeg] Rendere 1 Frame Vorschau (1280x720)...", flush=True)
+        result = subprocess.run(args, stdout=None, stderr=None, cwd=out_dir_cwd)
+        t_elapsed = time.time() - t_start
+        print(f"[FFmpeg] Vorschau-PNG in {t_elapsed:.2f}s fertig gerendert!", flush=True)
+        p_returncode = result.returncode
+    else:
+        # MP4-Modus: Progress-Balken via -progress pipe:1
+        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                             text=True, encoding='utf-8', errors='replace', cwd=out_dir_cwd)
+        fps_val = float(job.get("fps", 30))
+        duration_val = float(job.get("duration_sec", 1.0))
+        total_frames = int(fps_val * duration_val)
+
+        progress_dict = {}
+        last_printed_frame = -1
+        for line in p.stdout:
+            val = line.strip()
+            if val:
+                if "=" in val and len(val.split("=", 1)) == 2:
+                    k, v = val.split("=", 1)
+                    progress_dict[k] = v.strip()
+                    if k == "progress" and v in ["continue", "end"]:
+                        try:
+                            f_val = int(progress_dict.get("frame", 0))
+                            if f_val - last_printed_frame >= 5 or v == "end":
+                                last_printed_frame = f_val
+                                speed = progress_dict.get("speed", "N/A")
+                                pct = min(100, int((f_val / total_frames) * 100)) if total_frames > 0 else 0
+                                bar_len = 20
+                                filled = int(bar_len * pct / 100)
+                                bar = "\u2588" * filled + "-" * (bar_len - filled)
+                                print(f"\U0001f3a5 Render-Fortschritt: [{bar}] {pct}% | Frame: {f_val}/{total_frames} | Speed: {speed}", flush=True)
+                        except Exception:
+                            pass
+                elif "deprecated pixel format" not in val.lower():
+                    print(f"   > {val}", flush=True)
+        p.wait()
+        p_returncode = p.returncode
+
+    if p_returncode != 0:
+        raise RuntimeError(f"FFmpeg failed with exit code {p_returncode}")
+
+    # Temporaere Filter-Datei nach erfolgreichem Render aufraeumen
+    fc_script_path = out_file + ".filter_script.txt"
+    if os.path.exists(fc_script_path):
+        try:
+            os.remove(fc_script_path)
+        except OSError:
+            pass
+
+    # ── Audio-Mix (Post-Render, separater FFmpeg-Aufruf) ───────────────────
+    audio_entries = job.get("audio", [])
+    if audio_entries and not a.preview_png:
+        mix_audio_into_video(
+            ffmpeg_cmd=ffmpeg,
+            video_path=out_file,
+            audio_entries=audio_entries,
+            out_path=out_file,
+        )
+
+    print("COMPOSITE OK")
+
+
+if __name__ == "__main__":
+    main()

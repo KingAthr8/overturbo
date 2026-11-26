@@ -1,0 +1,28 @@
+{
+  "player_id": "sakar",
+  "player_ident": "sakar",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 177,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/sakar.png",
+  "skin": {
+    "tint_hex": "#9B6D52"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#9B6D52"
+  },
+  "hands": {
+    "tint_hex": "#9B6D52"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

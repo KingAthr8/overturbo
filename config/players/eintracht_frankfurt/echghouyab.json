@@ -1,0 +1,28 @@
+{
+  "player_id": "echghouyab",
+  "player_ident": "echghouyab",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 179,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/eintracht_frankfurt/echghouyab.png",
+  "skin": {
+    "tint_hex": "#AE7962"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#AE7962"
+  },
+  "hands": {
+    "tint_hex": "#AE7962"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

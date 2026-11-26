@@ -1,0 +1,28 @@
+{
+  "player_id": "gutierrez",
+  "player_ident": "gutierrez",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 180,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayer_leverkusen/gutierrez.png",
+  "skin": {
+    "tint_hex": "#DAAE9E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1A1815"
+  },
+  "gloves": {
+    "tint_hex": "#DAAE9E"
+  },
+  "hands": {
+    "tint_hex": "#DAAE9E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

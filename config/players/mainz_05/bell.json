@@ -1,0 +1,28 @@
+{
+  "player_id": "bell",
+  "player_ident": "bell",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 16,
+  "height_cm": 192,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/bell.png",
+  "skin": {
+    "tint_hex": "#C28471"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1B1512"
+  },
+  "gloves": {
+    "tint_hex": "#C28471"
+  },
+  "hands": {
+    "tint_hex": "#C28471"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

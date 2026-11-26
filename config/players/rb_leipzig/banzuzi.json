@@ -1,0 +1,28 @@
+{
+  "player_id": "banzuzi",
+  "player_ident": "banzuzi",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 191,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/rb_leipzig/banzuzi.png",
+  "skin": {
+    "tint_hex": "#5C3F2F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#5C3F2F"
+  },
+  "hands": {
+    "tint_hex": "#5C3F2F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

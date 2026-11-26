@@ -1,0 +1,28 @@
+{
+  "player_id": "karius",
+  "player_ident": "karius",
+  "role": "gk",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/karius.png",
+  "skin": {
+    "tint_hex": "#CA9585"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4C3F31"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

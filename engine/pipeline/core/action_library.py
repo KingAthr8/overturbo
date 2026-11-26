@@ -1,0 +1,498 @@
+# engine/pipeline/core/action_library.py
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def compute_face_sha256(filepath: Optional[Path | str], length: int = 12) -> str:
+    """Computes a portable 12-char SHA-256 content digest for face texture PNGs."""
+    if not filepath:
+        return ""
+    p = Path(filepath)
+    if not p.is_file():
+        return ""
+    try:
+        h = hashlib.sha256()
+        with p.open("rb") as f:
+            for chunk in iter(lambda: f.read(65536), b""):
+                h.update(chunk)
+        return h.hexdigest()[:length]
+    except OSError:
+        return ""
+
+
+class ActionAssetMissingError(FileNotFoundError):
+    """Raised when a pre-rendered action asset is required but missing on disk in read-only mode."""
+    pass
+
+
+def _resolve_project_root(project_root: Optional[Path | str] = None) -> Path:
+    if project_root:
+        return Path(project_root).resolve()
+    # Default to repo root (three levels up from engine/pipeline/core)
+    return Path(__file__).resolve().parent.parent.parent.parent
+
+
+def load_action_library_manifest(manifest_path: Optional[Path | str] = None) -> Dict[str, Any]:
+    """Loads the SSOT action library manifest (config/engine/action_library.json)."""
+    if manifest_path is None:
+        root = _resolve_project_root()
+        manifest_path = root / "config" / "engine" / "action_library.json"
+    p = Path(manifest_path)
+    if not p.is_file():
+        raise FileNotFoundError(f"Action library manifest not found: {p}")
+    with p.open("r", encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def normalize_role(role: Optional[str]) -> str:
+    """Normalizes role strings to either 'gk' or 'outfield'."""
+    if not role:
+        return "outfield"
+    r = str(role).strip().lower()
+    if r in ("keeper", "goalkeeper", "gk", "tw", "torwart"):
+        return "gk"
+    return "outfield"
+
+
+def get_actions_for_role(role: str, manifest: Optional[Dict[str, Any]] = None) -> List[str]:
+    """
+    Returns the list of actions designated for the given role ('outfield' vs 'gk').
+    Outfield actions never include goalkeeper saves/catches.
+    Goalkeeper actions never include outfield shots or tackles.
+    """
+    if manifest is None:
+        manifest = load_action_library_manifest()
+    norm_role = normalize_role(role)
+    roles_cfg = manifest.get("roles", {})
+    if norm_role not in roles_cfg:
+        raise KeyError(f"Unknown role '{norm_role}' in action library manifest")
+    return list(roles_cfg[norm_role].get("actions", []))
+
+
+def get_action_metadata(action_id: str, project_root: Optional[Path | str] = None) -> Dict[str, Any]:
+    """
+    Finds and loads the SSOT action config JSON for action_id from config/actions/**.
+    """
+    root = _resolve_project_root(project_root)
+    actions_dir = root / "config" / "actions"
+    
+    # Check directly by globbing
+    matches = list(actions_dir.rglob(f"{action_id}.json"))
+    if not matches:
+        raise FileNotFoundError(f"Action JSON for '{action_id}' not found in {actions_dir}")
+    with matches[0].open("r", encoding="utf-8-sig") as f:
+        return json.load(f)
+
+
+def get_action_render_trim(action_id: str, project_root: Optional[Path | str] = None) -> Tuple[int, int]:
+    """
+    Returns the active trim range (frame_start, frame_end) from config/actions/**/<action_id>.json.
+    Strictly scoped: Never returns untrimmed raw blender frame ranges!
+    """
+    meta = get_action_metadata(action_id, project_root=project_root)
+    timing = meta.get("timing", {})
+    frame_start = int(timing.get("frame_start", 1))
+    frame_end = int(timing.get("frame_end", frame_start))
+    return frame_start, frame_end
+
+
+def is_valid_png_file(filepath: Path | str) -> bool:
+    """Checks whether a file exists, is at least 100 bytes, has PNG header and IEND marker."""
+    p = Path(filepath)
+    if not p.is_file():
+        return False
+    try:
+        size = p.stat().st_size
+        if size < 100:
+            return False
+        with p.open("rb") as f:
+            if f.read(8) != b"\x89PNG\r\n\x1a\n":
+                return False
+            f.seek(max(8, size - 32))
+            if b"IEND" not in f.read():
+                return False
+        return True
+    except OSError:
+        return False
+
+
+def is_valid_webp_file(filepath: Path | str) -> bool:
+    """Checks whether a file exists, is at least 32 bytes, and has valid RIFF/WEBP header."""
+    p = Path(filepath)
+    if not p.is_file():
+        return False
+    try:
+        size = p.stat().st_size
+        if size < 32:
+            return False
+        with p.open("rb") as f:
+            header = f.read(12)
+            if len(header) < 12:
+                return False
+            return header[:4] == b"RIFF" and header[8:12] == b"WEBP"
+    except OSError:
+        return False
+
+
+def is_valid_frame_file(filepath: Path | str) -> bool:
+    """Checks whether a file is a valid PNG or WebP frame."""
+    p = Path(filepath)
+    suffix = p.suffix.lower()
+    if suffix == ".webp":
+        return is_valid_webp_file(p)
+    elif suffix == ".png":
+        return is_valid_png_file(p)
+    return False
+
+
+def assert_action_assets_available(
+    club_id: str,
+    kit_id: str,
+    player_id: str,
+    action_id: str,
+    view: str,
+    project_root: Optional[Path | str] = None,
+) -> Path:
+    """
+    Read-only asset guard for the timeline & composite pipeline.
+    Ensures pre-rendered action frames (WebP or PNG) are present on disk.
+    If missing, raises ActionAssetMissingError immediately, preventing silent background renders.
+    Returns the resolved camera directory containing the frame sequence.
+    """
+    root = _resolve_project_root(project_root)
+    assets_actions = root / "assets" / "actions"
+
+    # Candidate directories to inspect in priority order
+    candidates: List[Path] = [
+        assets_actions / club_id / kit_id / player_id / action_id / view,
+        assets_actions / club_id / player_id / action_id / view,
+        assets_actions / player_id / action_id / view,
+    ]
+    # Kit fallbacks (e.g. gk_home / gk_away / home / away)
+    for sub in ("home", "away", "gk_home", "gk_away", "gk"):
+        candidates.append(assets_actions / club_id / sub / player_id / action_id / view)
+
+    for cand in candidates:
+        if cand.is_dir():
+            frames = [f for f in cand.glob("*.*") if f.suffix.lower() in (".png", ".webp") and is_valid_frame_file(f)]
+            if frames:
+                return cand
+
+    raise ActionAssetMissingError(
+        f"Action asset missing: action '{action_id}', view '{view}' for player '{player_id}' "
+        f"({club_id}/{kit_id}). Read-Only Asset Guard active: action must be pre-rendered before playback!"
+    )
+
+
+def audit_player_action_library(
+    club: str,
+    kit: str,
+    player_id: str,
+    role: Optional[str] = None,
+    cameras: Optional[List[str]] = None,
+    project_root: Optional[Path | str] = None,
+    force: bool = False,
+) -> Dict[str, Any]:
+    """
+    Audits the completeness and freshness of pre-rendered actions for a given player.
+    Checks:
+      - All required actions for the player's role (outfield: 37, gk: 20)
+      - PNG frame completeness from frame_start to frame_end for each required camera
+      - Metadata freshness (face_texture, face_mtime, hair_type, frame boundaries)
+    Returns:
+      Dict with status counts ('ready', 'missing', 'stale') and exact frames to render.
+    """
+    root = _resolve_project_root(project_root)
+    manifest = load_action_library_manifest(root / "config" / "engine" / "action_library.json")
+
+    # Load player config if available
+    players_dir = root / "config" / "players"
+    player_cfg: Dict[str, Any] = {}
+    player_file = players_dir / club / f"{player_id}.json"
+    if not player_file.is_file():
+        # Fallback recursive search
+        matches = list(players_dir.rglob(f"{player_id}.json"))
+        if matches:
+            player_file = matches[0]
+
+    if player_file.is_file():
+        with player_file.open("r", encoding="utf-8-sig") as f:
+            player_cfg = json.load(f)
+
+    # Determine role
+    if role and role not in ("auto", ""):
+        eff_role = normalize_role(role)
+    else:
+        p_role = player_cfg.get("role")
+        p_pos = player_cfg.get("position")
+        p_kit = player_cfg.get("kit_id", "")
+        if p_role:
+            eff_role = normalize_role(p_role)
+        elif p_pos and str(p_pos).lower() in ("gk", "tw", "goalkeeper", "keeper"):
+            eff_role = "gk"
+        elif str(p_kit).startswith("gk"):
+            eff_role = "gk"
+        else:
+            eff_role = "outfield"
+    eff_club = club or player_cfg.get("club_id", "unknown_club")
+    eff_kit = kit or player_cfg.get("kit_id", "home")
+    
+    # Auto-kit for GK
+    if eff_role == "gk" and eff_kit in ("home", "default"):
+        eff_kit = "gk_home"
+    elif eff_role == "gk" and eff_kit == "away":
+        eff_kit = "gk_away"
+
+    # Cameras
+    if not cameras:
+        cameras = manifest.get("default_cameras", ["CAM_front", "CAM_back", "CAM_side_left", "CAM_side_right"])
+
+    # Required actions for role
+    required_actions = get_actions_for_role(eff_role, manifest=manifest)
+
+    # Player texture & hair signatures
+    face_texture = (
+        player_cfg.get("face_texture")
+        or player_cfg.get("face_texture_path")
+        or player_cfg.get("playerhead_png")
+        or player_cfg.get("face_png")
+    )
+    face_mtime: Optional[float] = None
+    face_sha256: str = ""
+    if face_texture:
+        face_candidates = [
+            root / str(face_texture),
+            root / "assets" / str(face_texture),
+        ]
+        for fc in face_candidates:
+            if fc.is_file():
+                face_mtime = fc.stat().st_mtime
+                face_sha256 = compute_face_sha256(fc)
+                break
+
+    hair_type = player_cfg.get("hair_type")
+    if not hair_type and isinstance(player_cfg.get("hair"), dict):
+        hair_type = player_cfg["hair"].get("type")
+
+    # Base action assets folder
+    base_actions_dir = root / "assets" / "actions" / eff_club / eff_kit / player_id
+    if not base_actions_dir.is_dir():
+        # If no folder exists for eff_kit, check if another kit directory exists for this player
+        club_dir = root / "assets" / "actions" / eff_club
+        if club_dir.is_dir():
+            for alt_kit in ("away", "home", "gk_away", "gk_home", "gk", "third"):
+                alt_dir = club_dir / alt_kit / player_id
+                if alt_dir.is_dir() and any(alt_dir.iterdir()):
+                    base_actions_dir = alt_dir
+                    eff_kit = alt_kit
+                    break
+
+    ready_actions: List[str] = []
+    missing_actions: List[str] = []
+    stale_actions: List[str] = []
+    action_details: Dict[str, Any] = {}
+
+    total_frames_required = 0
+    total_frames_ready = 0
+    total_frames_to_render = 0
+
+    for act_id in required_actions:
+        try:
+            f_start, f_end = get_action_render_trim(act_id, project_root=root)
+        except Exception:
+            f_start, f_end = 1, 1
+
+        frames_per_cam = max(1, f_end - f_start + 1)
+        expected_act_frames = frames_per_cam * len(cameras)
+        total_frames_required += expected_act_frames
+
+        act_dir = base_actions_dir / act_id
+        if not act_dir.is_dir():
+            missing_actions.append(act_id)
+            total_frames_to_render += expected_act_frames
+            action_details[act_id] = {
+                "status": "missing",
+                "frame_start": f_start,
+                "frame_end": f_end,
+                "frames_per_camera": frames_per_cam,
+                "expected_total_frames": expected_act_frames,
+                "frames_ready": 0,
+                "frames_to_render": expected_act_frames,
+                "ready_cameras": [],
+                "missing_cameras": list(cameras),
+                "reason": "action directory does not exist",
+            }
+            continue
+
+        # Check metadata freshness
+        metadata_file = act_dir / "cache_metadata.json"
+        is_stale = False
+        stale_reason = ""
+        cached_meta: Dict[str, Any] = {}
+        if metadata_file.is_file():
+            try:
+                with metadata_file.open("r", encoding="utf-8-sig") as f:
+                    cached_meta = json.load(f)
+            except Exception:
+                cached_meta = {}
+
+        if not force and cached_meta:
+            # Check face texture and portable face_sha256 (with backward-compatible face_mtime fallback)
+            if face_texture and cached_meta.get("face_texture") != face_texture:
+                is_stale = True
+                stale_reason = f"face_texture changed ({cached_meta.get('face_texture')} != {face_texture})"
+            else:
+                cached_sha = str(cached_meta.get("face_sha256") or "").strip()
+                if cached_sha and face_sha256:
+                    if cached_sha != face_sha256:
+                        is_stale = True
+                        stale_reason = f"face_sha256 changed ({cached_sha} != {face_sha256})"
+                elif face_mtime is not None and cached_meta.get("face_mtime") is not None:
+                    # Legacy fallback ONLY when cache_metadata.json predates face_sha256
+                    if abs(float(cached_meta["face_mtime"]) - face_mtime) > 1.0:
+                        is_stale = True
+                        stale_reason = "face_mtime changed"
+            if hair_type and cached_meta.get("hair_type") and cached_meta.get("hair_type") != hair_type:
+                is_stale = True
+                stale_reason = f"hair_type changed ({cached_meta.get('hair_type')} != {hair_type})"
+            if cached_meta.get("frame_start") is not None and cached_meta["frame_start"] != f_start:
+                is_stale = True
+                stale_reason = f"frame_start trim changed ({cached_meta['frame_start']} != {f_start})"
+            if cached_meta.get("frame_end") is not None and cached_meta["frame_end"] != f_end:
+                is_stale = True
+                stale_reason = f"frame_end trim changed ({cached_meta['frame_end']} != {f_end})"
+        elif force:
+            is_stale = True
+            stale_reason = "force re-render enabled"
+
+        # Check frames across required cameras
+        ready_cams: List[str] = []
+        missing_cams: List[str] = []
+        act_ready_frames = 0
+
+        for cam in cameras:
+            cam_dir = act_dir / cam
+            if not cam_dir.is_dir():
+                missing_cams.append(cam)
+                continue
+
+            # Verify every frame in trim range (accepts either WebP or PNG) via fast scandir
+            try:
+                entries = {e.name: e.stat().st_size for e in os.scandir(cam_dir)}
+            except OSError:
+                missing_cams.append(cam)
+                continue
+
+            cam_frames_ok = True
+            for fn in range(f_start, f_end + 1):
+                webp_name = f"{fn:04d}.webp"
+                png_name = f"{fn:04d}.png"
+                if not (entries.get(webp_name, 0) >= 32 or entries.get(png_name, 0) >= 100):
+                    cam_frames_ok = False
+                    break
+
+            if cam_frames_ok:
+                ready_cams.append(cam)
+                act_ready_frames += frames_per_cam
+            else:
+                missing_cams.append(cam)
+
+        if is_stale:
+            stale_actions.append(act_id)
+            frames_to_render_for_act = expected_act_frames
+            status = "stale"
+        elif len(ready_cams) == len(cameras):
+            ready_actions.append(act_id)
+            frames_to_render_for_act = 0
+            status = "ready"
+        elif len(ready_cams) == 0:
+            missing_actions.append(act_id)
+            frames_to_render_for_act = expected_act_frames
+            status = "missing"
+        else:
+            # Partial coverage: classified as missing remaining cameras
+            missing_actions.append(act_id)
+            frames_to_render_for_act = len(missing_cams) * frames_per_cam
+            status = "missing"
+
+        total_frames_ready += act_ready_frames
+        total_frames_to_render += frames_to_render_for_act
+
+        action_details[act_id] = {
+            "status": status,
+            "frame_start": f_start,
+            "frame_end": f_end,
+            "frames_per_camera": frames_per_cam,
+            "expected_total_frames": expected_act_frames,
+            "frames_ready": act_ready_frames,
+            "frames_to_render": frames_to_render_for_act,
+            "ready_cameras": ready_cams,
+            "missing_cameras": missing_cams,
+            "reason": stale_reason if is_stale else ("ok" if status == "ready" else "incomplete frames"),
+        }
+
+    return {
+        "player_id": player_id,
+        "club_id": eff_club,
+        "kit_id": eff_kit,
+        "role": eff_role,
+        "total_actions": len(required_actions),
+        "ready_actions_count": len(ready_actions),
+        "missing_actions_count": len(missing_actions),
+        "stale_actions_count": len(stale_actions),
+        "ready_actions": ready_actions,
+        "missing_actions": missing_actions,
+        "stale_actions": stale_actions,
+        "to_render_actions": missing_actions + stale_actions,
+        "total_frames_required": total_frames_required,
+        "total_frames_ready": total_frames_ready,
+        "total_frames_to_render": total_frames_to_render,
+        "action_details": action_details,
+    }
+
+
+def audit_all_players(project_root: Optional[Path | str] = None) -> List[Dict[str, Any]]:
+    """Runs completeness audit for all players found in leagues/ and config/players/."""
+    root = _resolve_project_root(project_root)
+    results: List[Dict[str, Any]] = []
+    seen_players = set()
+
+    player_files: List[Path] = []
+    # 1. Prioritize leagues/**/configs/players/*.json
+    leagues_dir = root / "leagues"
+    if leagues_dir.exists():
+        player_files.extend(sorted(leagues_dir.rglob("configs/players/*.json")))
+
+    # 2. Fallback / supplement with config/players/
+    players_dir = root / "config" / "players"
+    if players_dir.exists():
+        player_files.extend(sorted(players_dir.rglob("*.json")))
+
+    for p in player_files:
+        try:
+            with p.open("r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+            pid = data.get("player_id") or p.stem
+            if pid in seen_players:
+                continue
+            seen_players.add(pid)
+            club = data.get("club_id") or (p.parent.parent.parent.name if "leagues" in p.parts else p.parent.name)
+            kit = data.get("kit_id") or "home"
+            role = data.get("role") or "outfield"
+            report = audit_player_action_library(
+                club=club,
+                kit=kit,
+                player_id=pid,
+                role=role,
+                project_root=root,
+            )
+            results.append(report)
+        except Exception as e:
+            print(f"[WARN] Error auditing player file {p}: {e}")
+
+    return results

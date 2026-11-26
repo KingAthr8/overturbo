@@ -1,0 +1,28 @@
+{
+  "player_id": "leopold",
+  "player_ident": "leopold",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 174,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/leopold.png",
+  "skin": {
+    "tint_hex": "#C6917B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2C211A"
+  },
+  "gloves": {
+    "tint_hex": "#C6917B"
+  },
+  "hands": {
+    "tint_hex": "#C6917B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

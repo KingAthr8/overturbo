@@ -1,0 +1,239 @@
+{
+  "action_id": "scissor_kick_l",
+  "blender_action": "scissor_kick_l",
+  "description": "Seitfallzieher / Scissor Kick Left Foot.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 90,
+    "contact_frame": 26
+  },
+  "anchors_by_view": {
+    "CAM_side_right": {
+      "contact_anchor": {
+        "frame": 26,
+        "x": 526.5,
+        "y": 334.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.1,
+        "y": 748.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 526.9,
+        "y": 558.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "contact_anchor": {
+        "frame": 26,
+        "x": 496.6,
+        "y": 388.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.9,
+        "y": 747.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 497.1,
+        "y": 558.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "contact_anchor": {
+        "frame": 26,
+        "x": 417.7,
+        "y": 356.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 513.7,
+        "y": 746.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 553.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front": {
+      "contact_anchor": {
+        "frame": 26,
+        "x": 607.2,
+        "y": 364.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 510.3,
+        "y": 749.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 563.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "contact_anchor": {
+        "frame": 26,
+        "anchor": "sole_center",
+        "x": 569.8,
+        "y": 383.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.6,
+        "y": 748.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 501.4,
+        "y": 561.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "contact_anchor": {
+        "frame": 26,
+        "anchor": "sole_center",
+        "x": 588.2,
+        "y": 344.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 513.0,
+        "y": 749.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 522.6,
+        "y": 561.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "contact_anchor": {
+        "frame": 26,
+        "anchor": "sole_center",
+        "x": 433.0,
+        "y": 376.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 511.0,
+        "y": 746.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 501.5,
+        "y": 554.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "contact_anchor": {
+        "frame": 26,
+        "anchor": "sole_center",
+        "x": 457.0,
+        "y": 338.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.4,
+        "y": 747.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 90,
+        "anchor": "root",
+        "x": 522.5,
+        "y": 554.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "motion_class": "kick",
+  "semantic_role": "scissor_kick_shot",
+  "tags": [
+    "airborne",
+    "scissor_kick",
+    "ball_strike"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": true,
+    "supports_ball": true
+  },
+  "hubs": {
+    "start_hub": "HUB_RUN",
+    "end_hub": "HUB_IDLE"
+  }
+}

@@ -1,0 +1,181 @@
+import json
+import argparse
+from pathlib import Path
+
+try:
+    from pydantic import ValidationError
+except ImportError:
+    ValidationError = ValueError
+
+import importlib
+from pipeline.core.pitch import Pitch
+from pipeline.core.background import resolve_background
+from pipeline.playbook_models import get_playbook_model
+from pipeline.core.common import normalize_view_id
+from pipeline.resolvers.ui_resolver import build_ui_elements
+
+def generate_timeline_from_playbook(playbook_data: dict) -> dict:
+    playbook_type = playbook_data.get("playbook_type")
+    if not playbook_type:
+        raise ValueError("Playbook JSON fehlt 'playbook_type'")
+        
+    model_class = get_playbook_model(playbook_type)
+    try:
+        pb = model_class.model_validate(playbook_data)
+    except ValidationError as e:
+        print("[PLAYBOOK ERROR] Playbook Validation Error:", flush=True)
+        print(e)
+        raise ValueError(f"Playbook JSON entspricht nicht dem Schema für '{playbook_type}'.") from e
+        
+    if isinstance(pb.view, list):
+        pb.view = pb.view[0] if pb.view else "side_view"
+        
+    base_dir = Path(__file__).resolve().parent.parent.parent
+    paths_json = base_dir / "config" / "paths_config.json"
+    
+    import sys
+    sys.path.insert(0, str(base_dir))
+    sys.path.insert(0, str(base_dir / "engine"))
+    from config.path_resolver import load_paths_config
+    paths_cfg = load_paths_config(paths_json)
+        
+    resolved_view = normalize_view_id(pb.view)
+    goal_side = getattr(pb, "goal_side", None)
+    if not goal_side or (goal_side == "home" and ("away" in str(pb.view).lower() or getattr(pb, "is_away_goal", False))):
+        if getattr(pb, "is_away_goal", False) or "away" in str(pb.view).lower():
+            goal_side = "away"
+        else:
+            goal_side = "home"
+    if hasattr(pb, "goal_side"):
+        setattr(pb, "goal_side", goal_side)
+    if hasattr(pb, "is_away_goal"):
+        setattr(pb, "is_away_goal", (goal_side == "away"))
+    bg_ctx = resolve_background({
+        "view_id": resolved_view,
+        "original_view_id": pb.view,
+        "goal_side": goal_side,
+    }, paths_cfg)
+    bg_ctx["player_scale"] = float(getattr(pb, "player_scale", 1.0))
+    bg_ctx["paths_cfg"] = paths_cfg
+    pitch = Pitch(bg_ctx=bg_ctx)
+
+    # Dynamischer Resolver-Lookup
+    try:
+        if playbook_type == "open_play":
+            resolver_module = importlib.import_module("pipeline.resolvers.open_play_resolver")
+            build_timeline_fn = getattr(resolver_module, "build_open_play_timeline")
+        else:
+            resolver_module = importlib.import_module(f"pipeline.resolvers.{playbook_type}_timeline")
+            build_timeline_fn = getattr(resolver_module, f"build_{playbook_type}_timeline")
+    except (ImportError, AttributeError) as e:
+        raise ValueError(f"Kein Resolver für Playbook-Typ '{playbook_type}' gefunden: {e}")
+        
+    tl = build_timeline_fn(pb, pitch, resolved_view, bg_ctx)
+    if playbook_type != "lineup":
+        from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
+        insert_hub_bridges_into_timeline(tl)
+        
+    if "camera_track" in tl and hasattr(pb, "zoom_multiplier"):
+        for kf in tl["camera_track"]:
+            if "zoom" in kf:
+                kf["zoom"] = round(kf["zoom"] * pb.zoom_multiplier, 3)
+                
+    if hasattr(pb, "aspect_ratio"):
+        tl["render"]["aspect_ratio"] = pb.aspect_ratio
+        
+    mc_dict = pb.match_context.model_dump() if (hasattr(pb, "match_context") and pb.match_context) else {}
+    if not mc_dict.get("home_team") and getattr(pb, "home_team", ""):
+        mc_dict["home_team"] = getattr(pb, "home_team", "")
+    if not mc_dict.get("away_team") and getattr(pb, "away_team", ""):
+        mc_dict["away_team"] = getattr(pb, "away_team", "")
+    if mc_dict:
+        tl["render"]["match_context"] = mc_dict
+        
+    tl["playbook"] = pb.model_dump() if hasattr(pb, "model_dump") else (pb if isinstance(pb, dict) else getattr(pb, "__dict__", {}))
+    tl["render"]["view_id"] = resolved_view
+    goal_side = getattr(pb, "goal_side", None) or ("away" if getattr(pb, "is_away_goal", False) else "home")
+    tl["render"]["goal_side"] = goal_side
+    tl["render"]["is_away_goal"] = (goal_side == "away")
+    if "world" in tl:
+        tl["world"]["goal_side"] = goal_side
+        tl["world"]["is_away_goal"] = (goal_side == "away")
+    tl["render"]["home_team"] = getattr(pb, "home_team", "")
+    tl["render"]["away_team"] = getattr(pb, "away_team", "")
+    tl["render"]["attacking_team"] = getattr(pb, "attacking_team", "")
+    if "goal_event" in tl:
+        tl["render"]["goal_event"] = tl["goal_event"]
+    tl["render"]["playbook_type"] = playbook_type
+    if playbook_type == "lineup":
+        tl["render"]["home_formation"] = pb.cast.home_team.formation
+        tl["render"]["away_formation"] = pb.cast.away_team.formation
+
+    overlay_obj = getattr(pb, "overlay", None)
+    if overlay_obj is None:
+        if playbook_type == "lineup":
+            overlay_dict = {
+                "style": "lineup",
+                "show_formation": True,
+                "show_clock": False,
+                "show_score": False,
+                "show_flags": True,
+                "show_team_names": True
+            }
+        else:
+            overlay_dict = {
+                "style": "scoreboard",
+                "show_formation": False,
+                "show_clock": True,
+                "show_score": True,
+                "show_flags": True,
+                "show_team_names": True
+            }
+    else:
+        overlay_dict = overlay_obj.model_dump()
+    
+    # Merge with existing overlay data (like info_text from freekick_timeline)
+    existing_overlay = tl["render"].get("overlay", {})
+    # Update overlay_dict with existing_overlay so that existing_overlay takes precedence!
+    overlay_dict.update(existing_overlay)
+    
+    badge_mode = getattr(pb, "badge_mode", None) or playbook_data.get("badge_mode") or "stylized"
+    tl["render"]["badge_mode"] = badge_mode
+    if "badge_mode" not in overlay_dict:
+        overlay_dict["badge_mode"] = badge_mode
+        
+    tl["render"]["overlay"] = overlay_dict
+    
+    tl["render"]["preview_png"] = getattr(pb, "preview_png", False)
+    tl["render"]["preview_sec"] = getattr(pb, "preview_sec", 0.0)
+
+    # Resolve UI elements here so it is part of the final timeline
+    assets_root = Path(paths_cfg["assets_root"])
+    ui_elements = build_ui_elements(tl["render"], paths_cfg, assets_root, bg_ctx)
+    if ui_elements:
+        tl["ui_elements"] = ui_elements
+
+    if hasattr(pb, "audio") and pb.audio:
+        tl["audio_settings"] = pb.audio.model_dump()
+    else:
+        tl["audio_settings"] = {
+            "enabled": getattr(pb, "audio_enabled", True),
+            "ambient_volume": getattr(pb, "ambient_volume", 0.22),
+            "sfx_volume": getattr(pb, "sfx_volume", 0.8),
+            "commentary_enabled": getattr(pb, "commentary_enabled", False),
+            "commentary_volume": getattr(pb, "commentary_volume", 0.85),
+        }
+
+    return tl
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--playbook", required=True)
+    ap.add_argument("--out_timeline", required=True)
+    args = ap.parse_args()
+    
+    with open(args.playbook, "r", encoding="utf-8-sig") as f:
+        raw_pb = json.load(f)
+        
+    tl = generate_timeline_from_playbook(raw_pb)
+        
+    with open(args.out_timeline, "w", encoding="utf-8") as f:
+        json.dump(tl, f, indent=2)

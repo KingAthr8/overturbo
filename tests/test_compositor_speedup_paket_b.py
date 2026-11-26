@@ -1,0 +1,243 @@
+# -*- coding: utf-8 -*-
+"""
+Unit tests for Paket B: 2.5D-MP4-Compositor Speed-Up (`engine/worker_composite_layers.py`):
+1. Single-decode `split=2` shadow branching & active-window `-t` input trimming
+2. Segmented Camera Pass + tight ROI pre-crop (eliminating 70-MP dynamic zoom upscale)
+3. Off-screen camera frustum culling (+250px margin) & tail visibility clipping
+4. NVENC/QSV 256x256 hardware probe (>= NVIDIA 145x49 minimum) + clean fallback
+5. Static fullscreen sparse-alpha bbox crop (100% bit-identical goal mask optimization)
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from types import SimpleNamespace
+
+from PIL import Image
+
+import engine.worker_composite_layers as wcl
+from engine.worker_composite_layers import (
+    _build_camera_segments,
+    _compute_ramp_roi,
+    _get_static_fullscreen_alpha_crop,
+    build as build_composite,
+)
+
+
+def _make_dummy_seq(seq_dir: Path, count: int = 5, size=(64, 64), color=(180, 40, 40, 255)) -> str:
+    seq_dir.mkdir(parents=True, exist_ok=True)
+    for idx in range(1, count + 1):
+        Image.new("RGBA", size, color).save(seq_dir / f"{idx:04d}.png", format="PNG")
+    return str(seq_dir / "%04d.png")
+
+
+def test_single_decode_split_shadows_and_active_window_trimming(tmp_path: Path):
+    bg_root = tmp_path / "backgrounds"
+    front_dir = bg_root / "front_view"
+    front_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (640, 360), (40, 120, 50)).save(front_dir / "1.png", format="PNG")
+
+    nonloop_pat = _make_dummy_seq(tmp_path / "action_nonloop", count=6)
+    dyn_loop_pat = _make_dummy_seq(tmp_path / "action_dyn_loop", count=4)
+    paths = {"project_root": str(tmp_path), "background_assets_dir": str(bg_root)}
+
+    job = {
+        "fps": 30,
+        "duration_sec": 6.0,
+        "out_mp4": str(tmp_path / "out.mp4"),
+        "canvas": {"w": 640, "h": 360},
+        "view": "front_view",
+        "use_stadium_plate_cache": False,
+        "layers": [
+            {
+                "name": "nonloop_shooter",
+                "entity_id": "player_undav",
+                "png": nonloop_pat,
+                "start_number": 1,
+                "loop": False,
+                "t_start": 1.0,
+                "t_end": 2.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.4},
+                "anim": {"pos": [{"t": 1.0, "x": 320.0, "y": 220.0, "ground_y": 220.0}]},
+            },
+            {
+                "name": "dyn_loop_runner",
+                "entity_id": "player_runner",
+                "png": dyn_loop_pat,
+                "start_number": 1,
+                "loop": True,
+                "t_start": 0.5,
+                "t_end": 2.5,
+                "placement": {
+                    "kind": "player_bg",
+                    "scale_mul": 1.0,
+                    "scale_from_y": {"y_far": 100.0, "y_near": 350.0, "scale_far": 0.25, "scale_near": 0.45},
+                    "use_projection_scale": True,
+                },
+                "anim": {
+                    "pos": [
+                        {"t": 0.5, "x": 200.0, "y": 150.0, "ground_y": 150.0},
+                        {"t": 2.5, "x": 400.0, "y": 300.0, "ground_y": 300.0},
+                    ]
+                },
+            },
+        ],
+    }
+
+    args, fg, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
+
+    # 1. No global `-threads 1` bottleneck
+    assert "-threads" not in args[:8]
+    assert "-filter_threads" in args and "-filter_complex_threads" in args
+
+    # 2. Each sequence opened ONCE (zero duplicate shadow -i inputs)
+    assert args.count(nonloop_pat) == 1
+    assert args.count(dyn_loop_pat) == 1
+    assert all("shadow_input_idx" not in L for L in job["layers"])
+
+    # 3. Both layers branch shadows via split=2 after scaling + post-scale shadow squash
+    assert "split=2[L0_s0][L0_sh_src]" in fg
+    assert "split=2[L1_s0][L1_sh_src]" in fg
+    assert "[L0_sh_src]scale=w=iw:h=" in fg
+    assert "[L1_sh_src]scale=w=iw:h=" in fg
+
+    # 4. Non-looping sequence is strictly trimmed via `-t` to its [1.0, 2.0] active window (~1.0667s)
+    idx_nl = args.index(nonloop_pat)
+    nl_window_slice = args[max(0, idx_nl - 8):idx_nl]
+    assert "-t" in nl_window_slice
+    t_val = float(nl_window_slice[nl_window_slice.index("-t") + 1])
+    assert 1.0 <= t_val <= 1.15
+
+    # 5. Dynamic-scale looping sequence uses RAM-loop before dynamic eval=frame scale (no disk -loop 1)
+    idx_dl = args.index(dyn_loop_pat)
+    dl_window_slice = args[max(0, idx_dl - 8):idx_dl]
+    assert "-loop" not in dl_window_slice
+    assert "loop=loop=-1:size=128:start=0" in fg
+    assert ":eval=frame:flags=bilinear" in fg
+
+
+def test_segmented_camera_pass_frame_partition_and_roi_precrop():
+    zoom_kfs = [
+        {"t": 0.0, "zoom": 1.15, "ease": "linear"},
+        {"t": 0.812, "zoom": 1.15, "ease": "linear"},
+        {"t": 1.812, "zoom": 1.23, "ease": "linear"},
+        {"t": 2.612, "zoom": 1.23, "ease": "ease_in_out"},
+        {"t": 2.912, "zoom": 2.45, "ease": "ease_in_out"},
+    ]
+    spans = _build_camera_segments(zoom_kfs, fps=30, duration=6.0)
+    # Exact contiguous partition of [0, 180) with zero gaps or overlaps
+    assert spans[0][2] == 0
+    assert spans[-1][3] == 180
+    for a, b in zip(spans, spans[1:]):
+        assert a[3] == b[2]
+    kinds = [s[0] for s in spans]
+    assert kinds == ["const", "ramp", "const", "ramp", "const"]
+    # Const tail (2.912..6.0s at 2.45x) covers >90 frames with ZERO mega-canvas upscale!
+    assert spans[-1][1] == 2.45 and (spans[-1][3] - spans[-1][2]) >= 90
+
+    # Verify tight ROI pre-crop on the 2.612..2.912s ramp is strictly smaller than 2560x1440
+    cam = {
+        "w": 1440,
+        "h": 2560,
+        "anim": {
+            "zoom": zoom_kfs,
+            "pos": [
+                {"t": 0.0, "x": 1280.0, "y": 720.0},
+                {"t": 6.0, "x": 1020.0, "y": 840.0},
+            ],
+        },
+    }
+    rx0, ry0, rw, rh = _compute_ramp_roi(cam, w=2560, h=1440, fps=30, f0=spans[3][2], f1=spans[3][3])
+    assert rx0 % 2 == 0 and ry0 % 2 == 0 and rw % 2 == 0 and rh % 2 == 0
+    assert rw < 2560 * 0.5  # Narrow 9:16 ROI instead of full 2560px canvas!
+
+
+def test_offscreen_frustum_culling_and_tail_clipping(tmp_path: Path):
+    bg_root = tmp_path / "backgrounds"
+    front_dir = bg_root / "front_view"
+    front_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (2560, 1440), (35, 110, 45)).save(front_dir / "1.png", format="PNG")
+
+    vis_pat = _make_dummy_seq(tmp_path / "vis_actor", count=4)
+    off_pat = _make_dummy_seq(tmp_path / "off_actor", count=4)
+    fs_png = tmp_path / "goal_mask.png"
+    fs_img = Image.new("RGBA", (2560, 1440), (0, 0, 0, 0))
+    fs_img.paste((255, 255, 255, 255), (1100, 540, 1460, 700))
+    fs_img.save(fs_png, format="PNG")
+
+    paths = {"project_root": str(tmp_path), "background_assets_dir": str(bg_root)}
+    job = {
+        "fps": 30,
+        "duration_sec": 4.0,
+        "out_mp4": str(tmp_path / "cull.mp4"),
+        "canvas": {"w": 2560, "h": 1440},
+        "view": "front_view",
+        "use_stadium_plate_cache": False,
+        "camera": {
+            "w": 1440,
+            "h": 2560,
+            "anim": {
+                "pos": [{"t": 0.0, "x": 1280.0, "y": 720.0}],
+                "zoom": [{"t": 0.0, "zoom": 2.0}],  # Viewport width ~405px around x=1280 -> [1077..1483]
+            },
+        },
+        "layers": [
+            {
+                "name": "fullscreen_goal_mask",
+                "png": str(fs_png),
+                "t_start": 0.0,
+                "t_end": 4.0,
+                "placement": {"kind": "fullscreen"},
+                "anim": {},
+            },
+            {
+                "name": "visible_center_player",
+                "entity_id": "player_center",
+                "png": vis_pat,
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 4.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.35},
+                "anim": {"pos": [{"t": 0.0, "x": 1280.0, "y": 720.0, "ground_y": 720.0}]},
+            },
+            {
+                "name": "far_left_offscreen_player",
+                "entity_id": "player_offscreen",
+                "png": off_pat,
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 4.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.35},
+                # x=100 is >950px left of viewport [1077..1483] (far outside +250px margin)
+                "anim": {"pos": [{"t": 0.0, "x": 100.0, "y": 720.0, "ground_y": 720.0}]},
+            },
+        ],
+    }
+
+    args, fg, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
+    # Visible player and fullscreen goal mask kept; far-offscreen player completely culled!
+    assert vis_pat in args
+    assert str(fs_png) in args
+    assert off_pat not in args
+    # Sparse fullscreen goal mask (~1.6% area) gets cropped cleanly to its tight alpha bbox
+    crop_box = _get_static_fullscreen_alpha_crop(str(fs_png), 2560, 1440)
+    assert crop_box is not None and crop_box[2] < 400 and crop_box[3] < 200
+    assert f"crop=w={crop_box[2]}:h={crop_box[3]}:x={crop_box[0]}:y={crop_box[1]}" in fg
+
+
+def test_nvenc_probe_uses_256x256_and_falls_back_cleanly(monkeypatch):
+    seen_cmds = []
+
+    def _fake_run(cmd, **kwargs):
+        seen_cmds.append(cmd)
+        return SimpleNamespace(returncode=1, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(wcl, "_DETECTED_ENCODER_CONFIG", None)
+    monkeypatch.setattr(wcl.subprocess, "run", _fake_run)
+
+    enc_name, enc_args = wcl.get_optimal_encoder_args("ffmpeg", {}, {})
+    assert enc_name == "libx264"
+    assert "-c:v" in enc_args and "libx264" in enc_args
+    nvenc_cmds = [c for c in seen_cmds if "h264_nvenc" in c]
+    assert len(nvenc_cmds) == 1
+    assert any("nullsrc=s=256x256" in tok for tok in nvenc_cmds[0])

@@ -1,0 +1,28 @@
+{
+  "player_id": "bellingham",
+  "player_ident": "bellingham",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 191,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/bellingham.png",
+  "skin": {
+    "tint_hex": "#AD7B64"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#AD7B64"
+  },
+  "hands": {
+    "tint_hex": "#AD7B64"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

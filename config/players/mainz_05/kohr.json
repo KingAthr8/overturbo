@@ -1,0 +1,28 @@
+{
+  "player_id": "kohr",
+  "player_ident": "kohr",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/kohr.png",
+  "skin": {
+    "tint_hex": "#C68A75"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#31251D"
+  },
+  "gloves": {
+    "tint_hex": "#C68A75"
+  },
+  "hands": {
+    "tint_hex": "#C68A75"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

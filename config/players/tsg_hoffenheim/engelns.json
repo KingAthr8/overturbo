@@ -1,0 +1,28 @@
+{
+  "player_id": "engelns",
+  "player_ident": "engelns",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 16,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/engelns.png",
+  "skin": {
+    "tint_hex": "#C18E74"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#564730"
+  },
+  "gloves": {
+    "tint_hex": "#C18E74"
+  },
+  "hands": {
+    "tint_hex": "#C18E74"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

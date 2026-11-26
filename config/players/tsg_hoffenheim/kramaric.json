@@ -1,0 +1,28 @@
+{
+  "player_id": "kramaric",
+  "player_ident": "kramaric",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 177,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/kramaric.png",
+  "skin": {
+    "tint_hex": "#C8907E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#141212"
+  },
+  "gloves": {
+    "tint_hex": "#C8907E"
+  },
+  "hands": {
+    "tint_hex": "#C8907E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

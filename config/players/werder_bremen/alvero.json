@@ -1,0 +1,29 @@
+{
+  "player_id": "alvero",
+  "player_ident": "alvero",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 202,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/alvero.png",
+  "skin": {
+    "tint_hex": "#6F5649"
+  },
+  "hair": {
+    "type": "afro_2",
+    "tint_hex": "#322112"
+  },
+  "gloves": {
+    "tint_hex": "#6F5649"
+  },
+  "hands": {
+    "tint_hex": "#6F5649"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

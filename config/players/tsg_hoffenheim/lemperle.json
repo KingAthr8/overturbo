@@ -1,0 +1,28 @@
+{
+  "player_id": "lemperle",
+  "player_ident": "lemperle",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/tsg_hoffenheim/lemperle.png",
+  "skin": {
+    "tint_hex": "#D4A188"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1F1A12"
+  },
+  "gloves": {
+    "tint_hex": "#D4A188"
+  },
+  "hands": {
+    "tint_hex": "#D4A188"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

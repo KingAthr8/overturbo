@@ -1,0 +1,29 @@
+{
+  "player_id": "njinmah",
+  "player_ident": "njinmah",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 184,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/njinmah.png",
+  "skin": {
+    "tint_hex": "#D2A685"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#D2A685"
+  },
+  "hands": {
+    "tint_hex": "#D2A685"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

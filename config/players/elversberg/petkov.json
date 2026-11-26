@@ -1,0 +1,28 @@
+{
+  "player_id": "petkov",
+  "player_ident": "petkov",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 25,
+  "height_cm": 183,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/elversberg/petkov.png",
+  "skin": {
+    "tint_hex": "#D29681"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#3D332A"
+  },
+  "gloves": {
+    "tint_hex": "#D29681"
+  },
+  "hands": {
+    "tint_hex": "#D29681"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

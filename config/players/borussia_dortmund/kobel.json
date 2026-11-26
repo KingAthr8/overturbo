@@ -1,0 +1,28 @@
+{
+  "player_id": "kobel",
+  "player_ident": "kobel",
+  "role": "gk",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 194,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/kobel.png",
+  "skin": {
+    "tint_hex": "#C6907A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2B221D"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

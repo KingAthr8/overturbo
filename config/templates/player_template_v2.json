@@ -1,0 +1,37 @@
+{
+  "player_id": "player_XXX",
+  "player_ident": "vorname_nachname",
+  "render_id": "kurzname",
+  
+  "club_id": "club_name",
+  "kit_id": "home",
+  
+  "face": {
+    "png": "",
+    "tint_hex": "",
+    "tint_factor": 0.0
+  },
+  
+  "face_to_skin": {
+    "png": "",
+    "tint_hex": "",
+    "tint_factor": 0.0
+  },
+  
+  "skin": {
+    "tint_hex": ""
+  },
+  
+  "iris": {
+    "tint_hex": ""
+  },
+  
+  "hair": {
+    "style": "hair_short_01",
+    "tint_hex": ""
+  },
+  
+  "shoes": {
+    "tint_hex": ""
+  }
+}

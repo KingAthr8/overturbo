@@ -1,0 +1,28 @@
+{
+  "player_id": "reitz",
+  "player_ident": "reitz",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/rb_leipzig/reitz.png",
+  "skin": {
+    "tint_hex": "#C2907C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2D261B"
+  },
+  "gloves": {
+    "tint_hex": "#C2907C"
+  },
+  "hands": {
+    "tint_hex": "#C2907C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

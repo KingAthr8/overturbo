@@ -1,0 +1,28 @@
+{
+  "player_id": "hajdari",
+  "player_ident": "hajdari",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 189,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/tsg_hoffenheim/hajdari.png",
+  "skin": {
+    "tint_hex": "#C8917C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C8917C"
+  },
+  "hands": {
+    "tint_hex": "#C8917C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

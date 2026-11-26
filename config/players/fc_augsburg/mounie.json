@@ -1,0 +1,28 @@
+{
+  "player_id": "mounie",
+  "player_ident": "mounie",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 189,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/mounie.png",
+  "skin": {
+    "tint_hex": "#9A6A50"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#201915"
+  },
+  "gloves": {
+    "tint_hex": "#9A6A50"
+  },
+  "hands": {
+    "tint_hex": "#9A6A50"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

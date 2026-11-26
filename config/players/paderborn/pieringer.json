@@ -1,0 +1,28 @@
+{
+  "player_id": "pieringer",
+  "player_ident": "pieringer",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 191,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/pieringer.png",
+  "skin": {
+    "tint_hex": "#CF9F88"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#393229"
+  },
+  "gloves": {
+    "tint_hex": "#CF9F88"
+  },
+  "hands": {
+    "tint_hex": "#CF9F88"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

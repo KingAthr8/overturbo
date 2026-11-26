@@ -1,0 +1,28 @@
+{
+  "player_id": "darvich",
+  "player_ident": "darvich",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 10,
+  "height_cm": 184,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/elversberg/darvich.png",
+  "skin": {
+    "tint_hex": "#C28670"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1D1512"
+  },
+  "gloves": {
+    "tint_hex": "#C28670"
+  },
+  "hands": {
+    "tint_hex": "#C28670"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

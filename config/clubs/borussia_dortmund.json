@@ -1,0 +1,91 @@
+{
+  "club_id": "borussia_dortmund",
+  "display_name": "Borussia Dortmund",
+  "stadium_colors": {
+    "primary": "#FDE100",
+    "secondary": "#000000"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FDE100",
+      "shorts": "#000000",
+      "socks": "#FDE100",
+      "numbers_color": "black",
+      "club_badge": "borussia_dortmund",
+      "shirt_pattern": "contrast_sleeves",
+      "sleeve_color": "#000000",
+      "trim_color": "#000000",
+      "shorts_trim": "#FDE100",
+      "socks_trim": "#000000",
+      "captain_armband": "#FDE100"
+    },
+    "away": {
+      "shirt": "#000000",
+      "shorts": "#000000",
+      "socks": "#000000",
+      "numbers_color": "yellow",
+      "club_badge": "borussia_dortmund",
+      "shirt_pattern": "solid",
+      "trim_color": "#FDE100",
+      "shorts_trim": "#FDE100",
+      "socks_trim": "#FDE100",
+      "captain_armband": "#FDE100"
+    },
+    "gk": {
+      "shirt": "#FF6600",
+      "shorts": "#FF6600",
+      "socks": "#FF6600",
+      "numbers_color": "black",
+      "club_badge": "borussia_dortmund",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#33CC33",
+      "shorts": "#33CC33",
+      "socks": "#33CC33",
+      "numbers_color": "white",
+      "club_badge": "borussia_dortmund",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FDE100"
+    }
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "kobel",
+    "defense": [
+      "gadou",
+      "anton",
+      "bensebaini",
+      "schlotterbeck"
+    ],
+    "midfield": [
+      "ryerson",
+      "bellingham",
+      "veerman"
+    ],
+    "attack": [
+      "karetsas",
+      "guirassy",
+      "silva"
+    ]
+  },
+  "roster": {
+    "gk": "kobel",
+    "match_squad_gk": [
+      "kobel"
+    ],
+    "captain": "can"
+  },
+  "badge_shape": "circle",
+  "badge_code": "BVB",
+  "founding_year": "1909",
+  "stars": 2,
+  "captain": "can"
+}

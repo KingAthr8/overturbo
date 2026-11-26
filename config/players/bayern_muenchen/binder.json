@@ -1,0 +1,28 @@
+{
+  "player_id": "binder",
+  "player_ident": "binder",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 46,
+  "height_cm": 178,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayern_muenchen/binder.png",
+  "skin": {
+    "tint_hex": "#CF9A87"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#281B12"
+  },
+  "gloves": {
+    "tint_hex": "#CF9A87"
+  },
+  "hands": {
+    "tint_hex": "#CF9A87"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

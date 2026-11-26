@@ -1,0 +1,28 @@
+{
+  "player_id": "pfeiffer",
+  "player_ident": "pfeiffer",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 16,
+  "height_cm": 196,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/elversberg/pfeiffer.png",
+  "skin": {
+    "tint_hex": "#C6917F"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#231E1B"
+  },
+  "gloves": {
+    "tint_hex": "#C6917F"
+  },
+  "hands": {
+    "tint_hex": "#C6917F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

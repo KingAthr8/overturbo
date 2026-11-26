@@ -1,0 +1,28 @@
+{
+  "player_id": "prates",
+  "player_ident": "prates",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 36,
+  "height_cm": 184,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_dortmund/prates.png",
+  "skin": {
+    "tint_hex": "#B47F62"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#B47F62"
+  },
+  "hands": {
+    "tint_hex": "#B47F62"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

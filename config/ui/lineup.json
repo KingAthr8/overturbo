@@ -1,0 +1,30 @@
+{
+  "side_view_box": {
+    "x": "({out_w}-900)/2",
+    "y": "150",
+    "w": "900",
+    "h": "120",
+    "color": "black@0.5"
+  },
+  "home_flag": {
+    "x": "({out_w}-900)/2 + 40",
+    "y": "180",
+    "size": "80"
+  },
+  "away_flag": {
+    "x": "({out_w}+900)/2 - 120",
+    "y": "180",
+    "size": "80"
+  },
+  "matchup_text": {
+    "x": "({out_w}-text_w)/2",
+    "y": "185",
+    "fontsize": "45",
+    "color": "white"
+  },
+  "player_intro": {
+    "margin_v": 150,
+    "fontsize": 32,
+    "fontname": "Impact"
+  }
+}

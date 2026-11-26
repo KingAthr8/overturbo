@@ -1,0 +1,28 @@
+{
+  "player_id": "pinckert",
+  "player_ident": "pinckert",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 185,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/elversberg/pinckert.png",
+  "skin": {
+    "tint_hex": "#C28A78"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2C221C"
+  },
+  "gloves": {
+    "tint_hex": "#C28A78"
+  },
+  "hands": {
+    "tint_hex": "#C28A78"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

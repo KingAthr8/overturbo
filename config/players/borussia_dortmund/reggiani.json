@@ -1,0 +1,28 @@
+{
+  "player_id": "reggiani",
+  "player_ident": "reggiani",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 49,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/reggiani.png",
+  "skin": {
+    "tint_hex": "#CC997D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#241E19"
+  },
+  "gloves": {
+    "tint_hex": "#CC997D"
+  },
+  "hands": {
+    "tint_hex": "#CC997D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

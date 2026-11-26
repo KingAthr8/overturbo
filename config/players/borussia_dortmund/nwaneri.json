@@ -1,0 +1,28 @@
+{
+  "player_id": "nwaneri",
+  "player_ident": "nwaneri",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 176,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_dortmund/nwaneri.png",
+  "skin": {
+    "tint_hex": "#BD906F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#19191A"
+  },
+  "gloves": {
+    "tint_hex": "#BD906F"
+  },
+  "hands": {
+    "tint_hex": "#BD906F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

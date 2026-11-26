@@ -1,0 +1,28 @@
+{
+  "player_id": "torunarigha",
+  "player_ident": "torunarigha",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 191,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/hamburger_sv/torunarigha.png",
+  "skin": {
+    "tint_hex": "#564036"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151718"
+  },
+  "gloves": {
+    "tint_hex": "#564036"
+  },
+  "hands": {
+    "tint_hex": "#564036"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

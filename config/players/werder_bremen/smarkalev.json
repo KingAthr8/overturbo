@@ -1,0 +1,29 @@
+{
+  "player_id": "smarkalev",
+  "player_ident": "smarkalev",
+  "role": "gk",
+  "club_id": "werder_bremen",
+  "kit_id": "gk_home",
+  "number": 37,
+  "height_cm": 188,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/smarkalev.png",
+  "skin": {
+    "tint_hex": "#DEB28E"
+  },
+  "hair": {
+    "type": "quiff_2",
+    "tint_hex": "#37362C"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

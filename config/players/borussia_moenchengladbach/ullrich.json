@@ -1,0 +1,28 @@
+{
+  "player_id": "ullrich",
+  "player_ident": "ullrich",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 178,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/borussia_moenchengladbach/ullrich.png",
+  "skin": {
+    "tint_hex": "#C99077"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C99077"
+  },
+  "hands": {
+    "tint_hex": "#C99077"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

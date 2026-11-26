@@ -1,0 +1,9 @@
+{
+  "default_format": "webp",
+  "quality": 90,
+  "lossless": false,
+  "supported_formats": ["webp", "png"],
+  "compression_method": 4,
+  "delete_source_after_optimization": false,
+  "notes": "SSOT configuration for pre-rendered character action frames. WebP reduces 1080p frame size by 85-96% while maintaining full RGBA alpha fidelity and native FFmpeg compatibility."
+}

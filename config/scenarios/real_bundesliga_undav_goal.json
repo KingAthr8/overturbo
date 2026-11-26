@@ -1,0 +1,499 @@
+{
+  "scenario_id": "real_bundesliga_undav_goal",
+  "title": "VfB Stuttgart vs. Werder Bremen (Undav 56')",
+  "description": "StatsBomb 360 Open Data Match 3895320: Undav überwindet die Bremer Abwehr und Hein nach schnellem Umschaltmoment.",
+  "event_id": "statsbomb_3895320_goal_1",
+  "event_type": "open_play",
+  "play_pattern": "from_goal_kick",
+  "coord_system": "statsbomb_120_80",
+  "start_x": 100.8,
+  "start_y": 43.6,
+  "end_x": 104.6,
+  "end_y": 44.6,
+  "goal_mouth_y": 37.6,
+  "goal_mouth_z": 0.2,
+  "target": "goal_left_down",
+  "finish_target": "goal_left_down",
+  "outcome": "goal",
+  "shooter_id": "undav",
+  "passer_id": "vagnoman",
+  "goalkeeper_id": "hein",
+  "defender_id": "stark",
+  "body_part": "right_foot",
+  "shot_modifier": "through_ball",
+  "finish_type": null,
+  "gk_behavior": null,
+  "home_team": "vfb_stuttgart",
+  "away_team": "werder_bremen",
+  "attacking_team": "vfb_stuttgart",
+  "defending_team": "werder_bremen",
+  "home_kit": "home",
+  "away_kit": "away",
+  "xg": null,
+  "commentary_enabled": true,
+  "commentary_volume": 0.85,
+  "view": "side_view",
+  "aspect_ratio": "9:16",
+  "ambient_crowd": "full",
+  "broadcast_overlay_style": "bundesliga_creator",
+  "freeze_frame": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        69.97856662686405,
+        55.75245944779838
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        73.04081838729986,
+        53.28945560765044
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        75.64374642949868,
+        23.83587426551659
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        91.15429136139544,
+        48.6432905403973
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.94091407664703,
+        38.34660389592918
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.95691384278578,
+        47.99736836079829
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        97.26900582148382,
+        43.65374376198261
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        98.35684444602934,
+        56.35842173643505
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        98.55151847446666,
+        33.52021155077918
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        101.46324717773058,
+        45.65855365524881
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        103.86620262682078,
+        37.635111755488396
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        104.5999984741211,
+        44.599998474121094
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        105.00744668279168,
+        37.79195147617337
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.16031767655284,
+        51.43100115680737
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.41483529439249,
+        44.22338248516145
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        116.97699099869294,
+        42.034119166442665
+      ]
+    }
+  ],
+  "freeze_frame_t0": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        66.95561350789347,
+        53.38987826606451
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        66.95713431731205,
+        45.019657199899015
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        70.3022880674339,
+        51.246046641136275
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        74.21271593533363,
+        22.369195532557253
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        86.36119502951455,
+        46.146210228304525
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        91.67743824860028,
+        45.44226220009264
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.536251293219,
+        36.44239614109182
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.81489969088473,
+        59.97985866725927
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        97.36685215925382,
+        39.82320705720575
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        97.375722707793,
+        32.15427687100494
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        100.41951220431756,
+        43.34304230232979
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        100.80000305175781,
+        43.599998474121094
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        102.28476313699859,
+        37.176562749930646
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        103.14774958800838,
+        50.690297669506066
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        103.4920259228882,
+        36.436741214620604
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        104.7513431741079,
+        41.06882995776679
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        116.90595633373105,
+        41.51713538322531
+      ]
+    }
+  ],
+  "freeze_frame_t1": [
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        69.97856662686405,
+        55.75245944779838
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        73.04081838729986,
+        53.28945560765044
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        75.64374642949868,
+        23.83587426551659
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        91.15429136139544,
+        48.6432905403973
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.94091407664703,
+        38.34660389592918
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        93.95691384278578,
+        47.99736836079829
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        97.26900582148382,
+        43.65374376198261
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        98.35684444602934,
+        56.35842173643505
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        98.55151847446666,
+        33.52021155077918
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        101.46324717773058,
+        45.65855365524881
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        103.86620262682078,
+        37.635111755488396
+      ]
+    },
+    {
+      "teammate": true,
+      "actor": true,
+      "keeper": false,
+      "location": [
+        104.5999984741211,
+        44.599998474121094
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        105.00744668279168,
+        37.79195147617337
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.16031767655284,
+        51.43100115680737
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": false,
+      "location": [
+        106.41483529439249,
+        44.22338248516145
+      ]
+    },
+    {
+      "teammate": false,
+      "actor": false,
+      "keeper": true,
+      "location": [
+        116.97699099869294,
+        42.034119166442665
+      ]
+    }
+  ],
+  "freeze_frames": null,
+  "period": 2,
+  "target_goal_side": "away",
+  "is_deflected": false,
+  "is_rebound": false,
+  "initial_shot_outcome": null,
+  "initial_shooter_id": null,
+  "initial_start_x": null,
+  "initial_start_y": null,
+  "initial_target": null,
+  "scenario_id": "real_bundesliga_3895320_g1",
+  "title": "Bundesliga Replay: Deniz Undav (VfB Stuttgart 56:01)",
+  "description": "Echtes Bundesliga-Tor aus StatsBomb 360 Open Data. Vorlage von Deniz Undav ([100.8, 43.6]), Abschluss von Deniz Undav ([104.6, 44.6]) -> Torwinkel (goal_left_down)."
+}

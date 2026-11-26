@@ -1,0 +1,28 @@
+{
+  "player_id": "juranovic",
+  "player_ident": "juranovic",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 173,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/juranovic.png",
+  "skin": {
+    "tint_hex": "#D9A88D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#29251D"
+  },
+  "gloves": {
+    "tint_hex": "#D9A88D"
+  },
+  "hands": {
+    "tint_hex": "#D9A88D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

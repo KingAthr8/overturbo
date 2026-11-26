@@ -1,0 +1,28 @@
+{
+  "player_id": "siljevic",
+  "player_ident": "siljevic",
+  "role": "gk",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/siljevic.png",
+  "skin": {
+    "tint_hex": "#B98A77"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#171212"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

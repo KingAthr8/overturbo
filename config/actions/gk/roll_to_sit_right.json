@@ -1,0 +1,159 @@
+{
+  "id": "roll_to_sit_right",
+  "blender_action": "roll_to_sit_right",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 35,
+    "frame_end": 85
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 35,
+        "x": 589.9,
+        "y": 707.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 732.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_right": {
+      "start_anchor": {
+        "frame": 35,
+        "x": 411.3,
+        "y": 715.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 500.5,
+        "y": 736.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "start_anchor": {
+        "frame": 35,
+        "x": 617.9,
+        "y": 781.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 523.5,
+        "y": 736.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "start_anchor": {
+        "frame": 35,
+        "x": 428.9,
+        "y": 791.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080,
+        "anchor": "sole_center"
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 741.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "start_anchor": {
+        "frame": 35,
+        "anchor": "sole_center",
+        "x": 641.2,
+        "y": 741.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 520.0,
+        "y": 733.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "start_anchor": {
+        "frame": 35,
+        "anchor": "sole_center",
+        "x": 496.5,
+        "y": 697.0,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 733.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "start_anchor": {
+        "frame": 35,
+        "anchor": "sole_center",
+        "x": 528.8,
+        "y": 802.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 739.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "start_anchor": {
+        "frame": 35,
+        "anchor": "sole_center",
+        "x": 381.5,
+        "y": 754.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 85,
+        "anchor": "root",
+        "x": 504.0,
+        "y": 739.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "hubs": {
+    "start_hub": "GROUND_GK",
+    "end_hub": "GROUND_SIT"
+  }
+}

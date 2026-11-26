@@ -1,0 +1,28 @@
+{
+  "player_id": "zieler",
+  "player_ident": "zieler",
+  "role": "gk",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/zieler.png",
+  "skin": {
+    "tint_hex": "#C28A7C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1D1712"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "overlay_bg": {
+    "x": "0",
+    "y": "0"
+  },
+  "club_logo": {
+    "x": "292.4",
+    "y": "898.1",
+    "size": "110",
+    "anchor_key": "club_logo"
+  },
+  "player_name": {
+    "x": "443.8",
+    "y": "848.3",
+    "fontsize": "50",
+    "color": "white",
+    "anchor_key": "player_name"
+  },
+  "info_text": {
+    "x": "441.9",
+    "y": "942.1",
+    "fontsize": "45",
+    "color": "red",
+    "anchor_key": "info_text"
+  }
+}

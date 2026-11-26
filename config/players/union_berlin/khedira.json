@@ -1,0 +1,28 @@
+{
+  "player_id": "khedira",
+  "player_ident": "khedira",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 189,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/union_berlin/khedira.png",
+  "skin": {
+    "tint_hex": "#C98E6F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C98E6F"
+  },
+  "hands": {
+    "tint_hex": "#C98E6F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

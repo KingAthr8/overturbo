@@ -1,0 +1,20 @@
+﻿{
+  "canvas": {
+    "w": 1365,
+    "h": 768
+  },
+  "mid_club_png": {
+    "x": 325.0,
+    "y": 435.0
+  },
+  "start_player_info_txt": {
+    "x": 500.0,
+    "y": 500.0
+  },
+  "start_player_name_txt": {
+    "x": 500.0,
+    "y": 360.0
+  },
+  "player_name": "C. RONALDO",
+  "player_info": "GOAT"
+}

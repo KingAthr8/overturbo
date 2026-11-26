@@ -1,0 +1,28 @@
+{
+  "player_id": "scally",
+  "player_ident": "scally",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 184,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/scally.png",
+  "skin": {
+    "tint_hex": "#BD8575"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#BD8575"
+  },
+  "hands": {
+    "tint_hex": "#BD8575"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

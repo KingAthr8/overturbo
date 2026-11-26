@@ -1,0 +1,29 @@
+{
+  "player_id": "musah",
+  "player_ident": "musah",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/musah.png",
+  "skin": {
+    "tint_hex": "#A67B5D"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A67B5D"
+  },
+  "hands": {
+    "tint_hex": "#A67B5D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

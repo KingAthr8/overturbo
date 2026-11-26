@@ -1,0 +1,29 @@
+{
+  "player_id": "hoecker",
+  "player_ident": "hoecker",
+  "role": "gk",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 35,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/hoecker.png",
+  "skin": {
+    "tint_hex": "#BE9B8E"
+  },
+  "hair": {
+    "type": "mid_3",
+    "tint_hex": "#1C1C15"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

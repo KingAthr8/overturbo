@@ -1,0 +1,29 @@
+{
+  "player_id": "sauer",
+  "player_ident": "sauer",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 184,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/vfb_stuttgart/sauer.png",
+  "skin": {
+    "tint_hex": "#C1957C"
+  },
+  "hair": {
+    "type": "mid_4",
+    "tint_hex": "#251A12"
+  },
+  "gloves": {
+    "tint_hex": "#C1957C"
+  },
+  "hands": {
+    "tint_hex": "#C1957C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,77 @@
+{
+  "description": "Penalty-Timing, Ball-Offset, Shot-Parameter. SSOT \u2014 ohne Code-\u00c4nderung justierbar.",
+  "timing": {
+    "shooter_idle_pre_sec": 2.5,
+    "tts_extra_idle_sec": 2.5,
+    "post_goal_tail_sec": 0.5,
+    "tts_duration_extra_sec": 4.0,
+    "flight_dur_sec": 0.7,
+    "celebration_run_x": 1200.0,
+    "camera_target_zoom": 1.8
+  },
+  "camera": {
+    "default_zoom_9_16": 1.8,
+    "corner_pan_x_px": 100.0,
+    "target_pan_y_px": -45.0,
+    "impact_hold_sec": 0.25,
+    "impact_zoom_boost": 0.08,
+    "front_view_center_y": 685.0,
+    "side_view_pan_x": -120.0,
+    "smart_framing_enabled": true,
+    "smart_framing_bottom_margin_pct": 0.12,
+    "smart_framing_target_top_margin_px": 60.0
+  },
+  "placement": {
+    "ball_offset_y_px": -5.0,
+    "spawn_y_offset_px": 50.0
+  },
+  "shot": {
+    "curve_multiplier": 0.4
+  },
+  "rebound": {
+    "effective_gravity_px": 820.0,
+    "header_arc_min_px": 130.0,
+    "header_arc_max_px": 250.0,
+    "volley_arc_min_px": 60.0,
+    "volley_arc_max_px": 150.0,
+    "receive_arc_min_px": 50.0,
+    "receive_arc_max_px": 130.0
+  },
+  "choreography": {
+    "shooter": [
+      {
+        "action_id": "idle",
+        "duration_sec": "{shooter_idle_pre}",
+        "loop_allowed": true
+      },
+      {
+        "action_id": "{shooter_action_id}",
+        "start_frame": 1,
+        "duration_sec": "{free_kick_dur}",
+        "events": [
+          {
+            "event_id": "kick_contact",
+            "frame": "{shooter_contact_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{free_kick_dur}",
+            "x": "{follow_x}",
+            "y": "{follow_y}"
+          }
+        ]
+      },
+      {
+        "action_id": "idle",
+        "duration_sec": "{post_kick_idle}",
+        "loop_allowed": true
+      }
+    ]
+  }
+}

@@ -1,0 +1,93 @@
+{
+  "club_id": "rb_leipzig",
+  "display_name": "RB Leipzig",
+  "stadium_colors": {
+    "primary": "#DD0741",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FFFFFF",
+      "shorts": "#DD0741",
+      "socks": "#FFFFFF",
+      "numbers_color": "red",
+      "club_badge": "rb_leipzig",
+      "shirt_pattern": "contrast_sleeves",
+      "sleeve_color": "#DD0741",
+      "trim_color": "#DD0741",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#DD0741",
+      "captain_armband": "#FFCC00"
+    },
+    "away": {
+      "shirt": "#DD0741",
+      "shorts": "#001E42",
+      "socks": "#DD0741",
+      "numbers_color": "white",
+      "club_badge": "rb_leipzig",
+      "shirt_pattern": "solid",
+      "trim_color": "#001E42",
+      "shorts_trim": "#DD0741",
+      "socks_trim": "#001E42",
+      "captain_armband": "#FFCC00"
+    },
+    "gk": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "rb_leipzig",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#E30613"
+    },
+    "gk_away": {
+      "shirt": "#FFD600",
+      "shorts": "#FFD600",
+      "socks": "#FFD600",
+      "numbers_color": "black",
+      "club_badge": "rb_leipzig",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#E30613"
+    }
+  },
+  "squad": {
+    "formation": "5-4-3",
+    "gk": "vandevoordt",
+    "defense": [
+      "baku",
+      "henrichs",
+      "orban",
+      "lukeba",
+      "raum"
+    ],
+    "midfield": [
+      "aynaoui",
+      "nkunku",
+      "banzuzi",
+      "reitz"
+    ],
+    "attack": [
+      "gruda",
+      "cardoso",
+      "baumgartner"
+    ]
+  },
+  "roster": {
+    "gk": "vandevoordt",
+    "match_squad_gk": [
+      "vandevoordt"
+    ],
+    "captain": "orban"
+  },
+  "badge_shape": "shield",
+  "badge_code": "RBL",
+  "founding_year": "2009",
+  "stars": 0,
+  "captain": "orban"
+}

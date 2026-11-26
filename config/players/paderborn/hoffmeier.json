@@ -1,0 +1,28 @@
+{
+  "player_id": "hoffmeier",
+  "player_ident": "hoffmeier",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 33,
+  "height_cm": 182,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/hoffmeier.png",
+  "skin": {
+    "tint_hex": "#C18D75"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#89856F"
+  },
+  "gloves": {
+    "tint_hex": "#C18D75"
+  },
+  "hands": {
+    "tint_hex": "#C18D75"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

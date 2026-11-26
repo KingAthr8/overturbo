@@ -1,0 +1,29 @@
+{
+  "player_id": "stage",
+  "player_ident": "stage",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 187,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/stage.png",
+  "skin": {
+    "tint_hex": "#E0B8A4"
+  },
+  "hair": {
+    "type": "mid_4",
+    "tint_hex": "#333027"
+  },
+  "gloves": {
+    "tint_hex": "#E0B8A4"
+  },
+  "hands": {
+    "tint_hex": "#E0B8A4"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

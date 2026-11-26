@@ -1,0 +1,28 @@
+{
+  "player_id": "schmied",
+  "player_ident": "schmied",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/schmied.png",
+  "skin": {
+    "tint_hex": "#C1947E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#34281F"
+  },
+  "gloves": {
+    "tint_hex": "#C1947E"
+  },
+  "hands": {
+    "tint_hex": "#C1947E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

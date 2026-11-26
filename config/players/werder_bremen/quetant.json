@@ -1,0 +1,29 @@
+{
+  "player_id": "quetant",
+  "player_ident": "quetant",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 36,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/quetant.png",
+  "skin": {
+    "tint_hex": "#BC9168"
+  },
+  "hair": {
+    "type": "dreads_1",
+    "tint_hex": "#191916"
+  },
+  "gloves": {
+    "tint_hex": "#BC9168"
+  },
+  "hands": {
+    "tint_hex": "#BC9168"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

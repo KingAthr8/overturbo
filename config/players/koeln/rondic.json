@@ -1,0 +1,28 @@
+{
+  "player_id": "rondic",
+  "player_ident": "rondic",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 188,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/koeln/rondic.png",
+  "skin": {
+    "tint_hex": "#BE8F7D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2E271E"
+  },
+  "gloves": {
+    "tint_hex": "#BE8F7D"
+  },
+  "hands": {
+    "tint_hex": "#BE8F7D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

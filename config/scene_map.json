@@ -1,0 +1,42 @@
+{
+  "cameras": [
+    "CAM_front",
+    "CAM_back",
+    "CAM_side_left",
+    "CAM_side_right",
+    "CAM_front_left",
+    "CAM_front_right",
+    "CAM_back_left",
+    "CAM_back_right",
+    "CAM_head"
+  ],
+
+  "arp_objects": {
+    "rig": "rig",
+    "player_mesh": "Player_01",
+    "hair_anchor": "hair_anchor",
+    "ball": "ball"
+  },
+
+  "materials": {
+    "MAT_skin":        { "rgb_node": "skin" },
+    "MAT_skin_head":   { "rgb_node": "skin" },
+    "HRN_Master_MASK": { "png_node": "face_png", "rgb_node": "skin" },
+    "MAT_hair":        { "rgb_node": "hair_color" },
+    "MAT_shirt":       { "rgb_node": "shirt" },
+    "MAT_shorts":      { "rgb_node": "shorts" },
+    "MAT_socks":       { "rgb_node": "socks" },
+    "MAT_shoes":       { "rgb_node": "shoes" },
+    "MAT_gloves":      { "rgb_node": "gloves" },
+    "MAT_number":      { "png_node": "number", "rgb_node": "shirt" },
+    "MAT_club":        { "png_node": "club",   "rgb_node": "shirt" },
+    "MAT_armband":     { "rgb_node": "armband_color" }
+  },
+  "collections": {
+    "cam": "cam",
+    "props": "props",
+    "character": "character1",
+    "rig": "character1_rig",
+    "hairs": "hairs"
+  }
+}

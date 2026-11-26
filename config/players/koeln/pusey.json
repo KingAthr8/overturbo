@@ -1,0 +1,28 @@
+{
+  "player_id": "pusey",
+  "player_ident": "pusey",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/pusey.png",
+  "skin": {
+    "tint_hex": "#B9856B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#B9856B"
+  },
+  "hands": {
+    "tint_hex": "#B9856B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

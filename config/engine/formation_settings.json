@@ -1,0 +1,32 @@
+{
+  "description": "Taktische Raumaufteilung (X/Y-Positionen, Spielerbreite). SSOT fuer Lineups. (LOKALER RAUM: GK bei +50.0)",
+  "local": {
+    "gk_x": 50.0,
+    "row_x_start": 40.0,
+    "row_x_end": 8.0,
+    "row_x_defense": 40.0,
+    "row_x_attack": 8.0,
+    "striker_advance_x": 4.5
+  },
+  "tactical_widths": {
+    "defense": {
+      "3": [-12.0, 0.0, 12.0],
+      "4": [-22.0, -7.5, 7.5, 22.0],
+      "5": [-22.5, -11.5, 0.0, 11.5, 22.5]
+    },
+    "midfield": {
+      "1": [0.0],
+      "2": [-8.5, 8.5],
+      "3": [-13.5, 0.0, 13.5],
+      "4": [-21.5, -7.5, 7.5, 21.5],
+      "5": [-22.5, -11.5, 0.0, 11.5, 22.5]
+    },
+    "attack": {
+      "1": [0.0],
+      "2": [-9.0, 9.0],
+      "3": [-18.0, 0.0, 18.0]
+    }
+  },
+  "max_width": 24.0,
+  "formation_spread_y": 1.0
+}

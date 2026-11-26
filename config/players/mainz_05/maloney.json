@@ -1,0 +1,28 @@
+{
+  "player_id": "maloney",
+  "player_ident": "maloney",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/maloney.png",
+  "skin": {
+    "tint_hex": "#C98972"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4E372A"
+  },
+  "gloves": {
+    "tint_hex": "#C98972"
+  },
+  "hands": {
+    "tint_hex": "#C98972"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

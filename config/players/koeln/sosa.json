@@ -1,0 +1,28 @@
+{
+  "player_id": "sosa",
+  "player_ident": "sosa",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 187,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/koeln/sosa.png",
+  "skin": {
+    "tint_hex": "#C78E7C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#453524"
+  },
+  "gloves": {
+    "tint_hex": "#C78E7C"
+  },
+  "hands": {
+    "tint_hex": "#C78E7C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

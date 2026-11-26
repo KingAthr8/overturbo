@@ -1,0 +1,28 @@
+{
+  "player_id": "doue",
+  "player_ident": "doue",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 187,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/doue.png",
+  "skin": {
+    "tint_hex": "#B58163"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#322E28"
+  },
+  "gloves": {
+    "tint_hex": "#B58163"
+  },
+  "hands": {
+    "tint_hex": "#B58163"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

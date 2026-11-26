@@ -1,0 +1,28 @@
+{
+  "player_id": "pruhs",
+  "player_ident": "pruhs",
+  "role": "gk",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/paderborn/pruhs.png",
+  "skin": {
+    "tint_hex": "#D8A591"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#5E3A16"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

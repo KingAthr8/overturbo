@@ -1,0 +1,28 @@
+{
+  "player_id": "maksimovic",
+  "player_ident": "maksimovic",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 182,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/rb_leipzig/maksimovic.png",
+  "skin": {
+    "tint_hex": "#C38B79"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C38B79"
+  },
+  "hands": {
+    "tint_hex": "#C38B79"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

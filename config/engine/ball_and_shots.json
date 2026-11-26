@@ -1,0 +1,264 @@
+{
+  "_comment": "Zentrale Steuerzentrale fuer Ball-Eigenschaften, Schuss-Flugbahnen (Trajectories) und Offsets",
+  "ball_render_defaults": {
+    "_comment": "Steuert die optische Darstellung und Skalierung des Balls im Bild",
+    "placement_kind": "prop_bg",
+    "scale_mul": 0.0732,
+    "scale_mul_front": 0.0732,
+    "_comment_scale_mul": "Basis-Skalierungsfaktor relativ zur Bildgroesse: 74.25px (Blender-Ball in 1024x1080 gk_catch) / 1014px (Ball-Sprite) = 0.0732, synchron zur Spielerperspektive",
+    "approach_scale": 1.0,
+    "_comment_approach_scale": "Groesse des Balls waehrend der Anlauf-Phase",
+    "use_projection_scale": true,
+    "scale_factor": 1.0,
+    "shadow_squash": 0.38,
+    "shadow_y_offset": 0.0,
+    "default_projection": {
+      "front_view": {
+        "y_far": 707.0,
+        "y_near": 1296.0,
+        "scale_far": 0.2489,
+        "scale_near": 0.4587
+      },
+      "side_view": {
+        "y_far": 681.0,
+        "y_near": 1210.0,
+        "scale_far": 0.1778,
+        "scale_near": 0.2844
+      }
+    }
+  },
+  "ball_bounce_profiles": {
+    "_comment": "Universelle Bounce-Profile fuer den Ball waehrend der Fuehrung. Kalibriert auf Kamerasichten.",
+    "_comment_bounce_px": "bounce_px: Flughoehe des Balls in Pixeln (Y-Achse). Positiver Wert = Ball huepft nach oben/unten.",
+    "_comment_lateral_px": "lateral_px: Seitlicher Zick-Zack-Ausschlag (quer zur Laufrichtung). Positiv = rechts, Negativ = links.",
+    "_comment_forward_px": "forward_px: Vorwaertsschwung (in Laufrichtung). Positiv = Ball springt nach vorne, Negativ = Ball springt zurueck.",
+    "dribble_standard": {
+      "bounce_px": 10.0,
+      "lateral_px": 0.0,
+      "forward_px": 36.0,
+      "_comment_profile": "Standard Dribbling: Dezenter vertikaler Bodenabprall (bounce_px) und Vorwaertsschwung (forward_px) zwischen den Fusskontakten."
+    },
+    "lateral_only": {
+      "bounce_px": 0.0,
+      "lateral_px": 0.0,
+      "forward_px": 10.0,
+      "_comment_profile": "Ball zick-zackt seitlich und huepft (typisch fuer CAM_back). Kein Vorwaertsschwung, da in CAM_back 'vorne' der Z-Tiefe entspricht."
+    },
+    "forward_only": {
+      "bounce_px": 5.0,
+      "lateral_px": 0.0,
+      "forward_px": 20.0,
+      "_comment_profile": "Ball wird gerade nach vorne getrieben und huepft (typisch fuer CAM_side_right Laufrichtung)."
+    },
+    "idle": {
+      "bounce_px": 0.0,
+      "lateral_px": 0.0,
+      "forward_px": 0.0,
+      "_comment_profile": "Ball ruht, keine Bounce-Physik aktiv."
+    },
+    "flat_dribble": {
+      "bounce_px": 0.0,
+      "lateral_px": 0.0,
+      "forward_px": 0.0,
+      "bounce_ratio": 0.0,
+      "_comment_profile": "Flaches Dribbling ohne Huepfen/Bouncing (z=0.0), Ball rollt direkt am Boden am Fuss des Spielers."
+    },
+    "flat_roll": {
+      "bounce_px": 0.0,
+      "lateral_px": 0.0,
+      "forward_px": 0.0,
+      "bounce_ratio": 0.0,
+      "_comment_profile": "Flacher Rollpass am Boden (z=0.0) ohne Bouncing oder Hoehen-Offset."
+    }
+  },
+  "trajectories": {
+    "_comment": "Definition der physikalischen Parameter fuer verschiedene Schuss-Arten",
+    "curveshoot": {
+      "_comment": "Effetschuss: Zieht einen Bogen um die Mauer",
+      "flight_duration": 0.92,
+      "_comment_flight_duration": "Dauer des Ballfluges in Sekunden bis zum Tor (Fallback falls keine Distanz berechenbar)",
+      "speed_mps": 26.5,
+      "_comment_speed_mps": "Fluggeschwindigkeit in Metern pro Sekunde (~95 km/h) zur dynamischen Flugdauerberechnung (dist_m / speed_mps)",
+      "min_flight_duration": 0.45,
+      "max_flight_duration": 1.15,
+      "curve_magnitude": 95.0,
+      "_comment_curve_magnitude": "Staerkeverhaeltnis des seitlichen Bogens in Pixeln (enger, realistischer Effetbogen um die Mauer)",
+      "zenith_meters": 2.2,
+      "spin_degrees": 1080.0,
+      "apex_p": 0.5
+    },
+    "power": {
+      "_comment": "Vollspannschuss: Strammer, direkter Strahl",
+      "flight_duration": 0.8,
+      "speed_mps": 28.0,
+      "min_flight_duration": 0.38,
+      "max_flight_duration": 1.15,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 1.2,
+      "spin_degrees": 720.0,
+      "apex_p": 0.5
+    },
+    "chip": {
+      "_comment": "Heber/Chip: Hoher Bogen ueber den Torwart/Mauer",
+      "flight_duration": 1.15,
+      "speed_mps": 17.0,
+      "min_flight_duration": 0.65,
+      "max_flight_duration": 1.7,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 3.9,
+      "spin_degrees": 360.0,
+      "apex_p": 0.48
+    },
+    "lob": {
+      "_comment": "Heber/Chip (Alias)",
+      "flight_duration": 1.15,
+      "speed_mps": 17.0,
+      "min_flight_duration": 0.65,
+      "max_flight_duration": 1.7,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 3.9,
+      "spin_degrees": 360.0,
+      "apex_p": 0.48
+    },
+    "panenka": {
+      "_comment": "Panenka-Heber: Sanfter, hoher Lupfer mit reduzierter Geschwindigkeit zentral oder leicht versetzt",
+      "flight_duration": 1.25,
+      "speed_mps": 14.0,
+      "min_flight_duration": 0.8,
+      "max_flight_duration": 1.6,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 2.8,
+      "spin_degrees": 270.0,
+      "apex_p": 0.5
+    },
+    "dipper": {
+      "_comment": "Senker / Knuckleball: Steigt mit starker Kurve nach oben und senkt sich vor dem Einschlag steil ab",
+      "flight_duration": 1.05,
+      "speed_mps": 25.0,
+      "min_flight_duration": 0.42,
+      "max_flight_duration": 1.25,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 8.0,
+      "apex_p": 0.32,
+      "spin_degrees": 180.0
+    },
+    "header": {
+      "_comment": "Kopfball-Trajektorie",
+      "flight_duration": 0.95,
+      "speed_mps": 18.0,
+      "min_flight_duration": 0.45,
+      "max_flight_duration": 1.2,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 1.5,
+      "spin_degrees": 360.0,
+      "apex_p": 0.5
+    },
+    "scissor_kick": {
+      "_comment": "Seitfallzieher / Scissor Kick",
+      "flight_duration": 0.85,
+      "speed_mps": 26.0,
+      "min_flight_duration": 0.38,
+      "max_flight_duration": 1.15,
+      "curve_magnitude": 0.0,
+      "zenith_meters": 1.3,
+      "spin_degrees": 540.0,
+      "apex_p": 0.5
+    }
+  },
+  "block_out_of_bounds": {
+    "_comment": "Physik-Parameter für Torwart-Blocks ins Aus (neben das Tor & über das Tor an die Werbebande)",
+    "neben_tor": {
+      "front_view": {
+        "board_y_ground": 685.0,
+        "board_x_left": 920.0,
+        "board_x_right": 1640.0,
+        "flight_duration": 0.65,
+        "flight_arc_z": 24.0,
+        "bounce_1_duration": 0.4,
+        "bounce_1_height": 18.0,
+        "bounce_2_duration": 0.25,
+        "bounce_2_height": 6.0,
+        "roll_duration": 0.5,
+        "roll_drift_x": 30.0,
+        "spin_flight": 360.0,
+        "spin_bounce": 270.0
+      },
+      "side_view": {
+        "out_x": 230.0,
+        "away_out_x": 2330.0,
+        "out_y": 1210.0,
+        "flight_duration": 0.65,
+        "flight_arc_z": 20.0,
+        "bounce_1_duration": 0.35,
+        "bounce_1_height": 14.0,
+        "bounce_2_duration": 0.2,
+        "bounce_2_height": 5.0,
+        "roll_duration": 0.45,
+        "roll_drift_x": -25.0,
+        "away_roll_drift_x": 25.0,
+        "spin_flight": 360.0,
+        "spin_bounce": 270.0
+      }
+    },
+    "ueber_tor": {
+      "front_view": {
+        "board_y_ground": 644.0,
+        "pop_height_px": 52.0,
+        "drift_x_ratio": 0.08,
+        "flight_duration": 0.95,
+        "apex_p": 0.3,
+        "bounce_1_duration": 0.4,
+        "bounce_1_height": 20.0,
+        "bounce_2_duration": 0.25,
+        "bounce_2_height": 6.0,
+        "roll_duration": 0.45,
+        "spin_flight": 360.0,
+        "spin_bounce": 180.0
+      },
+      "side_view": {
+        "out_x": 310.0,
+        "away_out_x": 2249.0,
+        "out_y_offset": -15.0,
+        "pop_height_px": 45.0,
+        "flight_duration": 0.9,
+        "apex_p": 0.3,
+        "bounce_1_duration": 0.35,
+        "bounce_1_height": 16.0,
+        "bounce_2_duration": 0.2,
+        "bounce_2_height": 5.0,
+        "roll_duration": 0.4,
+        "spin_flight": 360.0,
+        "spin_bounce": 180.0
+      }
+    }
+  },
+  "post_goal_bounce": {
+    "_comment": "Physik-Parameter fuer Ball-Verhalten nach Torerzielung (Netzeinschlag, Netzkissen-Daempfung, Schwerkraft-Fall zum Rasen, doppelter Boden-Rebound und Ausrollen)",
+    "front_view": {
+      "t_cushion": 0.16,
+      "t_fall_min": 0.12,
+      "t_fall_max": 0.42,
+      "bounce_1_duration": 0.3,
+      "bounce_1_height_min": 6.0,
+      "bounce_1_height_max": 24.0,
+      "bounce_2_duration": 0.2,
+      "bounce_2_height_ratio": 0.35,
+      "roll_duration": 0.8,
+      "roll_x_offset": 14.0,
+      "roll_y_offset": 8.0
+    },
+    "side_view": {
+      "t_cushion": 0.16,
+      "t_fall_min": 0.12,
+      "t_fall_max": 0.4,
+      "bounce_1_duration": 0.3,
+      "bounce_1_height_min": 5.0,
+      "bounce_1_height_max": 18.0,
+      "bounce_2_duration": 0.2,
+      "bounce_2_height_ratio": 0.35,
+      "roll_duration": 0.8,
+      "roll_x_offset": 16.0,
+      "roll_y_offset": 0.0
+    }
+  }
+}

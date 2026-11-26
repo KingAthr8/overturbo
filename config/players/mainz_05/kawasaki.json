@@ -1,0 +1,28 @@
+{
+  "player_id": "kawasaki",
+  "player_ident": "kawasaki",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 172,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/mainz_05/kawasaki.png",
+  "skin": {
+    "tint_hex": "#C99471"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C99471"
+  },
+  "hands": {
+    "tint_hex": "#C99471"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,648 @@
+{
+  "description": "GK Physik-Konstanten und Positions-Targets. SSOT f\u00fcr alle Playbooks (front_view).",
+  "spawn": {
+    "center_x": 1268.8,
+    "y": 707.0,
+    "gk_line_offset": 0.0,
+    "default_fallback_y": 707.0
+  },
+  "landing": {
+    "y": 720.0
+  },
+  "native_render": {
+    "cx": 960.0,
+    "cy": 540.0,
+    "default_anchor_x": 960.0,
+    "default_anchor_y": 540.0,
+    "default_scale_mul": 0.1
+  },
+  "jump": {
+    "hand_reach_px": 224.0,
+    "goal_miss_x_long": 108.0,
+    "goal_miss_x_short": 21.0,
+    "high_dive_y_offset": -90.0,
+    "roll_slide_x": 65.5,
+    "corner_goal_miss_x": 10.0,
+    "short_jump_threshold": 90.0,
+    "middle_high_x_offset": 10.0,
+    "penalty_dive_ratio": 0.5,
+    "goal_dive_ratio": 0.5,
+    "penalty_jump_lead_sec": 0.63,
+    "corner_dive_descent_ratio": 0.6,
+    "corner_dive_slide_px": 20.0,
+    "landing_forward_y": 20.0,
+    "short_jump_step_corner_px": 25.0,
+    "short_jump_step_end_frame": 65,
+    "far_corner_save_inward_ratio": 0.35,
+    "far_corner_save_down_ratio": 0.35,
+    "catch_block_jump_distance_px": 170.3
+  },
+  "short_jump_ratios": {
+    "peak": 0.77,
+    "transition": 0.84,
+    "fall_landing": 0.16
+  },
+  "sidestep": {
+    "step_px": 28.0,
+    "corner_step_px": 30.0,
+    "step_frames": 17,
+    "default_duration_sec": 0.567,
+    "trigger_threshold_px": 95.0,
+    "preshot_threshold_px": 120.0,
+    "preshot_min_lead_sec": 1.0
+  },
+  "grab_down": {
+    "lateral_slide_x": 0.0,
+    "forward_slide_y": 0.0
+  },
+  "choreography": {
+    "catch": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": "{gk_jump_f}"
+          },
+          {
+            "event_id": "gk_land",
+            "frame": "{gk_land_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_move_start}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_mid}",
+            "x": "{jump_x_mid}",
+            "y": "{jump_y_mid}"
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{jump_x_contact}",
+            "y": "{jump_y_contact}"
+          },
+          {
+            "t": "{t_land}",
+            "x": "{jump_x_land}",
+            "y": "{jump_y_land}"
+          },
+          {
+            "t": "{t_slide_end}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          },
+          {
+            "t": "{jump_dur}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{freeze_dur}",
+        "loop_allowed": false,
+        "start_frame": "{jump_freeze_f}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{freeze_dur}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      }
+    ],
+    "block_standard": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": 23
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_move_start}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_mid}",
+            "x": "{jump_x_mid}",
+            "y": "{jump_y_mid}"
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{jump_x_contact}",
+            "y": "{jump_y_contact}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{follow_up_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start_frame}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_fall_land}",
+            "x": "{fall_x_land}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{t_slide_stop}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{follow_up_dur}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{freeze_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{freeze_dur}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      }
+    ],
+    "block_short": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": "{gk_jump_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_move_start}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_mid}",
+            "x": "{jump_x_mid}",
+            "y": "{jump_y_mid}"
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{jump_x_contact}",
+            "y": "{jump_y_contact}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{follow_up_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start_frame}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_fall_land}",
+            "x": "{fall_x_land}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{t_slide_stop}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{follow_up_dur}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{freeze_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{freeze_dur}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      }
+    ],
+    "block_step_dive": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{step_action}",
+        "duration_sec": "{step_dur}",
+        "loop_allowed": false,
+        "start_frame": 1,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{step_dur}",
+            "x": "{step_x}",
+            "y": "{step_y}"
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": "{gk_jump_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_move_start}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_mid}",
+            "x": "{jump_x_mid}",
+            "y": "{jump_y_mid}"
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{jump_x_contact}",
+            "y": "{jump_y_contact}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{follow_up_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start_frame}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_fall_land}",
+            "x": "{fall_x_land}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{t_slide_stop}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          },
+          {
+            "t": "{follow_up_dur}",
+            "x": "{fall_x_end}",
+            "y": "{fall_y_land}"
+          }
+        ]
+      },
+      {
+        "action_id": "{follow_up_action}",
+        "duration_sec": "{freeze_dur}",
+        "loop_allowed": false,
+        "start_frame": "{follow_up_start}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{freeze_dur}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      }
+    ],
+    "catch_step_dive": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{step_action}",
+        "duration_sec": "{step_dur}",
+        "loop_allowed": false,
+        "start_frame": 1,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{step_dur}",
+            "x": "{step_x}",
+            "y": "{step_y}"
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": "{gk_jump_f}"
+          },
+          {
+            "event_id": "gk_land",
+            "frame": "{gk_land_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_move_start}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_mid}",
+            "x": "{jump_x_mid}",
+            "y": "{jump_y_mid}"
+          },
+          {
+            "t": "{t_contact}",
+            "x": "{jump_x_contact}",
+            "y": "{jump_y_contact}"
+          },
+          {
+            "t": "{t_land}",
+            "x": "{jump_x_land}",
+            "y": "{jump_y_land}"
+          },
+          {
+            "t": "{t_slide_end}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          },
+          {
+            "t": "{jump_dur}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{freeze_dur}",
+        "loop_allowed": false,
+        "start_frame": "{jump_freeze_f}",
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{freeze_dur}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      }
+    ],
+    "catch_grab_down_step": [
+      {
+        "action_id": "gk_idle",
+        "duration_sec": "{t_gk_start}",
+        "loop_allowed": true,
+        "start_frame": 0,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_gk_start}",
+            "x": 0.0,
+            "y": 0.0
+          }
+        ]
+      },
+      {
+        "action_id": "{step_action}",
+        "duration_sec": "{step_dur}",
+        "loop_allowed": false,
+        "start_frame": 1,
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{step_dur}",
+            "x": "{step_x}",
+            "y": "{step_y}"
+          }
+        ]
+      },
+      {
+        "action_id": "{jump_action}",
+        "duration_sec": "{jump_dur}",
+        "loop_allowed": false,
+        "events": [
+          {
+            "event_id": "gk_jump",
+            "frame": 1
+          },
+          {
+            "event_id": "gk_land",
+            "frame": "{gk_land_f}"
+          }
+        ],
+        "routes": [
+          {
+            "t": 0.0,
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_contact}",
+            "x": 0.0,
+            "y": 0.0
+          },
+          {
+            "t": "{t_land}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          },
+          {
+            "t": "{jump_dur}",
+            "x": "{jump_x_end}",
+            "y": "{jump_y_end}"
+          }
+        ]
+      }
+    ]
+  }
+}

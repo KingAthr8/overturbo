@@ -1,0 +1,28 @@
+{
+  "player_id": "boniface",
+  "player_ident": "boniface",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/boniface.png",
+  "skin": {
+    "tint_hex": "#5A463D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#5A463D"
+  },
+  "hands": {
+    "tint_hex": "#5A463D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

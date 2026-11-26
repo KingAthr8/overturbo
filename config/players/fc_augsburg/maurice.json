@@ -1,0 +1,28 @@
+{
+  "player_id": "maurice",
+  "player_ident": "maurice",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 176,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/maurice.png",
+  "skin": {
+    "tint_hex": "#A97B5F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#A97B5F"
+  },
+  "hands": {
+    "tint_hex": "#A97B5F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

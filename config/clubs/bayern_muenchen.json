@@ -1,0 +1,92 @@
+{
+  "club_id": "bayern_muenchen",
+  "display_name": "FC Bayern München",
+  "stadium_colors": {
+    "primary": "#DC052D",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#DC052D",
+      "shorts": "#DC052D",
+      "socks": "#DC052D",
+      "numbers_color": "white",
+      "club_badge": "bayern_muenchen",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#000000",
+      "shorts": "#000000",
+      "socks": "#000000",
+      "numbers_color": "gold",
+      "club_badge": "bayern_muenchen",
+      "shirt_pattern": "solid",
+      "trim_color": "#D4AF37",
+      "shorts_trim": "#D4AF37",
+      "socks_trim": "#D4AF37",
+      "captain_armband": "#D4AF37"
+    },
+    "gk": {
+      "shirt": "#00FF85",
+      "shorts": "#00FF85",
+      "socks": "#00FF85",
+      "numbers_color": "black",
+      "club_badge": "bayern_muenchen",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk_away": {
+      "shirt": "#FF3366",
+      "shorts": "#FF3366",
+      "socks": "#FF3366",
+      "numbers_color": "white",
+      "club_badge": "bayern_muenchen",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    }
+  },
+  "squad": {
+    "formation": "4-4-4",
+    "gk": "urbig",
+    "defense": [
+      "laimer",
+      "upamecano",
+      "tah",
+      "stanisic"
+    ],
+    "midfield": [
+      "kimmich",
+      "karl",
+      "pavlovic",
+      "bischof"
+    ],
+    "attack": [
+      "olise",
+      "kane",
+      "davies",
+      "brown"
+    ]
+  },
+  "roster": {
+    "gk": "urbig",
+    "match_squad_gk": [
+      "urbig"
+    ],
+    "captain": "kimmich"
+  },
+  "badge_shape": "circle",
+  "badge_code": "FCB",
+  "founding_year": "1900",
+  "stars": 5,
+  "captain": "kimmich"
+}

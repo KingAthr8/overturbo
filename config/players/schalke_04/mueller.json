@@ -1,0 +1,28 @@
+{
+  "player_id": "mueller",
+  "player_ident": "mueller",
+  "role": "gk",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/schalke_04/mueller.png",
+  "skin": {
+    "tint_hex": "#CA8F80"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1A1712"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

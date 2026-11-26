@@ -1,0 +1,28 @@
+{
+  "player_id": "mala",
+  "player_ident": "mala",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 194,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/mala.png",
+  "skin": {
+    "tint_hex": "#E0A68B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#31251C"
+  },
+  "gloves": {
+    "tint_hex": "#E0A68B"
+  },
+  "hands": {
+    "tint_hex": "#E0A68B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

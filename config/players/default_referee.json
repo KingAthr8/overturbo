@@ -1,0 +1,20 @@
+{
+  "player_id": "default_referee",
+  "player_ident": "default_referee",
+  "role": "outfield",
+  "render_id": "referee_player",
+  "club_id": "referee",
+  "kit_id": "home",
+  "number": 0,
+  "head_object": "franz_kokott",
+  "height_cm": 180,
+  "skin": {
+    "tint_hex": "#C79983FF"
+  },
+  "gloves": {
+    "tint_hex": "#C79983FF"
+  },
+  "shoes": {
+    "tint_hex": "#111111"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "mensah",
+  "player_ident": "mensah",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 178,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/koeln/mensah.png",
+  "skin": {
+    "tint_hex": "#564238"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#564238"
+  },
+  "hands": {
+    "tint_hex": "#564238"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

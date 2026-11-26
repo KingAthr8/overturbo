@@ -1,0 +1,28 @@
+{
+  "player_id": "garcia",
+  "player_ident": "garcia",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 173,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayer_leverkusen/garcia.png",
+  "skin": {
+    "tint_hex": "#C08C70"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#27241E"
+  },
+  "gloves": {
+    "tint_hex": "#C08C70"
+  },
+  "hands": {
+    "tint_hex": "#C08C70"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

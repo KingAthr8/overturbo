@@ -1,0 +1,278 @@
+{
+  "front_view": {
+    "canvas": {
+      "w": 2560,
+      "h": 1440
+    },
+    "anchors": {
+      "left_crossbar": {
+        "x": 1090.5,
+        "y": 547.5
+      },
+      "right_crossbar": {
+        "x": 1468.0,
+        "y": 547.5
+      },
+      "left_post_goalline": {
+        "x": 1090.5,
+        "y": 706.0
+      },
+      "right_post_goalline": {
+        "x": 1468.0,
+        "y": 706.0
+      },
+      "left_corner": {
+        "x": 1120.0,
+        "y": 572.0
+      },
+      "right_corner": {
+        "x": 1438.0,
+        "y": 572.0
+      },
+      "left_down": {
+        "x": 1120.0,
+        "y": 686.0
+      },
+      "right_down": {
+        "x": 1438.0,
+        "y": 686.0
+      },
+      "left corner": {
+        "x": 1120.0,
+        "y": 572.0
+      },
+      "right corner": {
+        "x": 1438.0,
+        "y": 572.0
+      },
+      "left down": {
+        "x": 1120.0,
+        "y": 686.0
+      },
+      "right down": {
+        "x": 1438.0,
+        "y": 686.0
+      },
+      "left crossbar": {
+        "x": 1090.5,
+        "y": 547.5
+      },
+      "right crossbar": {
+        "x": 1468.0,
+        "y": 547.5
+      },
+      "left post goalline": {
+        "x": 1090.5,
+        "y": 706.0
+      },
+      "right post goalline": {
+        "x": 1468.0,
+        "y": 706.0
+      },
+      "landing_side_right_down": {
+        "x": 1458.0,
+        "y": 718.0
+      },
+      "landing_side_right_corner": {
+        "x": 1478.0,
+        "y": 722.0
+      },
+      "landing_side_left_down": {
+        "x": 1078.0,
+        "y": 718.0
+      },
+      "landing_side_left_corner": {
+        "x": 1058.0,
+        "y": 722.0
+      },
+      "landing_mid_up": {
+        "x": 1268.0,
+        "y": 720.0
+      },
+      "goal_left_corner": {
+        "x": 1120.0,
+        "y": 572.0
+      },
+      "goal_right_corner": {
+        "x": 1438.0,
+        "y": 572.0
+      },
+      "goal_left_down": {
+        "x": 1120.0,
+        "y": 686.0
+      },
+      "goal_right_down": {
+        "x": 1438.0,
+        "y": 686.0
+      },
+      "goal_middle": {
+        "x": 1279.0,
+        "y": 686.0
+      },
+      "goal_middle_high": {
+        "x": 1279.0,
+        "y": 572.0
+      }
+    }
+  },
+  "side_view": {
+    "canvas": {
+      "w": 2560,
+      "h": 1440
+    },
+    "anchors": {
+      "home_left_crossbar": {
+        "x": 375.0,
+        "y": 740.0
+      },
+      "home_right_crossbar": {
+        "x": 452.0,
+        "y": 680.0
+      },
+      "home_left_post_goalline": {
+        "x": 375.0,
+        "y": 902.0
+      },
+      "home_right_post_goalline": {
+        "x": 452.0,
+        "y": 825.0
+      },
+      "home_left_corner": {
+        "x": 355.0,
+        "y": 750.0
+      },
+      "home_right_corner": {
+        "x": 415.0,
+        "y": 705.0
+      },
+      "home_left_down": {
+        "x": 345.0,
+        "y": 885.0
+      },
+      "home_right_down": {
+        "x": 415.0,
+        "y": 820.0
+      },
+      "home_middle": {
+        "x": 360.0,
+        "y": 855.0
+      },
+      "home_middle_high": {
+        "x": 375.0,
+        "y": 720.0
+      },
+      "home left corner": {
+        "x": 355.0,
+        "y": 750.0
+      },
+      "home right corner": {
+        "x": 415.0,
+        "y": 705.0
+      },
+      "home left down": {
+        "x": 345.0,
+        "y": 885.0
+      },
+      "home right down": {
+        "x": 415.0,
+        "y": 820.0
+      },
+      "home_landing_side_left_down": {
+        "x": 353.0,
+        "y": 910.0
+      },
+      "home_landing_side_left_corner": {
+        "x": 353.0,
+        "y": 910.0
+      },
+      "home_landing_side_right_down": {
+        "x": 475.0,
+        "y": 817.0
+      },
+      "home_landing_side_right_corner": {
+        "x": 475.0,
+        "y": 817.0
+      },
+      "home_landing_mid_up": {
+        "x": 436.5,
+        "y": 871.5
+      },
+      "away_left_crossbar": {
+        "x": 2107.0,
+        "y": 680.0
+      },
+      "away_right_crossbar": {
+        "x": 2184.0,
+        "y": 740.0
+      },
+      "away_left_post_goalline": {
+        "x": 2107.0,
+        "y": 825.0
+      },
+      "away_right_post_goalline": {
+        "x": 2184.0,
+        "y": 902.0
+      },
+      "away_left_down": {
+        "x": 2144.0,
+        "y": 820.0
+      },
+      "away_right_down": {
+        "x": 2214.0,
+        "y": 885.0
+      },
+      "away_left_corner": {
+        "x": 2144.0,
+        "y": 705.0
+      },
+      "away_right_corner": {
+        "x": 2204.0,
+        "y": 750.0
+      },
+      "away_middle": {
+        "x": 2199.0,
+        "y": 855.0
+      },
+      "away_middle_high": {
+        "x": 2184.0,
+        "y": 720.0
+      },
+      "away left corner": {
+        "x": 2144.0,
+        "y": 705.0
+      },
+      "away right corner": {
+        "x": 2204.0,
+        "y": 750.0
+      },
+      "away right down": {
+        "x": 2214.0,
+        "y": 885.0
+      },
+      "away left down": {
+        "x": 2144.0,
+        "y": 820.0
+      },
+      "away_landing_side_right_down": {
+        "x": 2206.0,
+        "y": 910.0
+      },
+      "away_landing_side_right_corner": {
+        "x": 2206.0,
+        "y": 910.0
+      },
+      "away_landing_side_left_down": {
+        "x": 2085.0,
+        "y": 817.0
+      },
+      "away_landing_side_left_corner": {
+        "x": 2085.0,
+        "y": 817.0
+      },
+      "away_landing_mid_up": {
+        "x": 2123.5,
+        "y": 871.5
+      }
+    }
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "doan",
+  "player_ident": "doan",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 172,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/eintracht_frankfurt/doan.png",
+  "skin": {
+    "tint_hex": "#D0A08A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2C241B"
+  },
+  "gloves": {
+    "tint_hex": "#D0A08A"
+  },
+  "hands": {
+    "tint_hex": "#D0A08A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

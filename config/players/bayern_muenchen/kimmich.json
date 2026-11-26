@@ -1,0 +1,28 @@
+{
+  "player_id": "kimmich",
+  "player_ident": "kimmich",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 177,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/kimmich.png",
+  "skin": {
+    "tint_hex": "#C68D7B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#553C29"
+  },
+  "gloves": {
+    "tint_hex": "#C68D7B"
+  },
+  "hands": {
+    "tint_hex": "#C68D7B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "anton",
+  "player_ident": "anton",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 189,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/anton.png",
+  "skin": {
+    "tint_hex": "#C6907A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3E2E21"
+  },
+  "gloves": {
+    "tint_hex": "#C6907A"
+  },
+  "hands": {
+    "tint_hex": "#C6907A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

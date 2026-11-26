@@ -1,0 +1,28 @@
+{
+  "player_id": "omari",
+  "player_ident": "omari",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/omari.png",
+  "skin": {
+    "tint_hex": "#89644D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#89644D"
+  },
+  "hands": {
+    "tint_hex": "#89644D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

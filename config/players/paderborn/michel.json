@@ -1,0 +1,28 @@
+{
+  "player_id": "michel",
+  "player_ident": "michel",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 177,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/paderborn/michel.png",
+  "skin": {
+    "tint_hex": "#D19881"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#AC7C62"
+  },
+  "gloves": {
+    "tint_hex": "#D19881"
+  },
+  "hands": {
+    "tint_hex": "#D19881"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

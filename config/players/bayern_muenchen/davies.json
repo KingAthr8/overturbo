@@ -1,0 +1,28 @@
+{
+  "player_id": "davies",
+  "player_ident": "davies",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 185,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayern_muenchen/davies.png",
+  "skin": {
+    "tint_hex": "#5F443D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#5F443D"
+  },
+  "hands": {
+    "tint_hex": "#5F443D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

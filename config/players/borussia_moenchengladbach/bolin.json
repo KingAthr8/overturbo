@@ -1,0 +1,28 @@
+{
+  "player_id": "bolin",
+  "player_ident": "bolin",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 38,
+  "height_cm": 179,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_moenchengladbach/bolin.png",
+  "skin": {
+    "tint_hex": "#C6927E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#3F2F23"
+  },
+  "gloves": {
+    "tint_hex": "#C6927E"
+  },
+  "hands": {
+    "tint_hex": "#C6927E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

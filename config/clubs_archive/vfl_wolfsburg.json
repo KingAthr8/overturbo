@@ -1,0 +1,60 @@
+{
+  "club_id": "vfl_wolfsburg",
+  "display_name": "VfL Wolfsburg",
+  "stadium_colors": {
+    "primary": "#4FA800",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#4FA800",
+      "shorts": "#4FA800",
+      "socks": "#4FA800",
+      "numbers_color": "white",
+      "club_badge": "vfl_wolfsburg",
+      "shirt_pattern": "center_band",
+      "shirt_secondary": "#112211",
+      "trim_color": "#FFFFFF",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#112211",
+      "socks_trim": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#112211",
+      "shorts": "#112211",
+      "socks": "#112211",
+      "numbers_color": "white",
+      "club_badge": "vfl_wolfsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#4FA800",
+      "shorts_trim": "#4FA800",
+      "socks_trim": "#4FA800"
+    },
+    "gk": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "vfl_wolfsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#FF1744",
+      "shorts": "#FF1744",
+      "socks": "#FF1744",
+      "numbers_color": "white",
+      "club_badge": "vfl_wolfsburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF"
+    }
+  },
+  "badge_shape": "circle",
+  "badge_code": "WOB",
+  "founding_year": "1945",
+  "stars": 1
+}

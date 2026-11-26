@@ -1,0 +1,28 @@
+{
+  "player_id": "muslija",
+  "player_ident": "muslija",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 174,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/sc_freiburg/muslija.png",
+  "skin": {
+    "tint_hex": "#D19A86"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#45372F"
+  },
+  "gloves": {
+    "tint_hex": "#D19A86"
+  },
+  "hands": {
+    "tint_hex": "#D19A86"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

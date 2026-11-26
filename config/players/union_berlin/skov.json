@@ -1,0 +1,28 @@
+{
+  "player_id": "skov",
+  "player_ident": "skov",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 185,
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "assets/heads/union_berlin/skov.png",
+  "skin": {
+    "tint_hex": "#D7A68D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1A1312"
+  },
+  "gloves": {
+    "tint_hex": "#D7A68D"
+  },
+  "hands": {
+    "tint_hex": "#D7A68D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

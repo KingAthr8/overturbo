@@ -1,0 +1,28 @@
+{
+  "player_id": "ndiaye",
+  "player_ident": "ndiaye",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/ndiaye.png",
+  "skin": {
+    "tint_hex": "#463531"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#463531"
+  },
+  "hands": {
+    "tint_hex": "#463531"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

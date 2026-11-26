@@ -1,0 +1,24 @@
+{
+  "_comment": "Nur noch fuer Bildquellen genutzt. Physik/Skalierung etc. liegt in config/engine/ball_and_shots.json",
+  "prop_id": "ball_standard",
+  "sources": {
+    "default": {
+      "type": "png_seq",
+      "pattern": "assets/props/ball/anim/%04d.png",
+      "start_number": 1,
+      "frame_count": 30,
+      "loop": true
+    },
+    "flight": {
+      "type": "png_seq",
+      "pattern": "assets/props/ball/anim/%04d.png",
+      "start_number": 1,
+      "frame_count": 30,
+      "loop": true
+    },
+    "still": {
+      "type": "png_single",
+      "png": "assets/props/ball/ball_standard.png"
+    }
+  }
+}

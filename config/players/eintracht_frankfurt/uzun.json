@@ -1,0 +1,28 @@
+{
+  "player_id": "uzun",
+  "player_ident": "uzun",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 42,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/eintracht_frankfurt/uzun.png",
+  "skin": {
+    "tint_hex": "#BE8670"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#BE8670"
+  },
+  "hands": {
+    "tint_hex": "#BE8670"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

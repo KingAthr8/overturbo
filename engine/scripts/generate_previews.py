@@ -1,0 +1,531 @@
+"""
+engine/scripts/generate_previews.py
+
+Generiert 1-Frame Vorschau-Bilder (preview_pose) für Spieler-Charaktere:
+1. Im jeweiligen Spielerordner:
+   overturbo/assets/actions/<club_id>/preview/<player_id>/
+       - CAM_front.png
+       - CAM_back.png
+       - CAM_side_left.png
+       - CAM_side_right.png
+       - CAM_head.png
+2. Im Haupt-Preview-Ordner des Vereins:
+   overturbo/assets/actions/<club_id>/preview/<player_id>.png
+   (Zoomed-in frontale Porträtaufnahme von Kopf & Haaren via CAM_head).
+
+Garantiert 100% echte, valide PNG-Dateien (mit automatischer Konvertierung via Pillow,
+falls Zwischenframes als WebP gerendert wurden).
+"""
+
+import os
+import sys
+import json
+import shutil
+import argparse
+import subprocess
+import functools
+from pathlib import Path
+from typing import Dict, List, Tuple, Optional
+from PIL import Image
+
+# Ensure all prints flush immediately and terminal handles UTF-8 safely
+if sys.platform == "win32":
+    try:
+        if hasattr(sys.stdout, "reconfigure"):
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        if hasattr(sys.stderr, "reconfigure"):
+            sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+print = functools.partial(print, flush=True)
+
+# ensure project root in sys.path
+BASE_DIR = Path(__file__).resolve().parent.parent.parent
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+if str(BASE_DIR / "engine") not in sys.path:
+    sys.path.insert(0, str(BASE_DIR / "engine"))
+
+from config.path_resolver import load_paths_config
+
+FULL_BODY_CAMERAS = [
+    "CAM_front",
+    "CAM_back",
+    "CAM_side_left",
+    "CAM_side_right",
+    "CAM_front_left",
+    "CAM_front_right",
+    "CAM_back_left",
+    "CAM_back_right",
+]
+HEAD_CAMERA = "CAM_head"
+DEFAULT_CAMERAS = FULL_BODY_CAMERAS + [HEAD_CAMERA]
+
+KNOWN_CLUB_NAMES = {
+    "werder_bremen": "SV Werder Bremen",
+    "vfb_stuttgart": "VfB Stuttgart",
+    "germany": "Deutschland",
+    "portugal": "Portugal",
+    "referee": "Schiedsrichter",
+}
+
+
+def is_valid_png_file(path: Path) -> bool:
+    """Prüft, ob eine Datei existiert und einen validen PNG-Header besitzt."""
+    if not path.is_file() or path.stat().st_size < 32:
+        return False
+    try:
+        with open(path, "rb") as f:
+            return f.read(8) == b"\x89PNG\r\n\x1a\n"
+    except Exception:
+        return False
+
+
+def save_preview_png(src: Path, dst: Path):
+    """
+    Speichert das Quellbild als 100% valides PNG unter dst.
+    Falls das Quellbild WebP ist (oder fehlerhaft als .png benannt war),
+    wird es via PIL sauber in ein echtes PNG konvertiert.
+    """
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with open(src, "rb") as f:
+            header = f.read(12)
+        if header[:8] == b"\x89PNG\r\n\x1a\n":
+            shutil.copy2(src, dst)
+        else:
+            with Image.open(src) as img:
+                img.save(dst, format="PNG")
+    except Exception as e:
+        print(f"   [ERROR] Fehler beim Speichern von {dst.name}: {e}")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Generiert 1-Frame Spieler-Vorschauen in assets/actions/<club>/preview/"
+    )
+    parser.add_argument(
+        "--league",
+        type=str,
+        default="bundesliga",
+        help="Liga-Ordner unter leagues/ (z.B. bundesliga oder 'all')",
+    )
+    parser.add_argument(
+        "--club",
+        type=str,
+        default=None,
+        help="Filtert nach Club (z.B. werder_bremen, vfb_stuttgart oder 'all')",
+    )
+    parser.add_argument(
+        "--all-clubs",
+        action="store_true",
+        help="Rendert alle verfuegbaren Clubs ohne interaktive Abfrage",
+    )
+    parser.add_argument(
+        "--player",
+        type=str,
+        default=None,
+        help="Filtert nach bestimmtem Spieler (z.B. topp, undav)",
+    )
+    parser.add_argument(
+        "--views",
+        nargs="+",
+        default=DEFAULT_CAMERAS,
+        help="Kamera-Perspektiven (Standard: 8 Ring-Kameras + CAM_head)",
+    )
+    parser.add_argument(
+        "--all-views",
+        action="store_true",
+        help="Rendert alle 9 Standardkameras (8 Ring-Kameras + CAM_head)",
+    )
+    parser.add_argument(
+        "--force",
+        "-f",
+        action="store_true",
+        help="Erzwingt Neu-Rendering bestehender Previews",
+    )
+    return parser.parse_args()
+
+
+def scan_clubs_and_players(
+    players_dir: Path,
+    clubs_dir: Path,
+    leagues_dir: Optional[Path] = None,
+    target_league: Optional[str] = "bundesliga",
+) -> Dict[str, dict]:
+    """
+    Liest alle Vereine und deren zugeordnete Spieler aus.
+    Unterstuetzt primaer die kompakte Struktur unter leagues/<league>/<club>/,
+    mit transparentem Fallback auf config/clubs/ und config/players/.
+    """
+    clubs_data = {}
+
+    # 1. Primaer aus leagues/ einlesen
+    eff_leagues = leagues_dir or (BASE_DIR / "leagues")
+    if eff_leagues.exists():
+        leagues_to_scan = []
+        if target_league and target_league.lower() != "all":
+            leagues_to_scan = [eff_leagues / target_league.lower()]
+        else:
+            leagues_to_scan = [d for d in eff_leagues.iterdir() if d.is_dir() and not d.name.startswith(".")]
+
+        for l_dir in leagues_to_scan:
+            if not l_dir.exists():
+                continue
+            for c_dir in l_dir.iterdir():
+                if not c_dir.is_dir() or c_dir.name.startswith("."):
+                    continue
+                cid = c_dir.name
+                club_cfg_file = c_dir / "configs" / "club.json"
+                dname = KNOWN_CLUB_NAMES.get(cid, cid.replace("_", " ").title())
+                if club_cfg_file.exists():
+                    try:
+                        c_data = json.loads(club_cfg_file.read_text(encoding="utf-8"))
+                        cid = c_data.get("club_id", cid)
+                        dname = c_data.get("display_name") or dname
+                    except Exception:
+                        pass
+
+                if cid not in clubs_data:
+                    clubs_data[cid] = {"display_name": dname, "players": []}
+
+                players_sub = c_dir / "configs" / "players"
+                if players_sub.exists():
+                    for pf in sorted(players_sub.glob("*.json")):
+                        try:
+                            p_cfg = json.loads(pf.read_text(encoding="utf-8"))
+                            p_name = pf.stem
+                            existing_names = {p[0] for p in clubs_data[cid]["players"]}
+                            if p_name not in existing_names:
+                                clubs_data[cid]["players"].append((p_name, p_cfg, pf))
+                        except Exception:
+                            pass
+
+    # 2. Ergaenzend / Fallback aus config/clubs/ und config/players/
+    if clubs_dir.exists():
+        for f in clubs_dir.glob("*.json"):
+            try:
+                data = json.loads(f.read_text(encoding="utf-8"))
+                cid = data.get("club_id", f.stem)
+                dname = data.get("display_name") or KNOWN_CLUB_NAMES.get(cid) or cid.replace("_", " ").title()
+                if cid not in clubs_data:
+                    clubs_data[cid] = {"display_name": dname, "players": []}
+            except Exception:
+                pass
+
+    if players_dir.exists():
+        for pf in players_dir.rglob("*.json"):
+            if pf.name.startswith(".") or ".archive" in str(pf) or "_template" in pf.name:
+                continue
+            try:
+                p_cfg = json.loads(pf.read_text(encoding="utf-8"))
+            except Exception:
+                continue
+
+            p_name = pf.stem
+            p_club = p_cfg.get("club_id") or pf.parent.name
+            if p_club == "players":
+                p_club = "other"
+
+            if p_club not in clubs_data:
+                dname = KNOWN_CLUB_NAMES.get(p_club, p_club.replace("_", " ").title())
+                clubs_data[p_club] = {"display_name": dname, "players": []}
+
+            existing_pnames = {p[0] for p in clubs_data[p_club]["players"]}
+            if p_name not in existing_pnames:
+                clubs_data[p_club]["players"].append((p_name, p_cfg, pf))
+
+    return clubs_data
+
+
+def prompt_club_selection(clubs_data: Dict[str, dict]) -> Optional[str]:
+    """
+    Praesentiert ein interaktives Auswahl-Menue fuer die verfuegbaren Vereine.
+    Gibt die gewaehlte club_id zurueck, 'all' fuer alle Vereine, oder None bei Abbruch.
+    """
+    sorted_clubs = sorted(
+        [item for item in clubs_data.items() if len(item[1]["players"]) > 0],
+        key=lambda x: (-len(x[1]["players"]), x[0]),
+    )
+    total_players = sum(len(c[1]["players"]) for c in sorted_clubs)
+
+    if not sys.stdin.isatty():
+        try:
+            line = sys.stdin.readline().strip()
+            if line:
+                raw = line
+            else:
+                print("[INFO] Nicht-interaktiver Modus ohne Eingabe: Verwende alle Vereine.")
+                return "all"
+        except Exception:
+            return "all"
+    else:
+        raw = None
+
+    print("\n==================================================")
+    print("[PREVIEW] Verfuegbare Vereine zur Auswahl:")
+    print("==================================================")
+    indexed_clubs = {}
+    for idx, (cid, info) in enumerate(sorted_clubs, start=1):
+        indexed_clubs[str(idx)] = cid
+        p_count = len(info["players"])
+        print(f"  [{idx}] {info['display_name']} ({cid}) - {p_count} Spieler")
+    print("  --------------------------------------------------")
+    print(f"  [A] Alle Vereine ({total_players} Spieler)")
+    print("  [Q] Abbrechen")
+    print("==================================================")
+
+    while True:
+        if raw is None:
+            try:
+                raw = input(f"Auswahl [1-{len(sorted_clubs)}, A, Q] (Standard: A): ").strip()
+            except (EOFError, KeyboardInterrupt):
+                print("\n[INFO] Abgebrochen.")
+                return None
+
+        choice = raw.lower()
+        if choice in ("", "a", "all", "alle"):
+            print("[OK] Alle Vereine ausgewaehlt.")
+            return "all"
+        if choice in ("q", "quit", "exit", "cancel"):
+            print("[INFO] Generierung abgebrochen.")
+            return None
+
+        if choice in indexed_clubs:
+            selected = indexed_clubs[choice]
+            print(f"[OK] Ausgewaehlt: {clubs_data[selected]['display_name']} ({selected})")
+            return selected
+
+        matched_cid = None
+        for cid, info in sorted_clubs:
+            if choice == cid.lower() or choice in cid.lower() or choice in info["display_name"].lower():
+                matched_cid = cid
+                break
+        if matched_cid:
+            print(f"[OK] Ausgewaehlt: {clubs_data[matched_cid]['display_name']} ({matched_cid})")
+            return matched_cid
+
+        print(f"[WARN] Ungueltige Eingabe '{raw}'. Bitte Zahl 1-{len(sorted_clubs)}, 'A' oder 'Q' eingeben.")
+        raw = None
+
+
+def main():
+    args = parse_args()
+    paths_json = BASE_DIR / "config" / "paths_config.json"
+    paths = load_paths_config(paths_json)
+
+    blender_exe = paths["blender_exe"]
+    blend_file = paths["blend_files"]["action"]
+    run_job_py = Path(paths["engine_run_py"])
+    scene_map = Path(paths["scene_map_json"])
+
+    actions_output_dir = Path(paths.get("actions_output_dir", BASE_DIR / "assets" / "actions"))
+    actions_output_dir.mkdir(parents=True, exist_ok=True)
+
+    players_dir = Path(paths["players_dir"])
+    clubs_dir = BASE_DIR / "config" / "clubs"
+    temp_jobs = Path(paths["jobs_root"]) / "temp_previews"
+    temp_jobs.mkdir(parents=True, exist_ok=True)
+
+    views = DEFAULT_CAMERAS if args.all_views else args.views
+
+    # 1. Vereine und Spieler scannen (leagues/ bevorzugt)
+    clubs_data = scan_clubs_and_players(
+        players_dir=players_dir,
+        clubs_dir=clubs_dir,
+        leagues_dir=BASE_DIR / "leagues",
+        target_league=args.league
+    )
+
+    # 2. Club-Auswahl treffen
+    if args.club:
+        if args.club.lower() in ("all", "alle"):
+            selected_club = "all"
+        else:
+            selected_club = args.club.lower()
+    elif args.all_clubs:
+        selected_club = "all"
+    elif args.player:
+        matching = [
+            cid for cid, info in clubs_data.items()
+            if any(p[0].lower() == args.player.lower() for p in info["players"])
+        ]
+        if len(matching) == 1:
+            selected_club = matching[0]
+            print(f"[INFO] Spieler '{args.player}' eindeutig gefunden in: {clubs_data[selected_club]['display_name']} ({selected_club})")
+        else:
+            selected_club = prompt_club_selection(clubs_data)
+            if selected_club is None:
+                return
+    else:
+        selected_club = prompt_club_selection(clubs_data)
+        if selected_club is None:
+            return
+
+    # 3. Passende Spieler filtern
+    matched_players = []
+    for cid, info in clubs_data.items():
+        if selected_club != "all" and cid.lower() != selected_club.lower():
+            continue
+        for p_name, p_cfg, p_path in info["players"]:
+            if args.player and p_name.lower() != args.player.lower():
+                continue
+            matched_players.append((p_name, cid, p_cfg, p_path))
+
+    club_label = "Alle" if selected_club == "all" else clubs_data.get(selected_club, {}).get("display_name", selected_club)
+
+    print("\n==================================================")
+    print("[PREVIEW] Overturbo Preview Generator")
+    print(f"   Ablageverzeichnis: {actions_output_dir.relative_to(BASE_DIR)}")
+    print(f"   Kameras:           {', '.join(views)}")
+    print(f"   Verein:            {club_label} ({selected_club})")
+    print(f"   Player-Filter:     {args.player or 'Alle'}")
+    print(f"   Force Render:      {args.force}")
+    print(f"   Gefundene Spieler: {len(matched_players)}")
+    print("==================================================")
+
+    if not matched_players:
+        print(f"[WARN] Keine passenden Spieler gefunden!")
+        return
+
+    success_count = 0
+    skip_count = 0
+    error_count = 0
+
+    for player_id, club_id, player_cfg, player_file in matched_players:
+        # SSOT Vorschau-Ordner unter assets/actions/<club_id>/preview/
+        if club_id:
+            club_preview_dir = actions_output_dir / club_id / "preview"
+        else:
+            club_preview_dir = actions_output_dir / "preview"
+
+        player_sub_dir = club_preview_dir / player_id
+        club_preview_dir.mkdir(parents=True, exist_ok=True)
+        player_sub_dir.mkdir(parents=True, exist_ok=True)
+
+        # Pruefe, ob alle angeforderten Kameras im Spielerordner existieren
+        all_exist = True
+        for cam in views:
+            sub_file = player_sub_dir / f"{cam}.png"
+            if not is_valid_png_file(sub_file):
+                all_exist = False
+                break
+
+        # Falls CAM_head gerendert wird, muss auch das frontale Portraet im Hauptordner existieren
+        if HEAD_CAMERA in views:
+            main_portrait = club_preview_dir / f"{player_id}.png"
+            if not is_valid_png_file(main_portrait):
+                all_exist = False
+
+        if all_exist and not args.force:
+            print(f"   [SKIP] Previews fuer {player_id} ({club_id}) existieren bereits ({len(views)} Kameras).")
+            skip_count += 1
+            continue
+
+        print(f"   [RENDER] Generiere Preview fuer {player_id} ({', '.join(views)})...")
+
+        kit_id = player_cfg.get("kit_id", "home")
+        raw_role = str(player_cfg.get("role") or player_cfg.get("position") or "").strip().lower()
+        is_keeper = raw_role in ("keeper", "goalkeeper", "gk", "tw", "torwart")
+        if is_keeper:
+            if kit_id in ("home", "default"):
+                kit_id = "gk_home"
+            elif kit_id == "away":
+                kit_id = "gk_away"
+
+        job_data = {
+            "job_type": "action",
+            "player_id": player_id,
+            "club_id": club_id,
+            "kit_id": kit_id,
+            "action_id": "preview_pose",
+            "views": views,
+            "out_name": f"preview_{player_id}",
+            "image_format": "png",
+            "force": True
+        }
+
+        job_path = temp_jobs / f"{player_id}_preview.json"
+        with open(job_path, "w", encoding="utf-8") as f:
+            json.dump(job_data, f, indent=2)
+
+        blender_env = dict(os.environ)
+        blender_env["PYTHONIOENCODING"] = "utf-8"
+
+        res = subprocess.run([
+            str(blender_exe), str(blend_file), "--background", "--factory-startup",
+            "--python", str(run_job_py), "--",
+            "--job", str(job_path), "--paths", str(paths_json), "--scene", str(scene_map)
+        ], capture_output=True, text=True, encoding="utf-8", errors="replace", env=blender_env)
+
+        # Temp-Job aufraeumen
+        if job_path.exists():
+            try:
+                job_path.unlink()
+            except Exception:
+                pass
+
+        if res.returncode != 0:
+            print(f"   [ERROR] Fehler bei {player_id}:\n{res.stderr or res.stdout}")
+            error_count += 1
+            continue
+
+        effective_kit = kit_id or "home"
+        copied_any = False
+        for cam in views:
+            candidates = [
+                actions_output_dir / club_id / effective_kit / player_id / "preview_pose" / cam,
+                actions_output_dir / club_id / "gk_home" / player_id / "preview_pose" / cam,
+                actions_output_dir / club_id / "gk_away" / player_id / "preview_pose" / cam,
+                actions_output_dir / club_id / "home" / player_id / "preview_pose" / cam,
+                actions_output_dir / club_id / player_id / "preview_pose" / cam,
+                actions_output_dir / player_id / "preview_pose" / cam,
+            ]
+            found_dir = None
+            for cand in candidates:
+                if cand.exists():
+                    found_dir = cand
+                    break
+
+            if found_dir:
+                frames = sorted(found_dir.glob("*.png")) or sorted(found_dir.glob("*.webp"))
+                if frames:
+                    # 1. Unterordner: assets/actions/<club_id>/preview/<player_id>/<cam>.png
+                    save_preview_png(frames[0], player_sub_dir / f"{cam}.png")
+
+                    # 2. Hauptordner: Portraet via CAM_head als assets/actions/<club_id>/preview/<player_id>.png
+                    if cam == HEAD_CAMERA:
+                        save_preview_png(frames[0], club_preview_dir / f"{player_id}.png")
+
+                    copied_any = True
+
+        # Alte flache Duplikate (<player_id>_CAM_*.png) im Hauptordner entfernen
+        for old_cam in FULL_BODY_CAMERAS:
+            old_flat = club_preview_dir / f"{player_id}_{old_cam}.png"
+            if old_flat.is_file():
+                try:
+                    old_flat.unlink()
+                except Exception:
+                    pass
+
+        if copied_any:
+            print(f"   [OK] Previews gespeichert in: {club_preview_dir.relative_to(BASE_DIR)} ({player_id} - {len(views)} Kameras)")
+            success_count += 1
+        else:
+            print(f"   [WARN] Keine gerenderten Bilddateien fuer {player_id} gefunden!")
+            error_count += 1
+
+    # Temporaeren Job-Ordner aufraeumen
+    if temp_jobs.exists() and not any(temp_jobs.iterdir()):
+        try:
+            temp_jobs.rmdir()
+        except Exception:
+            pass
+
+    print("-" * 50)
+    print(f"[SUMMARY] Fertig! Erfolgreich: {success_count}, Uebersprungen: {skip_count}, Fehler: {error_count}")
+
+
+if __name__ == "__main__":
+    main()

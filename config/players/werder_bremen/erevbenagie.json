@@ -1,0 +1,29 @@
+{
+  "player_id": "erevbenagie",
+  "player_ident": "erevbenagie",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 38,
+  "height_cm": 186,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/werder_bremen/erevbenagie.png",
+  "skin": {
+    "tint_hex": "#94725D"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#94725D"
+  },
+  "hands": {
+    "tint_hex": "#94725D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

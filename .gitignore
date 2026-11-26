@@ -1,0 +1,72 @@
+# ==============================================================================
+# OverTurbo — .gitignore (Clean Source, Config, Docs & Tests Only)
+# ==============================================================================
+
+# --- Large Binary Assets & Pre-Rendered Media ---
+assets/
+assets/actions/
+assets/backgrounds/
+assets/players/
+assets/props/
+assets/audio/
+assets/sfx/
+assets/ui/
+assets/heads/
+blender/
+leagues/
+matchday/
+output/
+jobs/
+cache/
+scratch/
+debug/
+data/statsbomb_cache/
+
+# --- Media, 3D & Binary File Extensions ---
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.webp
+*.blend
+*.blend1
+*.blend2
+*.fbx
+*.obj
+*.wav
+*.mp3
+*.ogg
+*.ttf
+*.otf
+
+# --- Secrets & Local Environment ---
+.env
+.env.*
+!.env.example
+
+# --- Python, Virtualenvs & Test Caches ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+
+# --- Logs, Databases & OS Junk ---
+*.log
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+.DS_Store
+Thumbs.db
+desktop.ini
+*.tmp
+*.bak

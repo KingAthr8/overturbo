@@ -1,0 +1,28 @@
+{
+  "player_id": "gomis",
+  "player_ident": "gomis",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/rb_leipzig/gomis.png",
+  "skin": {
+    "tint_hex": "#9A6B4D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#9A6B4D"
+  },
+  "hands": {
+    "tint_hex": "#9A6B4D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

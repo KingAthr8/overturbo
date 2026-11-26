@@ -1,0 +1,28 @@
+{
+  "player_id": "tigges",
+  "player_ident": "tigges",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 194,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/paderborn/tigges.png",
+  "skin": {
+    "tint_hex": "#CC9681"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#352B20"
+  },
+  "gloves": {
+    "tint_hex": "#CC9681"
+  },
+  "hands": {
+    "tint_hex": "#CC9681"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

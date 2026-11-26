@@ -1,0 +1,28 @@
+{
+  "player_id": "tietz",
+  "player_ident": "tietz",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 190,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/tietz.png",
+  "skin": {
+    "tint_hex": "#C88B73"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#675A48"
+  },
+  "gloves": {
+    "tint_hex": "#C88B73"
+  },
+  "hands": {
+    "tint_hex": "#C88B73"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

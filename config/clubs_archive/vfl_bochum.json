@@ -1,0 +1,60 @@
+{
+  "club_id": "vfl_bochum",
+  "display_name": "VfL Bochum 1848",
+  "stadium_colors": {
+    "primary": "#005CA9",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#005CA9",
+      "shorts": "#FFFFFF",
+      "socks": "#005CA9",
+      "numbers_color": "white",
+      "club_badge": "vfl_bochum",
+      "shirt_pattern": "sash",
+      "shirt_secondary": "#FFFFFF",
+      "trim_color": "#FFFFFF",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#005CA9",
+      "socks_trim": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#005CA9",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "vfl_bochum",
+      "shirt_pattern": "solid",
+      "trim_color": "#005CA9",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#005CA9"
+    },
+    "gk": {
+      "shirt": "#FFEA00",
+      "shorts": "#FFEA00",
+      "socks": "#FFEA00",
+      "numbers_color": "black",
+      "club_badge": "vfl_bochum",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#00E676",
+      "shorts": "#00E676",
+      "socks": "#00E676",
+      "numbers_color": "black",
+      "club_badge": "vfl_bochum",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000"
+    }
+  },
+  "badge_shape": "shield",
+  "badge_code": "BOC",
+  "founding_year": "1848",
+  "stars": 0
+}

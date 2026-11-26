@@ -1,0 +1,28 @@
+{
+  "player_id": "labrovic",
+  "player_ident": "labrovic",
+  "role": "gk",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 196,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/fc_augsburg/labrovic.png",
+  "skin": {
+    "tint_hex": "#BA8B72"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "daka",
+  "player_ident": "daka",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 183,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/hamburger_sv/daka.png",
+  "skin": {
+    "tint_hex": "#6C5445"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#6C5445"
+  },
+  "hands": {
+    "tint_hex": "#6C5445"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "player_id": "santos",
+  "player_ident": "santos",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 186,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/borussia_dortmund/santos.png",
+  "skin": {
+    "tint_hex": "#A57554"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A57554"
+  },
+  "hands": {
+    "tint_hex": "#A57554"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

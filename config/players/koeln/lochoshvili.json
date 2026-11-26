@@ -1,0 +1,28 @@
+{
+  "player_id": "lochoshvili",
+  "player_ident": "lochoshvili",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 192,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/koeln/lochoshvili.png",
+  "skin": {
+    "tint_hex": "#BC8C7E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#BC8C7E"
+  },
+  "hands": {
+    "tint_hex": "#BC8C7E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

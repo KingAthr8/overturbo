@@ -1,0 +1,524 @@
+import json
+import subprocess
+import sys
+from pathlib import Path
+import pytest
+
+from api.main import get_action_library_audit, batch_prerender
+from pipeline.core.pitch import Pitch
+from pipeline.playbook_models import (
+    FreekickPlaybook, FreekickCast,
+    OpenPlayPlaybook, OpenPlayCast, PlayStep, PlayerTrack, PlayerAction,
+    PenaltyPlaybook, PenaltyCast,
+    AudioConfig
+)
+from pipeline.resolvers.freekick_timeline import build_freekick_timeline
+from pipeline.resolvers.open_play_resolver import build_open_play_timeline
+from pipeline.resolvers.open_play_steps import convert_player_tracks_to_steps
+
+
+@pytest.fixture
+def pitch_and_bg():
+    base_dir = Path(__file__).resolve().parent.parent
+    anchors_path = base_dir / "config" / "pitch_anchors.json"
+    with open(anchors_path, "r", encoding="utf-8") as f:
+        pa = json.load(f)
+
+    pitch_front = Pitch({
+        "view_id": "front_view",
+        "original_view_id": "front_view",
+        "anchors": pa["front_view"]["anchors"],
+        "canvas": pa["front_view"]["canvas"],
+        "goal_side": "home"
+    })
+    bg_ctx_front = {
+        "view_id": "front_view",
+        "canvas": pa["front_view"]["canvas"],
+        "anchors": pa["front_view"]["anchors"],
+        "goal_side": "home",
+        "pitch": pitch_front,
+        "paths_cfg": {"project_root": str(base_dir)}
+    }
+    return pitch_front, bg_ctx_front
+
+
+# ==============================================================================
+# 1. API AUDIT ENDPOINT TESTS
+# ==============================================================================
+
+@pytest.mark.anyio
+async def test_api_action_library_audit_single_player():
+    """Testet GET /api/v1/action_library/audit für einen einzelnen Spieler."""
+    data = get_action_library_audit(player_id="fullkrug", club_id="werder_bremen")
+    assert data["player_id"] == "fullkrug"
+    assert data["role"] == "outfield"
+    assert "summary" in data
+    assert "ready_actions" in data
+    assert "missing_actions" in data
+    assert "stale_actions" in data
+    assert "completion_percentage" in data["summary"]
+    assert "status" in data["summary"]
+
+
+@pytest.mark.anyio
+async def test_api_action_library_audit_club_squad():
+    """Testet GET /api/v1/action_library/audit für den gesamten Kader eines Vereins."""
+    data = get_action_library_audit(club_id="werder_bremen", kit_type="home")
+    assert data["club_id"] == "werder_bremen"
+    assert "summary" in data
+    assert "players" in data
+    summary = data["summary"]
+    assert summary["total_players"] > 0
+    assert "completion_percentage" in summary
+    assert summary["status"] in ("ready", "partial", "missing")
+
+
+# ==============================================================================
+# 2. FREEKICK LAYOFF (C3) MODEL & RESOLVER WIRING
+# ==============================================================================
+
+def test_freekick_layoff_custom_offsets_and_audio_settings(pitch_and_bg):
+    """Prüft, ob custom layoff_offset_x/y und audio_settings sauber übernommen werden."""
+    pitch, bg_ctx = pitch_and_bg
+
+    pb_data = {
+        "playbook_type": "freekick",
+        "delivery_type": "layoff",
+        "layoff_offset_x": 70.0,
+        "layoff_offset_y": -25.0,
+        "audio": {
+            "enabled": True,
+            "ambient_volume": 0.35,
+            "sfx_volume": 0.90,
+            "is_muted": False
+        },
+        "cast": FreekickCast(
+            shooter="fullkrug",
+            passer="bittencourt",
+            gk="bredlow",
+            wall=["chabot", "karazor"]
+        ),
+        "click_x": 1280.0,
+        "click_y": 895.0,
+        "view": "front_view"
+    }
+    pb = FreekickPlaybook(**pb_data)
+    tl = build_freekick_timeline(pb, pitch, "front_view", bg_ctx)
+
+    assert "audio_settings" in tl
+    assert tl["audio_settings"]["enabled"] is True
+    assert tl["audio_settings"]["ambient_volume"] == 0.35
+    assert tl["audio_settings"]["sfx_volume"] == 0.90
+
+    # Passer entity existiert und führt layoff pass_r aus
+    passer_ent = next((e for e in tl["entities"] if e["player_id"] == "bittencourt"), None)
+    assert passer_ent is not None, "Passer entity bittencourt must exist in layoff timeline"
+    passer_acts = [a["action_id"] for a in passer_ent["actions"]]
+    assert any("pass" in a for a in passer_acts)
+
+
+# ==============================================================================
+# 3. OPEN PLAY TACKLE (C1) VICTIM BEHAVIOR: GROUND FREEZE VS GET UP
+# ==============================================================================
+
+def test_open_play_tackle_victim_ground_freeze_vs_get_up(pitch_and_bg):
+    """
+    Prüft die beiden Pfade von victim_behavior im UI / Resolver:
+    - ground_freeze: Verlierer friert am Boden ein (freeze: True, frame 49, keine Bridge)
+    - get_up: Verlierer steht auf (idle wird angehängt -> bind_ground_to_idle)
+    """
+    pitch, bg_ctx = pitch_and_bg
+
+    # Fall 1: Ground Freeze (Standard)
+    pb_freeze = OpenPlayPlaybook(
+        playbook_type="open_play",
+        view="front_view",
+        cast=OpenPlayCast(striker="fullkrug", defender="chabot", gk="bredlow"),
+        steps=[
+            PlayStep(
+                step_type="tackle",
+                actor="chabot",
+                secondary_actor="fullkrug",
+                victim_behavior="ground_freeze",
+                target_pos={"x": 1280.0, "y": 900.0}
+            ),
+            PlayStep(
+                step_type="carry",
+                actor="chabot",
+                target_pos={"x": 1380.0, "y": 900.0}
+            )
+        ]
+    )
+    tl_freeze = build_open_play_timeline(pb_freeze, pitch, "front_view", bg_ctx)
+    str_ent_freeze = next(e for e in tl_freeze["entities"] if e["player_id"] == "fullkrug")
+    last_act_freeze = str_ent_freeze["actions"][-1]
+    assert last_act_freeze["action_id"] == "get_tackled"
+    assert last_act_freeze.get("freeze") is True
+    assert last_act_freeze.get("start_frame") == 49
+    # Keine unpassende Bridge nach Ground Freeze
+    assert not any(a["action_id"] == "bind_ground_to_idle" for a in str_ent_freeze["actions"])
+
+    # Fall 2: Get Up (Steht auf & spielt weiter)
+    pb_get_up = OpenPlayPlaybook(
+        playbook_type="open_play",
+        view="front_view",
+        cast=OpenPlayCast(striker="fullkrug", defender="chabot", gk="bredlow"),
+        steps=[
+            PlayStep(
+                step_type="tackle",
+                actor="chabot",
+                secondary_actor="fullkrug",
+                victim_behavior="get_up",
+                target_pos={"x": 1280.0, "y": 900.0}
+            ),
+            PlayStep(
+                step_type="carry",
+                actor="chabot",
+                target_pos={"x": 1380.0, "y": 900.0}
+            )
+        ]
+    )
+    tl_get_up = build_open_play_timeline(pb_get_up, pitch, "front_view", bg_ctx)
+    str_ent_get_up = next(e for e in tl_get_up["entities"] if e["player_id"] == "fullkrug")
+    act_ids_get_up = [a["action_id"] for a in str_ent_get_up["actions"]]
+
+    assert "get_tackled" in act_ids_get_up
+    assert "bind_ground_to_idle" in act_ids_get_up, f"Expected bind_ground_to_idle bridge, got: {act_ids_get_up}"
+    assert "idle" in act_ids_get_up
+
+
+def test_player_tracks_conversion_preserves_tackle_victim_behavior(pitch_and_bg):
+    """Prüft, dass convert_player_tracks_to_steps das victim_behavior der PlayerAction übernimmt."""
+    pitch, _ = pitch_and_bg
+    tracks = {
+        "p_def": PlayerTrack(
+            player_id="chabot",
+            role="defender",
+            spawn_pos={"x": 1200.0, "y": 900.0},
+            actions=[
+                PlayerAction(
+                    action_type="tackle",
+                    secondary_actor="p_atk",
+                    victim_behavior="get_up",
+                    target_pos={"x": 1240.0, "y": 900.0}
+                )
+            ]
+        ),
+        "p_atk": PlayerTrack(
+            player_id="fullkrug",
+            role="striker",
+            spawn_pos={"x": 1240.0, "y": 900.0},
+            actions=[]
+        )
+    }
+    steps = convert_player_tracks_to_steps(tracks, pitch)
+    assert len(steps) >= 1
+    tackle_step = steps[0]
+    assert tackle_step.step_type == "tackle"
+    assert tackle_step.victim_behavior == "get_up"
+
+
+# ==============================================================================
+# 4. AUDIO-SFX SETTINGS PASS-THROUGH AND VOLUME MODIFIERS
+# ==============================================================================
+
+def test_timeline_to_composite_audio_settings_and_mute(pitch_and_bg, tmp_path):
+    """Prüft Muting und Lautstärkemodulation in timeline_to_composite via CLI."""
+    pitch, bg_ctx = pitch_and_bg
+    project_root = Path(__file__).resolve().parent.parent
+
+    # Erzeuge eine Basis-Timeline über Freekick
+    pb_base = FreekickPlaybook(
+        playbook_type="freekick",
+        delivery_type="direct_shot",
+        cast=FreekickCast(shooter="fullkrug", gk="bredlow", wall=["chabot"]),
+        click_x=1280.0,
+        click_y=895.0,
+        view="front_view"
+    )
+    tl = build_freekick_timeline(pb_base, pitch, "front_view", bg_ctx)
+
+    # Fall A: Audio aktiviert
+    tl_active = dict(tl)
+    tl_active["audio_settings"] = {
+        "enabled": True,
+        "ambient_volume": 0.22,
+        "sfx_volume": 0.80,
+        "is_muted": False
+    }
+    tl_path_a = tmp_path / "tl_active.json"
+    tl_path_a.write_text(json.dumps(tl_active, indent=2), encoding="utf-8")
+    comp_out_a = tmp_path / "comp_active.json"
+
+    res_a = subprocess.run([
+        sys.executable,
+        str(project_root / "engine" / "pipeline" / "timeline_to_composite.py"),
+        "--timeline", str(tl_path_a),
+        "--paths", str(project_root / "config" / "paths_config.json"),
+        "--comp_out", str(comp_out_a)
+    ], capture_output=True, text=True)
+    assert res_a.returncode == 0, f"timeline_to_composite failed: {res_a.stderr}"
+
+    job_a = json.loads(comp_out_a.read_text(encoding="utf-8"))
+    assert "audio" in job_a
+    assert len(job_a["audio"]) > 0
+
+    # Fall B: Mute aktiv
+    tl_muted = dict(tl)
+    tl_muted["audio_settings"] = {
+        "enabled": True,
+        "ambient_volume": 0.22,
+        "sfx_volume": 0.80,
+        "is_muted": True
+    }
+    tl_path_b = tmp_path / "tl_muted.json"
+    tl_path_b.write_text(json.dumps(tl_muted, indent=2), encoding="utf-8")
+    comp_out_b = tmp_path / "comp_muted.json"
+
+    res_b = subprocess.run([
+        sys.executable,
+        str(project_root / "engine" / "pipeline" / "timeline_to_composite.py"),
+        "--timeline", str(tl_path_b),
+        "--paths", str(project_root / "config" / "paths_config.json"),
+        "--comp_out", str(comp_out_b)
+    ], capture_output=True, text=True)
+    assert res_b.returncode == 0, f"timeline_to_composite failed: {res_b.stderr}"
+
+    job_b = json.loads(comp_out_b.read_text(encoding="utf-8"))
+    assert "audio" not in job_b or len(job_b.get("audio", [])) == 0
+
+    # Fall C: Audio komplett deaktiviert
+    tl_disabled = dict(tl)
+    tl_disabled["audio_settings"] = {
+        "enabled": False
+    }
+    tl_path_c = tmp_path / "tl_disabled.json"
+    tl_path_c.write_text(json.dumps(tl_disabled, indent=2), encoding="utf-8")
+    comp_out_c = tmp_path / "comp_disabled.json"
+
+    res_c = subprocess.run([
+        sys.executable,
+        str(project_root / "engine" / "pipeline" / "timeline_to_composite.py"),
+        "--timeline", str(tl_path_c),
+        "--paths", str(project_root / "config" / "paths_config.json"),
+        "--comp_out", str(comp_out_c)
+    ], capture_output=True, text=True)
+    assert res_c.returncode == 0, f"timeline_to_composite failed: {res_c.stderr}"
+
+    job_c = json.loads(comp_out_c.read_text(encoding="utf-8"))
+    assert "audio" not in job_c or len(job_c.get("audio", [])) == 0
+
+
+# ==============================================================================
+# 5. SQUAD AUDIT & PRERENDER ROLE SEPARATION TESTS
+# ==============================================================================
+
+@pytest.mark.anyio
+async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
+    """
+    Verifiziert, dass der Audit Werder Bremen mit 35 Spielern (30 Outfield * 37 + 5 GK * 20 = 1210 Actions)
+    und VfB Stuttgart mit 36 Spielern (31 Outfield * 37 + 5 GK * 20 = 1247 Actions) exakt berechnet.
+    """
+    # 1. Werder Bremen: 30 Outfield * 37 + 5 GK * 20 = 1210 Actions
+    audit_wb = get_action_library_audit(club_id="werder_bremen", kit_type="away")
+    summary_wb = audit_wb["summary"]
+    assert summary_wb["total_players"] == 35, f"Expected 35 players, got {summary_wb['total_players']}"
+    assert summary_wb["total_required_actions"] == 1210, f"Expected 1210 actions, got {summary_wb['total_required_actions']}"
+
+    # Zähle Rollen
+    wb_outfield = [p for p in audit_wb["players"] if p.get("role") == "outfield"]
+    wb_gk = [p for p in audit_wb["players"] if p.get("role") == "gk"]
+    assert len(wb_outfield) == 30
+    assert len(wb_gk) == 5
+    for g in wb_gk:
+        assert g["total_actions"] == 20
+    for p in wb_outfield:
+        assert p["total_actions"] == 37
+
+    # 2. VfB Stuttgart: 31 Outfield * 37 + 5 GK * 20 = 1247 Actions
+    audit_vfb = get_action_library_audit(club_id="vfb_stuttgart", kit_type="away")
+    summary_vfb = audit_vfb["summary"]
+    assert summary_vfb["total_players"] == 36, f"Expected 36 players, got {summary_vfb['total_players']}"
+    assert summary_vfb["total_required_actions"] == 1247, f"Expected 1247 actions, got {summary_vfb['total_required_actions']}"
+
+    vfb_outfield = [p for p in audit_vfb["players"] if p.get("role") == "outfield"]
+    vfb_gk = [p for p in audit_vfb["players"] if p.get("role") == "gk"]
+    assert len(vfb_outfield) == 31
+    assert len(vfb_gk) == 5
+    for g in vfb_gk:
+        assert g["total_actions"] == 20
+    for p in vfb_outfield:
+        assert p["total_actions"] == 37
+
+
+@pytest.mark.anyio
+async def test_api_batch_prerender_strict_role_separation():
+    """
+    Prüft, dass POST /api/v1/prerender bei gemischten Spieler-Auswahlen (Feldspieler + Torwart)
+    mit einem Sammel-Array (z. B. alle 56 Actions) strikt rollenbasiert filtert:
+    Feldspieler erhalten nur 37 Actions, Torhüter nur 19 Actions.
+    """
+    from starlette.background import BackgroundTasks
+    from pipeline.core.action_library import get_actions_for_role
+
+    bg = BackgroundTasks()
+    outfield_acts = get_actions_for_role("outfield")
+    gk_acts = get_actions_for_role("gk")
+    all_56_actions = list(set(outfield_acts + gk_acts))
+    assert len(all_56_actions) == 56
+
+    req = {
+        "player_ids": ["topp", "hein"],
+        "action_ids": all_56_actions,
+        "views": ["CAM_front", "CAM_back"],
+        "club_id": "werder_bremen",
+        "kit_type": "away"
+    }
+
+    res = await batch_prerender(req, bg)
+    assert res["status"] == "processing"
+    assert "player_jobs" in res
+    assert "total_actions" in res
+    assert res["total_actions"] == 57  # 37 for ducksch + 20 for zetterer (fast_run shared)
+
+    topp_jobs = res["player_jobs"]["topp"]
+    hein_jobs = res["player_jobs"]["hein"]
+
+    assert len(topp_jobs) == 37
+    assert len(hein_jobs) == 20
+
+    # Verifiziere: Kein Feldspieler hat GK-spezifische Actions
+    for act in topp_jobs:
+        assert act in outfield_acts
+        assert not act.startswith("gk_")
+        assert not act.startswith("bind_gk_")
+        assert not act.startswith("roll_to_sit_")
+
+    # Verifiziere: Kein Torhüter hat Feldspieler-spezifische Torschüsse/Tackles
+    for act in hein_jobs:
+        assert act in gk_acts
+        assert not act.startswith("powershot_")
+        assert not act.startswith("free_kick_")
+        assert not act.startswith("chip_")
+        assert not act.startswith("scissor_kick_")
+        assert act != "slide_tackle"
+        assert act != "header"
+
+
+@pytest.mark.anyio
+async def test_api_batch_prerender_delta_mode():
+    """
+    Prüft, dass bei delta=True nur die tatsächlich fehlenden / veralteten Actions
+    für jeden Spieler individuell gerendert werden.
+    """
+    from starlette.background import BackgroundTasks
+
+    bg = BackgroundTasks()
+    req = {
+        "player_ids": ["topp", "hein"],
+        "views": ["CAM_front"],
+        "club_id": "werder_bremen",
+        "kit_type": "home",
+        "delta": True
+    }
+
+    res = await batch_prerender(req, bg)
+    assert "player_jobs" in res
+    assert "total_actions" in res
+    # Beide Spieler haben noch nicht alle Actions gerendert -> to_render_actions
+    assert len(res["player_jobs"]["topp"]) > 0
+    assert len(res["player_jobs"]["hein"]) > 0
+    assert res["total_actions"] == len(res["player_jobs"]["topp"]) + len(res["player_jobs"]["hein"])
+
+
+def test_ui_html_role_badges_and_filter_buttons():
+    """
+    Prüft, dass api/index.html die Schnellauswahl-Buttons, die Rollen-Badges
+    und die rollenangepasste Delta-Bestätigungsmeldung enthält.
+    """
+    base_dir = Path(__file__).resolve().parent.parent
+    index_html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+
+    # Quick-Select Buttons
+    assert "filterPrePlayers('starting11')" in index_html
+    assert "filterPrePlayers('all')" in index_html
+    assert "filterPrePlayers('outfield')" in index_html
+    assert "filterPrePlayers('gk')" in index_html
+    assert "filterPrePlayers('none')" in index_html
+
+    # Button Beschriftungen
+    assert "Startelf (11 Spieler)" in index_html
+    assert "Alle auswählen" in index_html
+    assert "Nur Feldspieler (Outfield)" in index_html
+    assert "Nur Torhüter (GK)" in index_html
+
+    # Rollen-Tags und Icons in der Spieler-Liste
+    assert "Outfield - 37 Actions" in index_html
+    assert "GK - 20 Actions" in index_html
+
+    # Delta Bestätigungs-Popup
+    assert "Feldspieler (${outfieldCount}): je max. 37 Actions" in index_html
+    assert "Torhüter (${gkCount}): je max. 20 Actions" in index_html
+    assert "Gesamt zu rendernde Spieler-Action-Pakete: ${totalPackages}" in index_html
+    assert "delta: true" in index_html
+
+
+@pytest.mark.anyio
+async def test_api_clubs_endpoint_returns_all_goalkeepers():
+    """
+    Verifiziert, dass der GET /api/v1/clubs Endpunkt alle im System vorhandenen
+    Torhüter eines Vereins (z. B. 5 bei Werder Bremen) im Roster bereitstellt,
+    damit diese in den UI-Dropdowns und im Pre-Render-Setup vollständig wählbar sind.
+    """
+    from api.main import get_clubs
+
+    data = await get_clubs()
+    assert "clubs" in data
+    wb = data["clubs"].get("werder_bremen")
+    assert wb is not None
+
+    gks = wb["roster"]["goalkeepers"]
+    assert len(gks) >= 5, f"Expected at least 5 goalkeepers for Werder Bremen, found {len(gks)}: {gks}"
+    for expected_gk in ["hein", "schlager", "kolke", "smarkalev", "hoecker"]:
+        assert expected_gk in gks, f"Missing goalkeeper {expected_gk} in Werder Bremen roster"
+
+    # VfB Stuttgart
+    vfb = data["clubs"].get("vfb_stuttgart")
+    assert vfb is not None
+    vfb_gks = vfb["roster"]["goalkeepers"]
+    assert "bredlow" in vfb_gks
+    assert "seimen" in vfb_gks
+
+
+def test_ui_freekick_cross_target_wiring():
+    """
+    Verifiziert, dass in api/index.html:
+    1. getActiveTargetElement() existiert und im Freekick Cross-Modus 'f_cross_target' anspricht.
+    2. f_cross_target onchange drawMarker aufruft.
+    3. checkGoalAnchorClick und drawAnchorDots getActiveTargetElement verwenden.
+    """
+    with open("api/index.html", encoding="utf-8") as f:
+        html = f.read()
+
+    assert "function getActiveTargetElement()" in html
+    assert "f_cross_target" in html
+    assert 'id="f_cross_target" onchange="updateJsonPreview(); if(typeof drawMarker===\'function\'' in html
+    assert "targetEl = (typeof getActiveTargetElement === 'function') ? getActiveTargetElement() : document.getElementById('f_target');" in html
+    assert "const crossTargetEl = document.getElementById('f_cross_target');" in html
+
+
+def test_ui_freekick_layoff_direction_wiring():
+    """
+    Verifiziert, dass in api/index.html:
+    1. f_layoff_direction Dropdown vorhanden ist (right/left).
+    2. onFreekickLayoffDirectionChange existiert und den Canvas aktualisiert.
+    3. payload.layoff_direction übermittelt wird.
+    """
+    with open("api/index.html", encoding="utf-8") as f:
+        html = f.read()
+
+    assert 'id="f_layoff_direction"' in html
+    assert 'function onFreekickLayoffDirectionChange()' in html
+    assert 'payload.layoff_direction =' in html
+
+

@@ -1,0 +1,28 @@
+{
+  "player_id": "amiri",
+  "player_ident": "amiri",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 10,
+  "height_cm": 180,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/amiri.png",
+  "skin": {
+    "tint_hex": "#BA8260"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#BA8260"
+  },
+  "hands": {
+    "tint_hex": "#BA8260"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

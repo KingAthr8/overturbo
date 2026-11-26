@@ -1,0 +1,28 @@
+{
+  "player_id": "gruber",
+  "player_ident": "gruber",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 188,
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/gruber.png",
+  "skin": {
+    "tint_hex": "#CB9073"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#CB9073"
+  },
+  "hands": {
+    "tint_hex": "#CB9073"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

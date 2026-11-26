@@ -1,0 +1,28 @@
+{
+  "player_id": "diaby",
+  "player_ident": "diaby",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 171,
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "assets/heads/bayer_leverkusen/diaby.png",
+  "skin": {
+    "tint_hex": "#6C5548"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#272724"
+  },
+  "gloves": {
+    "tint_hex": "#6C5548"
+  },
+  "hands": {
+    "tint_hex": "#6C5548"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}
