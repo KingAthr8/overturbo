@@ -385,9 +385,9 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     # ── 3. Timing-Parameter & Zoom-Profil ────────────────────────────────────
     _timing = _LINEUP_CFG.get("timing", {})
     _pi = _timing.get("player_intro", {})
-    dwell_time = float(_pi.get("dwell_time_per_player_sec", 0.78))
-    glide_time = float(_pi.get("glide_time_between_players_sec", 0.38))
-    row_transition = float(_pi.get("row_transition_sec", 0.25))
+    dwell_time = float(_pi.get("dwell_time_per_player_sec", 0.95))
+    glide_time = float(_pi.get("glide_time_between_players_sec", 0.45))
+    row_transition = float(_pi.get("row_transition_sec", 0.30))
     
     t_overview_hold = float(_timing.get("title_intro_sec", 1.5))
     
@@ -397,9 +397,10 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     
     target_apparent_scale = float(_ar.get("target_apparent_scale", 1.20))
     min_intro_zoom = float(_ar.get("min_intro_zoom", 1.80))
-    max_intro_zoom = float(_ar.get("max_intro_zoom", 3.60))
+    max_intro_zoom = float(_ar.get("max_intro_zoom", 2.55))
     compensate_depth = bool(_ar.get("compensate_depth", True)) if is_portrait else False
 
+    canvas_w = float((bg_ctx.get("canvas") or {}).get("w", 2560.0))
     canvas_h = float((bg_ctx.get("canvas") or {}).get("h", 1440.0))
     
     # ── 4. Kontinuierliche Kamera-Trajektorie (knackiges Broadcast-Pacing) ───
@@ -511,27 +512,71 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         if r_idx < len(ordered_sweep) - 1:
             t_curr = round(t_curr + row_transition, 2)
 
-    # ── 5. Knackiger Zoom-Out & kurzer Overview-Hold (~16-19s Gesamt-Reel) ────
+    # ── 5. Zoom-Out + knackiger 9:16-End-Pan-Sweep über alle 11 Spieler (~20-22s) ──
     t_zoom_out_start = round(t_curr, 2)
-    zoom_transition_sec = float(_timing.get("zoom_transition_sec", 1.0))
+    zoom_transition_sec = float(_timing.get("zoom_transition_sec", 0.9))
     t_zoom_done = round(t_zoom_out_start + zoom_transition_sec, 2)
-    hold_sec = float(_timing.get("final_hold_sec", 1.6))
-    total_duration = round(t_zoom_done + hold_sec, 2)
+    hold_sec = float(_timing.get("final_hold_sec", 0.8))
 
-    # 1. Weicher Zoom-Out vom Torwart direkt auf die zentrierte Team-Übersicht (Zoom 1.0)
-    timeline["camera_track"].append({
-        "t": t_zoom_done,
-        "target_id": f"{team_prefix}_intro_0",
-        "offset_x": 0.0, "offset_y": -70.0,
-        "zoom": 1.0, "ease": "ease_in_out"
-    })
-    # 2. Kurzer, sauberer Overview-Hold
-    timeline["camera_track"].append({
-        "t": total_duration,
-        "target_id": f"{team_prefix}_intro_0",
-        "offset_x": 0.0, "offset_y": -70.0,
-        "zoom": 1.0, "ease": "linear"
-    })
+    if is_portrait:
+        gk_x_ref = float(player_info[0]["off_x"]) if 0 in player_info else (canvas_w / 2.0)
+        all_px = [float(p["off_x"]) for p in player_info.values()]
+        min_px = min(all_px) if all_px else 260.0
+        max_px = max(all_px) if all_px else 2300.0
+        half_w_z1 = 405.0  # 9:16 sichtbare halbe Breite bei zoom=1.0 auf 2560x1440
+        left_cam_x = max(half_w_z1, min_px - 140.0 + half_w_z1)
+        right_cam_x = min(canvas_w - half_w_z1, max_px + 140.0 - half_w_z1)
+        pan_left_off = round(left_cam_x - gk_x_ref, 1)
+        pan_right_off = round(right_cam_x - gk_x_ref, 1)
+
+        pan_sweep_sec = float(_timing.get("pan_sweep_duration_sec", 2.8))
+        recenter_sec = float(_timing.get("recenter_duration_sec", 0.7))
+        t_pan_done = round(t_zoom_done + pan_sweep_sec, 2)
+        t_centered = round(t_pan_done + recenter_sec, 2)
+        total_duration = round(t_centered + hold_sec, 2)
+
+        # 1. Zügiger Zoom-Out vom TW auf die linke Flanke (Zoom 1.0)
+        timeline["camera_track"].append({
+            "t": t_zoom_done,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": pan_left_off, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "ease_in_out"
+        })
+        # 2. Flüssiger Schwenk über die gesamte 11-Spieler-Breite (links -> rechts)
+        timeline["camera_track"].append({
+            "t": t_pan_done,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": pan_right_off, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "ease_in_out"
+        })
+        # 3. Kurzes Einmitten auf die Team-Mitte
+        timeline["camera_track"].append({
+            "t": t_centered,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": 0.0, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "ease_in_out"
+        })
+        # 4. Kurzes Overview-Hold
+        timeline["camera_track"].append({
+            "t": total_duration,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": 0.0, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "linear"
+        })
+    else:
+        total_duration = round(t_zoom_done + max(1.2, hold_sec), 2)
+        timeline["camera_track"].append({
+            "t": t_zoom_done,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": 0.0, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "ease_in_out"
+        })
+        timeline["camera_track"].append({
+            "t": total_duration,
+            "target_id": f"{team_prefix}_intro_0",
+            "offset_x": 0.0, "offset_y": -70.0,
+            "zoom": 1.0, "ease": "linear"
+        })
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration
@@ -598,7 +643,7 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             "placement": {
                 "anchor": "center",
                 "scale_mul": p["scale_mul"] * 1.12,
-                "z_index": float(p["z_index"] + 200)
+                "z_index": 5000.0
             },
             "anim": {
                 "pos": [{"t": 0.0, "x": p["off_x"], "y": badge_y}]

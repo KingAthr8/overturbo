@@ -54,13 +54,20 @@ def test_dynamic_celebration_camera_pan_follow_and_canvas_clamp():
     post_goal_kfs = [k for k in cam_916 if float(k["t"]) >= t_goal - 0.01]
     assert len(post_goal_kfs) >= 4, f"Expected >= 4 post-goal camera keyframes, got {len(post_goal_kfs)}"
 
-    # Impact hold at t_goal + 0.35s, smooth pan/zoom arrival at t_goal + 1.45s, active follow to end
+    # Impact hold at t_goal + 0.35s, smooth pan/zoom arrival at t_goal + 2.20s, active follow to end
     assert any(abs(float(k["t"]) - (t_goal + 0.35)) < 0.05 for k in post_goal_kfs)
-    arrive_kfs = [k for k in post_goal_kfs if abs(float(k["t"]) - (t_goal + 1.45)) < 0.05]
-    assert arrive_kfs, "Expected celebration zoom-in arrival keyframe near t_goal + 1.45s"
-    assert 2.00 <= float(arrive_kfs[0]["zoom"]) <= 2.35
+    arrive_kfs = [k for k in post_goal_kfs if abs(float(k["t"]) - (t_goal + 2.20)) < 0.05]
+    assert arrive_kfs, "Expected celebration zoom-in arrival keyframe near t_goal + 2.20s"
+    assert 2.00 <= float(arrive_kfs[0]["zoom"]) <= 2.25
     assert arrive_kfs[0].get("continuous_follow") is True
     assert str(arrive_kfs[0].get("target_id", "")).startswith("player_")
+
+    # Verify vigorous horizontal celebration sprint (>= 340px) AND >= 1.2s visible raise_arms pose
+    scorer_ent = next(e for e in tl_916["entities"] if e.get("entity_id") == arrive_kfs[0].get("target_id"))
+    celeb_runs = [a for a in scorer_ent["actions"] if a.get("action_id") == "fast_run"]
+    assert celeb_runs and abs(float(celeb_runs[-1]["routes"][-1]["x"])) >= 340.0
+    raise_acts = [a for a in scorer_ent["actions"] if a.get("action_id") == "raise_arms"]
+    assert raise_acts and float(raise_acts[-1].get("duration_sec", 0.0)) >= 1.2
 
     # Verify compiled composite camera track stays strictly inside 2560x1440 canvas (no black borders!)
     paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
@@ -110,17 +117,37 @@ def test_lineup_front_view_pacing_disjoint_badges_safe_margin_and_tts():
     }
     tl = generate_timeline_from_playbook(pb)
 
-    # 1. Crisp pacing <= 20s (target ~16-19s)
-    assert 15.0 <= float(tl["duration_sec"]) <= 20.0, f"Expected front_view duration <= 20s, got {tl['duration_sec']}s"
+    # 1. Balanced pacing with full-team end pan sweep (~20-22.5s)
+    assert 19.5 <= float(tl["duration_sec"]) <= 23.0, f"Expected front_view duration in [19.5, 23.0]s, got {tl['duration_sec']}s"
 
-    # 2. Disjoint individual badge focus windows (zero overlap on center axis!)
+    # 2. Disjoint individual badge focus windows & top z_index (5000.0 -> never covered by foreground players!)
     badges = tl["render"]["badge_layers"]
     assert len(badges) == 11
+    for b in badges:
+        assert float(b["placement"]["z_index"]) >= 5000.0
     intervals = sorted((float(b["t_start"]), float(b["t_end"]), b["name"]) for b in badges)
     for i in range(len(intervals) - 1):
         assert intervals[i][1] <= intervals[i + 1][0] + 1e-6, (
             f"Overlapping front_view badges: {intervals[i]} vs {intervals[i+1]}"
         )
+
+    # 2b. Verify compiled composite camera locks outer players dead-center (no Gaussian smoothing wobble!)
+    paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
+    comp_front = generate_composite_job(tl, paths_cfg)
+    cam_pos = comp_front["camera"]["anim"]["pos"]
+    # Max intro zoom <= 2.55
+    assert max(float(z["zoom"]) for z in comp_front["camera"]["anim"]["zoom"]) <= 2.56
+    # Outer player (home_intro_8 at x~260.6, zoom~1.80 -> clamped half_w=225 -> exact target x=260.6) stays rock-steady during dwell
+    ent_outer = next(e for e in tl["entities"] if e["entity_id"] == "home_intro_8")
+    outer_x = float(ent_outer["spawn_offset"]["x"])
+    outer_kfs = [k for k in tl["camera_track"] if k.get("target_id") == "home_intro_8"]
+    assert len(outer_kfs) == 2
+    t_dwell_a, t_dwell_b = float(outer_kfs[0]["t"]), float(outer_kfs[1]["t"])
+    comp_dwell = [k for k in cam_pos if abs(float(k["t"]) - t_dwell_a) < 0.02 or abs(float(k["t"]) - t_dwell_b) < 0.02]
+    assert len(comp_dwell) == 2
+    assert abs(float(comp_dwell[0]["x"]) - outer_x) < 1.5 and abs(float(comp_dwell[1]["x"]) - outer_x) < 1.5, (
+        f"Outer player not centered cleanly during dwell: expected x={outer_x}, got {comp_dwell}"
+    )
 
     # 3. Every badge bottom edge stays >= 8% above the bottom of the 9:16 close-up viewport
     cam_by_target = {k.get("target_id"): k for k in tl["camera_track"] if k.get("target_id")}

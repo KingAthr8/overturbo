@@ -233,7 +233,7 @@ def test_open_play_celebration_opposite_direction(pitch_front_home, bg_ctx_front
 
     assert turn_home["action_id"] == "turn_to_run_l"
     assert run_home["view"] == "CAM_side_left"
-    assert run_home["routes"][-1]["x"] == -245.0
+    assert run_home["routes"][-1]["x"] <= -350.0
 
     # 2. Away Goal
     pb_away = OpenPlayPlaybook(
@@ -253,7 +253,7 @@ def test_open_play_celebration_opposite_direction(pitch_front_home, bg_ctx_front
 
     assert turn_away["action_id"] == "turn_to_run_r"
     assert run_away["view"] == "CAM_side_right"
-    assert run_away["routes"][-1]["x"] == 245.0
+    assert run_away["routes"][-1]["x"] >= 350.0
 
 
 # =============================================================================

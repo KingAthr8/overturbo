@@ -202,12 +202,12 @@ class TestStatsBomb360Backtest:
         hold_kfs = [k for k in cam_track if abs(float(k["t"]) - t_impact_hold) < 0.05]
         assert len(hold_kfs) >= 1, f"Expected impact hold camera keyframe at {t_impact_hold}s"
 
-        # Check smooth celebration pan/zoom arrival at t_goal + 1.45s
-        t_close_up = round(t_goal + 1.45, 3)
+        # Check smooth celebration pan/zoom arrival at t_goal + 2.20s
+        t_close_up = round(t_goal + 2.20, 3)
         close_up_kfs = [k for k in cam_track if abs(float(k["t"]) - t_close_up) < 0.05]
         assert len(close_up_kfs) >= 1, f"Expected close-up arrival camera keyframe at {t_close_up}s"
         kf_hero = close_up_kfs[0]
-        assert 2.00 <= float(kf_hero.get("zoom", 0.0)) <= 2.35, f"Expected close-up zoom in [2.00, 2.35], got {kf_hero.get('zoom')}"
+        assert 2.00 <= float(kf_hero.get("zoom", 0.0)) <= 2.25, f"Expected close-up zoom in [2.00, 2.25], got {kf_hero.get('zoom')}"
         assert kf_hero.get("offset_y") == -55.0, f"Expected offset_y=-55.0 (centered on upper body), got {kf_hero.get('offset_y')}"
         assert kf_hero.get("continuous_follow") is True
 

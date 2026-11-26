@@ -227,6 +227,7 @@ def _build_camera_track(
     out_w: int = 2560,
     out_h: int = 1440,
     view_id: str = "",
+    playbook_type: str = "",
 ) -> dict[str, Any]:
     """
     Calculates the camera track (pan and zoom) by resolving event times and 
@@ -302,10 +303,11 @@ def _build_camera_track(
 
     try:
         from pipeline.core.vector_math import smooth_camera_trajectory
-        # Nur dichte continuous_follow-Tracks glätten (>= 8 Samples);
-        # spärliche explizite Pan-Keyframes (z.B. Line-up side_view mit 2-4 Keyframes)
-        # dürfen nicht über radius=4 zu einem statischen Mittelpunkt gemittelt werden!
-        if len(camera["anim"]["pos"]) >= 8:
+        # Line-up-Kameras & explizite Dwell-/Target-Tracks ohne continuous_follow niemals glätten,
+        # damit jeder Spieler exakt zentriert im Frame steht und im Dwell-Fenster absolut ruhig bleibt!
+        has_continuous_follow = any(bool(kf.get("continuous_follow")) for kf in camera_track_def)
+        is_lineup_cam = (str(playbook_type).lower() == "lineup")
+        if has_continuous_follow and not is_lineup_cam and len(camera["anim"]["pos"]) >= 8:
             if "side" in str(view_id).lower():
                 # side_view beruhigen: Dämpfe horizontales Panning stärker für ruhigen Haupttribünen-Look
                 camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=2.2, radius=4)
@@ -1863,6 +1865,7 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
             out_w=out_w,
             out_h=out_h,
             view_id=str(bg_ctx.get("view_id") or timeline.get("view_id", "")),
+            playbook_type=str(playbook_type),
         )
         job["camera"]["compensate_target_depth"] = timeline.get("compensate_target_depth", False)
         # NEU: Übergebe den Modus an den Worker für die crop_y Logik (z.B. static Y-Bottom Alignment)

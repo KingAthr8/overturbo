@@ -3299,6 +3299,10 @@ def execute_play_sequence(
                     finish_result["is_rebound"] = True
 
     total_duration = max(6.0, state.current_time + 1.0)
+    if finish_result and finish_result.get("is_goal"):
+        t_g_clip = float(finish_result.get("t_goal", 1.8))
+        # Genügend Luft für kompletten Torjubel-Sprint + mindestens 1.2s sichtbares raise_arms (~6.5-7.0s)
+        total_duration = round(max(6.8, total_duration, t_g_clip + 5.0), 2)
     tl = init_base_timeline(playbook, total_duration, view_id_str)
     audio_obj = getattr(playbook, "audio", None)
     if audio_obj:
@@ -3378,7 +3382,10 @@ def execute_play_sequence(
                     celeb_run_view = compute_relative_turn_view(turn_view, turn_action_id)
                 else:
                     celeb_dir = 1.0 if is_away else -1.0
-                    run_dx = 245.0 * celeb_dir
+                    # Paket D.2: Kräftigerer horizontaler Jubellauf (360-440px) für spürbaren TV-Kameraschwenk
+                    # Richtung freie Seitenlinie/Eckfahne (mit sauberem 2560px-Canvas-Clamp)
+                    base_run_mag = 410.0
+                    run_dx = base_run_mag * celeb_dir
                     run_dy = 0.0
 
                     # Celebration-Clearance am Torwart vorbei (verhindert Kreuzen des sitzenden Keepers):
@@ -3396,27 +3403,26 @@ def execute_play_sequence(
                         )
                         if (abs(cur_p[1] - gky) < 75.0 and gk_on_planned_side) or (min_d_def < 105.0):
                             # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
-                            cand_a_dy = 95.0 if cur_p[1] < 765.0 else 82.0
+                            cand_a_dy = 115.0 if cur_p[1] < 765.0 else 95.0
                             cand_a_turn_dy = 25.0
                             p_t_a = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + cand_a_turn_dy)
-                            p_r_a = (p_t_a[0] + celeb_dir * 245.0, p_t_a[1] + cand_a_dy)
-                            # Abstand ab dem Übergang in den Jubellauf (wenn GK am Boden sitzt)
+                            p_r_a = (p_t_a[0] + celeb_dir * base_run_mag, p_t_a[1] + cand_a_dy)
                             dist_a_run = _seg_point_dist(gkx, gky, p_t_a[0], p_t_a[1], p_r_a[0], p_r_a[1])
                             dist_a_turn_end = math.hypot(p_t_a[0] - gkx, p_t_a[1] - gky)
 
                             # Option B: Freie Gegenseite (-celeb_dir) weg vom Keeper + kräftiger Auslauf-Schritt nach vorne
                             alt_dir = -celeb_dir
-                            cand_b_dy = 95.0
+                            cand_b_dy = 120.0
                             cand_b_turn_dy = 52.0
                             cand_b_turn_dx = 60.0
                             p_t_b = (cur_p[0] + alt_dir * cand_b_turn_dx, cur_p[1] + cand_b_turn_dy)
-                            p_r_b = (p_t_b[0] + alt_dir * 245.0, p_t_b[1] + cand_b_dy)
+                            p_r_b = (p_t_b[0] + alt_dir * base_run_mag, p_t_b[1] + cand_b_dy)
                             dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
                             dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
 
                             if min(dist_a_run, dist_a_turn_end) < 105.0 and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
                                 celeb_dir = alt_dir
-                                run_dx = 245.0 * celeb_dir
+                                run_dx = base_run_mag * celeb_dir
                                 run_dy = cand_b_dy
                                 dy_turn = cand_b_turn_dy
                                 dx_turn_mag = cand_b_turn_dx
@@ -3424,6 +3430,14 @@ def execute_play_sequence(
                                 run_dy = cand_a_dy
                                 dy_turn = cand_a_turn_dy
                                 dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < 105.0 else 35.0
+
+                    # Sauberer Canvas-Clamp für den Jubellauf (innerhalb [220 .. 2340] x [650 .. 1240])
+                    est_turn_x = cur_p[0] + celeb_dir * dx_turn_mag
+                    est_turn_y = cur_p[1] + dy_turn
+                    clamped_end_x = max(220.0, min(2340.0, est_turn_x + run_dx))
+                    clamped_end_y = max(650.0, min(1240.0, est_turn_y + run_dy))
+                    run_dx = round(clamped_end_x - est_turn_x, 1)
+                    run_dy = round(clamped_end_y - est_turn_y, 1)
 
                     run_right = (celeb_dir > 0.0)
                     fallback_celeb_view = rotate_cam_view("CAM_side_right" if run_right else "CAM_side_left", ctx.view_id_str)
@@ -3512,7 +3526,8 @@ def execute_play_sequence(
 
                 dur_turn = 0.0
                 if turn_action_id and pad_dur > 0.4:
-                    dur_turn = min(pad_dur - 0.2, get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 1.0))
+                    raw_turn_dur = get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 0.85)
+                    dur_turn = round(min(pad_dur - 0.2, min(0.85, raw_turn_dur)), 3)
                     dx_turn = round(celeb_dir * dx_turn_mag, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
                     eff_dy_turn = round(dy_turn, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
                     actions.append({
@@ -3529,9 +3544,14 @@ def execute_play_sequence(
 
                 rem_after_turn = max(0.0, round(pad_dur - dur_turn, 3))
                 if rem_after_turn > 0.1:
-                    run_dur = min(2.0, rem_after_turn)
-                    eff_run_dy = round(run_dy * (run_dur / 2.0), 1)
-                    eff_run_dx = round(run_dx * (run_dur / 2.0), 1) if ctx.is_front else run_dx
+                    # Mindestens 1.60s Restzeit für bind_run_to_idle (~0.35s) + >= 1.25s sichtbares raise_arms!
+                    min_raise_reserve = 1.60
+                    if rem_after_turn > min_raise_reserve + 0.8:
+                        run_dur = round(min(2.1, rem_after_turn - min_raise_reserve), 3)
+                    else:
+                        run_dur = round(min(1.6, rem_after_turn * 0.55), 3)
+                    eff_run_dy = round(run_dy * min(1.0, run_dur / 1.8), 1)
+                    eff_run_dx = round(run_dx * min(1.0, run_dur / 1.8), 1) if ctx.is_front else run_dx
                     actions.append({
                         "action_id": "fast_run",
                         "duration_sec": run_dur,

@@ -422,9 +422,9 @@ def build_celebration_camera_keyframes(
     is_portrait = "9:16" in str(aspect_ratio or "9:16")
     if is_portrait:
         if is_side_view:
-            celeb_zoom = round(min(2.35, max(2.00, float(user_zoom) * 1.45)), 2)
+            celeb_zoom = round(min(2.25, max(2.00, float(user_zoom) * 1.45)), 2)
         else:
-            celeb_zoom = 2.20
+            celeb_zoom = 2.15
     else:
         celeb_zoom = 1.45
 
@@ -436,8 +436,8 @@ def build_celebration_camera_keyframes(
     )
 
     # Leichte Vorhalte-Richtung entlang des Jubel-Vektors Richtung Eckfahne/Kurve
-    lead_x = round(max(-48.0, min(48.0, float(celeb_run_dx) * 0.18)), 1)
-    lead_y = round(max(-18.0, min(18.0, float(celeb_run_dy) * 0.12)), 1)
+    lead_x = round(max(-65.0, min(65.0, float(celeb_run_dx) * 0.16)), 1)
+    lead_y = round(max(-20.0, min(20.0, float(celeb_run_dy) * 0.12)), 1)
 
     imp_cx, imp_cy = clamp_camera_center_to_canvas(
         impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio, canvas_w=canvas_w, canvas_h=canvas_h
@@ -445,7 +445,7 @@ def build_celebration_camera_keyframes(
 
     t_g = round(float(t_goal), 3)
     t_hold_end = round(min(total_duration - 0.15, t_g + 0.35), 3)
-    t_arrive = round(min(total_duration - 0.05, t_g + 1.45), 3)
+    t_arrive = round(min(total_duration - 0.05, t_g + 2.20), 3)
     t_end = round(float(total_duration), 3)
 
     # Schützen-Positionen für exakte geclampte Zielkoordinaten auswerten
