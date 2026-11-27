@@ -697,11 +697,20 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 deflect_speed = 11.5
             elif followup_action == "tap_in":
                 f_act_id = "pass_l" if is_left_f else "pass_r"
-                f_act_dur = get_action_duration(f_act_id, 1.000)
-                f_contact_sec = 13.0 / 30.0
+                f_act_dur = get_action_duration(f_act_id, 1.067)
+                f_contact_sec = 7.0 / 30.0
                 base_reb_dur = 0.85
                 deflect_speed = 11.5
-            else:  # volley / power / finesse
+            elif f_dist_m <= 14.0:
+                # Paket H2.6: Schneller Strafraum-Nachschuss unter Druck -> kompakte Abschluss-Action
+                # (`pass_r`/`pass_l`: nur 7 Frames / 0.233s Ausholphase statt 13 Frames bei powershot_r),
+                # bei voller Schussgeschwindigkeit (`f_speed = 26.0 m/s`) Richtung Tor!
+                f_act_id = "pass_l" if is_left_f else "pass_r"
+                f_act_dur = get_action_duration(f_act_id, 1.067)
+                f_contact_sec = 7.0 / 30.0
+                base_reb_dur = 0.95
+                deflect_speed = 10.5
+            else:  # distanz > 14m: voller powershot
                 f_act_id = "powershot_l" if is_left_f else "powershot_r"
                 f_act_dur = get_action_duration(f_act_id, 1.333)
                 f_contact_sec = 13.0 / 30.0
@@ -720,7 +729,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                     if followup_action == "header":
                         t_reb_dur = max(1.20, min(1.45, max(calc_dur, base_reb_dur)))
                     else:
-                        t_reb_dur = max(0.80, min(1.35, calc_dur))
+                        t_reb_dur = max(0.85, min(1.45, calc_dur))
                 except Exception:
                     t_reb_dur = base_reb_dur
             else:
@@ -742,25 +751,44 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             rebound_target_height_z = round(abs(c_off_y), 2)
 
             if followup_actor == "striker":
-                # Der Striker führt den Nachschuss selbst aus (Same-Player: Kopfball -> Lauf -> Nachschuss!)
+                # Paket H2.6 (Same-Player Rebound):
+                # 1. Früher Loslauf-Trigger direkt nach der Torwart-Parade (`t_parry + 0.08 s`):
+                #    Kopfball-Nachlauf sauber auf die Landung kürzen statt 1.4s starr auszustehen.
+                t_parry_trigger = round(t_goal + 0.08, 3)
+                if finish_action == "header" and t_finish_end > t_parry_trigger:
+                    finish_dur = round(max(finish_contact_offset + 0.45, t_parry_trigger - t_finish_start), 3)
+                    t_finish_end = round(t_finish_start + finish_dur, 3)
+
+                # 2. Echte Laufdistanz in Welt-Metern berechnen und Maximalgeschwindigkeit deckeln (<= 6.5 m/s, Ziel ~5.6 m/s)
                 dx = round(target_root_x - striker_arr_x, 2)
                 dy = round(target_root_y - striker_arr_y, 2)
                 dist = math.hypot(dx, dy)
-                run_speed = get_player_speed("striker", bg_ctx)
-                calc_dur = round(dist / max(10.0, run_speed), 3)
-                sprint_dur = max(0.40, min(1.20, calc_dur))
+                if hasattr(pitch, "screen_to_logical"):
+                    try:
+                        st_lx, st_ly = pitch.screen_to_logical(striker_arr_x, striker_arr_y)
+                        tg_lx, tg_ly = pitch.screen_to_logical(target_root_x, target_root_y)
+                        run_dist_m = math.hypot(tg_lx - st_lx, tg_ly - st_ly)
+                    except Exception:
+                        run_dist_m = max(1.0, dist / 42.0)
+                else:
+                    run_dist_m = max(1.0, dist / 42.0)
 
-                min_run_gap = 0.45
-                if t_act_start < t_finish_end + min_run_gap:
-                    t_act_start = round(t_finish_end + min_run_gap, 3)
+                target_rebound_speed_mps = 5.6  # garantiert <= 6.5 m/s Maximalgeschwindigkeit!
+                min_sprint_dur = round(max(0.45, run_dist_m / target_rebound_speed_mps), 3)
+                t_sprint_start = round(max(t_finish_end, t_parry_trigger), 3)
+
+                # Falls verfügbare Zeit nicht reicht (> 6.5 m/s wäre nötig): Rebound-Flugzeit moderat strecken
+                if t_act_start < t_sprint_start + min_sprint_dur:
+                    t_act_start = round(t_sprint_start + min_sprint_dur, 3)
                     t_reb_arrive = round(t_act_start + f_contact_sec, 3)
+                else:
+                    # Kein unnatürlich langsames Schleichen: Sprint direkt vor Schuss beginnen, aber früh nach Parade
+                    max_sprint_dur = round(max(min_sprint_dur, run_dist_m / 4.2), 3)
+                    if (t_act_start - t_sprint_start) > max_sprint_dur:
+                        t_sprint_start = round(max(t_finish_end, t_act_start - max_sprint_dur), 3)
+
                 t_rebound_contact = t_reb_arrive
-
-                t_sprint_start = round(t_act_start - sprint_dur, 3)
-                if t_sprint_start < t_finish_end:
-                    t_sprint_start = t_finish_end
-                    sprint_dur = round(t_act_start - t_sprint_start, 3)
-
+                sprint_dur = round(max(0.40, t_act_start - t_sprint_start), 3)
                 t_idle_gap = round(max(0.0, t_sprint_start - t_finish_end), 3)
             else:
                 t_rebound_contact = round(t_act_start + f_contact_sec, 3)

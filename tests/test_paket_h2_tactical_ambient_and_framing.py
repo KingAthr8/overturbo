@@ -208,16 +208,16 @@ def test_counter_attack_spawns_2_to_3_high_sprinting_defenders():
         dist_g = abs(-52.5 - lx)
         assert dist_g >= 17.0, f"Counter defender {d_ent['player_id']} should start high up pitch (>= 17m), got {dist_g:.1f}m"
         acts = [a["action_id"] for a in d_ent.get("actions", [])]
-        if any(a in ("fast_run", "jog") for a in acts):
+        if any(a in ("fast_run", "jog", "jockey_defend") for a in acts):
             sprinting_defs += 1
             # Muss sich Richtung eigenes Tor (-52.5) bewegen, NICHT vom Tor weg!
             end_x = float(sp["x"]) + sum(float((a.get("routes") or [{}])[-1].get("x", 0.0)) for a in d_ent.get("actions", []))
             end_y = float(sp["y"]) + sum(float((a.get("routes") or [{}])[-1].get("y", 0.0)) for a in d_ent.get("actions", []))
             end_lx, _ = pf.screen_to_logical(end_x, end_y)
             assert abs(-52.5 - end_lx) < dist_g - 1.5, (
-                f"Counter defender {d_ent['player_id']} must sprint TOWARD own goal: start={dist_g:.1f}m -> end={abs(-52.5 - end_lx):.1f}m"
+                f"Counter defender {d_ent['player_id']} must track TOWARD own goal: start={dist_g:.1f}m -> end={abs(-52.5 - end_lx):.1f}m"
             )
-    assert sprinting_defs >= 2, "Counter defenders must actively chase back (fast_run/jog)"
+    assert sprinting_defs >= 2, "Counter defenders must actively defend back (jockey_defend/fast_run/jog)"
 
 
 def test_open_play_and_corner_ambient_players_have_active_movement():
@@ -399,11 +399,11 @@ def test_h2_5_front_vs_side_counter_lateral_and_movement_parity():
         elif fx < sh_fx - 40.0:
             assert sy > sh_sy + 10.0, f"{pid} is LEFT in front_view ({fx:.0f}<{sh_fx:.0f}) but NOT bottom/fg in side_view ({sy:.0f} vs {sh_sy:.0f})"
 
-        # Bewegungs-Parität: Alle 3 Verteidiger laufen in BEIDEN Ansichten aktiv mit Richtung Tor!
+        # Bewegungs-Parität: Alle 3 Verteidiger verteidigen in BEIDEN Ansichten aktiv mit Richtung Tor!
         acts_f = [a["action_id"] for a in ef.get("actions", [])]
         acts_s = [a["action_id"] for a in es.get("actions", [])]
-        moves_f = any(a in ("fast_run", "jog") for a in acts_f)
-        moves_s = any(a in ("fast_run", "jog") for a in acts_s)
+        moves_f = any(a in ("fast_run", "jog", "jockey_defend") for a in acts_f)
+        moves_s = any(a in ("fast_run", "jog", "jockey_defend") for a in acts_s)
         assert moves_f and moves_s, f"Movement parity broken for {pid}: front={acts_f}, side={acts_s}"
 
 
@@ -517,7 +517,7 @@ def test_h2_5_same_player_rebound_run_uses_true_movement_facing():
 
     striker = next(e for e in tl["entities"] if e.get("entity_id") == "player_striker")
     run_act = next(a for a in striker["actions"] if a.get("action_id") == "fast_run")
-    fin_act = next(a for a in striker["actions"] if a.get("action_id") in ("powershot_r", "powershot_l", "volley_r", "volley_l"))
+    fin_act = next(a for a in striker["actions"] if a.get("action_id") in ("powershot_r", "powershot_l", "volley_r", "volley_l", "pass_r", "pass_l"))
 
     dx = float(run_act["routes"][-1]["x"])
     assert abs(dx) > 80.0, f"Expected lateral rebound run, got dx={dx}"
@@ -528,3 +528,183 @@ def test_h2_5_same_player_rebound_run_uses_true_movement_facing():
     )
     # Beim Nachschuss selbst wieder sauber Richtung Tor ausgerichtet!
     assert fin_act["view"] == "CAM_back", f"Rebound finish should face goal (CAM_back), got {fin_act['view']}"
+
+
+# ==============================================================================
+# 6. Paket H2.6: Rebound-Lauftempo <= 6.5 m/s, 5m-Raumdeckung + Kopfball-Störer & Konter-Jockey
+# ==============================================================================
+
+def test_h2_6_rebound_run_speed_capped_and_compact_box_finish():
+    ev_base = MatchEventPayload(
+        event_type="shot",
+        play_pattern="from_corner",
+        coord_system="normalized_100",
+        corner_side="left",
+        start_x=92.5,
+        start_y=42.0,
+        end_x=92.5,
+        end_y=42.0,
+        initial_start_x=91.5,
+        initial_start_y=51.0,
+        goal_mouth_y=49.6,
+        goal_mouth_z=2.24,
+        outcome="goal",
+        shooter_id="friedl",
+        initial_shooter_id="friedl",
+        initial_body_part="head",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        is_rebound=True,
+        initial_shot_outcome="gk_block",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        target_goal_side="home",
+        ambient_crowd="full",
+        aspect_ratio="9:16",
+    )
+    for view in ("front_view", "side_view"):
+        pb = convert_match_event_to_playbook(ev_base.model_copy(update={"view": view}), project_root=ROOT)
+        pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+        tl = generate_timeline_from_playbook(pb)
+        ptch = _make_pitch(view)
+
+        striker = next(e for e in tl["entities"] if e.get("entity_id") == "player_striker")
+        sx0, sy0 = float(striker["spawn_offset"]["x"]), float(striker["spawn_offset"]["y"])
+        run_act = next(a for a in striker["actions"] if a.get("action_id") == "fast_run")
+        dx = float(run_act["routes"][-1]["x"])
+        dy = float(run_act["routes"][-1]["y"])
+        dur = float(run_act["duration_sec"])
+
+        lx0, ly0 = ptch.screen_to_logical(sx0, sy0)
+        lx1, ly1 = ptch.screen_to_logical(sx0 + dx, sy0 + dy)
+        dist_m = math.hypot(lx1 - lx0, ly1 - ly0)
+        speed_mps = dist_m / max(1e-3, dur)
+        assert speed_mps <= 6.5, (
+            f"Rebound sprint too fast in {view}: {dist_m:.2f}m in {dur:.3f}s = {speed_mps:.2f} m/s (> 6.5 m/s)"
+        )
+        assert speed_mps >= 3.5, f"Rebound sprint unrealistically slow in {view}: {speed_mps:.2f} m/s"
+
+        # Kompakte Strafraum-Nachschuss-Action (pass_r mit kurzer 0.233s Ausholphase)
+        fin_acts = [a for a in striker["actions"] if a.get("action_id") in ("pass_r", "pass_l")]
+        assert len(fin_acts) >= 1, f"Expected compact box rebound finish (pass_r/l) in {view}, got {[a['action_id'] for a in striker['actions']]}"
+
+
+def test_h2_6_corner_5m_zonal_marking_and_active_aerial_challenger():
+    ev_base = MatchEventPayload(
+        event_type="shot",
+        play_pattern="from_corner",
+        coord_system="normalized_100",
+        corner_side="left",
+        start_x=92.5,
+        start_y=42.0,
+        end_x=92.5,
+        end_y=42.0,
+        initial_start_x=91.5,
+        initial_start_y=51.0,
+        goal_mouth_y=49.6,
+        goal_mouth_z=2.24,
+        outcome="goal",
+        shooter_id="friedl",
+        initial_shooter_id="friedl",
+        initial_body_part="head",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        is_rebound=True,
+        initial_shot_outcome="gk_block",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        target_goal_side="home",
+        ambient_crowd="full",
+        aspect_ratio="9:16",
+    )
+    for view in ("front_view", "side_view"):
+        pb = convert_match_event_to_playbook(ev_base.model_copy(update={"view": view}), project_root=ROOT)
+        pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+        tl = generate_timeline_from_playbook(pb)
+        ptch = _make_pitch(view)
+
+        amb_defs = [e for e in tl["entities"] if e.get("is_ambient") and "defender" in str(e.get("entity_id", ""))]
+        # 1. Mindestens 3 Verteidiger in klassischer Raumdeckung <= 6.2 m vor der Torlinie (zwischen Kopfball-Spot & Tor!)
+        zonal_close = []
+        for d in amb_defs:
+            lx, ly = ptch.screen_to_logical(float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"]))
+            dg = abs(-52.5 - lx)
+            if dg <= 6.2:
+                zonal_close.append((d["player_id"], round(dg, 2), round(ly, 2)))
+        assert len(zonal_close) >= 3, (
+            f"Expected >= 3 zonal defenders <= 6.2m in {view}, got {len(zonal_close)}: {zonal_close}"
+        )
+
+        # 2. Mindestens 1 aktiver Kopfball-Störer mit `header`-Action nahe t_header
+        challengers = [
+            d for d in amb_defs
+            if any(a.get("action_id") == "header" for a in d.get("actions", []))
+        ]
+        assert len(challengers) >= 1, f"Expected active aerial challenger with 'header' action in {view}"
+        chal = challengers[0]
+        assert len(chal["actions"]) <= 3
+        assert chal["actions"][0]["action_id"] == "idle"
+        hdr_act = next(a for a in chal["actions"] if a["action_id"] == "header")
+        t_start = float(hdr_act.get("t_start", 0.0))
+        assert 0.5 <= t_start <= 1.8, f"Aerial challenger header timing out of sync in {view}: t_start={t_start}"
+
+
+def test_h2_6_counter_defenders_jockey_close_to_shooter_with_front_side_parity():
+    base = dict(
+        event_type="open_play",
+        play_pattern="from_counter",
+        coord_system="normalized_100",
+        start_x=68.0,
+        start_y=36.0,
+        end_x=81.0,
+        end_y=44.0,
+        goal_mouth_y=52.2,
+        goal_mouth_z=2.15,
+        outcome="goal",
+        shooter_id="fullkrug",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        shot_modifier="through_ball",
+        finish_type="power",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        ambient_crowd="full",
+        target_goal_side="home",
+        aspect_ratio="9:16",
+    )
+    jockey_sets = {}
+    for view in ("front_view", "side_view"):
+        pb = convert_match_event_to_playbook(MatchEventPayload(**base, view=view), project_root=ROOT)
+        pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+        tl = generate_timeline_from_playbook(pb)
+        ptch = _make_pitch(view)
+
+        # Schussposition (letzter Finish-Step in Welt-Metern)
+        shot_l = tuple(pb["steps"][-1]["start_pos"])
+        amb_defs = [e for e in tl["entities"] if e.get("is_ambient") and "defender" in str(e.get("entity_id", ""))]
+        jock_defs = []
+        for d in amb_defs:
+            aids = [a["action_id"] for a in d.get("actions", [])]
+            if "jockey_defend" in aids:
+                lx, ly = ptch.screen_to_logical(float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"]))
+                dist_sh = math.hypot(lx - shot_l[0], ly - shot_l[1])
+                assert dist_sh <= 6.5, f"Counter jockey defender {d['player_id']} too far from shooter in {view}: {dist_sh:.2f}m"
+                jock_defs.append(d["player_id"])
+        assert 1 <= len(jock_defs) <= 2, f"Expected 1-2 counter defenders using jockey_defend in {view}, got {jock_defs}"
+        jockey_sets[view] = set(jock_defs)
+
+    assert jockey_sets["front_view"] == jockey_sets["side_view"], (
+        f"Front/Side jockey parity broken: {jockey_sets}"
+    )
