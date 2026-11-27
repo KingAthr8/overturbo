@@ -1056,6 +1056,34 @@ def inject_ambient_actors(
     # ── Pass 2: Verhalten ──────────────────────────────────────────────────
     from pipeline.core.action_library import has_rendered_action_sprite
 
+    # Paket F1.5: Im Open Play nur maximal die 1-2 nächstgelegenen Verteidiger am Ball/Schusskorridor
+    # für aktives jockey_defend auswählen (inkl. Start-Frame-Versatz & sanftem 24-34px Verschieben).
+    jockey_rank_by_placed: Dict[int, int] = {}
+    if playbook_type == "open_play":
+        jock_cands: List[Tuple[float, int]] = []
+        for c_idx, cp in enumerate(placed):
+            if cp["role"] != "defender":
+                continue
+            d_ball_m = math.hypot(cp["pos_l"][0] - ball_l[0], cp["pos_l"][1] - ball_l[1])
+            d_ball_px = math.hypot(cp["sx"] - ball_sx, cp["sy"] - ball_sy)
+            if d_ball_m <= 14.0 or d_ball_px <= 360.0:
+                jock_cands.append((d_ball_px, c_idx))
+        jock_cands.sort(key=lambda x: x[0])
+        for _, c_idx in jock_cands:
+            if len(jockey_rank_by_placed) >= 2:
+                break
+            cp = placed[c_idx]
+            iv = resolve_actor_view_from_vectors(
+                pos_start=(cp["sx"], cp["sy"]),
+                pos_end=(cp["sx"], cp["sy"]),
+                camera_view=view_id,
+                look_at_pos=(ball_sx, ball_sy),
+                coord_system="screen",
+                use_eight_way=True,
+            )
+            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv):
+                jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
+
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
         seed = f"{slot.get('slot_id', idx)}|{p['pid']}"
@@ -1068,21 +1096,7 @@ def inject_ambient_actors(
             coord_system="screen",
             use_eight_way=True,
         )
-        # Paket F1: Im offenen Spiel nutzen ball-/strafraumnahe Verteidiger aktive Jockey-Haltung
-        # (jockey_defend), sofern der Sprite gerendert vorliegt; ansonsten sicherer Fallback auf idle.
-        ambient_idle_act = "idle"
-        if playbook_type == "open_play" and role == "defender":
-            d_ball_m = math.hypot(p["pos_l"][0] - ball_l[0], p["pos_l"][1] - ball_l[1])
-            d_goal_m = abs(goal_x - p["pos_l"][0])
-            if (d_ball_m <= 20.0 or d_goal_m <= 22.0) and has_rendered_action_sprite(
-                project_root, p["club"], p["kit"], p["pid"], "jockey_defend", view=idle_view
-            ):
-                ambient_idle_act = "jockey_defend"
-
-        trk = _BehaviourTrack(
-            pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view,
-            idle_action=ambient_idle_act,
-        )
+        trk = _BehaviourTrack(pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view)
         flight_look = striker_contact_l or goal_center_l
 
         # Phase B: Reaktion auf den Schuss / die Flanke
@@ -1114,6 +1128,39 @@ def inject_ambient_actors(
             tgt = (p["pos_l"][0] + direction * run_depth, p["pos_l"][1] * 0.85 + float(shift.get("dy", 0.0)) * 0.3)
             trk.run_to(t_react, tgt, track_speed, t_latest_end=min(t_goal + 0.35, total_duration - 1.2))
             trk.hold_until(min(t_goal + 0.3, total_duration), look_target=flight_look)
+        elif idx in jockey_rank_by_placed and min(t_goal, total_duration) >= 0.30:
+            # Lebendiges Jockey-Verteidigen exakt bis t_goal (danach sauber auf idle/disappointed auflösen!)
+            j_rank = jockey_rank_by_placed[idx]
+            dur_jock = round(min(t_goal, total_duration), 3)
+            goal_s = pitch.logical_to_screen(goal_center_l[0], goal_center_l[1])
+            bx, by = ball_sx - p["sx"], ball_sy - p["sy"]
+            bn = max(1e-3, math.hypot(bx, by))
+            gx, gy = goal_s[0] - p["sx"], goal_s[1] - p["sy"]
+            gn = max(1e-3, math.hypot(gx, gy))
+            vx = 0.65 * (bx / bn) + (0.35 if j_rank == 0 else -0.20) * (gx / gn)
+            vy = 0.45 * (by / bn) + 0.30 * (gy / gn)
+            vn = max(1e-3, math.hypot(vx, vy))
+            jdx, jdy = 0.0, 0.0
+            for mag in (30.0 if j_rank == 0 else 36.0, 22.0):
+                cx = p["sx"] + (vx / vn) * mag
+                cy = p["sy"] + (vy / vn) * mag
+                if is_front and cy < 758.0:
+                    cy = max(p["sy"], 758.0)
+                if _min_corridor_dist(cx, cy, corridor_segments) < min_corridor_px:
+                    continue
+                if any(math.hypot(cx - bx_z, cy - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
+                    continue
+                jdx, jdy = round(cx - p["sx"], 2), round(cy - p["sy"], 2)
+                break
+            trk._append(
+                "jockey_defend",
+                dur_jock,
+                idle_view,
+                dx=jdx,
+                dy=jdy,
+                loop=True,
+                start_frame=1 if j_rank == 0 else 10,
+            )
         else:
             trk.hold_until(min(t_goal, total_duration))
 

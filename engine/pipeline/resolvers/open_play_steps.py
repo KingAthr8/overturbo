@@ -2669,11 +2669,15 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         action_id = step.action_override
     elif dist_px < 5.0:
         action_id = "idle"
+    elif not has_ball and not is_rebound_run_in and (raw_speed < 1.35 or dist_px < 40.0) and raw_speed <= 4.5:
+        # Paket F1.5 Anti-Treadmill: Minimale Wegstrecke (< 40px) oder Schrittgeschwindigkeit (< 1.35 m/s)
+        # bleibt sauber auf idle, statt auf der Stelle zu joggen.
+        action_id = "idle"
     else:
         action_id = "fast_run"
-        # Paket F1: Moderater Off-Ball Support-Lauf (<= 4.3 m/s) nutzt 'jog' statt 'fast_run',
+        # Paket F1.5: Moderater Off-Ball Support-Lauf (1.35..4.5 m/s & >= 40px) nutzt 'jog' statt 'fast_run',
         # sofern der Sprite gerendert vorliegt; sonst automatischer Fallback auf 'fast_run'.
-        if not has_ball and not is_rebound_run_in and raw_speed <= 4.3:
+        if not has_ball and not is_rebound_run_in and 1.35 <= raw_speed <= 4.5 and dist_px >= 40.0:
             from pipeline.core.action_library import has_rendered_action_sprite
             act_cfg = load_player_config(actor, ctx.project_root)
             act_club = act_cfg.get("club_id") or getattr(ctx.playbook, "home_team", "") or ""

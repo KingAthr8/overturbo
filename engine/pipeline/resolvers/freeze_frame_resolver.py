@@ -849,6 +849,77 @@ def resolve_freeze_frame_ambient_actors(
 
     from pipeline.core.action_library import has_rendered_action_sprite
 
+    # Paket F1.5: Anti-Treadmill-Schwellen für jog & strikte Begrenzung von jockey_defend
+    # auf maximal die 1-2 nächstgelegenen aktiven Verteidiger um den Ball / Schusskorridor.
+    JOG_MIN_SPEED_MPS = 1.35
+    JOG_MAX_SPEED_MPS = 4.50
+    JOG_MIN_SCREEN_DIST_PX = 40.0
+    MAX_JOCKEY_DEFENDERS = 2
+    JOCKEY_MAX_BALL_DIST_PX = 360.0
+
+    # 7c. Top 1-2 ballnahe Verteidiger für aktives jockey_defend bestimmen (mit Phasenversatz)
+    jockey_candidates: List[Tuple[float, int]] = []
+    for i, tr in enumerate(all_trajs):
+        if tr["teammate"]:
+            continue
+        s0_c = tr.get("s0") or pitch.logical_to_screen(tr["p0_l"][0], tr["p0_l"][1])
+        d_ball_px = min(
+            math.hypot(s0_c[0] - ball_s_shot[0], s0_c[1] - ball_s_shot[1]),
+            math.hypot(s0_c[0] - ball_s_pass[0], s0_c[1] - ball_s_pass[1]),
+        )
+        d_box_c = math.hypot(tr["p0_l"][0] - box_target_l[0], tr["p0_l"][1] - box_target_l[1])
+        if d_ball_px <= JOCKEY_MAX_BALL_DIST_PX or d_box_c <= 11.5:
+            jockey_candidates.append((d_ball_px, i))
+    jockey_candidates.sort(key=lambda x: x[0])
+    jockey_rank_map: Dict[int, int] = {}
+    for _, cand_idx in jockey_candidates:
+        if len(jockey_rank_map) >= MAX_JOCKEY_DEFENDERS:
+            break
+        tr_c = all_trajs[cand_idx]
+        s0_c = tr_c.get("s0") or pitch.logical_to_screen(tr_c["p0_l"][0], tr_c["p0_l"][1])
+        v_chk = _resolve_gaze_view(s0_c, ball_s_shot)
+        if has_rendered_action_sprite(project_root, tr_c["club_id"], tr_c["kit_id"], tr_c["player_id"], "jockey_defend", view=v_chk):
+            jockey_rank_map[cand_idx] = len(jockey_rank_map)
+
+    def _compute_safe_jockey_shift(
+        origin_s: Tuple[float, float],
+        rank: int,
+        target_mag_px: float = 30.0,
+    ) -> Tuple[float, float]:
+        """Berechnet eine sanfte seitlich/rückwärtige Jockey-Anpassung (20-40px),
+        ohne in Schusskorridore oder die Torlinie/GK-Zone zu driften."""
+        # Kombinierter Vektor: leicht Richtung Torlinie (abschirmen) + seitliche Anpassung zum Ball
+        gx = goal_center_s[0] - origin_s[0]
+        gy = goal_center_s[1] - origin_s[1]
+        gn = max(1e-3, math.hypot(gx, gy))
+        bx = ball_s_shot[0] - origin_s[0]
+        by = ball_s_shot[1] - origin_s[1]
+        bn = max(1e-3, math.hypot(bx, by))
+        # Überwiegend seitliches Verschieben Richtung Ball + leichtes Zurückweichen Richtung Tor
+        vx = 0.65 * (bx / bn) + 0.35 * (gx / gn)
+        vy = 0.45 * (by / bn) + 0.35 * (gy / gn)
+        if rank % 2 == 1:
+            # Zweiter Verteidiger verschiebt leicht gegenläufig-diagonal (kein Klon-Muster)
+            vx = 0.55 * (bx / bn) - 0.25 * (gx / gn)
+        vn = max(1e-3, math.hypot(vx, vy))
+        ux, uy = vx / vn, vy / vn
+        for mag in (target_mag_px, target_mag_px * 0.75, 20.0):
+            cand_x = origin_s[0] + ux * mag
+            cand_y = origin_s[1] + uy * mag
+            # In front_view niemals in die Torlinie / GK-Hechtzone (y < 758px) schieben
+            if not is_side_view and cand_y < 758.0:
+                cand_y = max(origin_s[1], 758.0)
+            # Korridor-Mindestabstand wahren
+            too_close_corr = False
+            for sx1, sy1, sx2, sy2 in corridor_segs:
+                from pipeline.resolvers.ambient_actors import _point_to_segment_distance
+                if _point_to_segment_distance(cand_x, cand_y, sx1, sy1, sx2, sy2)[0] < 82.0:
+                    too_close_corr = True
+                    break
+            if not too_close_corr:
+                return round(cand_x - origin_s[0], 2), round(cand_y - origin_s[1], 2)
+        return 0.0, 0.0
+
     for idx, traj in enumerate(all_trajs):
         p0_l = traj["p0_l"]
         p1_l = traj["p1_l"]
@@ -864,8 +935,12 @@ def resolve_freeze_frame_ambient_actors(
         is_designated_runner = (idx in runner_rank_map)
         dist_m = _dist_2d(p0_l, p1_l)
         d_to_box = math.hypot(p0_l[0] - box_target_l[0], p0_l[1] - box_target_l[1])
+        screen_move_px = math.hypot(s1[0] - s0[0], s1[1] - s0[1])
         if is_designated_runner:
             if dist_m < 1.2 and d_to_box > 14.0:
+                is_designated_runner = False
+            elif screen_move_px < JOG_MIN_SCREEN_DIST_PX and dist_m < 1.8:
+                # Anti-Treadmill: Minimale Rasen-Bewegung (< 40px) bleibt sauber im Stand!
                 is_designated_runner = False
 
         # ── MODUS 1: AKTIVER BOX-RUNNER (MAXIMAL 3 ZENTRALE SPIELER) ───────────
@@ -886,24 +961,34 @@ def resolve_freeze_frame_ambient_actors(
                 use_eight_way=True,
             )
 
-            # Paket F1: Moderate Support-Läufe (< 4.8 m/s) nutzen 'jog' statt aggressivem 'fast_run'
-            # (sofern Sprite gerendert vorhanden); echte Sprints (>= 4.8 m/s) bleiben 'fast_run'.
+            # Paket F1.5: Anti-Treadmill-Regel für jog vs. fast_run vs. idle:
+            # - >= 4.5 m/s -> fast_run (echter Sprint)
+            # - 1.35..4.5 m/s UND >= 40 px Wegstrecke -> jog (sofern Sprite gerendert, sonst fast_run)
+            # - darunter (< 1.35 m/s oder < 40 px) -> idle (kein Laufband auf der Stelle!)
+            dx_run = round(s1[0] - s0[0], 2)
+            dy_run = round(s1[1] - s0[1], 2)
+            run_screen_dist = math.hypot(dx_run, dy_run)
             run_speed_mps = dist_m / max(0.35, run_dur)
-            run_act_id = (
-                "jog"
-                if (run_speed_mps < 4.8 and has_rendered_action_sprite(project_root, club, kit, pid, "jog", view=view_run))
-                else "fast_run"
-            )
-            pre_stand_act = (
-                "jockey_defend"
-                if (not is_teammate and d_to_box <= 18.0 and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_idle_pre))
-                else "idle"
-            )
+            if run_speed_mps >= JOG_MAX_SPEED_MPS and run_screen_dist >= 28.0:
+                run_act_id = "fast_run"
+            elif (
+                run_speed_mps >= JOG_MIN_SPEED_MPS
+                and run_screen_dist >= JOG_MIN_SCREEN_DIST_PX
+                and has_rendered_action_sprite(project_root, club, kit, pid, "jog", view=view_run)
+            ):
+                run_act_id = "jog"
+            elif run_speed_mps >= JOG_MIN_SPEED_MPS and run_screen_dist >= JOG_MIN_SCREEN_DIST_PX:
+                run_act_id = "fast_run"
+            else:
+                run_act_id = "idle"
+                dx_run = 0.0
+                dy_run = 0.0
+                s1 = s0
 
-            # 1. Pre-Run Stand an s0 (Blick zum Ball; Verteidiger in Jockey-Haltung)
+            # 1. Pre-Run Stand an s0 (Blick zum Ball, ruhiges Idle vor Antritt)
             if t_run_start > 0.0:
                 actions.append({
-                    "action_id": pre_stand_act,
+                    "action_id": "idle",
                     "view": view_idle_pre,
                     "t_start": 0.0,
                     "duration_sec": t_run_start,
@@ -915,12 +1000,10 @@ def resolve_freeze_frame_ambient_actors(
                     ],
                 })
 
-            # 2. Lauf zum Zielanker s1 (jog bei moderatem Tempo, fast_run bei Sprint)
-            dx_run = round(s1[0] - s0[0], 2)
-            dy_run = round(s1[1] - s0[1], 2)
+            # 2. Lauf zum Zielanker s1 (jog bei moderatem Tempo, fast_run bei Sprint, idle bei Minimalweg)
             actions.append({
                 "action_id": run_act_id,
-                "view": view_run,
+                "view": view_run if run_act_id != "idle" else view_idle_pre,
                 "t_start": t_run_start,
                 "duration_sec": run_dur,
                 "loop": True,
@@ -931,23 +1014,44 @@ def resolve_freeze_frame_ambient_actors(
                 ],
             })
 
-            # 3. Post-Run Standphase an s1 (Blick zum Tor; Verteidiger in Jockey-Haltung)
+            # 3. Post-Run Phase an s1: Nur Top-2 Verteidiger bis exakt t_goal in jockey_defend,
+            # danach sauber auf idle auflösen (kein Weiter-Verteidigen nach Toreinschlag!).
             view_phase2_s1 = _resolve_gaze_view(s1, goal_center_s)
             view_phase3_celeb_s1 = _resolve_gaze_view(s1, shooter_celeb_s)
             jitter = round(0.08 * (idx % 4) + 0.05, 3)
             t_react_actual = round(t_react_start + jitter, 3)
+            t_jockey_stop = round(min(t_goal, t_react_actual), 3)
 
-            if t_run_end < t_react_actual:
-                dur_hold = round(t_react_actual - t_run_end, 3)
-                post_stand_act = (
-                    "jockey_defend"
-                    if (not is_teammate and d_to_box <= 18.0 and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_phase2_s1))
-                    else "idle"
-                )
+            cur_t_post = t_run_end
+            if (
+                idx in jockey_rank_map
+                and t_jockey_stop - cur_t_post >= 0.25
+                and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_phase2_s1)
+            ):
+                j_rank = jockey_rank_map[idx]
+                dur_jock = round(t_jockey_stop - cur_t_post, 3)
+                jdx, jdy = _compute_safe_jockey_shift(s1, j_rank, target_mag_px=24.0)
                 actions.append({
-                    "action_id": post_stand_act,
+                    "action_id": "jockey_defend",
                     "view": view_phase2_s1,
-                    "t_start": t_run_end,
+                    "t_start": cur_t_post,
+                    "duration_sec": dur_jock,
+                    "start_frame": 1 if j_rank == 0 else 10,
+                    "loop": True,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": dur_jock, "x": jdx, "y": jdy},
+                    ],
+                })
+                cur_t_post = t_jockey_stop
+
+            if cur_t_post < t_react_actual - 0.02:
+                dur_hold = round(t_react_actual - cur_t_post, 3)
+                actions.append({
+                    "action_id": "idle",
+                    "view": view_phase2_s1,
+                    "t_start": cur_t_post,
                     "duration_sec": dur_hold,
                     "loop": True,
                     "loop_allowed": True,
@@ -1002,30 +1106,57 @@ def resolve_freeze_frame_ambient_actors(
             view_celeb = _resolve_gaze_view(s0, shooter_celeb_s)
             view_net = _resolve_gaze_view(s0, goal_center_s)
 
-            # Phase 1: Aktive Jockey-Stellung für ball-/strafraumnahe Verteidiger (sofern gerendert), sonst ruhiges Idle
-            dur_p1 = t_react_actual
-            d_to_ball_s = math.hypot(s0[0] - ball_s_shot[0], s0[1] - ball_s_shot[1])
-            p1_act = (
-                "jockey_defend"
-                if (
-                    not is_teammate
-                    and (d_to_box <= 22.0 or d_to_ball_s <= 460.0)
-                    and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_initial)
-                )
-                else "idle"
-            )
-            actions.append({
-                "action_id": p1_act,
-                "view": view_initial,
-                "t_start": 0.0,
-                "duration_sec": dur_p1,
-                "loop": True,
-                "loop_allowed": True,
-                "routes": [
-                    {"t": 0.0, "x": 0.0, "y": 0.0},
-                    {"t": dur_p1, "x": 0.0, "y": 0.0},
-                ],
-            })
+            # Phase 1: Maximal Top-2 ballnahe Verteidiger in lebendiger Jockey-Haltung (20-38px Anpassung + Phasenversatz),
+            # die exakt bei t_goal aufgelöst wird; alle anderen Verteidiger & Angreifer bleiben ruhig in idle.
+            t_jockey_end = round(min(t_goal, t_react_actual), 3)
+            if (
+                idx in jockey_rank_map
+                and t_jockey_end >= 0.30
+                and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_initial)
+            ):
+                j_rank = jockey_rank_map[idx]
+                jdx, jdy = _compute_safe_jockey_shift(s0, j_rank, target_mag_px=30.0 if j_rank == 0 else 36.0)
+                actions.append({
+                    "action_id": "jockey_defend",
+                    "view": view_initial,
+                    "t_start": 0.0,
+                    "duration_sec": t_jockey_end,
+                    "start_frame": 1 if j_rank == 0 else 10,
+                    "loop": True,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": t_jockey_end, "x": jdx, "y": jdy},
+                    ],
+                })
+                if t_react_actual - t_jockey_end > 0.03:
+                    dur_post_goal_hold = round(t_react_actual - t_jockey_end, 3)
+                    actions.append({
+                        "action_id": "idle",
+                        "view": view_net,
+                        "t_start": t_jockey_end,
+                        "duration_sec": dur_post_goal_hold,
+                        "loop": True,
+                        "loop_allowed": True,
+                        "routes": [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": dur_post_goal_hold, "x": 0.0, "y": 0.0},
+                        ],
+                    })
+            else:
+                dur_p1 = t_react_actual
+                actions.append({
+                    "action_id": "idle",
+                    "view": view_initial,
+                    "t_start": 0.0,
+                    "duration_sec": dur_p1,
+                    "loop": True,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": dur_p1, "x": 0.0, "y": 0.0},
+                    ],
+                })
 
             # Phase 2: Post-Goal Reaction ab t_react_actual
             dur_p2 = max(0.35, round(total_dur - t_react_actual, 3))

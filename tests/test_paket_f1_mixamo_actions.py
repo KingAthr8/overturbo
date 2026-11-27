@@ -178,3 +178,66 @@ def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
     assert framing["crop_y"] <= 210 - 28, f"Expected generous headroom above y=210, got crop_y={framing['crop_y']}"
     assert framing["overlay_y"] >= int(2560 * 0.12)
     assert framing["overlay_x"] >= 0 and framing["overlay_x"] + framing["scaled_w"] <= 1440
+
+
+def test_f1_5_jog_anti_treadmill_and_selective_jockey_defend():
+    """
+    Paket F1.5 realism checks on real_bundesliga_stuttgart_goal & shot_deflected_goal:
+    1. At most 2 closest defenders perform jockey_defend (never the whole defense).
+    2. Every jockey_defend ends cleanly by t_goal (never continues defending after goal).
+    3. Multiple jockey_defend actors use staggered start_frame (no synchronized clone bobbing).
+    4. Every jog action covers real visible ground (>= 38px) — zero treadmill jogging in place.
+    """
+    import math
+
+    for scen_name, extra in (
+        ("real_bundesliga_stuttgart_goal", {}),
+        ("shot_deflected_goal", {"deflect_style": "chest_block"}),
+    ):
+        raw = json.loads((PROJECT_ROOT / "config" / "scenarios" / f"{scen_name}.json").read_text(encoding="utf-8-sig"))
+        raw["view"] = "front_view"
+        raw["target_goal_side"] = "home"
+        raw.update(extra)
+
+        pb = convert_match_event_to_playbook(MatchEventPayload(**raw), project_root=PROJECT_ROOT)
+        tl = generate_timeline_from_playbook(pb)
+        t_goal = float((tl.get("goal_event") or {}).get("t_goal") or 3.0)
+
+        jockey_entities = []
+        jockey_start_frames = []
+        for ent in tl.get("entities", []):
+            t_cur = 0.0
+            has_jockey = False
+            for act in ent.get("actions", []):
+                aid = act.get("action_id", "")
+                dur = float(act.get("duration_sec") or 0.0)
+                t0 = float(act["t_start"]) if act.get("t_start") is not None else t_cur
+                t1 = t0 + dur
+                routes = act.get("routes") or []
+                dx = float(routes[-1].get("x", 0.0)) if routes else 0.0
+                dy = float(routes[-1].get("y", 0.0)) if routes else 0.0
+                dist_px = math.hypot(dx, dy)
+
+                if aid == "jog":
+                    assert dist_px >= 38.0, (
+                        f"{scen_name}/{ent['entity_id']}: treadmill jog detected (dist={dist_px:.1f}px < 38px)"
+                    )
+                if aid == "jockey_defend":
+                    has_jockey = True
+                    jockey_start_frames.append(int(act.get("start_frame", 1)))
+                    assert t1 <= t_goal + 0.03, (
+                        f"{scen_name}/{ent['entity_id']}: jockey_defend continues past t_goal "
+                        f"({t1:.3f}s > {t_goal:.3f}s)"
+                    )
+                t_cur = t1
+            if has_jockey:
+                jockey_entities.append(ent["entity_id"])
+
+        assert len(jockey_entities) <= 2, (
+            f"{scen_name}: expected at most 2 jockey_defend defenders, got {len(jockey_entities)}: {jockey_entities}"
+        )
+        if len(jockey_entities) == 2:
+            assert len(set(jockey_start_frames)) >= 2, (
+                f"{scen_name}: 2 jockey_defend defenders must have staggered start_frame, got {jockey_start_frames}"
+            )
+
