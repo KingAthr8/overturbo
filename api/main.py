@@ -165,18 +165,6 @@ async def read_index():
     response.headers["Expires"] = "0"
     return response
 
-@app.get("/tools/anchors")
-async def anchor_tool():
-    """Serves the interactive Anchor Visualizer Tool"""
-    return FileResponse(BASE_DIR / "api" / "anchor_tool.html")
-
-@app.get("/live-demo")
-async def live_demo_player():
-    """Serves the B2B Interactive Live-Ticker HTML5 Canvas Player"""
-    response = FileResponse(BASE_DIR / "api" / "live_demo.html")
-    response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
-    return response
-
 
 # ==============================================================================
 # 3-Klick-Live-Spotter (/spotter + /api/v1/spotter/*)
@@ -339,7 +327,7 @@ class SpotterRenderRequest(_SpotterBaseModel):
     aspect_ratio: _SpotterLiteral["9:16", "16:9"] = "9:16"
     brand: Optional[str] = "@OVERTURBO"
     is_deflected: bool = False
-    deflect_style: Optional[_SpotterLiteral["body_block", "slide_tackle"]] = None
+    deflect_style: Optional[_SpotterLiteral["body_block", "chest_block", "slide_tackle"]] = None
     is_rebound: bool = False
     initial_shot_outcome: Optional[_SpotterLiteral["gk_block", "miss_post", "rebound"]] = None
     celebration_closeup: bool = True
@@ -583,31 +571,6 @@ async def render_spotter_video(req: SpotterRenderRequest):
         traceback.print_exc()
         raise HTTPException(status_code=500, detail=f"Spotter Render Error: {e}")
 
-@app.get("/api/v1/live-demo/scenarios")
-async def get_live_demo_scenarios():
-    """Liefert die Liste aller vorführbereiten B2B Showcase-Szenarien"""
-    from engine.pipeline.live_demo_service import SHOWCASE_SCENARIOS
-    return {"status": "ok", "scenarios": SHOWCASE_SCENARIOS}
-
-@app.get("/api/v1/live-demo/bundle/{scenario_id}")
-async def get_live_demo_bundle(
-    scenario_id: str,
-    view: str = "front_view",
-    brand: str = "@LIGAINSIDER",
-):
-    """
-    Kompiliert in Millisekunden die kanonische Timeline und das aufgelöste
-    Frame-/Layer-Manifest für den HTML5-Canvas-Player.
-    """
-    from engine.pipeline.live_demo_service import build_live_demo_bundle
-    try:
-        bundle = build_live_demo_bundle(scenario_id=scenario_id, view=view, brand=brand)
-        return bundle
-    except FileNotFoundError as e:
-        raise HTTPException(status_code=404, detail=str(e))
-    except Exception as e:
-        traceback.print_exc()
-        raise HTTPException(status_code=500, detail=f"Live Demo Bundle Error: {str(e)}")
 
 async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None):
     """

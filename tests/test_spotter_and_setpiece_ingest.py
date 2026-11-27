@@ -225,13 +225,16 @@ def test_open_play_left_foot_selects_left_foot_actions():
 
 
 def test_spotter_endpoints_ui_meta_and_dry_run_render():
-    # Verify routes are registered on the FastAPI app
+    # Verify active Spotter routes are registered & retired legacy prototype routes are gone
     route_paths = {getattr(r, "path", None) for r in app.routes}
     assert "/spotter" in route_paths
     assert "/api/v1/spotter/meta" in route_paths
     assert "/api/v1/spotter/render" in route_paths
+    assert "/tools/anchors" not in route_paths
+    assert "/live-demo" not in route_paths
+    assert "/api/v1/live-demo/scenarios" not in route_paths
 
-    # 1. GET /spotter serves standalone Vanilla HTML UI
+    # 1. GET /spotter serves standalone Vanilla HTML UI (with Profi-Regie <details>, deflect_style & clip history)
     res_ui = asyncio.run(live_spotter_ui())
     ui_path = Path(res_ui.path)
     assert ui_path.is_file()
@@ -239,6 +242,9 @@ def test_spotter_endpoints_ui_meta_and_dry_run_render():
     assert 'id="pitchSvg"' in html_text
     assert 'id="goalGrid"' in html_text
     assert 'id="renderBtn"' in html_text
+    assert 'id="proDirectorDetails"' in html_text
+    assert 'id="deflectStyleRow"' in html_text
+    assert 'id="clipHistory"' in html_text
 
     # 2. GET /api/v1/spotter/meta returns Ready-Pool clubs & players
     meta = asyncio.run(get_spotter_meta())
@@ -286,3 +292,22 @@ def test_spotter_endpoints_ui_meta_and_dry_run_render():
     assert tel["view_used"] == "front_view"
     assert tel["t_goal"] > 0
     assert tel["distance_m"] > 0
+
+    # 4. Deflected chest_block option passes through SpotterRenderRequest cleanly
+    req_def = SpotterRenderRequest(
+        home_team="vfb_stuttgart",
+        away_team="werder_bremen",
+        attacking_team="vfb_stuttgart",
+        event_type="open_play",
+        shot_modifier="deflected",
+        is_deflected=True,
+        deflect_style="chest_block",
+        shooter_id="undav",
+        defender_id="pieper",
+        goalkeeper_id="hein",
+        view="front_view",
+        dry_run=True,
+    )
+    body_def = asyncio.run(render_spotter_video(req_def))
+    assert body_def["status"] == "ok"
+    assert body_def["telemetry"]["t_goal"] > 0

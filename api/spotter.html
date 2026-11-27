@@ -456,6 +456,134 @@
       word-break: break-word;
     }
     .error-banner.visible { display: block; }
+
+    /* Contextual Role Emphasis */
+    .field.role-muted {
+      opacity: 0.48;
+      transition: opacity 0.15s ease;
+    }
+    .field.role-muted:hover,
+    .field.role-muted:focus-within { opacity: 0.92; }
+    .field.role-focus select {
+      border-color: rgba(56, 189, 248, 0.72);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+    .role-badge {
+      font-size: 10px;
+      font-weight: 700;
+      padding: 1px 6px;
+      border-radius: 999px;
+      margin-left: 4px;
+      vertical-align: middle;
+      background: rgba(56, 189, 248, 0.16);
+      color: #7dd3fc;
+      display: none;
+    }
+    .field.role-focus .role-badge { display: inline-block; }
+
+    /* Collapsible Pro Director Details */
+    details.pro-director {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      margin-bottom: 12px;
+      overflow: hidden;
+    }
+    details.pro-director summary {
+      list-style: none;
+      cursor: pointer;
+      padding: 10px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 700;
+      color: #cbd5e1;
+      user-select: none;
+    }
+    details.pro-director summary::-webkit-details-marker { display: none; }
+    details.pro-director summary:hover { color: #fff; }
+    .pro-summary-meta {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--blue);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.28);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+    .pro-body {
+      padding: 10px 12px 12px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .shortcut-hint {
+      margin-top: 8px;
+      font-size: 11px;
+      color: var(--muted);
+      text-align: center;
+    }
+    .shortcut-hint kbd {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 5px;
+      font-size: 10px;
+      font-weight: 700;
+      color: #cbd5e1;
+      font-family: inherit;
+    }
+
+    /* Mini 3-Clip History */
+    .clip-history {
+      display: none;
+      flex-direction: column;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid var(--border);
+    }
+    .clip-history.visible { display: flex; }
+    .clip-history-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--muted);
+    }
+    .clip-history-list {
+      display: flex;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .history-pill {
+      flex: 1;
+      min-width: 110px;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      border-radius: 8px;
+      padding: 6px 9px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      text-align: left;
+      transition: 0.15s;
+    }
+    .history-pill:hover { border-color: var(--blue); color: #fff; }
+    .history-pill.active {
+      background: rgba(16, 185, 129, 0.16);
+      border-color: var(--green);
+      color: #6ee7b7;
+    }
+    .history-pill small {
+      display: block;
+      font-size: 10px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
   </style>
 </head>
 <body>
@@ -638,7 +766,7 @@
           </div>
         </div>
 
-        <div class="form-grid-3" style="margin-bottom:10px;">
+        <div class="form-grid" style="margin-bottom:10px;">
           <div class="field">
             <label>Spielstand</label>
             <div class="score-inline">
@@ -651,65 +779,87 @@
             <label for="matchMinute">Minute</label>
             <input id="matchMinute" type="text" value="67" placeholder="67" />
           </div>
-          <div class="field">
-            <label for="brandTag">Brand-Tag</label>
-            <input id="brandTag" type="text" value="@OVERTURBO" placeholder="@OVERTURBO" />
-          </div>
         </div>
 
         <div class="form-grid">
-          <div class="field">
+          <div class="field" id="shooterField">
             <label for="shooterSelect">Torschütze</label>
             <select id="shooterSelect"></select>
           </div>
-          <div class="field">
-            <label for="passerSelect">Vorlagengeber</label>
+          <div class="field" id="passerField">
+            <label for="passerSelect">Vorlagengeber <span class="role-badge">Aktiv</span></label>
             <select id="passerSelect"></select>
           </div>
-          <div class="field">
+          <div class="field" id="gkField">
             <label for="gkSelect">Torwart</label>
             <select id="gkSelect"></select>
           </div>
-          <div class="field">
-            <label for="defenderSelect">Verteidiger / Mauer</label>
+          <div class="field" id="defenderField">
+            <label for="defenderSelect">Verteidiger / Mauer <span class="role-badge">Aktiv</span></label>
             <select id="defenderSelect"></select>
           </div>
         </div>
       </div>
 
-      <!-- Camera & Format + Render Button -->
+      <!-- Pro Director Accordion + Render Button -->
       <div class="card">
-        <div class="form-grid" style="margin-bottom:10px;">
-          <div class="field">
-            <label>Kamera</label>
-            <div class="seg-row" id="viewRow">
-              <button type="button" class="seg-btn active" data-view="auto">Auto</button>
-              <button type="button" class="seg-btn" data-view="front_view">Front</button>
-              <button type="button" class="seg-btn" data-view="side_view">Side</button>
+        <details id="proDirectorDetails" class="pro-director">
+          <summary>
+            <span>🎛️ Profi-Regie (Kamera, Format, Close-Up, Block, Brand)</span>
+            <span id="proSummaryMeta" class="pro-summary-meta">Auto · 9:16 · Wipe</span>
+          </summary>
+          <div class="pro-body">
+            <div class="form-grid">
+              <div class="field">
+                <label>Kamera</label>
+                <div class="seg-row" id="viewRow">
+                  <button type="button" class="seg-btn active" data-view="auto">Auto</button>
+                  <button type="button" class="seg-btn" data-view="front_view">Front</button>
+                  <button type="button" class="seg-btn" data-view="side_view">Side</button>
+                </div>
+              </div>
+              <div class="field">
+                <label>Format</label>
+                <div class="seg-row" id="ratioRow">
+                  <button type="button" class="seg-btn active" data-ratio="9:16">9:16</button>
+                  <button type="button" class="seg-btn" data-ratio="16:9">16:9</button>
+                </div>
+              </div>
             </div>
-          </div>
-          <div class="field">
-            <label>Format</label>
-            <div class="seg-row" id="ratioRow">
-              <button type="button" class="seg-btn active" data-ratio="9:16">9:16</button>
-              <button type="button" class="seg-btn" data-ratio="16:9">16:9</button>
-            </div>
-          </div>
-        </div>
 
-        <div class="field" style="margin-bottom:12px;">
-          <label>Jubel-Close-Up</label>
-          <div class="seg-row" id="closeupRow">
-            <button type="button" class="seg-btn active" data-closeup="wipe">Wipe</button>
-            <button type="button" class="seg-btn" data-closeup="hard_cut">Hard Cut</button>
-            <button type="button" class="seg-btn" data-closeup="off">Aus</button>
+            <div class="field">
+              <label>Jubel-Close-Up</label>
+              <div class="seg-row" id="closeupRow">
+                <button type="button" class="seg-btn active" data-closeup="wipe">Wipe</button>
+                <button type="button" class="seg-btn" data-closeup="hard_cut">Hard Cut</button>
+                <button type="button" class="seg-btn" data-closeup="off">Aus</button>
+              </div>
+            </div>
+
+            <div class="field" id="deflectStyleField">
+              <label>Abfälsch-Block (bei „Abgefälscht“)</label>
+              <div class="seg-row" id="deflectStyleRow">
+                <button type="button" class="seg-btn active" data-deflect="chest_block">Chest Block</button>
+                <button type="button" class="seg-btn" data-deflect="body_block">Fuß/Körper</button>
+                <button type="button" class="seg-btn" data-deflect="slide_tackle">Grätsche</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label for="brandTag">Brand-Tag</label>
+              <input id="brandTag" type="text" value="@OVERTURBO" placeholder="@OVERTURBO" />
+            </div>
           </div>
-        </div>
+        </details>
 
         <button id="renderBtn" class="btn-render" type="button">
           <span class="spinner"></span>
           <span id="renderBtnText">⚡ 9:16 Video rendern (~10s)</span>
         </button>
+
+        <div class="shortcut-hint">
+          Tasten: <kbd>1</kbd>–<kbd>6</kbd> Torzone · <kbd>R</kbd> Reset · <kbd>Enter</kbd> Rendern
+        </div>
 
         <div id="errorBanner" class="error-banner" style="margin-top:10px;"></div>
       </div>
@@ -725,6 +875,10 @@
         </div>
         <div class="result-meta">
           <div class="telemetry-chips" id="telemetryChips"></div>
+        </div>
+        <div id="clipHistory" class="clip-history">
+          <div class="clip-history-title">Letzte Clips (max. 3 zum Vergleichen)</div>
+          <div id="clipHistoryList" class="clip-history-list"></div>
         </div>
       </div>
     </section>
@@ -758,9 +912,12 @@
         view: "auto",
         aspectRatio: "9:16",
         closeupMode: "wipe",
+        deflectStyle: "chest_block",
         attackingSide: "home",
         rendering: false,
-        timerHandle: null
+        timerHandle: null,
+        clipHistory: [],
+        activeClipIdx: -1
       };
 
       // DOM refs
@@ -783,6 +940,10 @@
       const passerSel = document.getElementById("passerSelect");
       const gkSel = document.getElementById("gkSelect");
       const defenderSel = document.getElementById("defenderSelect");
+      const passerField = document.getElementById("passerField");
+      const defenderField = document.getElementById("defenderField");
+      const deflectStyleField = document.getElementById("deflectStyleField");
+      const proSummaryMeta = document.getElementById("proSummaryMeta");
       const atkHomeBtn = document.getElementById("atkHomeBtn");
       const atkAwayBtn = document.getElementById("atkAwayBtn");
       const renderBtn = document.getElementById("renderBtn");
@@ -792,6 +953,8 @@
       const resultVideo = document.getElementById("resultVideo");
       const downloadLink = document.getElementById("downloadLink");
       const telemetryChips = document.getElementById("telemetryChips");
+      const clipHistoryEl = document.getElementById("clipHistory");
+      const clipHistoryListEl = document.getElementById("clipHistoryList");
       const poolBadge = document.getElementById("poolBadge");
 
       // Pitch coordinate mapping: SVG (10..1040, 10..670) <-> normalized_100 (0..100, 0..100)
@@ -811,9 +974,28 @@
         return { x: Math.round(nx * 10) / 10, y: Math.round(ny * 10) / 10 };
       }
 
+      function updateRoleHighlights() {
+        const needsPasser = !state.soloMode;
+        const needsDefender = (state.scenario.id === "deflected" || state.scenario.id === "freekick");
+        passerField.classList.toggle("role-focus", needsPasser);
+        passerField.classList.toggle("role-muted", !needsPasser);
+        defenderField.classList.toggle("role-focus", needsDefender);
+        defenderField.classList.toggle("role-muted", !needsDefender);
+        deflectStyleField.style.opacity = state.scenario.id === "deflected" ? "1" : "0.52";
+      }
+
+      function updateProSummary() {
+        const vLbl = state.view === "front_view" ? "Front" : (state.view === "side_view" ? "Side" : "Auto");
+        const cuLbl = state.closeupMode === "hard_cut" ? "Hard Cut" : (state.closeupMode === "off" ? "Aus" : "Wipe");
+        const defPart = state.scenario.id === "deflected" ? ` · ${state.deflectStyle}` : "";
+        proSummaryMeta.textContent = `${vLbl} · ${state.aspectRatio} · ${cuLbl}${defPart}`;
+      }
+
       function updatePitchVisuals() {
         soloToggle.classList.toggle("active", state.soloMode);
         endCoordPill.style.opacity = state.soloMode ? "0.45" : "1";
+        updateRoleHighlights();
+        updateProSummary();
 
         if (state.start) {
           const sp = normToSvg(state.start.x, state.start.y);
@@ -945,11 +1127,12 @@
         b.addEventListener("click", () => setFoot(b.dataset.foot));
       });
 
-      // Camera & Ratio selectors
+      // Camera, Ratio, Close-Up & Deflect-Style selectors
       document.querySelectorAll("#viewRow .seg-btn").forEach((b) => {
         b.addEventListener("click", () => {
           state.view = b.dataset.view;
           document.querySelectorAll("#viewRow .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+          updateProSummary();
         });
       });
       function updateRenderBtnLabel() {
@@ -962,13 +1145,82 @@
           state.aspectRatio = b.dataset.ratio;
           document.querySelectorAll("#ratioRow .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
           updateRenderBtnLabel();
+          updateProSummary();
         });
       });
       document.querySelectorAll("#closeupRow .seg-btn").forEach((b) => {
         b.addEventListener("click", () => {
           state.closeupMode = b.dataset.closeup;
           document.querySelectorAll("#closeupRow .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+          updateProSummary();
         });
+      });
+      document.querySelectorAll("#deflectStyleRow .seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.deflectStyle = b.dataset.deflect;
+          document.querySelectorAll("#deflectStyleRow .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+          updateProSummary();
+        });
+      });
+
+      // Clip History (max. 3 recent MP4 renders for instant side-by-side replay)
+      function selectClipFromHistory(idx) {
+        const clip = state.clipHistory[idx];
+        if (!clip) return;
+        state.activeClipIdx = idx;
+        resultVideo.poster = clip.previewUrl || "";
+        resultVideo.src = clip.videoUrl;
+        resultVideo.load();
+        downloadLink.href = clip.rawVideoUrl;
+        downloadLink.setAttribute("download", clip.rawVideoUrl.split("/").pop() || "overturbo_spotter.mp4");
+        const tel = clip.telemetry || {};
+        telemetryChips.innerHTML = `
+          <span class="t-chip ok">✓ Fertig in ${clip.renderTime}s</span>
+          <span class="t-chip">Toreinschlag: ${tel.t_goal ?? "—"}s</span>
+          <span class="t-chip">Distanz: ${tel.distance_m ?? "—"} m</span>
+          <span class="t-chip">${tel.finish_label ?? "TOR"}</span>
+          <span class="t-chip">Kamera: ${tel.view_used ?? "auto"}</span>
+        `;
+        renderClipHistory();
+      }
+
+      function renderClipHistory() {
+        if (!state.clipHistory.length) {
+          clipHistoryEl.classList.remove("visible");
+          return;
+        }
+        clipHistoryEl.classList.add("visible");
+        clipHistoryListEl.innerHTML = "";
+        state.clipHistory.forEach((clip, idx) => {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "history-pill" + (idx === state.activeClipIdx ? " active" : "");
+          btn.innerHTML = `<span>${idx + 1}. ${clip.label}</span><small>${clip.meta}</small>`;
+          btn.addEventListener("click", () => selectClipFromHistory(idx));
+          clipHistoryListEl.appendChild(btn);
+        });
+      }
+
+      // Keyboard Shortcuts (only when no text/select field is focused)
+      document.addEventListener("keydown", (ev) => {
+        const tag = (document.activeElement && document.activeElement.tagName || "").toUpperCase();
+        if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+        if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+
+        if (ev.key === "Enter") {
+          ev.preventDefault();
+          if (!state.rendering) renderBtn.click();
+        } else if (ev.key === "r" || ev.key === "R") {
+          ev.preventDefault();
+          resetPitchBtn.click();
+        } else if (ev.key >= "1" && ev.key <= "6") {
+          const zones = document.querySelectorAll("#goalGrid .goal-zone");
+          const zBtn = zones[parseInt(ev.key, 10) - 1];
+          if (zBtn) {
+            ev.preventDefault();
+            zBtn.click();
+          }
+        }
       });
 
       // Populate players for attacking / defending clubs
@@ -1105,6 +1357,7 @@
           aspect_ratio: state.aspectRatio,
           brand: document.getElementById("brandTag").value.trim() || "@OVERTURBO",
           is_deflected: !!state.scenario.is_deflected,
+          deflect_style: state.scenario.is_deflected ? state.deflectStyle : null,
           is_rebound: !!state.scenario.is_rebound,
           initial_shot_outcome: state.scenario.initial_shot_outcome || null,
           celebration_closeup: state.closeupMode !== "off",
@@ -1133,20 +1386,19 @@
           }
 
           const cacheBust = `?t=${Date.now()}`;
-          resultVideo.poster = data.preview_png_url ? (data.preview_png_url + cacheBust) : "";
-          resultVideo.src = data.video_url + cacheBust;
-          resultVideo.load();
-          downloadLink.href = data.video_url;
-          downloadLink.setAttribute("download", data.video_url.split("/").pop() || "overturbo_spotter.mp4");
-
           const tel = data.telemetry || {};
-          telemetryChips.innerHTML = `
-            <span class="t-chip ok">✓ Fertig in ${data.render_time_sec}s</span>
-            <span class="t-chip">Toreinschlag: ${tel.t_goal ?? "—"}s</span>
-            <span class="t-chip">Distanz: ${tel.distance_m ?? "—"} m</span>
-            <span class="t-chip">${tel.finish_label ?? "TOR"}</span>
-            <span class="t-chip">Kamera: ${tel.view_used ?? "auto"}</span>
-          `;
+          const clipEntry = {
+            rawVideoUrl: data.video_url,
+            videoUrl: data.video_url + cacheBust,
+            previewUrl: data.preview_png_url ? (data.preview_png_url + cacheBust) : "",
+            renderTime: data.render_time_sec,
+            telemetry: tel,
+            label: `${state.scenario.label} (${shooterSel.value || "Tor"})`,
+            meta: `${tel.view_used ?? state.view} · ${state.aspectRatio} · ${data.render_time_sec}s`
+          };
+          state.clipHistory.unshift(clipEntry);
+          if (state.clipHistory.length > 3) state.clipHistory.pop();
+          selectClipFromHistory(0);
           resultCard.classList.add("visible");
           resultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
         } catch (err) {
