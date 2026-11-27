@@ -891,22 +891,19 @@ def build_celebration_closeup_job_config(
             break
 
     base_dir = assets_root.parent
-    scorer_full_name = resolve_player_full_name(scorer_id, team_for_scorer, base_dir)
+    display_overrides = (
+        render.get("player_display_overrides")
+        or (timeline.get("playbook") or {}).get("player_display_overrides")
+    )
+    from pipeline.core.live_ingest_helpers import resolve_player_display
 
-    # Jersey number from player config
-    jersey_num: Optional[int] = None
-    for p_cand in (
-        base_dir / "config" / "players" / team_for_scorer / f"{scorer_id}.json",
-        base_dir / "config" / "players" / f"{scorer_id}.json",
-    ):
-        if p_cand.is_file():
-            try:
-                p_dat = json.loads(p_cand.read_text(encoding="utf-8-sig"))
-                if p_dat.get("number") is not None:
-                    jersey_num = int(p_dat["number"])
-            except Exception:
-                pass
-            break
+    scorer_full_name, jersey_num = resolve_player_display(
+        player_id=scorer_id,
+        club_id=team_for_scorer,
+        base_dir=base_dir,
+        display_overrides=display_overrides,
+        fallback_name_fn=resolve_player_full_name,
+    )
 
     base_h = int(mc.get("home_score", 0) or 0)
     base_a = int(mc.get("away_score", 0) or 0)

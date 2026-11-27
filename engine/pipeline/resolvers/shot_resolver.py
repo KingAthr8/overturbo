@@ -452,7 +452,7 @@ def resolve_shot_physics(
         elif not is_goal_val:
             block_dir = getattr(playbook, "block_direction", shot_context.get("block_direction", "ins_feld"))
             has_followup = bool(getattr(playbook, "has_followup", shot_context.get("has_followup", False)))
-            rebound_anchor = getattr(playbook, "rebound_anchor", shot_context.get("rebound_anchor", None))
+            rebound_anchor = shot_context.get("rebound_anchor") or getattr(playbook, "rebound_anchor", None)
             t_reb_contact = float(shot_context.get("t_rebound_contact", t_goal + 0.75))
             reb_dur = max(0.4, t_reb_contact - t_goal)
 
@@ -652,6 +652,12 @@ def resolve_shot_physics(
 
             else:  # "ins_feld" (Rebound back into pitch towards anchor)
                 if rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor and "y" in rebound_anchor:
+                    rx_raw = float(rebound_anchor["x"])
+                    ry_raw = float(rebound_anchor["y"])
+                    if abs(rx_raw) <= 60.0 and abs(ry_raw) <= 40.0 and pitch is not None and hasattr(pitch, "logical_to_screen"):
+                        reb_x, reb_y = pitch.logical_to_screen(rx_raw, ry_raw)
+                    else:
+                        reb_x, reb_y = rx_raw, ry_raw
                     pitch_y_far = float(bg_ctx.get("player_projection", {}).get("y_far", 944.0)) if bg_ctx else 944.0
                     pitch_y_near = float(bg_ctx.get("player_projection", {}).get("y_near", 1317.0)) if bg_ctx else 1317.0
                     if is_side_view and reb_y < pitch_y_far:

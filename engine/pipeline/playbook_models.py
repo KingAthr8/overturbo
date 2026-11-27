@@ -122,6 +122,7 @@ class LineupPlaybook(BaseModel):
     tts_voice_id: str = "h3nWLtnyp5JkWNEyr02G"
     tts_intro_text: str = ""      # Front-View: z.B. "Portugal heute klassisch in der 4-3-3..."
     tts_side_text: str = ""       # Side-View: z.B. "Heute stehen sich Portugal und Deutschland gegenüber..."
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 class FinesseCast(BaseModel):
     shooter: str
@@ -192,6 +193,7 @@ class FinessePlaybook(BaseModel):
     score: str = "0:0"
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 class FreekickCast(BaseModel):
     shooter: str
@@ -309,6 +311,7 @@ class FreekickPlaybook(BaseModel):
     rebound_anchor: Union[dict, None] = None
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 class PenaltyCast(BaseModel):
@@ -411,6 +414,7 @@ class PenaltyPlaybook(BaseModel):
     rebound_anchor: Union[dict, None] = None
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 class GoalCelebrationCast(BaseModel):
     player: str
@@ -603,7 +607,8 @@ class CornerPlaybook(BaseModel):
     has_followup: bool = False
     followup_actor: Literal["striker", "attacker", "defender", "shooter"] = "striker"
     followup_player: str = ""
-    followup_action: Literal["volley", "header", "receive"] = "volley"
+    followup_action: Literal["volley", "header", "receive", "power", "finesse", "tap_in"] = "volley"
+    followup_foot: Literal["auto", "right", "left", "r", "l"] = "auto"
     followup_target: Literal[
         "goal_left_corner", "goal_right_corner", "goal_middle",
         "goal_left_down", "goal_right_down", "goal_middle_high"
@@ -611,6 +616,7 @@ class CornerPlaybook(BaseModel):
     rebound_anchor: Union[dict, None] = None
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 class OpenPlayCast(BaseModel):
     passer: str = "weiser"
@@ -840,6 +846,7 @@ class OpenPlayPlaybook(BaseModel):
     rebound_anchor: Union[dict, None] = None
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
 
 def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:

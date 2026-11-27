@@ -527,12 +527,28 @@ def generate_commentary_script(
     passer_id = "Mitspieler"
     gk_id = "Torwart"
 
+    display_overrides = (
+        (playbook_data.get("player_display_overrides") if isinstance(playbook_data, dict) else None)
+        or (timeline.get("render") or {}).get("player_display_overrides")
+        or (timeline.get("playbook") or {}).get("player_display_overrides")
+    )
+    from pipeline.core.live_ingest_helpers import normalize_display_overrides
+    _norm_ov = normalize_display_overrides(display_overrides)
+
+    def _fmt_commentary_player(raw_pid: str) -> str:
+        key = str(raw_pid or "").strip().lower()
+        if key.startswith("player_"):
+            key = key[len("player_"):]
+        if key in _norm_ov and _norm_ov[key].get("name"):
+            return str(_norm_ov[key]["name"]).strip()
+        return str(raw_pid).replace("_", " ").title()
+
     for ent in entities:
         role = str(ent.get("role", "")).lower()
         eid = str(ent.get("entity_id", "")).lower()
         pid = ent.get("player_id") or ""
         if pid and pid != "none":
-            clean_name = pid.replace("_", " ").title()
+            clean_name = _fmt_commentary_player(pid)
             if any(k in eid or k in role for k in ["shooter", "striker", "kicker"]):
                 shooter_id = clean_name
             elif any(k in eid or k in role for k in ["passer", "short_receiver"]):
@@ -540,7 +556,7 @@ def generate_commentary_script(
                 if "short_receiver" in eid and any("powershot" in str(a.get("action_id", "")).lower() for a in ent.get("actions", [])):
                     for k_ent in entities:
                         if "kicker" in str(k_ent.get("entity_id", "")).lower() and k_ent.get("player_id"):
-                            passer_id = str(k_ent["player_id"]).replace("_", " ").title()
+                            passer_id = _fmt_commentary_player(str(k_ent["player_id"]))
                     shooter_id = clean_name
             elif any(k in eid or k in role for k in ["gk", "keeper", "torwart"]):
                 gk_id = clean_name
@@ -549,15 +565,15 @@ def generate_commentary_script(
         cast = playbook_data.get("cast", {})
         if isinstance(cast, dict):
             if cast.get("shooter"):
-                shooter_id = str(cast["shooter"]).replace("_", " ").title()
+                shooter_id = _fmt_commentary_player(str(cast["shooter"]))
             if cast.get("striker"):
-                shooter_id = str(cast["striker"]).replace("_", " ").title()
+                shooter_id = _fmt_commentary_player(str(cast["striker"]))
             if cast.get("kicker"):
-                passer_id = str(cast["kicker"]).replace("_", " ").title()
+                passer_id = _fmt_commentary_player(str(cast["kicker"]))
             if cast.get("passer"):
-                passer_id = str(cast["passer"]).replace("_", " ").title()
+                passer_id = _fmt_commentary_player(str(cast["passer"]))
             if cast.get("gk"):
-                gk_id = str(cast["gk"]).replace("_", " ").title()
+                gk_id = _fmt_commentary_player(str(cast["gk"]))
 
     # Detect Outcome
     goal_event = timeline.get("goal_event", {})

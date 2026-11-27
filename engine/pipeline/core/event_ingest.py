@@ -288,11 +288,13 @@ class MatchEventPayload(BaseModel):
     target_goal_side: Optional[Literal["auto", "home", "away"]] = "auto"
 
     # Special Goal Sequences (Deflected Shot, GK Rebound, Post Rebound)
+    corner_side: Optional[Literal["left", "right"]] = None
     is_deflected: bool = False
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     is_rebound: bool = False
     initial_shot_outcome: Optional[Literal["gk_block", "miss_post", "rebound"]] = None
     initial_shooter_id: Optional[str] = None
+    initial_body_part: Optional[Literal["right_foot", "left_foot", "head", "other"]] = None
     initial_start_x: Optional[float] = None
     initial_start_y: Optional[float] = None
     initial_target: Optional[str] = None
@@ -302,6 +304,7 @@ class MatchEventPayload(BaseModel):
     score_away: Optional[int] = None
     minute: Optional[str] = None
     creator_brand_tag: Optional[str] = None
+    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
 
     # Paket E1: Broadcast Wipe & Frontal Celebration Close-Up
     celebration_closeup: bool = False
@@ -632,8 +635,16 @@ def convert_match_event_to_playbook(
         extra_meta["score"] = f"{_sh}:{_sa}"
     if event.creator_brand_tag:
         extra_meta["creator_brand_tag"] = event.creator_brand_tag
+    if event.player_display_overrides:
+        extra_meta["player_display_overrides"] = event.player_display_overrides
     extra_meta["celebration_closeup"] = bool(event.celebration_closeup)
     extra_meta["celebration_transition"] = str(event.celebration_transition or "wipe")
+
+    is_rebound_seq = bool(
+        event.is_rebound
+        or event.initial_shot_outcome
+        or mod in ("rebound_post", "rebound_gk", "rebound_fumble")
+    )
 
     # ── CASE A: PENALTY PLAYBOOK ──────────────────────────────────────────────
     is_penalty = (
@@ -678,23 +689,128 @@ def convert_match_event_to_playbook(
         _enrich_playbook_with_director(pb_dict, is_goal, chosen_view, event, root)
         return pb_dict
 
-    # ── CASE B: CORNER PLAYBOOK ───────────────────────────────────────────────
+    # ── CASE B: CORNER PLAYBOOK (inkl. Corner + GK-Parade + Rebound Follow-Up) ──
+    is_corner_rebound = bool(
+        is_rebound_seq
+        and (ev_type == "corner" or pattern == "from_corner")
+    )
     is_corner = (
         ev_type == "corner"
         or mod == "short_corner"
+        or is_corner_rebound
         or (pattern == "from_corner" and ev_type not in ("open_play", "shot"))
         or (abs(lx) >= 50.0 and abs(ly) >= 30.0 and ev_type not in ("open_play", "shot"))
     )
 
     if is_corner:
+        from pipeline.core.live_ingest_helpers import (
+            resolve_corner_side,
+            resolve_rebound_finish_spec,
+        )
+
         is_short = (mod in ("short_corner", "short"))
-        corner_side = "left" if ly >= 0 else "right"
-        finish_type = "header" if event.body_part == "head" else "volley"
+        corner_side = resolve_corner_side(
+            explicit_corner_side=getattr(event, "corner_side", None),
+            start_y=event.start_y,
+            initial_start_y=event.initial_start_y,
+            logical_y=ly,
+            coord_system=event.coord_system,
+            target_goal_side=target_goal_side,
+        )
         short_rec = (
             _select_short_corner_receiver(atk_team, passer, shooter, gk, root)
             if is_short
             else None
         )
+
+        if is_corner_rebound:
+            # 1. Abschluss (Kopfball/Volley nach der Ecke -> Torwart-Parade ins Feld)
+            # Same-Player explizit erlaubt: ohne initial_shooter_id köpft shooter selbst!
+            first_shooter = event.initial_shooter_id or shooter
+            is_same_player = (first_shooter == shooter)
+            init_bp = str(getattr(event, "initial_body_part", None) or "head").lower()
+            finish_type = "header" if init_bp == "head" else "volley"
+
+            goal_x_c = 52.5 if target_goal_side == "away" else -52.5
+            if event.initial_start_x is not None and event.initial_start_y is not None:
+                init_lx, init_ly = map_coordinates_to_logical(
+                    event.initial_start_x,
+                    event.initial_start_y,
+                    event.coord_system,
+                    cfg,
+                    target_goal_side=target_goal_side,
+                )
+            else:
+                init_lx = round(goal_x_c - step_dir * 10.5, 2)
+                init_ly = round(ly * 0.25, 2)
+            corner_target = {"x": round(float(init_lx), 2), "y": round(float(init_ly), 2)}
+
+            # Rebound-Position (2. Abschluss -> Nachschuss-Tor)
+            reb_lx = float(end_lx if end_lx is not None else lx)
+            reb_ly = float(end_ly if end_ly is not None else ly)
+            # Sicherheitsabstand zur Grundlinie & Tor
+            reb_dist_m = math.hypot(abs(goal_x_c - reb_lx), reb_ly)
+            reb_spec = resolve_rebound_finish_spec(
+                body_part=event.body_part,
+                explicit_finish_type=getattr(event, "finish_type", None),
+                target_slot=target_slot,
+                distance_m=reb_dist_m,
+            )
+
+            init_target = event.initial_target or (
+                "goal_left_down" if "right" in str(target_slot).lower() else "goal_right_down"
+            )
+            pb = CornerPlaybook(
+                playbook_type="corner",
+                view=chosen_view if chosen_view else "side_view",
+                goal_side=target_goal_side,
+                is_away_goal=(target_goal_side == "away"),
+                delivery_type="short" if is_short else "cross",
+                short_receiver=short_rec,
+                corner_anchor_target=corner_target,
+                corner_side=corner_side,
+                finish_type=finish_type,
+                target=init_target,
+                is_goal=False,
+                gk_behavior="block",
+                block_direction="ins_feld",
+                has_followup=True,
+                followup_actor="striker" if is_same_player else "attacker",
+                followup_player="" if is_same_player else shooter,
+                followup_action=reb_spec["corner_followup_action"],
+                followup_foot=reb_spec["foot"],
+                followup_target=target_slot,
+                rebound_anchor={"x": round(reb_lx, 2), "y": round(reb_ly, 2)},
+                cast=CornerCast(
+                    kicker=passer,
+                    striker=first_shooter,
+                    gk=gk,
+                    attacker="" if is_same_player else shooter,
+                    short_receiver=short_rec,
+                ),
+                home_team=event.home_team,
+                away_team=event.away_team,
+                attacking_team=atk_team,
+                defending_team=def_team,
+                home_kit=event.home_kit,
+                away_kit=event.away_kit,
+                aspect_ratio=event.aspect_ratio,
+                ambient_crowd=event.ambient_crowd,
+                broadcast_overlay_style=event.broadcast_overlay_style,
+                audio=audio_cfg,
+                commentary_enabled=event.commentary_enabled,
+                commentary_volume=event.commentary_volume,
+                freeze_frame=event.freeze_frame,
+                freeze_frame_t0=event.freeze_frame_t0,
+                freeze_frame_t1=event.freeze_frame_t1,
+                freeze_frames=event.freeze_frames,
+                **extra_meta,
+            )
+            pb_dict = pb.model_dump()
+            _enrich_playbook_with_director(pb_dict, is_goal, chosen_view, event, root)
+            return pb_dict
+
+        finish_type = "header" if event.body_part == "head" else "volley"
         corner_target = None
         if (
             event.end_x is not None
@@ -802,18 +918,15 @@ def convert_match_event_to_playbook(
     is_through_ball = (mod == "through_ball" or ev_type == "pass")
     is_tackle = (mod == "tackle" or ev_type == "tackle")
     is_deflected_shot = bool(event.is_deflected or mod == "deflected" or getattr(event, "shot_modifier", "") == "deflected")
-    is_rebound_seq = bool(event.is_rebound or event.initial_shot_outcome or mod in ("rebound_post", "rebound_gk", "rebound_fumble"))
 
     steps: List[PlayStep] = []
 
     if is_rebound_seq:
+        from pipeline.core.live_ingest_helpers import resolve_rebound_finish_spec
+
         # Szenario A (miss_post -> Goal) & Szenario B (gk_block -> Goal)
-        init_shooter = event.initial_shooter_id or passer
-        if init_shooter == shooter:
-            if atk_team == "werder_bremen":
-                init_shooter = "weiser" if shooter != "weiser" else "fullkrug"
-            else:
-                init_shooter = "undav" if shooter != "undav" else "fuehrich"
+        # Same-Player explizit erlaubt (kein kaputter "weiser"-Fallback mehr!)
+        init_shooter = event.initial_shooter_id or passer or shooter
 
         if event.initial_start_x is not None and event.initial_start_y is not None:
             init_lx, init_ly = map_coordinates_to_logical(event.initial_start_x, event.initial_start_y, event.coord_system, cfg, target_goal_side=target_goal_side)
@@ -827,13 +940,24 @@ def convert_match_event_to_playbook(
         init_outcome = event.initial_shot_outcome or ("miss_post" if "post" in mod else "gk_block")
         init_target = event.initial_target or ("goal_left_down" if "left" in str(target_slot).lower() else "goal_right_down")
 
-        # Step 1: Initialer Schuss an den Pfosten oder auf den Torwart mit Rebound ins Feld
+        init_bp = str(getattr(event, "initial_body_part", None) or "right_foot").lower()
+        if init_bp == "head":
+            init_action_ov = "header"
+            init_finish_type = "header"
+        elif init_bp == "left_foot":
+            init_action_ov = "powershot_l"
+            init_finish_type = "power"
+        else:
+            init_action_ov = "powershot_r"
+            init_finish_type = "power"
+
+        # Step 1: Initialer Abschluss (Kopfball oder Schuss) an Pfosten / GK mit Rebound ins Feld
         steps.append(PlayStep(
             step_type="finish",
             actor=init_shooter,
             secondary_actor=gk,
-            action_override="powershot_r",
-            finish_type="power",
+            action_override=init_action_ov,
+            finish_type=init_finish_type,
             gk_behavior="block",
             finish_target=init_target,
             outcome=init_outcome,
@@ -842,13 +966,16 @@ def convert_match_event_to_playbook(
             duration=1.8,
         ))
 
-        # Step 2: Aktiver Einlauf des Abstaubers (~2.0-2.6m versetzt außerhalb der Urschuss-Linie)
-        # statt statischem Stand-Spawn am Abprallpunkt!
-        lat_sign = 1.0 if (reb_ly - init_ly) >= 0.0 else -1.0
-        if abs(reb_ly - init_ly) < 0.5:
-            lat_sign = 1.0 if reb_ly >= 0.0 else -1.0
-        run_start_lx = round(max(-49.5, min(49.5, reb_lx - step_dir * 2.1)), 2)
-        run_start_ly = round(max(-16.0, min(16.0, reb_ly + lat_sign * 1.4)), 2)
+        # Step 2: Aktiver Einlauf zum Abpraller (bei Same-Player direkt vom 1. Schuss-Punkt!)
+        if init_shooter == shooter:
+            run_start_lx = init_lx
+            run_start_ly = init_ly
+        else:
+            lat_sign = 1.0 if (reb_ly - init_ly) >= 0.0 else -1.0
+            if abs(reb_ly - init_ly) < 0.5:
+                lat_sign = 1.0 if reb_ly >= 0.0 else -1.0
+            run_start_lx = round(max(-49.5, min(49.5, reb_lx - step_dir * 2.1)), 2)
+            run_start_ly = round(max(-16.0, min(16.0, reb_ly + lat_sign * 1.4)), 2)
         steps.append(PlayStep(
             step_type="run",
             actor=shooter,
@@ -857,16 +984,24 @@ def convert_match_event_to_playbook(
             speed=6.5,
         ))
 
-        # Step 3: Sofortiger Tap-In ohne hartes powershot_r-Override (greift direkt pass_r/pass_l)
+        # Step 3: Distanz-/Ziel-abhängiger Nachschuss (kein blindes tap_in > 7m oder hoch!)
+        goal_x_op = 52.5 if target_goal_side == "away" else -52.5
+        reb_dist_m = math.hypot(abs(goal_x_op - float(reb_lx)), float(reb_ly))
+        reb_spec = resolve_rebound_finish_spec(
+            body_part=event.body_part,
+            explicit_finish_type=getattr(event, "finish_type", None),
+            target_slot=target_slot,
+            distance_m=reb_dist_m,
+        )
         steps.append(PlayStep(
             step_type="finish",
             actor=shooter,
             secondary_actor=gk,
-            finish_type="tap_in",
-            finish_foot="left" if event.body_part == "left_foot" else "right",
+            finish_type=reb_spec["open_play_finish_type"],
+            finish_foot=reb_spec["foot"],
             gk_behavior="stay_on_line",
             finish_target=target_slot,
-            outcome="goal",
+            outcome="goal" if is_goal else "gk_block",
             start_pos=[reb_lx, reb_ly],
             duration=1.8,
         ))

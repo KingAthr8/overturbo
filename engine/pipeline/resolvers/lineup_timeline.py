@@ -326,7 +326,7 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             raw_name = raw_name.replace("default_", "")
         display_name = raw_name.upper().replace("_", " ")
         
-        # Trikotnummer und Vereinsfarbe auflösen
+        # Trikotnummer und Vereinsfarbe auflösen (+ optionale Live-Display-Overrides)
         cur_club_id = getattr(playbook, "home_team" if team_prefix == "home" else "away_team", "werder_bremen")
         p_num = None
         c_rgb = (27, 127, 73)
@@ -345,6 +345,15 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
                 p_num = p_data.get("number")
         except Exception:
             pass
+        _disp_ov = getattr(playbook, "player_display_overrides", None)
+        if _disp_ov:
+            from pipeline.core.live_ingest_helpers import normalize_display_overrides
+            _ov_entry = normalize_display_overrides(_disp_ov).get(str(p_id).lower().strip())
+            if _ov_entry:
+                if _ov_entry.get("name"):
+                    display_name = str(_ov_entry["name"]).upper().strip()
+                if _ov_entry.get("number") is not None:
+                    p_num = int(_ov_entry["number"])
         if p_num is None:
             p_num = 1 if i == 0 else (i + 1)
         
@@ -804,7 +813,13 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
                 pass
         return default_col
 
+    from pipeline.core.live_ingest_helpers import normalize_display_overrides
+    _side_disp_ov = normalize_display_overrides(getattr(playbook, "player_display_overrides", None))
+
     def _load_player_number(club_id: str, pid: str, idx: int) -> int:
+        _ov = _side_disp_ov.get(str(pid).lower().strip())
+        if _ov and _ov.get("number") is not None:
+            return int(_ov["number"])
         p_path = _BASE_DIR.parent / "config" / "players" / club_id / f"{pid}.json"
         if p_path.is_file():
             try:
@@ -814,6 +829,12 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             except Exception:
                 pass
         return 1 if idx == 0 else (idx + 1)
+
+    def _resolve_side_disp_name(pid: str) -> str:
+        _ov = _side_disp_ov.get(str(pid).lower().strip())
+        if _ov and _ov.get("name"):
+            return str(_ov["name"]).upper().strip()
+        return pid.replace("default_", "").upper().replace("_", " ")
 
     side_players_meta = []
     home_gk_x = None
@@ -853,7 +874,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "z_index": z_index,
             "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
         })
-        disp_name = p_id.replace("default_", "").upper().replace("_", " ")
+        disp_name = _resolve_side_disp_name(p_id)
         side_players_meta.append({
             "side": "home", "idx": i, "p_id": p_id, "display_name": disp_name,
             "off_x": float(off_x), "off_y": float(off_y), "scale_mul": float(scale_mul),
@@ -898,7 +919,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "z_index": z_index,
             "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
         })
-        disp_name = p_id.replace("default_", "").upper().replace("_", " ")
+        disp_name = _resolve_side_disp_name(p_id)
         side_players_meta.append({
             "side": "away", "idx": i, "p_id": p_id, "display_name": disp_name,
             "off_x": float(off_x), "off_y": float(off_y), "scale_mul": float(scale_mul),

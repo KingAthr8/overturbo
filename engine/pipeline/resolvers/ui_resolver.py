@@ -119,16 +119,28 @@ KNOWN_PLAYER_NAMES: dict[str, str] = {
     "kane": "HARRY KANE",
 }
 
-def resolve_player_full_name(player_id: str, club_id: str = "", base_dir: Path | None = None) -> str:
+def resolve_player_full_name(
+    player_id: str,
+    club_id: str = "",
+    base_dir: Path | None = None,
+    display_overrides: dict[str, Any] | None = None,
+) -> str:
     """
     Löst Spieler-IDs (z.B. 'fullkrug') in druckreife TV-Namen auf (z.B. 'NICLAS FÜLLKRUG').
     Prüft:
+    0. Explizite `player_display_overrides` (Live-Feed / Proxy-Spieler)
     1. Statische SSOT-Tabelle bekannter Stars
     2. config/clubs/<club_id>.json (player_names / display_names)
     3. config/players/<club_id>/<player_id>.json (full_name / display_name)
     4. Fallback auf formatierten ID-String.
     """
     pid = str(player_id or "").lower().strip()
+    if display_overrides:
+        from pipeline.core.live_ingest_helpers import normalize_display_overrides
+        _ov_key = pid[len("player_"):] if pid.startswith("player_") else pid
+        _ov = normalize_display_overrides(display_overrides).get(_ov_key)
+        if _ov and _ov.get("name"):
+            return str(_ov["name"]).upper().strip()
     if pid in KNOWN_PLAYER_NAMES:
         return KNOWN_PLAYER_NAMES[pid]
     if base_dir and club_id:
@@ -369,7 +381,8 @@ def get_or_create_creator_lower_third_seq(
     from PIL import Image, ImageDraw, ImageFont
     s_score = score_display.replace(" ", "")
     s_tag = (creator_brand_tag or "")
-    slug = f"lt_{scoring_team}_{player_id}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
+    s_name = re.sub(r"[^a-zA-Z0-9_-]", "", str(scorer_full_name or ""))[:28]
+    slug = f"lt_{scoring_team}_{player_id}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
     cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
     target_pattern = cache_dir / "%04d.png"
@@ -540,16 +553,11 @@ def build_creator_broadcast_elements(
         "loop": True,
     })
 
-    # 2. Dynamic Clock
+    # 2. Dynamic Clock (inkl. Live-API-Formate "53'", "53", "53:00", "90+2'", "45+1'")
     if show_clock:
-        time_parts = str(mc.get("time_str", "46:00")).split(":")
-        try:
-            mins = int(time_parts[0])
-            secs = int(time_parts[1]) if len(time_parts) > 1 else 0
-            total_seconds = mins * 60 + secs
-        except Exception:
-            total_seconds = 46 * 60
-        clock_expr = f"%{{eif\\:floor(({total_seconds}+t)/60)\\:d\\:2}}\\:%{{eif\\:floor({total_seconds}+t-60*floor(({total_seconds}+t)/60))\\:d\\:2}}"
+        from pipeline.core.live_ingest_helpers import build_scoreboard_clock_drawtext
+        clk_spec = build_scoreboard_clock_drawtext(mc.get("time_str"), default_minutes=0)
+        clock_expr = clk_spec["text"]
         clk_cx = sb_x + int(85 * s)
         clk_cy = sb_y + int(48 * s)
         ui_elements.append({
@@ -742,7 +750,10 @@ def build_creator_broadcast_elements(
                 actual_pid = scorer_raw
 
             team_for_scorer = away_team if is_away_scorer else home_team
-            scorer_full_name = resolve_player_full_name(actual_pid, team_for_scorer, base_dir)
+            display_overrides = render_cfg.get("player_display_overrides")
+            scorer_full_name = resolve_player_full_name(
+                actual_pid, team_for_scorer, base_dir, display_overrides=display_overrides
+            )
 
             club_accent_color = "#E32219" if "stuttgart" in team_for_scorer else "#1B7F49"
             cfile = base_dir / "config" / "clubs" / f"{team_for_scorer}.json"
@@ -881,7 +892,10 @@ def build_goal_lower_third(
         or render_cfg.get("player_shooter")
         or "NICLAS FÜLLKRUG"
     )
-    scorer_full_name = resolve_player_full_name(scorer_id, scoring_team, base_dir)
+    display_overrides = render_cfg.get("player_display_overrides")
+    scorer_full_name = resolve_player_full_name(
+        scorer_id, scoring_team, base_dir, display_overrides=display_overrides
+    )
 
     # Spielminute (z.B. aus match_context.time_str "46'")
     time_str = mc.get("time_str") or mc.get("minute") or "46'"
@@ -1626,24 +1640,17 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             ui_elements.append({"type": "overlay", "src": sb_bg_path.as_posix(), "x": str(sb_x_offset), "y": str(sb_y_offset)})
             
         if show_clock:
+            from pipeline.core.live_ingest_helpers import build_scoreboard_clock_drawtext
             cfg = sb_cfg.get("clock", {"center_x": 130.0, "center_y": 36.5, "fontsize": "44", "color": "black"})
-            time_parts = mc.get("time_str", "00:00").split(":")
-            if len(time_parts) == 2:
-                try:
-                    mins = int(time_parts[0])
-                    secs = int(time_parts[1])
-                    total_seconds = mins * 60 + secs
-                except ValueError:
-                    total_seconds = 0
-                
-                text_expr = f"%{{eif\\:floor(({total_seconds}+t)/60)\\:d\\:2}}\\:%{{eif\\:floor({total_seconds}+t-60*floor(({total_seconds}+t)/60))\\:d\\:2}}"
-                tx, ty = resolve_text_pos(cfg, 130.0, 36.5)
-                ui_elements.append({
-                    "type": "drawtext", "fontfile": font_path,
-                    "text": text_expr,
-                    "fontcolor": cfg.get("color", "black"), "fontsize": str(cfg.get("fontsize", 44)),
-                    "x": off_x(tx), "y": off_y(ty)
-                })
+            clk_spec = build_scoreboard_clock_drawtext(mc.get("time_str"), default_minutes=0)
+            text_expr = clk_spec["text"]
+            tx, ty = resolve_text_pos(cfg, 130.0, 36.5)
+            ui_elements.append({
+                "type": "drawtext", "fontfile": font_path,
+                "text": text_expr,
+                "fontcolor": cfg.get("color", "black"), "fontsize": str(cfg.get("fontsize", 44)),
+                "x": off_x(tx), "y": off_y(ty)
+            })
         
         if show_team_names:
             cfg = sb_cfg.get("home_team_text", {"center_x": 388.5, "center_y": 341.0, "fontsize": "26"})

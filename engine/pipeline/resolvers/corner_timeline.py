@@ -621,7 +621,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         followup_actor = "striker"
     if is_cut_inside and followup_actor == "striker":
         followup_actor = "attacker"
-    followup_action = getattr(playbook, "followup_action", "volley")
+    followup_action = str(getattr(playbook, "followup_action", "volley") or "volley").lower()
+    followup_foot = str(getattr(playbook, "followup_foot", "auto") or "auto").lower()
     followup_player = getattr(playbook, "followup_player", "")
     followup_target_str = getattr(playbook, "followup_target", "goal_right_corner")
     f_ball_tx = ball_tx
@@ -630,13 +631,29 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     followup_flight_dur = 0.48
     t_rebound_contact = t_goal + 0.75
     rebound_target_height_z = 0.0
+    f_dist_m = 9.0
+    reb_x = ball_tx
+    reb_y = float(bt.get("ball_ty_low", ball_ty))
+    rebound_anchor_screen = None
 
     if not playbook.is_goal:
         pitch_y_far = float(bg_ctx.get("player_projection", {}).get("y_far", 944.0)) if bg_ctx else 944.0
         pitch_y_near = float(bg_ctx.get("player_projection", {}).get("y_near", 1317.0)) if bg_ctx else 1317.0
         _default_reb_y_cor = round(min(pitch_y_near - 25.0, max(pitch_y_far + 40.0, float(bt.get("ball_ty_low", ball_ty)) + 15.0)), 2) if is_side_view else 805.0
-        reb_x = float(rebound_anchor.get("x", ball_tx)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor) else ball_tx
-        reb_y = float(rebound_anchor.get("y", _default_reb_y_cor)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "y" in rebound_anchor) else _default_reb_y_cor
+        if rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor and "y" in rebound_anchor:
+            _rx_raw = float(rebound_anchor["x"])
+            _ry_raw = float(rebound_anchor["y"])
+            if abs(_rx_raw) <= 60.0 and abs(_ry_raw) <= 40.0:
+                reb_x, reb_y = pitch.logical_to_screen(_rx_raw, _ry_raw)
+                reb_x, reb_y = round(float(reb_x), 2), round(float(reb_y), 2)
+            else:
+                reb_x, reb_y = _rx_raw, _ry_raw
+            if is_side_view and reb_y < pitch_y_far:
+                reb_y = round(min(pitch_y_near - 25.0, max(pitch_y_far + 40.0, float(bt.get("ball_ty_low", ball_ty)) + 15.0)), 2)
+            rebound_anchor_screen = {"x": reb_x, "y": reb_y}
+        else:
+            reb_x = ball_tx
+            reb_y = _default_reb_y_cor
 
         f_bt = resolve_ball_target(
             target_lower=followup_target_str.lower(),
@@ -665,6 +682,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             followup_flight_dur = 0.48
 
         if block_dir == "ins_feld" and has_followup:
+            is_left_f = followup_foot in ("left", "l")
             if followup_action == "header":
                 f_act_id = "header"
                 f_act_dur = get_action_duration("header", 2.333)
@@ -672,19 +690,25 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 base_reb_dur = 1.25
                 deflect_speed = 9.5
             elif followup_action == "receive":
-                f_act_id = "receive_r"
-                f_act_dur = get_action_duration("receive_r", 1.000)
+                f_act_id = "receive_l" if is_left_f else "receive_r"
+                f_act_dur = get_action_duration(f_act_id, 1.000)
                 f_contact_sec = 15.0 / 30.0
                 base_reb_dur = 0.90
                 deflect_speed = 11.5
-            else:  # volley
-                f_act_id = "powershot_r"
-                f_act_dur = get_action_duration("powershot_r", 1.333)
+            elif followup_action == "tap_in":
+                f_act_id = "pass_l" if is_left_f else "pass_r"
+                f_act_dur = get_action_duration(f_act_id, 1.000)
+                f_contact_sec = 13.0 / 30.0
+                base_reb_dur = 0.85
+                deflect_speed = 11.5
+            else:  # volley / power / finesse
+                f_act_id = "powershot_l" if is_left_f else "powershot_r"
+                f_act_dur = get_action_duration(f_act_id, 1.333)
                 f_contact_sec = 13.0 / 30.0
                 base_reb_dur = 0.95
                 deflect_speed = 11.5
 
-            freeze_dur = 1.2 if followup_action in ("volley", "header") else 0.8
+            freeze_dur = 1.2 if followup_action != "receive" else 0.8
 
             # Calculate physical rebound deflection flight duration to the rebound anchor
             if hasattr(pitch, "screen_to_logical"):
@@ -718,7 +742,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             rebound_target_height_z = round(abs(c_off_y), 2)
 
             if followup_actor == "striker":
-                # Der Striker führt den Nachschuss selbst aus (Flankenabnehmer)
+                # Der Striker führt den Nachschuss selbst aus (Same-Player: Kopfball -> Lauf -> Nachschuss!)
                 dx = round(target_root_x - striker_arr_x, 2)
                 dy = round(target_root_y - striker_arr_y, 2)
                 dist = math.hypot(dx, dy)
@@ -730,7 +754,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 if t_act_start < t_finish_end + min_run_gap:
                     t_act_start = round(t_finish_end + min_run_gap, 3)
                     t_reb_arrive = round(t_act_start + f_contact_sec, 3)
-                    t_rebound_contact = t_reb_arrive
+                t_rebound_contact = t_reb_arrive
 
                 t_sprint_start = round(t_act_start - sprint_dur, 3)
                 if t_sprint_start < t_finish_end:
@@ -744,10 +768,16 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             t_rebound_contact = round(t_goal + 0.75, 3)
 
     # ── Total Duration & Base Timeline Initialisieren ────────────────────────
+    is_followup_goal = bool(not playbook.is_goal and block_dir == "ins_feld" and has_followup and followup_action != "receive")
+    t_followup_goal = round(t_rebound_contact + followup_flight_dur, 3) if is_followup_goal else 0.0
     if playbook.is_goal:
         total_duration = round(t_goal + 4.5, 2)
+    elif is_followup_goal:
+        # Dynamisch vollständige Kette inkl. Jubel/Wipe-Puffer nach Nachschuss-Tor!
+        req_total = max(t_act_start + f_act_dur + freeze_dur, t_followup_goal + 3.2)
+        total_duration = round(req_total, 2)
     elif block_dir == "ins_feld" and has_followup:
-        req_total = max(t_act_start + f_act_dur + freeze_dur, t_rebound_contact + 1.6) if followup_action in ("volley", "header") else (t_act_start + f_act_dur + freeze_dur)
+        req_total = t_act_start + f_act_dur + freeze_dur
         total_duration = round(req_total, 2)
     else:
         total_duration = round(t_goal + 3.0, 2)
@@ -1299,7 +1329,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         "f_ball_ty": f_ball_ty if (block_dir == "ins_feld" and has_followup) else bt["ball_ty"],
         "f_ball_ty_low": f_ball_ty_low if (block_dir == "ins_feld" and has_followup) else bt.get("ball_ty_low", bt["ball_ty"]),
         "followup_flight_duration": followup_flight_dur,
-        "rebound_anchor": rebound_anchor,
+        "rebound_anchor": rebound_anchor_screen if rebound_anchor_screen is not None else rebound_anchor,
         "rebound_target_height_z": rebound_target_height_z if (block_dir == "ins_feld" and has_followup) else None,
         "rebound_cfg": _corner_rebound,
         "t_rebound_contact": t_rebound_contact if not playbook.is_goal else (t_goal + 0.75),
@@ -2225,8 +2255,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "zoom": zoom_strength + 0.15,
                 "ease": "ease_in_out"
             })
-            if followup_action in ("volley", "header"):
-                t_f_goal = round(t_rebound_contact + 0.50, 3)
+            if followup_action != "receive":
+                t_f_goal = round(t_rebound_contact + followup_flight_dur, 3)
                 cam_track.append({
                     "t": t_f_goal,
                     "x": round((f_ball_tx + reb_x) / 2.0, 2),
@@ -2293,6 +2323,35 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "scoring_player": scorer_pid,
             "distance_m": dist_m,
             "finish_label": finish_lbl,
+        }
+        tl["render"]["goal_event"] = tl["goal_event"]
+    elif is_followup_goal:
+        scoring_team = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "")
+        if followup_actor == "striker":
+            f_scorer_pid = getattr(playbook.cast, "striker", "") or "player_striker"
+        else:
+            f_scorer_pid = (
+                (followup_player or "").strip()
+                or getattr(playbook.cast, "attacker", "")
+                or getattr(playbook.cast, "striker", "")
+                or "player_attacker"
+            )
+        f_lbl = (
+            "KOPFBALL"
+            if followup_action == "header"
+            else ("ABSTAUBER" if followup_action == "tap_in" else "NACHSCHUSS")
+        )
+        tl["goal_event"] = {
+            "is_goal": True,
+            "t_goal": round(t_followup_goal, 3),
+            "t_shot": round(t_rebound_contact, 3),
+            "target": followup_target_str,
+            "scoring_team": scoring_team or "home",
+            "scorer_id": f_scorer_pid,
+            "scoring_player": f_scorer_pid,
+            "distance_m": round(float(f_dist_m), 1),
+            "finish_label": f_lbl,
+            "is_rebound_goal": True,
         }
         tl["render"]["goal_event"] = tl["goal_event"]
 

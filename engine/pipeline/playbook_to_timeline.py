@@ -152,6 +152,11 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     tl["render"]["celebration_transition"] = str(
         getattr(pb, "celebration_transition", playbook_data.get("celebration_transition", "wipe")) or "wipe"
     )
+    _display_ov = getattr(pb, "player_display_overrides", None)
+    if _display_ov is None and isinstance(playbook_data, dict):
+        _display_ov = playbook_data.get("player_display_overrides")
+    if _display_ov:
+        tl["render"]["player_display_overrides"] = _display_ov
 
     # Resolve UI elements here so it is part of the final timeline
     assets_root = Path(paths_cfg["assets_root"])
