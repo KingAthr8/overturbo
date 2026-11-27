@@ -2252,6 +2252,17 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             )
             state.entity_views[def_actor] = def_view
 
+            from pipeline.core.action_library import has_rendered_action_sprite
+
+            def_cfg = load_player_config(def_actor, ctx.project_root)
+            def_club = def_cfg.get("club_id") or getattr(ctx.playbook, "defending_team", None) or getattr(ctx.playbook, "away_team", "") or ""
+            def_kit = def_cfg.get("kit_id") or getattr(ctx.playbook, "away_kit", "away") or "away"
+
+            use_chest_block = (
+                deflect_style in ("chest_block", "block_chest_turn", "wall_block")
+                or (deflect_style == "auto" and bool(bt.get("is_high", False)))
+            )
+
             if deflect_style == "slide_tackle":
                 # Explizite Grätsche: contact_frame=18 (0.60s) exakt auf t_deflect synchronisiert!
                 slide_contact_sec = 18.0 / 30.0
@@ -2260,8 +2271,25 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 block_action = "slide_tackle"
                 start_block_x = deflect_x - 35.0 if bt["target_side"] == "right" else deflect_x + 35.0
                 start_block_y = deflect_ground_y - 15.0 if ctx.is_front else deflect_ground_y
+            elif use_chest_block:
+                # Paket F1: Halbhoher/hoher Oberkörper-Abdrehblock (block_chest_turn_r / _l, contact_frame=12 -> 0.40s)
+                # mit sicherem Fallback auf receive_r/l, falls Sprite noch nicht gerendert vorliegt.
+                cand_chest_act = "block_chest_turn_r" if bt["target_side"] == "right" else "block_chest_turn_l"
+                if has_rendered_action_sprite(ctx.project_root, def_club, def_kit, def_actor, cand_chest_act, view=def_view):
+                    block_action = cand_chest_act
+                    block_contact_sec = 12.0 / 30.0
+                    t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
+                    t_block_dur = get_action_duration(block_action, 43.0 / 30.0)
+                    deflect_y = round(deflect_ground_y - 46.0, 1)  # Brust-/Oberkörperhöhe
+                else:
+                    block_action = "receive_r" if bt["target_side"] == "right" else "receive_l"
+                    block_contact_sec = 15.0 / 30.0
+                    t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
+                    t_block_dur = get_action_duration(block_action, 1.00)
+                start_block_x = deflect_x - 18.0 if bt["target_side"] == "right" else deflect_x + 18.0
+                start_block_y = deflect_ground_y - 6.0 if ctx.is_front else deflect_ground_y
             else:
-                # Standard "body_block": Natürliches Ausfall-/Abdrehmanöver (receive_r / receive_l)
+                # Standard "body_block": Natürliches tiefes Fuß-/Schienbein-Blockmanöver (receive_r / receive_l)
                 # mit contact_frame=15 (0.50s) exakt auf t_deflect synchronisiert!
                 block_action = "receive_r" if bt["target_side"] == "right" else "receive_l"
                 block_contact_sec = 15.0 / 30.0
@@ -2630,14 +2658,28 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         t_start = state.entity_end_times.get(actor, state.current_time)
 
     if not is_rebound_run_in:
+        raw_speed = float(step.speed or 5.5)
         if step.duration:
             dur = float(step.duration)
         else:
-            raw_speed = float(step.speed or 5.5)
             speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
             dur = round(max(0.35, dist_px / max(10.0, speed_px)), 3)
 
-    action_id = step.action_override or ("idle" if dist_px < 5.0 else "fast_run")
+    if step.action_override:
+        action_id = step.action_override
+    elif dist_px < 5.0:
+        action_id = "idle"
+    else:
+        action_id = "fast_run"
+        # Paket F1: Moderater Off-Ball Support-Lauf (<= 4.3 m/s) nutzt 'jog' statt 'fast_run',
+        # sofern der Sprite gerendert vorliegt; sonst automatischer Fallback auf 'fast_run'.
+        if not has_ball and not is_rebound_run_in and raw_speed <= 4.3:
+            from pipeline.core.action_library import has_rendered_action_sprite
+            act_cfg = load_player_config(actor, ctx.project_root)
+            act_club = act_cfg.get("club_id") or getattr(ctx.playbook, "home_team", "") or ""
+            act_kit = act_cfg.get("kit_id") or getattr(ctx.playbook, "home_kit", "home") or "home"
+            if has_rendered_action_sprite(ctx.project_root, act_club, act_kit, actor, "jog"):
+                action_id = "jog"
 
     # Blickrichtung: Striktes Regisseur-Override, falls gewählt!
     prev_view = state.entity_views.get(actor, "CAM_back")

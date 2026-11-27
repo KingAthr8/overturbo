@@ -184,7 +184,12 @@ def _extract_corridor_segments(
             t0 = act.get("t_start")
             routes = act.get("routes", [])
             # Scorer celebration & deflection/tackle blocks must always stay in exclusion corridor
-            is_block_act = ("slide_tackle" in act_id) or (is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r", "disappointed"))
+            is_block_act = ("slide_tackle" in act_id) or (
+                is_deflected_tl
+                and not is_gk
+                and not is_scorer
+                and act_id in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r", "disappointed")
+            )
             skip_for_time = (not is_scorer and not is_block_act and max_hero_t is not None and t0 is not None and float(t0) >= max_hero_t)
 
             if len(routes) >= 2:
@@ -204,11 +209,11 @@ def _extract_corridor_segments(
                 end_x, end_y = cur_x, cur_y
 
             # Volle Silhouetten-Exklusion fuer Grätschen (slide_tackle ~170px horizontal)
-            # und Deflection-Verteidiger (body_block / receive_l/r ~135px horizontal)
+            # und Deflection-Verteidiger (body_block / receive_l/r / block_chest_turn_l/r ~135px horizontal)
             # (einzelnes horizontales Segment ohne Kreuz-Sattelpunkt!)
             if "slide_tackle" in act_id:
                 segments.append((end_x - 170.0, end_y, end_x + 170.0, end_y))
-            elif is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r"):
+            elif is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r"):
                 segments.append((end_x - 135.0, end_y, end_x + 135.0, end_y))
 
             cur_x, cur_y = end_x, end_y
@@ -339,7 +344,16 @@ class _BehaviourTrack:
       'Anlauf-Zucken' durch bind_idle_to_run-Bridges.
     """
 
-    def __init__(self, pitch: Any, view_id: str, spawn_s: Tuple[float, float], spawn_l: Tuple[float, float], idle_view: str):
+    def __init__(
+        self,
+        pitch: Any,
+        view_id: str,
+        spawn_s: Tuple[float, float],
+        spawn_l: Tuple[float, float],
+        idle_view: str,
+        idle_action: str = "idle",
+        run_action: str = "fast_run",
+    ):
         self.pitch = pitch
         self.view_id = view_id
         self.spawn_s = spawn_s
@@ -347,6 +361,8 @@ class _BehaviourTrack:
         self.off = (0.0, 0.0)
         self.t = 0.0
         self.view = idle_view
+        self.idle_action = idle_action
+        self.run_action = run_action
         self.running = False
         self._prev_l = spawn_l
         self.actions: List[Dict[str, Any]] = []
@@ -417,16 +433,22 @@ class _BehaviourTrack:
         self._append("run_to_idle", _RUN_TO_IDLE_DUR, self.view, dx, dy)
         self.running = False
 
-    def hold_until(self, t_end: float, look_target: Optional[Tuple[float, float]] = None) -> None:
+    def hold_until(
+        self,
+        t_end: float,
+        look_target: Optional[Tuple[float, float]] = None,
+        action_override: Optional[str] = None,
+    ) -> None:
         if self.running:
             self.stop()
         if look_target is not None:
             self.look_at(look_target)
+        hold_act = action_override or self.idle_action
         rem = t_end - self.t
         if rem > 0.04:
             if (
                 self.actions
-                and self.actions[-1].get("action_id") == "idle"
+                and self.actions[-1].get("action_id") == hold_act
                 and self.actions[-1].get("view") == self.view
                 and abs(float((self.actions[-1].get("routes") or [{}])[-1].get("x", 0.0))) < 1e-3
                 and abs(float((self.actions[-1].get("routes") or [{}])[-1].get("y", 0.0))) < 1e-3
@@ -440,10 +462,17 @@ class _BehaviourTrack:
                 ]
                 self.t = round(float(last.get("t_start", 0.0)) + new_dur, 3)
             else:
-                self._append("idle", rem, self.view, loop=True)
+                self._append(hold_act, rem, self.view, loop=True)
 
-    def run_to(self, t_start: float, target_l: Tuple[float, float], speed_mps: float, t_latest_end: Optional[float] = None) -> None:
-        """Sprint zum Ziel; die letzte Strecke wird vom Auslauf (run_to_idle) abgedeckt."""
+    def run_to(
+        self,
+        t_start: float,
+        target_l: Tuple[float, float],
+        speed_mps: float,
+        t_latest_end: Optional[float] = None,
+        run_action_override: Optional[str] = None,
+    ) -> None:
+        """Sprint oder Jog zum Ziel; die letzte Strecke wird vom Auslauf (run_to_idle) abgedeckt."""
         # Mindest-Idle vor dem Lauf, damit die Hub-Bridge (bind_idle_to_run) sauber herausgeschnitten werden kann
         if self.running:
             self.stop()
@@ -463,7 +492,8 @@ class _BehaviourTrack:
         dx, dy = self._screen_delta_to(run_end_l)
         self._prev_l = self.pos_l
         self.pos_l = run_end_l
-        self._append("fast_run", dur, self.view, dx, dy, loop=True)
+        eff_run_act = run_action_override or self.run_action
+        self._append(eff_run_act, dur, self.view, dx, dy, loop=True)
         self.running = True
 
     def finish(self, action_id: str, t_start: float, total: float, look_target: Optional[Tuple[float, float]] = None) -> None:
@@ -735,7 +765,7 @@ def inject_ambient_actors(
                         cy += float(rts[-1].get("y", 0.0))
                     if "slide_tackle" in aid_l:
                         block_exclusion_zones.append((cx, cy, 175.0))
-                    elif is_deflected_scene and not is_gk_ent and not is_sc_ent and aid_l in ("receive_l", "receive_r"):
+                    elif is_deflected_scene and not is_gk_ent and not is_sc_ent and aid_l in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r"):
                         block_exclusion_zones.append((cx, cy, 135.0))
                 if math.hypot(cx - ex_x, cy - ex_y) > 5.0:
                     existing_spawn_positions.append((cx, cy))
@@ -1024,6 +1054,8 @@ def inject_ambient_actors(
     track_speed = float(beh_cfg.get("track_back_speed_mps", 6.2))
 
     # ── Pass 2: Verhalten ──────────────────────────────────────────────────
+    from pipeline.core.action_library import has_rendered_action_sprite
+
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
         seed = f"{slot.get('slot_id', idx)}|{p['pid']}"
@@ -1036,7 +1068,21 @@ def inject_ambient_actors(
             coord_system="screen",
             use_eight_way=True,
         )
-        trk = _BehaviourTrack(pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view)
+        # Paket F1: Im offenen Spiel nutzen ball-/strafraumnahe Verteidiger aktive Jockey-Haltung
+        # (jockey_defend), sofern der Sprite gerendert vorliegt; ansonsten sicherer Fallback auf idle.
+        ambient_idle_act = "idle"
+        if playbook_type == "open_play" and role == "defender":
+            d_ball_m = math.hypot(p["pos_l"][0] - ball_l[0], p["pos_l"][1] - ball_l[1])
+            d_goal_m = abs(goal_x - p["pos_l"][0])
+            if (d_ball_m <= 20.0 or d_goal_m <= 22.0) and has_rendered_action_sprite(
+                project_root, p["club"], p["kit"], p["pid"], "jockey_defend", view=idle_view
+            ):
+                ambient_idle_act = "jockey_defend"
+
+        trk = _BehaviourTrack(
+            pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view,
+            idle_action=ambient_idle_act,
+        )
         flight_look = striker_contact_l or goal_center_l
 
         # Phase B: Reaktion auf den Schuss / die Flanke

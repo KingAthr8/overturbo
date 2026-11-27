@@ -189,6 +189,89 @@ def assert_action_assets_available(
     )
 
 
+_RENDERED_ACTION_CACHE: Dict[Tuple[str, str, str, str, str, str], bool] = {}
+
+
+def clear_rendered_action_cache() -> None:
+    """Clears the in-process sprite existence lookup cache (primarily for tests)."""
+    _RENDERED_ACTION_CACHE.clear()
+
+
+def has_rendered_action_sprite(
+    project_root: Optional[Path | str],
+    club_id: str,
+    kit_id: str,
+    player_id: str,
+    action_id: str,
+    view: Optional[str] = None,
+) -> bool:
+    """
+    Fast, cached existence check for pre-rendered action sprites on disk.
+    Used by resolvers to safely activate newly added actions (e.g. jog, jockey_defend,
+    block_chest_turn_l/r) only when sprites exist, falling back cleanly otherwise.
+    """
+    root = _resolve_project_root(project_root)
+    c_id = str(club_id or "").strip()
+    k_id = str(kit_id or "").strip()
+    p_id = str(player_id or "").strip()
+    a_id = str(action_id or "").strip()
+    v_id = str(view or "").strip()
+    if not p_id or not a_id:
+        return False
+
+    cache_key = (str(root), c_id, k_id, p_id, a_id, v_id)
+    cached = _RENDERED_ACTION_CACHE.get(cache_key)
+    if cached is not None:
+        return cached
+
+    assets_actions = root / "assets" / "actions"
+    kits_to_try: List[str] = []
+    if k_id:
+        kits_to_try.append(k_id)
+    for alt in ("home", "away", "third"):
+        if alt not in kits_to_try:
+            kits_to_try.append(alt)
+
+    candidate_act_dirs: List[Path] = []
+    if c_id:
+        for k in kits_to_try:
+            candidate_act_dirs.append(assets_actions / c_id / k / p_id / a_id)
+        candidate_act_dirs.append(assets_actions / c_id / p_id / a_id)
+    candidate_act_dirs.append(assets_actions / p_id / a_id)
+
+    found = False
+    for act_dir in candidate_act_dirs:
+        if not act_dir.is_dir():
+            continue
+        if v_id:
+            cam_dir = act_dir / v_id
+            if cam_dir.is_dir():
+                try:
+                    for entry in os.scandir(cam_dir):
+                        if entry.is_file() and entry.name.lower().endswith((".webp", ".png")) and entry.stat().st_size >= 32:
+                            found = True
+                            break
+                except OSError:
+                    pass
+        else:
+            try:
+                for sub in os.scandir(act_dir):
+                    if sub.is_dir() and sub.name.startswith("CAM_"):
+                        for entry in os.scandir(sub.path):
+                            if entry.is_file() and entry.name.lower().endswith((".webp", ".png")) and entry.stat().st_size >= 32:
+                                found = True
+                                break
+                    if found:
+                        break
+            except OSError:
+                pass
+        if found:
+            break
+
+    _RENDERED_ACTION_CACHE[cache_key] = found
+    return found
+
+
 def audit_player_action_library(
     club: str,
     kit: str,

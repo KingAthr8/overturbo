@@ -847,6 +847,8 @@ def resolve_freeze_frame_ambient_actors(
         enforce_freeze_frame_corridor_exclusion(all_trajs, pitch, corridor_segs, min_dist_m=MIN_CORRIDOR_CLEARANCE_M)
         enforce_pairwise_actor_separation(all_trajs, pitch, min_dist_m=2.4)
 
+    from pipeline.core.action_library import has_rendered_action_sprite
+
     for idx, traj in enumerate(all_trajs):
         p0_l = traj["p0_l"]
         p1_l = traj["p1_l"]
@@ -860,9 +862,9 @@ def resolve_freeze_frame_ambient_actors(
         actions: List[Dict[str, Any]] = []
 
         is_designated_runner = (idx in runner_rank_map)
+        dist_m = _dist_2d(p0_l, p1_l)
+        d_to_box = math.hypot(p0_l[0] - box_target_l[0], p0_l[1] - box_target_l[1])
         if is_designated_runner:
-            dist_m = _dist_2d(p0_l, p1_l)
-            d_to_box = math.hypot(p0_l[0] - box_target_l[0], p0_l[1] - box_target_l[1])
             if dist_m < 1.2 and d_to_box > 14.0:
                 is_designated_runner = False
 
@@ -884,10 +886,24 @@ def resolve_freeze_frame_ambient_actors(
                 use_eight_way=True,
             )
 
-            # 1. Pre-Run Idle an s0 (Blick zum Ball)
+            # Paket F1: Moderate Support-Läufe (< 4.8 m/s) nutzen 'jog' statt aggressivem 'fast_run'
+            # (sofern Sprite gerendert vorhanden); echte Sprints (>= 4.8 m/s) bleiben 'fast_run'.
+            run_speed_mps = dist_m / max(0.35, run_dur)
+            run_act_id = (
+                "jog"
+                if (run_speed_mps < 4.8 and has_rendered_action_sprite(project_root, club, kit, pid, "jog", view=view_run))
+                else "fast_run"
+            )
+            pre_stand_act = (
+                "jockey_defend"
+                if (not is_teammate and d_to_box <= 18.0 and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_idle_pre))
+                else "idle"
+            )
+
+            # 1. Pre-Run Stand an s0 (Blick zum Ball; Verteidiger in Jockey-Haltung)
             if t_run_start > 0.0:
                 actions.append({
-                    "action_id": "idle",
+                    "action_id": pre_stand_act,
                     "view": view_idle_pre,
                     "t_start": 0.0,
                     "duration_sec": t_run_start,
@@ -899,11 +915,11 @@ def resolve_freeze_frame_ambient_actors(
                     ],
                 })
 
-            # 2. Fast Run zum Zielanker s1 (diagonaler Box-Crash in CAM_back_left/right)
+            # 2. Lauf zum Zielanker s1 (jog bei moderatem Tempo, fast_run bei Sprint)
             dx_run = round(s1[0] - s0[0], 2)
             dy_run = round(s1[1] - s0[1], 2)
             actions.append({
-                "action_id": "fast_run",
+                "action_id": run_act_id,
                 "view": view_run,
                 "t_start": t_run_start,
                 "duration_sec": run_dur,
@@ -915,7 +931,7 @@ def resolve_freeze_frame_ambient_actors(
                 ],
             })
 
-            # 3. Post-Run Standphase an s1 (Blick zum Tor)
+            # 3. Post-Run Standphase an s1 (Blick zum Tor; Verteidiger in Jockey-Haltung)
             view_phase2_s1 = _resolve_gaze_view(s1, goal_center_s)
             view_phase3_celeb_s1 = _resolve_gaze_view(s1, shooter_celeb_s)
             jitter = round(0.08 * (idx % 4) + 0.05, 3)
@@ -923,8 +939,13 @@ def resolve_freeze_frame_ambient_actors(
 
             if t_run_end < t_react_actual:
                 dur_hold = round(t_react_actual - t_run_end, 3)
+                post_stand_act = (
+                    "jockey_defend"
+                    if (not is_teammate and d_to_box <= 18.0 and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_phase2_s1))
+                    else "idle"
+                )
                 actions.append({
-                    "action_id": "idle",
+                    "action_id": post_stand_act,
                     "view": view_phase2_s1,
                     "t_start": t_run_end,
                     "duration_sec": dur_hold,
@@ -981,10 +1002,20 @@ def resolve_freeze_frame_ambient_actors(
             view_celeb = _resolve_gaze_view(s0, shooter_celeb_s)
             view_net = _resolve_gaze_view(s0, goal_center_s)
 
-            # Phase 1: Ruhiges Idle bis t_react_actual
+            # Phase 1: Aktive Jockey-Stellung für ball-/strafraumnahe Verteidiger (sofern gerendert), sonst ruhiges Idle
             dur_p1 = t_react_actual
+            d_to_ball_s = math.hypot(s0[0] - ball_s_shot[0], s0[1] - ball_s_shot[1])
+            p1_act = (
+                "jockey_defend"
+                if (
+                    not is_teammate
+                    and (d_to_box <= 22.0 or d_to_ball_s <= 460.0)
+                    and has_rendered_action_sprite(project_root, club, kit, pid, "jockey_defend", view=view_initial)
+                )
+                else "idle"
+            )
             actions.append({
-                "action_id": "idle",
+                "action_id": p1_act,
                 "view": view_initial,
                 "t_start": 0.0,
                 "duration_sec": dur_p1,

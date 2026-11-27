@@ -319,11 +319,11 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     Verifiziert, dass der Audit Werder Bremen mit 35 Spielern (30 Outfield * 37 + 5 GK * 20 = 1210 Actions)
     und VfB Stuttgart mit 36 Spielern (31 Outfield * 37 + 5 GK * 20 = 1247 Actions) exakt berechnet.
     """
-    # 1. Werder Bremen: 30 Outfield * 37 + 5 GK * 20 = 1210 Actions
+    # 1. Werder Bremen: 30 Outfield * 42 + 5 GK * 20 = 1360 Actions
     audit_wb = get_action_library_audit(club_id="werder_bremen", kit_type="away")
     summary_wb = audit_wb["summary"]
     assert summary_wb["total_players"] == 35, f"Expected 35 players, got {summary_wb['total_players']}"
-    assert summary_wb["total_required_actions"] == 1210, f"Expected 1210 actions, got {summary_wb['total_required_actions']}"
+    assert summary_wb["total_required_actions"] == 1360, f"Expected 1360 actions, got {summary_wb['total_required_actions']}"
 
     # Zähle Rollen
     wb_outfield = [p for p in audit_wb["players"] if p.get("role") == "outfield"]
@@ -333,13 +333,13 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     for g in wb_gk:
         assert g["total_actions"] == 20
     for p in wb_outfield:
-        assert p["total_actions"] == 37
+        assert p["total_actions"] == 42
 
-    # 2. VfB Stuttgart: 31 Outfield * 37 + 5 GK * 20 = 1247 Actions
+    # 2. VfB Stuttgart: 31 Outfield * 42 + 5 GK * 20 = 1402 Actions
     audit_vfb = get_action_library_audit(club_id="vfb_stuttgart", kit_type="away")
     summary_vfb = audit_vfb["summary"]
     assert summary_vfb["total_players"] == 36, f"Expected 36 players, got {summary_vfb['total_players']}"
-    assert summary_vfb["total_required_actions"] == 1247, f"Expected 1247 actions, got {summary_vfb['total_required_actions']}"
+    assert summary_vfb["total_required_actions"] == 1402, f"Expected 1402 actions, got {summary_vfb['total_required_actions']}"
 
     vfb_outfield = [p for p in audit_vfb["players"] if p.get("role") == "outfield"]
     vfb_gk = [p for p in audit_vfb["players"] if p.get("role") == "gk"]
@@ -348,7 +348,7 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     for g in vfb_gk:
         assert g["total_actions"] == 20
     for p in vfb_outfield:
-        assert p["total_actions"] == 37
+        assert p["total_actions"] == 42
 
 
 @pytest.mark.anyio
@@ -364,12 +364,12 @@ async def test_api_batch_prerender_strict_role_separation():
     bg = BackgroundTasks()
     outfield_acts = get_actions_for_role("outfield")
     gk_acts = get_actions_for_role("gk")
-    all_56_actions = list(set(outfield_acts + gk_acts))
-    assert len(all_56_actions) == 56
+    all_61_actions = list(set(outfield_acts + gk_acts))
+    assert len(all_61_actions) == 61
 
     req = {
         "player_ids": ["topp", "hein"],
-        "action_ids": all_56_actions,
+        "action_ids": all_61_actions,
         "views": ["CAM_front", "CAM_back"],
         "club_id": "werder_bremen",
         "kit_type": "away"
@@ -379,12 +379,12 @@ async def test_api_batch_prerender_strict_role_separation():
     assert res["status"] == "processing"
     assert "player_jobs" in res
     assert "total_actions" in res
-    assert res["total_actions"] == 57  # 37 for ducksch + 20 for zetterer (fast_run shared)
+    assert res["total_actions"] == 62  # 42 for outfield + 20 for gk (fast_run shared)
 
     topp_jobs = res["player_jobs"]["topp"]
     hein_jobs = res["player_jobs"]["hein"]
 
-    assert len(topp_jobs) == 37
+    assert len(topp_jobs) == 42
     assert len(hein_jobs) == 20
 
     # Verifiziere: Kein Feldspieler hat GK-spezifische Actions

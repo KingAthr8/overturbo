@@ -666,7 +666,7 @@ class PlayStep(BaseModel):
     victim_behavior: Optional[Literal["ground_freeze", "get_up"]] = "ground_freeze"
     gk_behavior: Optional[Literal["stay_on_line", "rush_out", "catch", "block", "claim_cross"]] = "stay_on_line"
     shot_modifier: Optional[str] = None
-    deflect_style: Optional[Literal["body_block", "slide_tackle"]] = None
+    deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     rebound_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
 
 
@@ -766,7 +766,7 @@ class OpenPlayPlaybook(BaseModel):
     passer_setup: Literal["flank_cross", "through_ball", "square_pass", "cutback", "solo_dribble", "wing_cross_left", "wing_cross_right", "none"] = "flank_cross"
     gk_behavior: Optional[Literal["stay_on_line", "rush_out", "catch", "block", "claim_cross"]] = "stay_on_line"
     shot_modifier: Optional[str] = "none"
-    deflect_style: Optional[Literal["body_block", "slide_tackle"]] = None
+    deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     striker_run: Literal["cut_inside", "run_into_box", "finesse_spin", "header_run", "stand_hold"] = "run_into_box"
     finish_type: Literal["finesse", "power", "volley", "header", "chip", "receive", "flying_header", "scissor_kick", "tap_in"] = "finesse"
     shooting_foot: Literal["auto", "right", "left"] = "auto"

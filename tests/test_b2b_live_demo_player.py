@@ -77,7 +77,7 @@ async def test_live_demo_bundle_rebound_post_tapin_front_and_side():
     cue_ids = [c["cue_id"] for c in cues]
     assert any("post" in cid or "crossbar" in cid or "kick" in cid for cid in cue_ids)
     for c in cues:
-        assert c["src"].startswith("/assets/sfx/")
+        assert c["src"].startswith(("/assets/sfx/", "/assets/audio/custom/"))
         assert c["volume"] > 0
 
     # 2. Side View

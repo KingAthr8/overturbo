@@ -144,7 +144,7 @@ def resolve_scorer_closeup_sprite(
     club_id: str,
     kit_id: str,
     player_id: str,
-    preferred_actions: Tuple[str, ...] = ("celebrate", "raise_arms"),
+    preferred_actions: Tuple[str, ...] = ("silly_jump_celebrate", "celebrate", "raise_arms"),
 ) -> Optional[Dict[str, Any]]:
     """
     Auto-detects the best frontal celebration sprite sequence for a scorer:
@@ -187,12 +187,21 @@ def resolve_scorer_closeup_sprite(
 
 
 def compute_sprite_alpha_bbox(sample_files: List[Path]) -> Tuple[int, int, Tuple[int, int, int, int]]:
-    """Samples up to 5 frames of a sprite sequence to compute the union alpha bounding box."""
+    """
+    Samples densely across the full sprite sequence (including jump apexes!) to compute
+    the union alpha bounding box so jumping celebrations like silly_jump_celebrate
+    never clip the player's head or raised arms at the top edge.
+    """
     if not sample_files:
         return 1024, 1080, (360, 340, 664, 760)
 
     n = len(sample_files)
-    pick_indices = sorted({0, n // 4, n // 2, (3 * n) // 4, n - 1})
+    if n <= 90:
+        # Sample every 2nd frame plus first and last -> guarantees catching every jump apex!
+        pick_indices = sorted(set(range(0, n, 2)) | {0, n - 1})
+    else:
+        max_samples = 32
+        pick_indices = sorted({int(round(i * (n - 1) / float(max_samples - 1))) for i in range(max_samples)})
     img_w, img_h = 1024, 1080
     min_x, min_y, max_x, max_y = 10**9, 10**9, 0, 0
     found = False
@@ -227,21 +236,25 @@ def compute_closeup_crop_and_placement(
     out_w: int,
     out_h: int,
     is_native_closeup: bool,
+    action_id: Optional[str] = None,
 ) -> Dict[str, int]:
     """
     Computes dynamic crop, target scale, and overlay (x, y) for the celebrating scorer.
     - CAM_closeup: native bust/upper-body framing (~1:1 resolution, crisp).
-    - CAM_front fallback: moderate waist/thigh-up crop (top ~78% of body) with capped upscale
-      so the ~200-250px face stays sharp and never looks over-stretched or blocky.
+    - CAM_front fallback: moderate waist/thigh-up crop (top ~78% of body, or ~86% with
+      extra top headroom for jump celebrations like `silly_jump_celebrate`) with capped
+      upscale so the ~200-250px face stays sharp and never clips at the jump apex.
     """
     bx0, by0, bx1, by1 = bbox
     bw = max(1, bx1 - bx0)
     bh = max(1, by1 - by0)
     is_portrait = out_h > out_w
+    is_jump_act = "jump" in str(action_id or "").lower()
 
     if is_native_closeup:
+        pad_top = 36 if is_jump_act else 24
         crop_x0 = max(0, bx0 - 24)
-        crop_y0 = max(0, by0 - 24)
+        crop_y0 = max(0, by0 - pad_top)
         crop_x1 = min(img_w, bx1 + 24)
         crop_y1 = min(img_h, by1 + 12)
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
@@ -249,17 +262,18 @@ def compute_closeup_crop_and_placement(
         target_h = int(out_h * (0.62 if is_portrait else 0.80))
         scale = min(1.45, target_h / float(crop_h))
     else:
-        # Moderate waist/upper-thigh-up crop (78% of full body height)
-        pad_x = max(36, int(bw * 0.16))
-        pad_top = max(22, int(bh * 0.08))
+        # Moderate waist/upper-thigh-up crop (78% standard; 86% + extra top headroom for jump apex!)
+        pad_x = max(36, int(bw * (0.18 if is_jump_act else 0.16)))
+        pad_top = max(32, int(bh * 0.10)) if is_jump_act else max(22, int(bh * 0.08))
+        bottom_frac = 0.86 if is_jump_act else 0.78
         crop_x0 = max(0, bx0 - pad_x)
         crop_x1 = min(img_w, bx1 + pad_x)
         crop_y0 = max(0, by0 - pad_top)
-        crop_y1 = min(img_h, by0 + int(bh * 0.78))
+        crop_y1 = min(img_h, by0 + int(bh * bottom_frac))
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
         # Moderate scale cap to prevent facial pixelation on 1024x1080 CAM_front sprites
-        desired_h = int(out_h * (0.50 if is_portrait else 0.72))
+        desired_h = int(out_h * ((0.56 if is_jump_act else 0.50) if is_portrait else (0.78 if is_jump_act else 0.72)))
         max_scale = 3.15 if is_portrait else 2.65
         scale = min(max_scale, desired_h / float(crop_h))
         # Also ensure width stays comfortably inside output frame
@@ -951,7 +965,9 @@ def apply_celebration_closeup_postpass(
 
     img_w, img_h, bbox = compute_sprite_alpha_bbox(sprite_info["sample_files"])
     framing = compute_closeup_crop_and_placement(
-        img_w, img_h, bbox, out_w, out_h, is_native_closeup=sprite_info["is_native_closeup"]
+        img_w, img_h, bbox, out_w, out_h,
+        is_native_closeup=sprite_info["is_native_closeup"],
+        action_id=sprite_info["action_id"],
     )
 
     # 2. Resolve or Generate Stadium Bokeh Backdrop (`assets/backgrounds/closeup/` -> fallback)

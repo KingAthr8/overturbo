@@ -289,7 +289,7 @@ class MatchEventPayload(BaseModel):
 
     # Special Goal Sequences (Deflected Shot, GK Rebound, Post Rebound)
     is_deflected: bool = False
-    deflect_style: Optional[Literal["body_block", "slide_tackle"]] = None
+    deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     is_rebound: bool = False
     initial_shot_outcome: Optional[Literal["gk_block", "miss_post", "rebound"]] = None
     initial_shooter_id: Optional[str] = None

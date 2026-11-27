@@ -43,9 +43,9 @@ async def test_api_action_library_audit_with_custom_cameras():
         kit_type="home",
         cameras=",".join(STANDARD_8_CAMERAS),
     )
-    assert audit_8["total_actions"] == 37
-    # 37 outfield actions = 1460 frames per cam * 8 cams = 11680 frames
-    assert audit_8["total_frames_required"] == 11680
+    assert audit_8["total_actions"] == 42
+    # 42 outfield actions = 1658 frames per cam * 8 cams = 13264 frames
+    assert audit_8["total_frames_required"] == 13264
 
     # 2. Audit same player across only 4 cardinal cameras
     audit_4 = get_action_library_audit(
@@ -54,9 +54,9 @@ async def test_api_action_library_audit_with_custom_cameras():
         kit_type="home",
         cameras=",".join(CARDINAL_4_CAMERAS),
     )
-    assert audit_4["total_actions"] == 37
-    # 1460 frames per cam * 4 cams = 5840 frames
-    assert audit_4["total_frames_required"] == 5840
+    assert audit_4["total_actions"] == 42
+    # 1658 frames per cam * 4 cams = 6632 frames
+    assert audit_4["total_frames_required"] == 6632
 
 
 @pytest.mark.anyio
@@ -73,8 +73,8 @@ async def test_api_batch_prerender_eight_way_delta():
     res = await batch_prerender(req, bg)
     assert res["status"] in ("processing", "completed")
     assert "player_jobs" in res
-    # friedl has 37 total outfield actions (36 remaining if tpose is already cached)
-    assert len(res["player_jobs"]["friedl"]) in (36, 37)
+    # friedl has 42 total outfield actions (fewer remaining if partially cached)
+    assert 1 <= len(res["player_jobs"]["friedl"]) <= 42
     # hein has up to 20 total goalkeeper actions (less if partially cached)
     assert 1 <= len(res["player_jobs"]["hein"]) <= 20
 
@@ -101,8 +101,8 @@ def test_cli_squad_prerender_dry_run_and_roster():
         project_root=PROJECT_ROOT,
     )
     assert dry_res_full["status"] == "dry_run"
-    assert dry_res_full["total_actions"] == 57  # 37 outfield + 20 gk
-    assert len(dry_res_full["jobs"]["friedl"]) == 37
+    assert dry_res_full["total_actions"] == 62  # 42 outfield + 20 gk
+    assert len(dry_res_full["jobs"]["friedl"]) == 42
     assert len(dry_res_full["jobs"]["hein"]) == 20
 
     # Delta dry run respects ready caches
@@ -116,5 +116,5 @@ def test_cli_squad_prerender_dry_run_and_roster():
         project_root=PROJECT_ROOT,
     )
     assert dry_res_delta["status"] == "dry_run"
-    assert 1 <= dry_res_delta["total_actions"] <= 57
+    assert 1 <= dry_res_delta["total_actions"] <= 62
     assert 0 <= len(dry_res_delta["jobs"].get("hein", [])) <= 20

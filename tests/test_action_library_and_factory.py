@@ -42,8 +42,8 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 37 outfield + 20 gk (including fast_run)
-    assert len(outfield_actions) == 37, f"Expected 37 outfield actions, got {len(outfield_actions)}"
+    # 42 outfield (37 base + 5 Paket F1 Mixamo actions) + 20 gk (including fast_run)
+    assert len(outfield_actions) == 42, f"Expected 42 outfield actions, got {len(outfield_actions)}"
     assert len(gk_actions) == 20, f"Expected 20 goalkeeper actions, got {len(gk_actions)}"
 
     # Only shared locomotion action is fast_run

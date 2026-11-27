@@ -61,10 +61,14 @@
   },
   "roles": {
     "outfield": {
-      "description": "Actions applicable to outfield players (field players). Contains 37 actions across celebration, defense, locomotion, passive, and shoots.",
-      "action_count": 37,
+      "description": "Actions applicable to outfield players (field players). Contains 42 actions across celebration, defense, locomotion, passive, and shoots.",
+      "action_count": 42,
       "actions": [
         "celebrate",
+        "silly_jump_celebrate",
+        "block_chest_turn_l",
+        "block_chest_turn_r",
+        "jockey_defend",
         "jump",
         "jump_block",
         "slide_tackle",
@@ -74,6 +78,7 @@
         "bind_idle_to_run",
         "bind_run_to_idle",
         "fast_run",
+        "jog",
         "fast_turn_180",
         "get_tackled",
         "raise_arms",
@@ -132,9 +137,13 @@
   },
   "categories": {
     "celebration": [
-      "celebrate"
+      "celebrate",
+      "silly_jump_celebrate"
     ],
     "defense": [
+      "block_chest_turn_l",
+      "block_chest_turn_r",
+      "jockey_defend",
       "jump",
       "jump_block",
       "slide_tackle",
@@ -167,6 +176,7 @@
       "bind_idle_to_run",
       "bind_run_to_idle",
       "fast_run",
+      "jog",
       "fast_turn_180",
       "get_tackled",
       "raise_arms",
