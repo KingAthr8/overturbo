@@ -1918,11 +1918,24 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 }
             ])
         elif not playbook.is_goal and block_dir == "ins_feld" and has_followup and followup_actor == "striker":
+            # Paket H2.5: Echte Laufrichtungs-Perspektive zum Abpraller (kein Seitwärts-Krebsgang in CAM_back!)
+            reb_run_view = (
+                resolve_actor_view_from_vectors(
+                    pos_start=(striker_arr_x, striker_arr_y),
+                    pos_end=(target_root_x, target_root_y),
+                    camera_view=view_id,
+                    coord_system="screen",
+                    fallback_view=followup_view,
+                    use_eight_way=True,
+                )
+                if math.hypot(dx, dy) >= 20.0
+                else followup_view
+            )
             if t_idle_gap > 0.05:
                 striker_actions.append({
                     "action_id": "idle",
                     "duration_sec": t_idle_gap,
-                    "view": followup_view,
+                    "view": reb_run_view,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_idle_gap, "x": 0.0, "y": 0.0}]
                 })
             post_idle = max(0.5, round(total_duration - (t_act_start + f_act_dur), 2))
@@ -1931,7 +1944,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                     "action_id": "fast_run",
                     "duration_sec": sprint_dur,
                     "loop_allowed": True,
-                    "view": followup_view,
+                    "view": reb_run_view,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(sprint_dur), "x": float(dx), "y": float(dy)}]
                 },
                 {
@@ -2042,6 +2055,18 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
 
         spawn_scale = get_player_scale(spawn_y, bg_ctx)
         f_post_idle = max(0.5, round(total_duration - (t_act_start + f_act_dur), 2))
+        ent_reb_run_view = (
+            resolve_actor_view_from_vectors(
+                pos_start=(spawn_x, spawn_y),
+                pos_end=(target_root_x, target_root_y),
+                camera_view=view_id,
+                coord_system="screen",
+                fallback_view=followup_view,
+                use_eight_way=True,
+            )
+            if math.hypot(dx, dy) >= 20.0
+            else followup_view
+        )
         followup_entity = {
             "entity_id": f"player_{followup_actor}",
             "entity_type": "player",
@@ -2065,7 +2090,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                     "action_id": "fast_run",
                     "duration_sec": sprint_dur,
                     "loop_allowed": True,
-                    "view": followup_view,
+                    "view": ent_reb_run_view,
                     "t_start": t_sprint_start,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(sprint_dur), "x": float(dx), "y": float(dy)}]
                 },

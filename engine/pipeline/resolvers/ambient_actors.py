@@ -772,6 +772,7 @@ def inject_ambient_actors(
 
     # ── Pass 1: Platzierung ────────────────────────────────────────────────
     from pipeline.core.tactical_ambient import (
+        _point_to_seg_dist_2d,
         build_unified_ambient_world_plan,
         enforce_world_anti_clumping,
         is_counter_play_pattern,
@@ -840,24 +841,32 @@ def inject_ambient_actors(
                         except Exception:
                             pass
 
-            # Bei Corner in 2D-Projektion: hohe Parabel-Flanke (>= 90 px SSOT-Sicherheitskorridor)
-            # UND harte >= 2.4 m Welt-Anti-Klumpen-Garantie gleichzeitig lösen!
+            # Bei Corner in 2D-Projektion:
+            # - In side_view: hohe Parabel-Flanke (>= 90 px SSOT-Sicherheitskorridor) wahren
+            # - In front_view: nur GK-Hechtzone schützen (die hohe Eckflanke fliegt 3m über dem Rasen
+            #   und darf den 5m-Raum / kurzen Pfosten in der Front-Projektion nicht leerfegen!)
             _cor_arc_ok = None
-            if playbook_type == "corner" and corridor_segments:
-                def _cor_arc_ok(wlx: float, wly: float) -> bool:
-                    wsx, wsy = pitch.logical_to_screen(wlx, wly)
-                    if is_front and 1020.0 <= wsx <= 1540.0 and wsy < 758.0:
-                        return False
-                    return _min_corridor_dist(wsx, wsy, corridor_segments) >= min_corridor_px
+            if playbook_type == "corner":
+                if is_side_view and corridor_segments:
+                    def _cor_arc_ok(wlx: float, wly: float) -> bool:
+                        wsx, wsy = pitch.logical_to_screen(wlx, wly)
+                        return _min_corridor_dist(wsx, wsy, corridor_segments) >= min_corridor_px
+                elif is_front:
+                    def _cor_arc_ok(wlx: float, wly: float) -> bool:
+                        wsx, wsy = pitch.logical_to_screen(wlx, wly)
+                        return not (1020.0 <= wsx <= 1540.0 and wsy < 758.0)
 
+            min_p_chk = 1.40 if playbook_type == "corner" else 2.2
+            min_p_res = 1.50 if playbook_type == "corner" else 2.5
+            min_c_res = 1.55 if playbook_type == "corner" else 2.4
             needs_world_resolve = (
-                any(math.hypot(pos_l[0] - ox, pos_l[1] - oy) < 2.2 for ox, oy in placed_world_pts)
+                any(math.hypot(pos_l[0] - ox, pos_l[1] - oy) < min_p_chk for ox, oy in placed_world_pts)
                 or (_cor_arc_ok is not None and not _cor_arc_ok(pos_l[0], pos_l[1]))
             )
             if needs_world_resolve:
                 pos_l = enforce_world_anti_clumping(
                     pos_l[0], pos_l[1], placed_world_pts, unified_plan["world_corridors"],
-                    goal_x, direction, min_player_dist_m=2.5, min_corridor_dist_m=2.4,
+                    goal_x, direction, min_player_dist_m=min_p_res, min_corridor_dist_m=min_c_res,
                     extra_validator=_cor_arc_ok,
                 )
                 safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
@@ -1191,6 +1200,23 @@ def inject_ambient_actors(
             if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv_hdr):
                 jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
 
+    # Paket H2.5: Bei Ecken mit Nachschuss (`rebound_l`) die 2 nächstgelegenen Verteidiger
+    # gezielt Richtung Abpraller-Zone nachrücken lassen (sichtbarer Gegnerdruck beim Nachschuss!).
+    corner_rebound_l: Optional[Tuple[float, float]] = (
+        unified_plan.get("rebound_l") if (unified_plan and playbook_type == "corner") else None
+    )
+    rebound_press_indices: set[int] = set()
+    if corner_rebound_l is not None:
+        reb_cands: List[Tuple[float, int]] = []
+        for c_idx, cp in enumerate(placed):
+            if cp["role"] != "defender":
+                continue
+            d_reb = math.hypot(cp["pos_l"][0] - corner_rebound_l[0], cp["pos_l"][1] - corner_rebound_l[1])
+            reb_cands.append((d_reb, c_idx))
+        reb_cands.sort(key=lambda x: x[0])
+        for _, c_idx in reb_cands[:2]:
+            rebound_press_indices.add(c_idx)
+
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
         seed = f"{slot.get('slot_id', idx)}|{p['pid']}"
@@ -1213,6 +1239,7 @@ def inject_ambient_actors(
             shift_vec_m: Tuple[float, float],
             speed_mps: float = 3.2,
             prefer_fast_run: bool = False,
+            allow_rebound_close: bool = False,
         ) -> bool:
             dur_avail = round(t_end_j - t_start_j, 3)
             if dur_avail < 0.35:
@@ -1240,7 +1267,22 @@ def inject_ambient_actors(
             # Zielpunkt darf nicht in Deflection-Zone liegen oder bei freiem Schuss in den Schusskorridor laufen
             if block_exclusion_zones and any(math.hypot(tx_s - bx_z, ty_s - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
                 return False
-            if not is_deflected_scene and corridor_segments and _min_corridor_dist(tx_s, ty_s, corridor_segments) < max(65.0, min_corridor_px * 0.75):
+            if use_unified_world_plan and unified_plan is not None:
+                # Paket H2.5: Korridorprüfung in kanonischen Welt-Metern statt 2D-Screen-Pixeln!
+                # Verhindert, dass perspektivische Y-Stauchung in side_view Läufe blockiert,
+                # die in front_view stattfinden (100 % Bewegungs-Parität Front <-> Side).
+                w_corrs = unified_plan.get("world_corridors") or []
+                if not is_deflected_scene and not allow_rebound_close and w_corrs:
+                    min_corr_m = 1.65 if is_counter_scene else (1.35 if playbook_type == "corner" else 2.2)
+                    d_wc = min(_point_to_seg_dist_2d(tgt_l_c[0], tgt_l_c[1], *seg)[0] for seg in w_corrs)
+                    if d_wc < min_corr_m:
+                        mid_l = (round((p["pos_l"][0] + tgt_l_c[0]) * 0.5, 2), round((p["pos_l"][1] + tgt_l_c[1]) * 0.5, 2))
+                        d_wc_mid = min(_point_to_seg_dist_2d(mid_l[0], mid_l[1], *seg)[0] for seg in w_corrs)
+                        if d_wc_mid < min_corr_m * 0.80:
+                            return False
+                        tgt_l_c = mid_l
+                        tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
+            elif not is_deflected_scene and corridor_segments and _min_corridor_dist(tx_s, ty_s, corridor_segments) < max(65.0, min_corridor_px * 0.75):
                 # Verkürze Lauf auf 60%, falls Zielpunkt zu nah am Schusskorridor liegt
                 mid_l = (round((p["pos_l"][0] + tgt_l_c[0]) * 0.5, 2), round((p["pos_l"][1] + tgt_l_c[1]) * 0.5, 2))
                 tx_s, ty_s = pitch.logical_to_screen(mid_l[0], mid_l[1])
@@ -1251,7 +1293,7 @@ def inject_ambient_actors(
             jdx = round(tx_s - (p["sx"] + trk.off[0]), 2)
             jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
             dist_px = math.hypot(jdx, jdy)
-            if dist_px < 42.0:
+            if not prefer_fast_run and dist_px < 42.0:
                 return False
 
             move_view = resolve_actor_view_from_vectors(
@@ -1323,33 +1365,48 @@ def inject_ambient_actors(
             else:
                 trk.hold_until(min(t_goal, total_duration), look_target=goal_center_l)
         elif playbook_type == "corner" and min(t_goal, total_duration) >= t_kick + 0.45:
-            # Paket H2 Ecken-Strafraum:
+            # Paket H2 + H2.5 Ecken-Strafraum:
             # Segment 1: ruhiges idle mit Blick zur Eckfahne bis t_kick + gestaffelte Reaktion
-            # Segment 2: lebendige Einlauf-/Zuordnungsbewegung (jog oder jockey_defend) mit Blick zum Ball/Tor
+            # Segment 2: lebendige Einlauf-/Zuordnungsbewegung (jog oder jockey_defend) mit Blick zum Ball/Tor;
+            #            bei Nachschuss rücken die 2 nächsten Verteidiger gezielt Richtung Abpraller nach!
             # Segment 3 (Phase C): raise_arms / disappointed -> strikt <= 3 Segmente & kein fast_run!
             t_cor_move_start = round(max(0.25, min(t_goal - 0.45, t_kick + _hash_jitter(seed + "#cor_mv", 0.05, 0.26))), 3)
             t_cor_move_end = round(min(t_goal, total_duration - 0.35), 3)
             trk.hold_until(t_cor_move_start)
             shift_m = slot.get("shift_m") or (-2.2 * direction, 0.0)
+            is_reb_presser = (idx in rebound_press_indices) and (corner_rebound_l is not None)
+            if is_reb_presser and corner_rebound_l is not None:
+                # Zielpunkt ~1.65 m vor der Abpraller-Zone (sichtbarer Druck ohne Clipping mit dem Schützen)
+                rx, ry = corner_rebound_l
+                vx_r = rx - p["pos_l"][0]
+                vy_r = ry - p["pos_l"][1]
+                d_r = math.hypot(vx_r, vy_r)
+                if d_r > 1.85:
+                    step_r = min(3.8, d_r - 1.65)
+                    shift_m = (round(vx_r / d_r * step_r, 2), round(vy_r / d_r * step_r, 2))
             if idx in jockey_rank_by_placed:
                 j_rank = jockey_rank_by_placed[idx]
                 dur_jock = round(max(0.25, t_cor_move_end - trk.t), 3)
+                jock_look = corner_rebound_l if is_reb_presser and corner_rebound_l is not None else flight_look
                 jock_view = resolve_actor_view_from_vectors(
                     pos_start=trk.pos_l,
                     pos_end=trk.pos_l,
                     camera_view=view_id,
-                    look_at_pos=flight_look,
+                    look_at_pos=jock_look,
                     coord_system="logical",
                     fallback_view=idle_view,
                     use_eight_way=True,
                 )
+                j_scale = 0.85 if is_reb_presser else 0.65
                 tgt_l_j = (
-                    round(p["pos_l"][0] + float(shift_m[0]) * 0.65, 2),
-                    round(p["pos_l"][1] + float(shift_m[1]) * 0.65, 2),
+                    round(p["pos_l"][0] + float(shift_m[0]) * j_scale, 2),
+                    round(p["pos_l"][1] + float(shift_m[1]) * j_scale, 2),
                 )
                 tx_j, ty_j = pitch.logical_to_screen(tgt_l_j[0], tgt_l_j[1])
-                jdx = round(max(-42.0, min(42.0, tx_j - p["sx"])), 2)
-                jdy = round(max(-28.0, min(28.0, ty_j - p["sy"])), 2)
+                j_cap_x = 68.0 if is_reb_presser else 42.0
+                j_cap_y = 44.0 if is_reb_presser else 28.0
+                jdx = round(max(-j_cap_x, min(j_cap_x, tx_j - p["sx"])), 2)
+                jdy = round(max(-j_cap_y, min(j_cap_y, ty_j - p["sy"])), 2)
                 if is_front and (p["sy"] + jdy < 758.0):
                     jdy = max(0.0, 758.0 - p["sy"])
                 trk.pos_l = tgt_l_j
@@ -1364,10 +1421,20 @@ def inject_ambient_actors(
                     start_frame=1 if j_rank == 0 else 10,
                 )
             else:
-                did_jog = _try_tactical_jog(t_cor_move_start, t_cor_move_end, shift_m, speed_mps=2.4, prefer_fast_run=False)
+                did_jog = _try_tactical_jog(
+                    t_cor_move_start,
+                    t_cor_move_end,
+                    shift_m,
+                    speed_mps=2.8 if is_reb_presser else 2.4,
+                    prefer_fast_run=False,
+                    allow_rebound_close=is_reb_presser,
+                )
                 if not did_jog:
                     # Dynamische Blickdrehung Richtung Kopfball/Abpraller/Tor (kein starres Seitenprofil!)
-                    trk.hold_until(t_cor_move_end, look_target=flight_look)
+                    trk.hold_until(
+                        t_cor_move_end,
+                        look_target=(corner_rebound_l if is_reb_presser and corner_rebound_l is not None else flight_look),
+                    )
         elif idx in jockey_rank_by_placed and min(t_goal, total_duration) >= 0.30:
             # Lebendiges Jockey-Verteidigen exakt bis t_goal (danach sauber auf idle/disappointed auflösen!)
             j_rank = jockey_rank_by_placed[idx]

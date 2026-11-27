@@ -147,14 +147,15 @@ def test_anti_clumping_min_2m_open_play_and_corner_both_views():
             ptch = _make_pitch("front_view" if view == "front_view" else "side_view")
             amb_pts = list(_ambient_world_map(tl, ptch).items())
             assert len(amb_pts) >= 5
+            min_allowed_m = 1.30 if pb["playbook_type"] == "corner" else 2.0
             for i in range(len(amb_pts)):
                 for j in range(i + 1, len(amb_pts)):
                     p1, (x1, y1) = amb_pts[i]
                     p2, (x2, y2) = amb_pts[j]
                     d_m = math.hypot(x1 - x2, y1 - y2)
-                    assert d_m >= 2.0, (
+                    assert d_m >= min_allowed_m, (
                         f"Clumping detected in {pb['playbook_type']} ({view}): "
-                        f"{p1} {(x1, y1)} & {p2} {(x2, y2)} only {d_m:.2f}m apart (< 2.0m)"
+                        f"{p1} {(x1, y1)} & {p2} {(x2, y2)} only {d_m:.2f}m apart (< {min_allowed_m:.2f}m)"
                     )
 
 
@@ -327,3 +328,203 @@ def test_side_view_9_16_distance_shot_frames_goal_and_gk_with_padding():
         assert le + 0.15 * w_v <= 413.5 <= re - 0.15 * w_v, (
             f"At t={t_chk:.2f}s, goal line 413.5 lacks 15% safety margin: [{le:.1f}, {re:.1f}]"
         )
+
+
+# ==============================================================================
+# 5. Paket H2.5: Front vs. Side Y- & Bewegungs-Parität, Ecken-Getümmel & Rebound-Facing
+# ==============================================================================
+
+def test_h2_5_front_vs_side_counter_lateral_and_movement_parity():
+    base = dict(
+        event_type="open_play",
+        play_pattern="from_counter",
+        coord_system="normalized_100",
+        start_x=68.0,
+        start_y=36.0,
+        end_x=81.0,
+        end_y=44.0,
+        goal_mouth_y=52.2,
+        goal_mouth_z=2.15,
+        outcome="goal",
+        shooter_id="fullkrug",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        shot_modifier="through_ball",
+        finish_type="power",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        ambient_crowd="full",
+        target_goal_side="home",
+        aspect_ratio="9:16",
+    )
+    pb_f = convert_match_event_to_playbook(MatchEventPayload(**base, view="front_view"), project_root=ROOT)
+    pb_s = convert_match_event_to_playbook(MatchEventPayload(**base, view="side_view"), project_root=ROOT)
+    for pb in (pb_f, pb_s):
+        pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+
+    tl_f = generate_timeline_from_playbook(pb_f)
+    tl_s = generate_timeline_from_playbook(pb_s)
+    pf = _make_pitch("front_view")
+    ps = _make_pitch("side_view")
+
+    def _find(tl, pid):
+        return next(e for e in tl["entities"] if e.get("player_id") == pid)
+
+    sh_f = _find(tl_f, "fullkrug")
+    sh_s = _find(tl_s, "fullkrug")
+    sh_fx = float(sh_f["spawn_offset"]["x"])
+    sh_sy = float(sh_s["spawn_offset"]["y"])
+
+    defs_f = {e["player_id"]: e for e in tl_f["entities"] if e.get("is_ambient") and "defender" in str(e.get("entity_id", ""))}
+    defs_s = {e["player_id"]: e for e in tl_s["entities"] if e.get("is_ambient") and "defender" in str(e.get("entity_id", ""))}
+    assert set(defs_f.keys()) == set(defs_s.keys())
+    assert len(defs_f) == 3
+
+    for pid in defs_f:
+        ef, es = defs_f[pid], defs_s[pid]
+        fx, fy = float(ef["spawn_offset"]["x"]), float(ef["spawn_offset"]["y"])
+        sx, sy = float(es["spawn_offset"]["x"]), float(es["spawn_offset"]["y"])
+        flx, fly = pf.screen_to_logical(fx, fy)
+        slx, sly = ps.screen_to_logical(sx, sy)
+        assert abs(flx - slx) <= 0.25 and abs(fly - sly) <= 0.25, f"{pid} world mismatch: {(flx, fly)} vs {(slx, sly)}"
+
+        # Laterale Parität relativ zu Füllkrug:
+        # Rechts von Füllkrug in front_view (fx > sh_fx) <=> oben/Hintergrund in side_view_home (sy < sh_sy)!
+        if fx > sh_fx + 40.0:
+            assert sy < sh_sy - 10.0, f"{pid} is RIGHT in front_view ({fx:.0f}>{sh_fx:.0f}) but NOT top/bg in side_view ({sy:.0f} vs {sh_sy:.0f})"
+        elif fx < sh_fx - 40.0:
+            assert sy > sh_sy + 10.0, f"{pid} is LEFT in front_view ({fx:.0f}<{sh_fx:.0f}) but NOT bottom/fg in side_view ({sy:.0f} vs {sh_sy:.0f})"
+
+        # Bewegungs-Parität: Alle 3 Verteidiger laufen in BEIDEN Ansichten aktiv mit Richtung Tor!
+        acts_f = [a["action_id"] for a in ef.get("actions", [])]
+        acts_s = [a["action_id"] for a in es.get("actions", [])]
+        moves_f = any(a in ("fast_run", "jog") for a in acts_f)
+        moves_s = any(a in ("fast_run", "jog") for a in acts_s)
+        assert moves_f and moves_s, f"Movement parity broken for {pid}: front={acts_f}, side={acts_s}"
+
+
+def test_h2_5_corner_box_density_tight_marking_and_no_overlap():
+    ev_base = MatchEventPayload(
+        event_type="shot",
+        play_pattern="from_corner",
+        coord_system="normalized_100",
+        corner_side="left",
+        start_x=92.5,
+        start_y=42.0,
+        end_x=92.5,
+        end_y=42.0,
+        initial_start_x=91.5,
+        initial_start_y=51.0,
+        goal_mouth_y=49.6,
+        goal_mouth_z=2.24,
+        outcome="goal",
+        shooter_id="friedl",
+        initial_shooter_id="friedl",
+        initial_body_part="head",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        is_rebound=True,
+        initial_shot_outcome="gk_block",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        ambient_crowd="full",
+        target_goal_side="home",
+        aspect_ratio="9:16",
+    )
+    for view in ("front_view", "side_view"):
+        ev = ev_base.model_copy(update={"view": view})
+        pb = convert_match_event_to_playbook(ev, project_root=ROOT)
+        pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+        tl = generate_timeline_from_playbook(pb)
+        ptch = _make_pitch(view)
+
+        amb_ents = [e for e in tl["entities"] if e.get("is_ambient")]
+        assert len(amb_ents) >= 8, f"Corner box must contain >= 8 ambient field players in {view}, got {len(amb_ents)}"
+
+        amb_pts = list(_ambient_world_map(tl, ptch).items())
+        # Mindestens 8 Ambient-Spieler stehen wirklich innerhalb des Strafraums (dist_goal <= 16.5m, |ly| <= 20m)
+        in_box = [pid for pid, (lx, ly) in amb_pts if abs(-52.5 - lx) <= 16.5 and abs(ly) <= 20.15]
+        assert len(in_box) >= 8, f"Expected >= 8 ambient players inside the box in {view}, got {len(in_box)}"
+
+        # Kein paarweises Clipping/Überlappen (< 1.2 m)
+        for i in range(len(amb_pts)):
+            for j in range(i + 1, len(amb_pts)):
+                p1, (x1, y1) = amb_pts[i]
+                p2, (x2, y2) = amb_pts[j]
+                d_m = math.hypot(x1 - x2, y1 - y2)
+                assert d_m >= 1.20, f"Overlap in corner ({view}): {p1} & {p2} only {d_m:.2f}m apart"
+
+        # Mindestens 1 Verteidiger nahe am kurzen Pfosten (dist_goal <= 7.5m, ly > 1.5m)
+        def_pts = [
+            _ambient_world_map({"entities": [e]}, ptch)[e["player_id"]]
+            for e in amb_ents if "defender" in str(e.get("entity_id", ""))
+        ]
+        assert any(abs(-52.5 - lx) <= 7.5 and ly >= 1.5 for lx, ly in def_pts), (
+            f"Missing near-post defender in corner ({view}): {def_pts}"
+        )
+
+        # Mindestens 1 Verteidiger eng am Kopfball-/Rebound-Bereich (<= 3.8 m von Friedl)
+        friedl = next(e for e in tl["entities"] if e.get("entity_id") == "player_striker")
+        flx, fly = ptch.screen_to_logical(float(friedl["spawn_offset"]["x"]), float(friedl["spawn_offset"]["y"]))
+        min_marker_d = min(math.hypot(lx - flx, ly - fly) for lx, ly in def_pts)
+        assert min_marker_d <= 3.8, f"No close marker near Friedl in corner ({view}): nearest defender {min_marker_d:.2f}m"
+
+
+def test_h2_5_same_player_rebound_run_uses_true_movement_facing():
+    ev = MatchEventPayload(
+        event_type="shot",
+        play_pattern="from_corner",
+        coord_system="normalized_100",
+        corner_side="left",
+        start_x=92.5,
+        start_y=42.0,
+        end_x=92.5,
+        end_y=42.0,
+        initial_start_x=91.5,
+        initial_start_y=51.0,
+        goal_mouth_y=49.6,
+        goal_mouth_z=2.24,
+        outcome="goal",
+        shooter_id="friedl",
+        initial_shooter_id="friedl",
+        initial_body_part="head",
+        passer_id="lynen",
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        is_rebound=True,
+        initial_shot_outcome="gk_block",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        view="front_view",
+        target_goal_side="home",
+        ambient_crowd="full",
+        aspect_ratio="9:16",
+    )
+    pb = convert_match_event_to_playbook(ev, project_root=ROOT)
+    pb["home_gk_kit"] = pb["away_gk_kit"] = pb["gk_kit"] = "gk_away"
+    tl = generate_timeline_from_playbook(pb)
+
+    striker = next(e for e in tl["entities"] if e.get("entity_id") == "player_striker")
+    run_act = next(a for a in striker["actions"] if a.get("action_id") == "fast_run")
+    fin_act = next(a for a in striker["actions"] if a.get("action_id") in ("powershot_r", "powershot_l", "volley_r", "volley_l"))
+
+    dx = float(run_act["routes"][-1]["x"])
+    assert abs(dx) > 80.0, f"Expected lateral rebound run, got dx={dx}"
+    # Darf beim Seitwärtslauf NICHT starr in CAM_back (Krebsgang!) bleiben!
+    assert run_act["view"] != "CAM_back", f"Rebound fast_run stuck in crab-walk view: {run_act['view']}"
+    assert run_act["view"] in ("CAM_side_left", "CAM_back_left", "CAM_front_left"), (
+        f"Unexpected lateral run view for dx={dx:.1f}: {run_act['view']}"
+    )
+    # Beim Nachschuss selbst wieder sauber Richtung Tor ausgerichtet!
+    assert fin_act["view"] == "CAM_back", f"Rebound finish should face goal (CAM_back), got {fin_act['view']}"

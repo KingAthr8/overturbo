@@ -129,7 +129,8 @@ def _extract_canonical_playbook_reference(
             cat = (round(goal_x - 11.0 * direction, 2), 0.0)
         shot_l = cat
         hero_pts.append(cat)
-        world_corridors.append((corner_pt[0], corner_pt[1], cat[0], cat[1]))
+        # Nur die flachen Schuss-/Abpraller-Korridore am Boden sperren — die hohe Eckflanke
+        # fliegt 3+ m in der Luft über dem kurzen Pfosten, wo Verteidiger & Angreifer stehen müssen!
         world_corridors.append((cat[0], cat[1], goal_x, 0.0))
 
         reb = _to_logical_pt(getattr(playbook, "rebound_anchor", None))
@@ -224,7 +225,7 @@ def enforce_world_anti_clumping(
     if not _is_valid(cx, cy, min_player_dist_m, min_corridor_dist_m, check_extra=True):
         best_pt: Optional[Tuple[float, float]] = None
         best_d = 1e9
-        for radius in (3.0, 4.5, 6.0, 8.0, 10.5, 13.0):
+        for radius in (1.0, 1.8, 2.6, 3.6, 4.8, 6.4, 8.5, 11.0, 13.5):
             for k in range(16):
                 ang = (2.0 * math.pi * k) / 16.0
                 tx, ty = _clamp_logical_outside_5m_box(
@@ -242,7 +243,7 @@ def enforce_world_anti_clumping(
                 break
         if best_pt is None:
             # Zweiter Pass: mindestens harte Spieler-Trennung >= min_player_dist_m + extra_validator garantieren
-            for radius in (3.0, 4.5, 6.5, 9.0, 12.0):
+            for radius in (1.2, 2.2, 3.4, 5.0, 7.0, 9.5, 12.0):
                 for k in range(16):
                     ang = (2.0 * math.pi * k) / 16.0
                     tx, ty = _clamp_logical_outside_5m_box(
@@ -258,7 +259,7 @@ def enforce_world_anti_clumping(
                     break
         if best_pt is None:
             # Letzter Fallback: mindestens harte Spieler-Trennung >= min_player_dist_m
-            for radius in (3.0, 4.5, 6.5, 9.0):
+            for radius in (1.2, 2.2, 3.4, 5.0, 7.0, 9.5):
                 for k in range(16):
                     ang = (2.0 * math.pi * k) / 16.0
                     tx, ty = _clamp_logical_outside_5m_box(
@@ -304,6 +305,19 @@ def build_unified_ambient_world_plan(
 
     # Welt-Slots deterministisch nach Spielsituation aufbauen
     raw_slots: List[Dict[str, Any]] = []
+
+    # Rebound-Anker (falls Ecke mit Nachschuss) frühzeitig extrahieren
+    rebound_l: Optional[Tuple[float, float]] = None
+    if playbook_type == "corner":
+        raw_reb = getattr(playbook, "rebound_anchor", None)
+        if isinstance(raw_reb, (list, tuple)) and len(raw_reb) >= 2:
+            rx, ry = float(raw_reb[0]), float(raw_reb[1])
+            if abs(rx) <= 60.0 and abs(ry) <= 40.0:
+                rebound_l = (round(rx, 2), round(ry, 2))
+        elif isinstance(raw_reb, dict) and "x" in raw_reb and "y" in raw_reb:
+            rx, ry = float(raw_reb["x"]), float(raw_reb["y"])
+            if abs(rx) <= 60.0 and abs(ry) <= 40.0:
+                rebound_l = (round(rx, 2), round(ry, 2))
 
     if playbook_type == "open_play" and is_counter:
         # ── KONTER-MODUS: Nur 2-3 hoch stehende Verteidiger + 1-2 nachrückende Angreifer ──
@@ -398,33 +412,51 @@ def build_unified_ambient_world_plan(
             })
 
     elif playbook_type == "corner":
-        # ── ECKEN-STRAFRAUM: Gestaffelte, klumpenfreie Box-Verteilung (>= 2.8 m Abstand!) ──
-        # Gespiegelt nach corner_side (left -> +ly bei home, -ly bei away)
+        # ── ECKEN-STRAFRAUM (Paket H2.5): Authentisches Strafraum-Getümmel (8-10 Feldspieler) ──
+        # 1 Verteidiger am kurzen Pfosten + 1 direkter Manndecker eng am Kopfball-Spot
+        # + 8 eng gestaffelte Spieler zwischen 5m-Linie und Elfmeterpunkt/14m (1.35-1.75m Abstand).
         c_sign = 1.0 if str(corner_side).lower() == "left" else -1.0
         if goal_x > 0:
             c_sign = -c_sign
 
+        hdr_d = max(6.2, min(14.5, abs(goal_x - float(shot_l[0]))))
+        hdr_ly = max(-14.0, min(14.0, float(shot_l[1])))
+        # Direkter Manndecker: ~2.3 m seitlich/leicht hinter dem Kopfball-Spot auf der torabgewandten Flankenseite
+        # (bleibt klar ausserhalb des Kopfball- und Abpraller-Korridors und verdeckt den Schützen nicht frontal!)
+        marker_d = max(6.0, min(15.0, hdr_d + 1.00))
+        marker_ly = hdr_ly - 2.15 * c_sign
+        # Kurzer-Pfosten-Verteidiger: direkt am kurzen Pfosten (falls Abpraller dort entlangfliegt, leicht aussen versetzen)
+        np_def_ly = 3.8 * c_sign
+        if rebound_l is not None and (rebound_l[1] * c_sign) > 2.0:
+            np_def_ly = max(6.8, abs(rebound_l[1]) + 1.8) * c_sign
+
         if density == "full":
             cor_specs = [
-                # Kurzer Pfosten (klar getrennt statt 1.2m Stapel!)
-                ("corner_np_att", 6.8, 6.2 * c_sign, 2.2, -1.2 * c_sign, "attacker"),
-                ("corner_np_def", 6.2, 2.8 * c_sign, 1.8, -0.8 * c_sign, "defender"),
-                # Zentraler Raum / Elfmeter-Umfeld (weit genug weg vom Header-Spot)
-                ("corner_zonal_def", 8.8, -1.2 * c_sign, 1.8, 0.5 * c_sign, "defender"),
-                ("corner_fp_att", 11.4, -5.8 * c_sign, 3.0, 1.4 * c_sign, "attacker"),
-                ("corner_fp_def", 9.6, -8.8 * c_sign, 2.4, 1.2 * c_sign, "defender"),
-                # Rückraum / 16m-Kante
-                ("corner_edge_att", 16.5, -6.2 * c_sign, 2.6, 1.0 * c_sign, "attacker"),
-                ("corner_edge_def", 16.2, 0.4 * c_sign, 2.0, -0.4 * c_sign, "defender"),
-                ("corner_edge_def_wide", 16.8, 7.6 * c_sign, 2.2, -1.0 * c_sign, "defender"),
+                # 1. Verteidiger direkt am kurzen Pfosten (5m-Raum-Ecke)
+                ("corner_near_post_def", 5.95, np_def_ly, 1.1, -0.8 * c_sign, "defender"),
+                # 2. Direkter Manndecker eng am Kopfball-Spot (Friedl-Gegenspieler)
+                ("corner_direct_marker_def", marker_d, marker_ly, 1.6, 0.8 * c_sign, "defender"),
+                # 3-4. Kurzer & zentraler 5m-Raum (sauber gestaffelt statt Klumpen)
+                ("corner_np_att", 7.8, (abs(np_def_ly) + 2.2) * c_sign, 2.3, -1.6 * c_sign, "attacker"),
+                ("corner_six_def_c", 6.2, -3.4 * c_sign, 1.5, 1.0 * c_sign, "defender"),
+                # 5-6. Kurze/zentrale Box-Staffelung (10m & 12.2m Tiefe!)
+                ("corner_box_def_near", 9.8, 4.4 * c_sign, 2.1, -1.0 * c_sign, "defender"),
+                ("corner_box_att_near", 12.2, (abs(np_def_ly) + 0.4) * c_sign, 2.7, -1.4 * c_sign, "attacker"),
+                # 7-8. Langer Pfosten / Elfmeterpunkt (8.4m & 11.4m Tiefe!)
+                ("corner_pen_def_far", 8.4, -6.8 * c_sign, 2.2, 1.2 * c_sign, "defender"),
+                ("corner_pen_att_far", 11.4, -4.8 * c_sign, 2.8, 1.2 * c_sign, "attacker"),
+                # 9-10. Rückraum / langer Pfosten & 15m-Absicherung
+                ("corner_far_post_att", 14.0, -8.6 * c_sign, 3.0, 1.5 * c_sign, "attacker"),
+                ("corner_edge_def", 15.0, 0.8 * c_sign, 2.6, 0.8 * c_sign, "defender"),
             ]
         else:
             cor_specs = [
-                ("corner_np_att", 6.8, 6.2 * c_sign, 2.2, -1.2 * c_sign, "attacker"),
-                ("corner_np_def", 6.2, 2.8 * c_sign, 1.8, -0.8 * c_sign, "defender"),
-                ("corner_zonal_def", 8.8, -1.2 * c_sign, 1.8, 0.5 * c_sign, "defender"),
-                ("corner_fp_att", 11.4, -5.8 * c_sign, 3.0, 1.4 * c_sign, "attacker"),
-                ("corner_edge_def", 16.2, 0.4 * c_sign, 2.0, -0.4 * c_sign, "defender"),
+                ("corner_near_post_def", 5.95, np_def_ly, 1.1, -0.8 * c_sign, "defender"),
+                ("corner_direct_marker_def", marker_d, marker_ly, 1.6, 0.8 * c_sign, "defender"),
+                ("corner_np_att", 7.8, (abs(np_def_ly) + 2.2) * c_sign, 2.3, -1.6 * c_sign, "attacker"),
+                ("corner_pen_att_far", 11.4, -4.8 * c_sign, 2.8, 1.2 * c_sign, "attacker"),
+                ("corner_pen_def_far", 8.4, -6.8 * c_sign, 2.2, 1.2 * c_sign, "defender"),
+                ("corner_edge_def", 15.0, 0.8 * c_sign, 2.6, 0.8 * c_sign, "defender"),
             ]
 
         for sid, d_goal, ly, d_toward_goal, dy_m, role in cor_specs:
@@ -438,13 +470,19 @@ def build_unified_ambient_world_plan(
                 "shift_m": (d_toward_goal * direction, dy_m),
             })
 
-    # Harte Welt-Entflechtung (Korridor + Anti-Klumpen >= 2.6 m)
-    min_player_sep = 2.8 if playbook_type == "corner" else 2.6
-    min_corr_sep = 3.2 if playbook_type == "open_play" else (2.9 if is_deflected else 2.6)
+    # Harte Welt-Entflechtung:
+    # - Open Play unverändert >= 2.6 m (kein Klumpen)
+    # - Ecke gezielt engere Manndeckung (1.55 m, garantiert >= 1.35 m -> kein Stapeln/Clipping!)
+    min_player_sep = 1.55 if playbook_type == "corner" else 2.6
+    min_corr_sep = 3.2 if playbook_type == "open_play" else (2.9 if is_deflected else 1.65)
     occupied_world: List[Tuple[float, float]] = list(hero_pts)
     resolved_slots: List[Dict[str, Any]] = []
 
     for sl in raw_slots:
+        # Direkter Manndecker darf eng (1.45 m) am Kopfball-Spot & Schusskorridor stehen
+        is_tight_marker = sl.get("slot_id") == "corner_direct_marker_def"
+        slot_p_sep = 1.45 if is_tight_marker else min_player_sep
+        slot_c_sep = 1.25 if is_tight_marker else min_corr_sep
         safe_lx, safe_ly = enforce_world_anti_clumping(
             lx=sl["lx"],
             ly=sl["ly"],
@@ -452,8 +490,8 @@ def build_unified_ambient_world_plan(
             corridors_world=world_corridors,
             goal_x=goal_x,
             direction=direction,
-            min_player_dist_m=min_player_sep,
-            min_corridor_dist_m=min_corr_sep,
+            min_player_dist_m=slot_p_sep,
+            min_corridor_dist_m=slot_c_sep,
         )
         occupied_world.append((safe_lx, safe_ly))
         sl_out = dict(sl)
@@ -490,6 +528,7 @@ def build_unified_ambient_world_plan(
         "is_counter": is_counter,
         "ref_ball_l": ref_ball_l,
         "shot_l": shot_l,
+        "rebound_l": rebound_l,
         "world_corridors": world_corridors,
         "hero_pts": hero_pts,
         "slots": resolved_slots,
