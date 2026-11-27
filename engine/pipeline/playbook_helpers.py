@@ -410,6 +410,8 @@ def build_celebration_camera_keyframes(
     celeb_run_dy: float = 0.0,
     canvas_w: float = 2560.0,
     canvas_h: float = 1440.0,
+    impact_hold_sec: float = 0.35,
+    pin_impact: bool = False,
 ) -> list[dict]:
     """
     Erzeugt den 3-Phasen-TV-Torjubel-Kameraschwenk (Paket D):
@@ -444,7 +446,7 @@ def build_celebration_camera_keyframes(
     )
 
     t_g = round(float(t_goal), 3)
-    t_hold_end = round(min(total_duration - 0.15, t_g + 0.35), 3)
+    t_hold_end = round(min(total_duration - 0.15, t_g + max(0.25, float(impact_hold_sec))), 3)
     t_arrive = round(min(total_duration - 0.05, t_g + 2.20), 3)
     t_end = round(float(total_duration), 3)
 
@@ -485,6 +487,7 @@ def build_celebration_camera_keyframes(
             "y": imp_cy,
             "zoom": round(float(impact_zoom), 2),
             "ease": "linear",
+            **({"pin_camera": True} if pin_impact else {}),
         },
         {
             "t": t_hold_end,
@@ -492,6 +495,7 @@ def build_celebration_camera_keyframes(
             "y": imp_cy,
             "zoom": round(float(impact_zoom), 2),
             "ease": "ease_in_out",
+            **({"pin_camera": True} if pin_impact else {}),
         },
         {
             "t": t_arrive,

@@ -771,7 +771,30 @@ def inject_ambient_actors(
                     existing_spawn_positions.append((cx, cy))
 
     # ── Pass 1: Platzierung ────────────────────────────────────────────────
+    from pipeline.core.tactical_ambient import (
+        build_unified_ambient_world_plan,
+        enforce_world_anti_clumping,
+        is_counter_play_pattern,
+    )
+
+    is_counter_scene = (playbook_type == "open_play") and is_counter_play_pattern(playbook)
+    use_unified_world_plan = playbook_type in ("open_play", "corner")
+    unified_plan: Optional[Dict[str, Any]] = None
+    if use_unified_world_plan:
+        unified_plan = build_unified_ambient_world_plan(
+            playbook=playbook,
+            playbook_type=playbook_type,
+            density=density,
+            goal_x=goal_x,
+            direction=direction,
+            ball_l_fallback=ball_l,
+            corner_side=corner_side,
+            is_deflected=is_deflected_scene,
+        )
+        slots = unified_plan["slots"]
+
     placed: List[Dict[str, Any]] = []
+    placed_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
     for slot in slots:
         role = slot.get("role", "attacker")
         target_pool = atk_pool if role == "attacker" else def_pool
@@ -787,6 +810,65 @@ def inject_ambient_actors(
         if not chosen_pid:
             chosen_pid = f"ambient_{role}_{len(placed) + 1}"
             used_player_ids.add(chosen_pid)
+
+        if use_unified_world_plan and unified_plan is not None:
+            # Paket H2: Einheitlicher Weltkoordinaten-Bauplan (front_view & side_view identisch!)
+            pos_l = (round(float(slot["lx"]), 2), round(float(slot["ly"]), 2))
+            safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
+
+            # Bei abgefälschten/Grätsch-Szenen: radiale Deflection-Schutzzone respektieren
+            if block_exclusion_zones:
+                for bx, by, br in block_exclusion_zones:
+                    d_blk = math.hypot(safe_sx - bx, safe_sy - by)
+                    if d_blk < br:
+                        ux = (safe_sx - bx) / d_blk if d_blk > 1e-3 else (1.0 if safe_sx >= bx else -1.0)
+                        uy = (safe_sy - by) / d_blk if d_blk > 1e-3 else 0.4
+                        if is_front and (by + uy * (br + 18.0) < 762.0):
+                            uy = max(0.40, abs(uy))
+                            ux = (1.0 if ux >= 0.0 else -1.0) * max(0.55, abs(ux))
+                            nu = math.hypot(ux, uy)
+                            ux, uy = ux / nu, uy / nu
+                        safe_sx = bx + ux * (br + 20.0)
+                        safe_sy = by + uy * (br + 20.0)
+                        try:
+                            nlx, nly = pitch.screen_to_logical(safe_sx, safe_sy)
+                            pos_l = enforce_world_anti_clumping(
+                                nlx, nly, placed_world_pts, unified_plan["world_corridors"],
+                                goal_x, direction, min_player_dist_m=2.2, min_corridor_dist_m=2.4,
+                            )
+                            safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
+                        except Exception:
+                            pass
+
+            # Bei Corner in 2D-Projektion: hohe Parabel-Flanke (>= 90 px SSOT-Sicherheitskorridor)
+            # UND harte >= 2.4 m Welt-Anti-Klumpen-Garantie gleichzeitig lösen!
+            _cor_arc_ok = None
+            if playbook_type == "corner" and corridor_segments:
+                def _cor_arc_ok(wlx: float, wly: float) -> bool:
+                    wsx, wsy = pitch.logical_to_screen(wlx, wly)
+                    if is_front and 1020.0 <= wsx <= 1540.0 and wsy < 758.0:
+                        return False
+                    return _min_corridor_dist(wsx, wsy, corridor_segments) >= min_corridor_px
+
+            needs_world_resolve = (
+                any(math.hypot(pos_l[0] - ox, pos_l[1] - oy) < 2.2 for ox, oy in placed_world_pts)
+                or (_cor_arc_ok is not None and not _cor_arc_ok(pos_l[0], pos_l[1]))
+            )
+            if needs_world_resolve:
+                pos_l = enforce_world_anti_clumping(
+                    pos_l[0], pos_l[1], placed_world_pts, unified_plan["world_corridors"],
+                    goal_x, direction, min_player_dist_m=2.5, min_corridor_dist_m=2.4,
+                    extra_validator=_cor_arc_ok,
+                )
+                safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
+
+            placed_world_pts.append(pos_l)
+            existing_spawn_positions.append((safe_sx, safe_sy))
+            placed.append({
+                "slot": slot, "role": role, "pid": chosen_pid, "club": chosen_club, "kit": chosen_kit,
+                "sx": safe_sx, "sy": safe_sy, "pos_l": pos_l, "is_line": False,
+            })
+            continue
 
         raw_lx = float(slot.get("lx", -40.0))
         raw_ly = float(slot.get("ly", 0.0))
@@ -981,9 +1063,9 @@ def inject_ambient_actors(
         })
 
     # ── Taktische Abseits-Regel für Angreifer-Ambients im Open Play ──────────
-    # Synthetische Angreifer dürfen niemals näher am Tor stehen als die tiefste
-    # Verteidiger-Position (oder der Ball bei Fernschüssen) — inkl. Re-Clamping nach Korridor-Schub!
-    if playbook_type == "open_play" and placed:
+    # Im vereinheitlichten Welt-Bauplan (Paket H2) bereits view-invariant in Metern gelöst;
+    # Legacy-Block nur für Nicht-Unified-Pfade aktiv halten.
+    if playbook_type == "open_play" and placed and not use_unified_world_plan:
         def_goal_dists = [abs(goal_x - p["pos_l"][0]) for p in placed if p["role"] == "defender"]
         def_screen_ys = [p["sy"] for p in placed if p["role"] == "defender"]
         # Auch Hero-Verteidiger (z.B. abfälschender Verteidiger) in die Abseitslinie einbeziehen
@@ -1056,18 +1138,18 @@ def inject_ambient_actors(
     # ── Pass 2: Verhalten ──────────────────────────────────────────────────
     from pipeline.core.action_library import has_rendered_action_sprite
 
-    # Paket F1.5: Im Open Play nur maximal die 1-2 nächstgelegenen Verteidiger am Ball/Schusskorridor
-    # für aktives jockey_defend auswählen (inkl. Start-Frame-Versatz & sanftem 24-34px Verschieben).
+    # Paket F1.5 + H2: Maximal die 1-2 nächstgelegenen Verteidiger am Ball/Schusskorridor
+    # für aktives jockey_defend auswählen (inkl. Start-Frame-Versatz & sanftem Verschieben).
     jockey_rank_by_placed: Dict[int, int] = {}
-    if playbook_type == "open_play":
+    if playbook_type == "open_play" and not is_counter_scene:
         jock_cands: List[Tuple[float, int]] = []
+        ref_b = unified_plan["shot_l"] if unified_plan else ball_l
         for c_idx, cp in enumerate(placed):
             if cp["role"] != "defender":
                 continue
-            d_ball_m = math.hypot(cp["pos_l"][0] - ball_l[0], cp["pos_l"][1] - ball_l[1])
-            d_ball_px = math.hypot(cp["sx"] - ball_sx, cp["sy"] - ball_sy)
-            if d_ball_m <= 14.0 or d_ball_px <= 360.0:
-                jock_cands.append((d_ball_px, c_idx))
+            d_ball_m = math.hypot(cp["pos_l"][0] - ref_b[0], cp["pos_l"][1] - ref_b[1])
+            if d_ball_m <= 14.0:
+                jock_cands.append((d_ball_m, c_idx))
         jock_cands.sort(key=lambda x: x[0])
         for _, c_idx in jock_cands:
             if len(jockey_rank_by_placed) >= 2:
@@ -1083,6 +1165,31 @@ def inject_ambient_actors(
             )
             if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv):
                 jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
+    elif playbook_type == "corner":
+        # Bei Ecken: 1-2 nächste Raum-/Manndecker nutzen jockey_defend ab t_kick,
+        # die übrigen Strafraum-Spieler laufen gestaffelt im jog ein (nie eingefrorene Statuen!).
+        cor_jock_cands: List[Tuple[float, int]] = []
+        ref_hdr = unified_plan["shot_l"] if unified_plan else goal_center_l
+        for c_idx, cp in enumerate(placed):
+            if cp["role"] != "defender":
+                continue
+            d_hdr = math.hypot(cp["pos_l"][0] - ref_hdr[0], cp["pos_l"][1] - ref_hdr[1])
+            cor_jock_cands.append((d_hdr, c_idx))
+        cor_jock_cands.sort(key=lambda x: x[0])
+        for _, c_idx in cor_jock_cands:
+            if len(jockey_rank_by_placed) >= 2:
+                break
+            cp = placed[c_idx]
+            iv_hdr = resolve_actor_view_from_vectors(
+                pos_start=cp["pos_l"],
+                pos_end=cp["pos_l"],
+                camera_view=view_id,
+                look_at_pos=ref_hdr,
+                coord_system="logical",
+                use_eight_way=True,
+            )
+            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv_hdr):
+                jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
 
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
@@ -1097,9 +1204,81 @@ def inject_ambient_actors(
             use_eight_way=True,
         )
         trk = _BehaviourTrack(pitch, view_id, (p["sx"], p["sy"]), p["pos_l"], idle_view)
-        flight_look = striker_contact_l or goal_center_l
+        flight_look = striker_contact_l or (unified_plan["shot_l"] if unified_plan else None) or goal_center_l
 
-        # Phase B: Reaktion auf den Schuss / die Flanke
+        # Helper für sauberes, korridorfreies & anti-treadmill-geprüftes Jogging (>= 42px)
+        def _try_tactical_jog(
+            t_start_j: float,
+            t_end_j: float,
+            shift_vec_m: Tuple[float, float],
+            speed_mps: float = 3.2,
+            prefer_fast_run: bool = False,
+        ) -> bool:
+            dur_avail = round(t_end_j - t_start_j, 3)
+            if dur_avail < 0.35:
+                return False
+            raw_tx = p["pos_l"][0] + float(shift_vec_m[0])
+            raw_ty = p["pos_l"][1] + float(shift_vec_m[1])
+            # Außerhalb des 5m-Raums und innerhalb der Seitenlinien halten
+            raw_ty = max(-30.0, min(30.0, raw_ty))
+            dist_g_t = abs(goal_x - raw_tx)
+            if dist_g_t < (5.8 if abs(raw_ty) <= 10.5 else 3.2):
+                raw_tx = goal_x - (5.8 if abs(raw_ty) <= 10.5 else 3.2) * direction
+            tgt_l_c = (round(raw_tx, 2), round(raw_ty, 2))
+            dl_m = math.hypot(tgt_l_c[0] - p["pos_l"][0], tgt_l_c[1] - p["pos_l"][1])
+            if dl_m < 1.2:
+                return False
+            # Skalieren auf realistische Laufstrecke im verfügbaren Zeitfenster (keine Warp-Speed!)
+            max_reach_m = dur_avail * speed_mps
+            if dl_m > max_reach_m:
+                u_sc = max_reach_m / dl_m
+                tgt_l_c = (
+                    round(p["pos_l"][0] + (tgt_l_c[0] - p["pos_l"][0]) * u_sc, 2),
+                    round(p["pos_l"][1] + (tgt_l_c[1] - p["pos_l"][1]) * u_sc, 2),
+                )
+            tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
+            # Zielpunkt darf nicht in Deflection-Zone liegen oder bei freiem Schuss in den Schusskorridor laufen
+            if block_exclusion_zones and any(math.hypot(tx_s - bx_z, ty_s - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
+                return False
+            if not is_deflected_scene and corridor_segments and _min_corridor_dist(tx_s, ty_s, corridor_segments) < max(65.0, min_corridor_px * 0.75):
+                # Verkürze Lauf auf 60%, falls Zielpunkt zu nah am Schusskorridor liegt
+                mid_l = (round((p["pos_l"][0] + tgt_l_c[0]) * 0.5, 2), round((p["pos_l"][1] + tgt_l_c[1]) * 0.5, 2))
+                tx_s, ty_s = pitch.logical_to_screen(mid_l[0], mid_l[1])
+                if _min_corridor_dist(tx_s, ty_s, corridor_segments) < max(60.0, min_corridor_px * 0.70):
+                    return False
+                tgt_l_c = mid_l
+
+            jdx = round(tx_s - (p["sx"] + trk.off[0]), 2)
+            jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
+            dist_px = math.hypot(jdx, jdy)
+            if dist_px < 42.0:
+                return False
+
+            move_view = resolve_actor_view_from_vectors(
+                pos_start=trk.pos_l,
+                pos_end=tgt_l_c,
+                camera_view=view_id,
+                coord_system="logical",
+                fallback_view=idle_view,
+                use_eight_way=True,
+            )
+            if prefer_fast_run:
+                trk.run_to(t_start_j, tgt_l_c, speed_mps, t_latest_end=t_end_j, run_action_override="fast_run")
+                return True
+
+            if not has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "jog", view=move_view):
+                return False
+
+            if t_start_j > trk.t + 0.05:
+                trk.hold_until(t_start_j)
+            actual_dur = round(max(0.35, t_end_j - trk.t), 3)
+            trk._prev_l = trk.pos_l
+            trk.pos_l = tgt_l_c
+            trk.view = move_view
+            trk._append("jog", actual_dur, move_view, dx=jdx, dy=jdy, loop=True, start_frame=1 + ((idx * 7) % 18))
+            return True
+
+        # Phase B: Reaktion auf den Schuss / die Flanke / Konter / Ecke
         if is_cross_scene and role == "attacker" and slot.get("cross_runner", False):
             # Einziger Angreifer, der mit der Flanke in den Strafraum startet
             shift = slot.get("shift_vector_m", {"dx": -3.2, "dy": 0.0})
@@ -1128,6 +1307,67 @@ def inject_ambient_actors(
             tgt = (p["pos_l"][0] + direction * run_depth, p["pos_l"][1] * 0.85 + float(shift.get("dy", 0.0)) * 0.3)
             trk.run_to(t_react, tgt, track_speed, t_latest_end=min(t_goal + 0.35, total_duration - 1.2))
             trk.hold_until(min(t_goal + 0.3, total_duration), look_target=flight_look)
+        elif is_counter_scene and min(t_goal, total_duration) >= 0.45:
+            # Paket H2 Konter-Modus: 2-3 hoch stehende Verteidiger sprinten Richtung Strafraum zurück,
+            # Angreifer rücken im jog/Sprint mit nach!
+            shift_m = slot.get("shift_m") or (-7.0 * direction, 0.0)
+            move_mode = str(slot.get("move_mode", "fast_run"))
+            t_cnt_start = _hash_jitter(seed + "#cnt", 0.06, 0.22)
+            t_cnt_end = round(min(t_goal, total_duration - 0.5), 3)
+            if move_mode == "fast_run" and role == "defender":
+                did_move = _try_tactical_jog(t_cnt_start, t_cnt_end, shift_m, speed_mps=6.0, prefer_fast_run=True)
+            else:
+                did_move = _try_tactical_jog(t_cnt_start, t_cnt_end, shift_m, speed_mps=4.0, prefer_fast_run=False)
+            if not did_move:
+                trk.hold_until(t_cnt_end, look_target=flight_look)
+            else:
+                trk.hold_until(min(t_goal, total_duration), look_target=goal_center_l)
+        elif playbook_type == "corner" and min(t_goal, total_duration) >= t_kick + 0.45:
+            # Paket H2 Ecken-Strafraum:
+            # Segment 1: ruhiges idle mit Blick zur Eckfahne bis t_kick + gestaffelte Reaktion
+            # Segment 2: lebendige Einlauf-/Zuordnungsbewegung (jog oder jockey_defend) mit Blick zum Ball/Tor
+            # Segment 3 (Phase C): raise_arms / disappointed -> strikt <= 3 Segmente & kein fast_run!
+            t_cor_move_start = round(max(0.25, min(t_goal - 0.45, t_kick + _hash_jitter(seed + "#cor_mv", 0.05, 0.26))), 3)
+            t_cor_move_end = round(min(t_goal, total_duration - 0.35), 3)
+            trk.hold_until(t_cor_move_start)
+            shift_m = slot.get("shift_m") or (-2.2 * direction, 0.0)
+            if idx in jockey_rank_by_placed:
+                j_rank = jockey_rank_by_placed[idx]
+                dur_jock = round(max(0.25, t_cor_move_end - trk.t), 3)
+                jock_view = resolve_actor_view_from_vectors(
+                    pos_start=trk.pos_l,
+                    pos_end=trk.pos_l,
+                    camera_view=view_id,
+                    look_at_pos=flight_look,
+                    coord_system="logical",
+                    fallback_view=idle_view,
+                    use_eight_way=True,
+                )
+                tgt_l_j = (
+                    round(p["pos_l"][0] + float(shift_m[0]) * 0.65, 2),
+                    round(p["pos_l"][1] + float(shift_m[1]) * 0.65, 2),
+                )
+                tx_j, ty_j = pitch.logical_to_screen(tgt_l_j[0], tgt_l_j[1])
+                jdx = round(max(-42.0, min(42.0, tx_j - p["sx"])), 2)
+                jdy = round(max(-28.0, min(28.0, ty_j - p["sy"])), 2)
+                if is_front and (p["sy"] + jdy < 758.0):
+                    jdy = max(0.0, 758.0 - p["sy"])
+                trk.pos_l = tgt_l_j
+                trk.view = jock_view
+                trk._append(
+                    "jockey_defend",
+                    dur_jock,
+                    jock_view,
+                    dx=jdx,
+                    dy=jdy,
+                    loop=True,
+                    start_frame=1 if j_rank == 0 else 10,
+                )
+            else:
+                did_jog = _try_tactical_jog(t_cor_move_start, t_cor_move_end, shift_m, speed_mps=2.4, prefer_fast_run=False)
+                if not did_jog:
+                    # Dynamische Blickdrehung Richtung Kopfball/Abpraller/Tor (kein starres Seitenprofil!)
+                    trk.hold_until(t_cor_move_end, look_target=flight_look)
         elif idx in jockey_rank_by_placed and min(t_goal, total_duration) >= 0.30:
             # Lebendiges Jockey-Verteidigen exakt bis t_goal (danach sauber auf idle/disappointed auflösen!)
             j_rank = jockey_rank_by_placed[idx]
@@ -1161,11 +1401,24 @@ def inject_ambient_actors(
                 loop=True,
                 start_frame=1 if j_rank == 0 else 10,
             )
+        elif playbook_type == "open_play" and min(t_goal, total_duration) >= 0.45:
+            # Paket H2 Open Play: Restliche Abwehrkette & mitlaufende Angreifer verschieben
+            # geschlossen im jog Richtung Ball-/Schusskorridor (anti-treadmill >= 42px geprüft!).
+            shift_m = slot.get("shift_m") or (-2.5 * direction, 0.0)
+            t_op_start = round(_hash_jitter(seed + "#op_mv", 0.06, 0.25), 3)
+            t_op_end = round(min(t_goal, total_duration - 0.3), 3)
+            did_jog = _try_tactical_jog(t_op_start, t_op_end, shift_m, speed_mps=3.2, prefer_fast_run=False)
+            if not did_jog:
+                trk.hold_until(t_op_end, look_target=flight_look)
         else:
             trk.hold_until(min(t_goal, total_duration))
 
         # Phase C: Reaktion auf Tor / kein Tor (zeitlich gestaffelt, direkt aus dem Stand / Auslauf)
-        t_react_goal = round(max(trk.t, min(total_duration - 0.4, t_goal + _hash_jitter(seed + "#goal", 0.22, 0.85))), 3)
+        if playbook_type == "corner":
+            # Bei Ecken direkt an Segment 2 anschliessen, damit len(actions) <= 3 garantiert bleibt
+            t_react_goal = trk.t
+        else:
+            t_react_goal = round(max(trk.t, min(total_duration - 0.4, t_goal + _hash_jitter(seed + "#goal", 0.22, 0.85))), 3)
         react_look = celeb_l or goal_center_l
         if is_penalty_scene:
             # Spezifisches Penalty-Outcome:

@@ -194,6 +194,7 @@ class FinessePlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    play_pattern: Optional[str] = None
 
 class FreekickCast(BaseModel):
     shooter: str
@@ -312,6 +313,7 @@ class FreekickPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    play_pattern: Optional[str] = None
 
 
 class PenaltyCast(BaseModel):
@@ -415,6 +417,7 @@ class PenaltyPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    play_pattern: Optional[str] = None
 
 class GoalCelebrationCast(BaseModel):
     player: str
@@ -617,6 +620,7 @@ class CornerPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    play_pattern: Optional[str] = None
 
 class OpenPlayCast(BaseModel):
     passer: str = "weiser"
@@ -847,6 +851,7 @@ class OpenPlayPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    play_pattern: Optional[str] = None
 
 
 def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:

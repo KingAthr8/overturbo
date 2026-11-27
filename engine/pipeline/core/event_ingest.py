@@ -228,7 +228,7 @@ class MatchEventPayload(BaseModel):
     event_id: Optional[str] = None
     event_type: Literal["shot", "open_play", "freekick", "penalty", "corner", "pass", "tackle"] = "shot"
     play_pattern: Optional[Literal[
-        "regular_play", "from_corner", "from_free_kick", "from_counter",
+        "regular_play", "from_corner", "from_free_kick", "from_counter", "fast_break",
         "penalty", "set_piece", "from_throw_in", "from_goal_kick"
     ]] = None
     coord_system: Literal["normalized_100", "statsbomb_120_80", "logical_meters"] = "normalized_100"
@@ -637,6 +637,8 @@ def convert_match_event_to_playbook(
         extra_meta["creator_brand_tag"] = event.creator_brand_tag
     if event.player_display_overrides:
         extra_meta["player_display_overrides"] = event.player_display_overrides
+    if event.play_pattern:
+        extra_meta["play_pattern"] = str(event.play_pattern)
     extra_meta["celebration_closeup"] = bool(event.celebration_closeup)
     extra_meta["celebration_transition"] = str(event.celebration_transition or "wipe")
 

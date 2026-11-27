@@ -14,6 +14,7 @@ BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
 
 # Actions that already perform an explicit hub transition and must not be wrapped by another HUB_IDLE<->HUB_RUN bridge
 NATIVE_TRANSITION_ACTIONS = {
+    "jog",
     "run_to_idle",
     "turn_to_run_l",
     "turn_to_run_r",

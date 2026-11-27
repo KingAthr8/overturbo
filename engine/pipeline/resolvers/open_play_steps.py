@@ -4083,12 +4083,27 @@ def execute_play_sequence(
                 "is_high",
                 ("corner" in target_str_lower or "high" in target_str_lower or "crossbar" in target_str_lower),
             )
+            t_early_side_arrive = None
+            side_impact_hold = 0.35
             if is_side_view:
-                pan_x_side = abs(float(_open_play_cam.get("side_view_pan_x", 20.0)))
-                impact_cam_x = round(goal_x_side - pan_x_side if is_away_cam else goal_x_side + pan_x_side, 2)
-                impact_cam_y = round(
-                    goal_y_side - 60.0 + (float(_open_play_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2
+                from pipeline.core.tactical_ambient import compute_side_view_9_16_goal_framing
+                side_framing = compute_side_view_9_16_goal_framing(
+                    goal_x_side=goal_x_side,
+                    goal_y_side=goal_y_side,
+                    kick_bx=kick_bx,
+                    t_kick=t_k,
+                    t_goal=t_g,
+                    user_zoom=user_zoom,
+                    is_away_cam=is_away_cam,
+                    is_high=is_high,
+                    canvas_w=canvas_w,
+                    canvas_h=canvas_h,
                 )
+                impact_cam_x = side_framing["impact_cam_x"]
+                impact_cam_y = side_framing["impact_cam_y"]
+                impact_zoom_side = side_framing["impact_zoom"]
+                t_early_side_arrive = side_framing["t_early_arrive"]
+                side_impact_hold = side_framing["impact_hold_sec"]
                 smart_kx, smart_ky = calculate_smart_camera_framing(
                     ball_x=kick_bx,
                     ball_y=kick_by,
@@ -4103,6 +4118,7 @@ def execute_play_sequence(
                     is_side_view=True
                 )
             else:
+                impact_zoom_side = None
                 goal_center_x = (
                     float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
                     if hasattr(pitch, "goal_targets")
@@ -4132,13 +4148,32 @@ def execute_play_sequence(
                 "x": kx_clamped,
                 "y": ky_clamped,
                 "zoom": round(user_zoom, 2),
-                "ease": "linear"
+                "ease": "linear",
+                **({"pin_camera": True} if is_side_view else {}),
             })
 
-            impact_zoom = round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
+            impact_zoom = (
+                impact_zoom_side
+                if (is_side_view and impact_zoom_side is not None)
+                else round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
+            )
+
+            # 1b. Side-View Distanzschuss: Früher Lead-In-Schwenk zum Tor VOR dem Einschlag!
+            if is_side_view and t_early_side_arrive is not None and t_early_side_arrive < t_g - 0.05:
+                ea_cx, ea_cy = clamp_camera_center_to_canvas(
+                    impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+                )
+                cam_track.append({
+                    "t": round(t_early_side_arrive, 3),
+                    "x": ea_cx,
+                    "y": ea_cy,
+                    "zoom": round(impact_zoom, 2),
+                    "ease": "linear",
+                    "pin_camera": True,
+                })
 
             # 2. Paket D: Dynamischer 3-Phasen-TV-Torjubel-Kameraschwenk
-            #    (Impact Hold t_goal..t_goal+0.35s -> Smooth Pan/Zoom t_goal+1.45s -> Aktives Mitziehen bis Ende)
+            #    (Impact Hold t_goal..t_goal+0.50s in side_view -> Smooth Pan/Zoom -> Aktives Mitziehen)
             target_entity = f"player_{shooter}" if (is_goal and shooter) else "player_gk"
             celeb_kfs = build_celebration_camera_keyframes(
                 t_goal=t_g,
@@ -4155,6 +4190,8 @@ def execute_play_sequence(
                 celeb_run_dy=celeb_run_vec[1],
                 canvas_w=canvas_w,
                 canvas_h=canvas_h,
+                impact_hold_sec=side_impact_hold,
+                pin_impact=is_side_view,
             )
             cam_track.extend(celeb_kfs)
 

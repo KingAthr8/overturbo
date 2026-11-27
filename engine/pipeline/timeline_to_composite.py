@@ -284,7 +284,13 @@ def _build_camera_track(
             sample_t = 0.0 if kf.get("lock_to_spawn") else t_val
             x_val, y_val = get_target_pos(target_id, sample_t)
                         
-        camera["anim"]["pos"].append({"t": t_val, "x": x_val + offset_x, "y": y_val + offset_y, "ease": ease_val})
+        camera["anim"]["pos"].append({
+            "t": t_val,
+            "x": x_val + offset_x,
+            "y": y_val + offset_y,
+            "ease": ease_val,
+            **({"pin_camera": True} if kf.get("pin_camera") else {}),
+        })
         camera["anim"]["zoom"].append({"t": t_val, "zoom": zoom_val, "ease": ease_val})
         
         # If continuous follow, sample every 0.1s until the next keyframe or duration_sec
@@ -303,16 +309,28 @@ def _build_camera_track(
 
     try:
         from pipeline.core.vector_math import smooth_camera_trajectory
-        # Line-up-Kameras & explizite Dwell-/Target-Tracks ohne continuous_follow niemals glätten,
-        # damit jeder Spieler exakt zentriert im Frame steht und im Dwell-Fenster absolut ruhig bleibt!
-        has_continuous_follow = any(bool(kf.get("continuous_follow")) for kf in camera_track_def)
+        # Line-up-Kameras & explizite/spärliche Keyframe-Tracks niemals mit breitem Radius
+        # glätten (sonst werden Goal-Impact-Keyframes wie x=433px in side_view um 350px verzogen!).
+        has_dense_follow = any(
+            bool(kf.get("continuous_follow")) and bool(kf.get("target_id"))
+            for kf in camera_track_def
+        )
         is_lineup_cam = (str(playbook_type).lower() == "lineup")
-        if has_continuous_follow and not is_lineup_cam and len(camera["anim"]["pos"]) >= 8:
+        if has_dense_follow and not is_lineup_cam and len(camera["anim"]["pos"]) >= 16:
+            orig_pos = camera["anim"]["pos"]
             if "side" in str(view_id).lower():
-                # side_view beruhigen: Dämpfe horizontales Panning stärker für ruhigen Haupttribünen-Look
-                camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=2.2, radius=4)
+                smoothed = smooth_camera_trajectory(orig_pos, sigma=1.6, radius=3)
             else:
-                camera["anim"]["pos"] = smooth_camera_trajectory(camera["anim"]["pos"], sigma=1.0, radius=2)
+                smoothed = smooth_camera_trajectory(orig_pos, sigma=1.0, radius=2)
+            # Gepinnte Goal-/Impact-Keyframes niemals weg-glätten!
+            for idx_p, orig_kf in enumerate(orig_pos):
+                if orig_kf.get("pin_camera"):
+                    smoothed[idx_p]["x"] = orig_kf["x"]
+                    smoothed[idx_p]["y"] = orig_kf["y"]
+            camera["anim"]["pos"] = smoothed
+        # Internes Flag wieder entfernen, damit das Output-JSON sauber bleibt
+        for p_kf in camera["anim"]["pos"]:
+            p_kf.pop("pin_camera", None)
     except Exception:
         pass
 
