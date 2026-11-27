@@ -59,6 +59,10 @@ from pipeline.playbook_models import AnyPlaybook, PlaybookAdapter
 from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 from pipeline.core.background import list_background_views, load_background_config
 from pipeline.core.common import normalize_view_id
+from pipeline.core.director_prefill import (
+    build_director_hydration_payload,
+    load_sportmonks_fixture_cached,
+)
 from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
 
 
@@ -117,6 +121,9 @@ VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR = BASE_DIR / "output"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+STATIC_DIR = BASE_DIR / "api" / "static"
+STATIC_DIR.mkdir(parents=True, exist_ok=True)
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/videos", StaticFiles(directory=VIDEOS_DIR), name="videos")
 app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 app.mount("/output", StaticFiles(directory=OUTPUT_DIR), name="output")
@@ -1884,6 +1891,39 @@ async def run_prerender_pipeline(
         import traceback
         traceback.print_exc()
         JOB_STORE[job_id] = {"status": "error", "step": f"Abbruch: {e}"}
+
+@app.get("/api/sportmonks/fixture/{fixture_id}")
+async def get_sportmonks_fixture_prefill(
+    fixture_id: int,
+    source: str = "auto",
+    view: str = "front_view",
+    aspect_ratio: str = "9:16",
+):
+    """
+    Lädt ein Sportmonks-Fixture (Sample, lokaler Disk-Cache oder Live-API)
+    und liefert vorbefüllte Playbooks, Open-Play-Sequencer-Tracks (Canvas-Pixel)
+    und Startelf-Lineups für die bestehende Director-UI (`api/index.html`).
+    """
+    try:
+        fixture_data, source_used = load_sportmonks_fixture_cached(
+            fixture_id=fixture_id,
+            source=source,
+            project_root=BASE_DIR,
+        )
+        return build_director_hydration_payload(
+            fixture_data=fixture_data,
+            view=view,
+            aspect_ratio=aspect_ratio,
+            source_used=source_used,
+            project_root=BASE_DIR,
+        )
+    except FileNotFoundError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except RuntimeError as e:
+        raise HTTPException(status_code=503, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Sportmonks-Prefill fehlgeschlagen: {e}")
+
 
 @app.get("/api/v1/status/{job_id}")
 async def get_job_status(job_id: str):

@@ -658,6 +658,29 @@ def _is_administrative_comment(comment_text: str) -> bool:
     )
 
 
+def _is_play_break_comment(comment_text: str) -> bool:
+    """
+    Erkennt Spielunterbrechungen oder Ballverluste, die einen früheren Standard
+    (z. B. eine frühere Ecke) sauber vom späteren Tor entkoppeln.
+    """
+    t = str(comment_text or "").lower()
+    return any(
+        k in t
+        for k in (
+            "offside",
+            "foul committed",
+            "commits a foul",
+            "wins a free kick",
+            "attempt missed",
+            "goal kick",
+            "hand ball",
+            "dangerous play",
+            "yellow card",
+            "red card",
+        )
+    )
+
+
 def _match_goal_comment_and_pre_context(
     event: Dict[str, Any],
     comments: List[Dict[str, Any]],
@@ -665,8 +688,8 @@ def _match_goal_comment_and_pre_context(
 ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]]]:
     """
     Ordnet einem Tor-Event die passende `comments`-Zeile (`is_goal=True` / gleiche Minute) zu
-    und extrahiert das Vor-Kontext-Fenster (1–3 vorangehende Spiel-Kommentare innerhalb <= 2–3 Min
-    für dasselbe Team).
+    und extrahiert das Vor-Kontext-Fenster (vorherige Spiel-Kommentare innerhalb <= 2 echten Min
+    für dasselbe Team ohne dazwischenliegende Spielunterbrechung/Ballverlust).
     """
     if not comments:
         return None, []
@@ -726,21 +749,22 @@ def _match_goal_comment_and_pre_context(
         return any(tok in nt for tok in team_tokens)
 
     pre_context: List[Dict[str, Any]] = []
-    # Gehe rückwärts bis zu 3 spielrelevante Kommentare (überspringe administrative Hinweise wie Nachspielzeit-Tafel)
+    # Paket I2 Fix: Strikt effektive Minute (minute + extra_minute), max_gap = 2 Min (nie 3 Min!),
+    # und sofort abbrechen bei Spielunterbrechung/Gegneraktion.
     for j in range(best_idx - 1, -1, -1):
         prev = ordered[j]
         prev_txt = str(prev.get("comment") or "")
         if _is_administrative_comment(prev_txt):
             continue
         prev_eff = _effective_minute(prev.get("minute"), prev.get("extra_minute"))
-        # Standardfenster <= 2 Min; bei Nachspielzeit-Übergang (z.B. 89' Ecke -> 90+2' Tor ohne Zwischenaktion) bis 3 Min
-        max_gap = 3 if (ev_extra > 0 and len(pre_context) == 0) else 2
-        if (goal_eff - prev_eff) > max_gap:
+        if (goal_eff - prev_eff) > 2:
             break
-        if prev.get("is_goal"):
+        if prev.get("is_goal") or _is_play_break_comment(prev_txt):
             break
-        if _mentions_team(prev_txt):
-            pre_context.append(prev)
+        if not _mentions_team(prev_txt):
+            # Spielaktion des Gegners dazwischen -> vorherige Kette abbrechen
+            break
+        pre_context.append(prev)
         if len(pre_context) >= 3:
             break
 
@@ -783,7 +807,7 @@ def _extract_participants_map(fixture: Dict[str, Any]) -> Tuple[Dict[str, Any], 
 # 4. Hauptfunktion A: Fixture -> List[MatchEventPayload]
 # ==============================================================================
 
-def sportmonks_fixture_to_goal_events(
+def sportmonks_fixture_to_goal_records(
     fixture_data: Dict[str, Any],
     team_sprite_overrides: Optional[Dict[str, str]] = None,
     view: str = "front_view",
@@ -791,10 +815,10 @@ def sportmonks_fixture_to_goal_events(
     ambient_crowd: str = "full",
     celebration_closeup: bool = True,
     project_root: Optional[Path | str] = None,
-) -> List[MatchEventPayload]:
+) -> List[Dict[str, Any]]:
     """
     Wandelt ein komplettes Sportmonks-Fixture-Dict deterministisch und 100 % offline
-    in eine chronologische Liste validierter `MatchEventPayload`-Objekte für alle Tore um.
+    in chronologische Goal-Records (`event_payload`, `commentary`, `score_after`, `scorer_name`, ...) um.
     """
     root = _resolve_project_root(project_root)
     fx = _unwrap_fixture(fixture_data)
@@ -838,7 +862,7 @@ def sportmonks_fixture_to_goal_events(
         )
     )
 
-    payloads: List[MatchEventPayload] = []
+    records: List[Dict[str, Any]] = []
     running_h, running_a = 0, 0
     fixture_id = fx.get("id") or 0
 
@@ -870,16 +894,26 @@ def sportmonks_fixture_to_goal_events(
         g_txt = str((goal_comment or {}).get("comment") or "")
         g_txt_l = g_txt.lower()
         pre_txt_l = " ".join(str(c.get("comment") or "") for c in pre_context).lower()
+        goal_eff = _effective_minute(
+            (goal_comment or ev).get("minute"),
+            (goal_comment or ev).get("extra_minute"),
+        )
 
         # 1. Event-Typ, Play-Pattern & Rebound aus Event + Kommentar + Vor-Kontext
         # WICHTIG: "bottom left corner" / "top right corner" ist die Torecke, KEIN Eckball!
+        # Paket I2 Fix: Vor-Kontext-Ecke zählt NUR bei <= 1 echter Minute Abstand zum Tor!
         _corner_kick_re = re.compile(
             r"\b(?:corner awarded|corner kick|following a corner|from a corner|wins a corner|takes a corner)\b",
             re.IGNORECASE,
         )
         is_penalty = (ev.get("type_id") == 16) or (t_code == "penalty") or ("penalty" in g_txt_l)
         is_direct_fk = ("direct free kick" in g_txt_l) or ("from a free kick" in g_txt_l)
-        has_corner_ctx = bool(_corner_kick_re.search(g_txt_l) or _corner_kick_re.search(pre_txt_l))
+        has_recent_corner_pre = any(
+            bool(_corner_kick_re.search(str(c.get("comment") or "")))
+            and (goal_eff - _effective_minute(c.get("minute"), c.get("extra_minute"))) <= 1
+            for c in pre_context
+        )
+        has_corner_ctx = bool(_corner_kick_re.search(g_txt_l) or has_recent_corner_pre)
         has_fk_ctx = ("free kick" in pre_txt_l) and not is_direct_fk
         is_counter = ("fast break" in g_txt_l) or ("counter" in g_txt_l) or ("fast break" in pre_txt_l)
 
@@ -1042,9 +1076,46 @@ def sportmonks_fixture_to_goal_events(
             player_display_overrides=overrides,
             celebration_closeup=celebration_closeup,
         )
-        payloads.append(payload)
+        records.append({
+            "index": idx_g,
+            "minute": minute_str,
+            "scoring_side": scoring_side,
+            "scoring_team_name": scoring_team_name,
+            "scorer_name": str(ev.get("player_name") or shooter_ov.get("name") or shooter_sprite),
+            "assist_name": str(ev.get("related_player_name") or "") or None,
+            "score_before": f"{score_h}:{score_a}",
+            "score_after": f"{running_h}:{running_a}",
+            "commentary": g_txt,
+            "pre_context_comments": [str(c.get("comment") or "") for c in pre_context if c.get("comment")],
+            "event_payload": payload,
+        })
 
-    return payloads
+    return records
+
+
+def sportmonks_fixture_to_goal_events(
+    fixture_data: Dict[str, Any],
+    team_sprite_overrides: Optional[Dict[str, str]] = None,
+    view: str = "front_view",
+    aspect_ratio: str = "9:16",
+    ambient_crowd: str = "full",
+    celebration_closeup: bool = True,
+    project_root: Optional[Path | str] = None,
+) -> List[MatchEventPayload]:
+    """
+    Wandelt ein komplettes Sportmonks-Fixture-Dict deterministisch und 100 % offline
+    in eine chronologische Liste validierter `MatchEventPayload`-Objekte für alle Tore um.
+    """
+    records = sportmonks_fixture_to_goal_records(
+        fixture_data=fixture_data,
+        team_sprite_overrides=team_sprite_overrides,
+        view=view,
+        aspect_ratio=aspect_ratio,
+        ambient_crowd=ambient_crowd,
+        celebration_closeup=celebration_closeup,
+        project_root=project_root,
+    )
+    return [r["event_payload"] for r in records]
 
 
 def convert_sportmonks_goal_to_playbook(

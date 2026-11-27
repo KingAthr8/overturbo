@@ -4040,24 +4040,33 @@ def execute_play_sequence(
                         "continuous_follow": True
                     })
                 else:
-                    # front_view: Fokus auf den Ball mit Offset Richtung Tor (garantiert Vorlagengeber im Bild & maximale Sicht auf das Geschehen in der Mitte)
-                    half_vis_w = (1440.0 / user_zoom) / 2.0
+                    # front_view (Paket I2): echte 9:16-Sichtbreite statt canvas_h/2 verwenden,
+                    # damit weite Außen-Schützen (z. B. end_y=64) nie am rechten/linken Rand abgeschnitten werden.
+                    is_portrait_front = "9:16" in str(aspect_ratio_val)
+                    half_vis_w = (
+                        ((canvas_h * (9.0 / 16.0)) if is_portrait_front else canvas_w) / max(0.5, user_zoom)
+                    ) / 2.0
                     offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
                     front_mid_x = bx * (1.0 - offset_ratio) + goal_center_x * offset_ratio
 
+                    margin_px = 125.0
+                    front_cam_x = front_mid_x
+                    if bx > front_cam_x + half_vis_w - margin_px:
+                        front_cam_x = bx + margin_px - half_vis_w
+                    elif bx < front_cam_x - half_vis_w + margin_px:
+                        front_cam_x = bx - margin_px + half_vis_w
+
                     ref_passer_x = passer_spawn_x if passer_spawn_x is not None else pass_origin_x
-                    if ref_passer_x is not None:
-                        # Auf jeden Fall Vorlagengeber im Bild halten mit mindestens 100px Randabstand
+                    if ref_passer_x is not None and abs(bx - ref_passer_x) <= max(0.0, 2.0 * half_vis_w - 2.0 * margin_px):
+                        # Vorlagengeber zusätzlich im Bild halten, sofern Ball/Schütze dadurch nicht herausrutscht
                         if ref_passer_x > goal_center_x:
                             min_cam_x = ref_passer_x + 100.0 - half_vis_w
-                            front_cam_x = max(min_cam_x, front_mid_x)
+                            front_cam_x = max(min_cam_x, front_cam_x)
                         else:
                             max_cam_x = ref_passer_x - 100.0 + half_vis_w
-                            front_cam_x = min(max_cam_x, front_mid_x)
-                    else:
-                        front_cam_x = front_mid_x
+                            front_cam_x = min(max_cam_x, front_cam_x)
 
-                    front_cam_x = max(800.0, min(1760.0, front_cam_x))
+                    front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
                     front_cam_y = float(_open_play_cam.get("front_view_center_y", 685.0))
                     cam_track.append({
                         "t": round(t_s, 3),
@@ -4136,20 +4145,34 @@ def execute_play_sequence(
                 pan_y = target_pan_y if is_high else (target_pan_y * 0.5)
                 impact_cam_x = round(goal_center_x + pan_x, 2)
                 impact_cam_y = round(goal_center_y + pan_y, 2)
-                smart_kx = round(max(1240.0, min(1360.0, (kick_bx + impact_cam_x) / 2.0)), 1)
+                # Paket I2: Akteurs- & Tor-bewusstes 9:16-Framing statt hartem [1240..1360]-Clamp
+                is_portrait_front = "9:16" in str(aspect_ratio_val)
+                r_half_front = (
+                    ((canvas_h * (9.0 / 16.0)) if is_portrait_front else canvas_w) / max(0.5, user_zoom)
+                ) / 2.0
+                mid_x = (kick_bx + impact_cam_x) / 2.0
+                actor_margin_px = 135.0
+                if kick_bx > impact_cam_x:
+                    smart_kx = max(mid_x, kick_bx + actor_margin_px - r_half_front)
+                elif kick_bx < impact_cam_x:
+                    smart_kx = min(mid_x, kick_bx - actor_margin_px + r_half_front)
+                else:
+                    smart_kx = mid_x
+                smart_kx = round(max(r_half_front, min(canvas_w - r_half_front, smart_kx)), 1)
                 smart_ky = round(goal_center_y, 1)
 
             # 1. Schuss-Kontaktpunkt am Fuß des Schützen
             kx_clamped, ky_clamped = clamp_camera_center_to_canvas(
                 smart_kx, smart_ky, user_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
             )
+            is_wide_front_shot = (not is_side_view) and (abs(kick_bx - goal_center_x) > 180.0)
             cam_track.append({
                 "t": round(t_k, 3),
                 "x": kx_clamped,
                 "y": ky_clamped,
                 "zoom": round(user_zoom, 2),
                 "ease": "linear",
-                **({"pin_camera": True} if is_side_view else {}),
+                **({"pin_camera": True} if (is_side_view or is_wide_front_shot) else {}),
             })
 
             impact_zoom = (

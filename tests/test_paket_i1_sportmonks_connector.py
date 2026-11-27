@@ -219,11 +219,12 @@ def test_parse_all_6_goals_pre_scores_patterns_zones_and_overrides():
     assert g5.start_x == 90.0 and g5.start_y == 64.0
     assert g5.target == "goal_right_down"
 
-    # 6. 90+2' Niclas Füllkrug — Nachspielzeit nach Ecke aus kürzester Distanz (3-3 -> Pre-Score 2:3)
+    # 6. 90+2' Niclas Füllkrug — Nachspielzeit-Tor aus kürzester Distanz (3-3 -> Pre-Score 2:3)
+    # Paket I2 Fix: Die 89'-Ecke liegt 3 echte Minuten vor 90+2' (effektiv 92) -> KEINE Phantom-Ecke!
     g6 = goals[5]
     assert g6.minute == "90+2'"
-    assert g6.event_type == "corner"
-    assert g6.play_pattern == "from_corner"
+    assert g6.event_type == "open_play"
+    assert g6.play_pattern == "regular_play"
     assert g6.shooter_id == "fullkrug"
     assert (g6.score_home, g6.score_away) == (2, 3)
     assert g6.start_x == 95.0 and g6.start_y == 50.0
@@ -239,8 +240,8 @@ def test_sportmonks_goals_convert_end_to_end_to_timelines():
         view="front_view",
         project_root=ROOT,
     )
-    # Prüfe Elfmeter (27'), Konter (78') und Nachspielzeit-Ecke (90+2') durch die volle Timeline-Pipeline!
-    for idx, exp_pb_type in [(0, "penalty"), (3, "open_play"), (5, "corner")]:
+    # Prüfe Elfmeter (27'), Konter (78') und Nachspielzeit-Open-Play (90+2') durch die volle Timeline-Pipeline!
+    for idx, exp_pb_type in [(0, "penalty"), (3, "open_play"), (5, "open_play")]:
         pb = convert_sportmonks_goal_to_playbook(goals[idx], project_root=ROOT)
         assert pb["playbook_type"] == exp_pb_type
         tl = generate_timeline_from_playbook(pb)

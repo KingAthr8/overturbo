@@ -637,6 +637,15 @@ window.onerror = function(msg, url, line, col, error) {
             </button>
         </div>
 
+        <!-- SPORTMONKS LIVE-IMPORT (PAKET I2) -->
+        <details id="sportmonks_import_panel" style="background: rgba(0, 229, 255, 0.04); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;">
+            <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--accent); letter-spacing:0.4px; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+                <span>⚽ Sportmonks Live-Import</span>
+                <span id="sm_badge" style="font-size:10px; color:var(--text-dim); font-weight:500;">Fixture → UI</span>
+            </summary>
+            <div id="sm_panel_body" style="margin-top:10px;"></div>
+        </details>
+
         <!-- GLOBAL MATCH SETUP (TEAMS & KITS) -->
         <div style="background: rgba(255, 255, 255, 0.03); border: 1px solid var(--border); border-radius: 8px; padding: 12px; margin-bottom: 18px;">
             <div class="section-divider" style="margin-top:0; margin-bottom:10px; display:flex; justify-content:space-between; align-items:center;">
@@ -6503,6 +6512,10 @@ function drawMarker(rawX, rawY) {
                         payload.cast.attacker = payload.followup_player || atkClub.roster?.penalty_taker || `default_${homeTeam}`;
                     }
                 }
+            }
+
+            if (window.SportmonksPrefill && typeof window.SportmonksPrefill.applyMetadataToPayload === 'function') {
+                window.SportmonksPrefill.applyMetadataToPayload(payload);
             }
 
             return payload;
@@ -12771,6 +12784,7 @@ async function refreshActionLibraryAudit() {
         </div>
     </div>
 
+    <script src="/static/sportmonks_prefill.js"></script>
 </body>
 </html>
 
