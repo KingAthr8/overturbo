@@ -1996,6 +1996,7 @@ def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, 
         "-c:v", "copy",       # kein Re-Encode!
         "-c:a", "aac",
         "-b:a", "128k",
+        "-shortest",
         tmp_path
     ]
 
@@ -2106,7 +2107,18 @@ def main() -> None:
         except OSError:
             pass
 
-    # ── Audio-Mix (Post-Render, separater FFmpeg-Aufruf) ───────────────────
+    # ── Paket E1: Broadcast-Wipe & Frontal-Close-Up (VOR dem Audio-Mix!) ──
+    if job.get("celebration_closeup", {}).get("enabled") and not a.preview_png:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from pipeline.core.celebration_closeup import apply_celebration_closeup_postpass
+        apply_celebration_closeup_postpass(
+            ffmpeg_cmd=ffmpeg,
+            part1_mp4_path=out_file,
+            job=job,
+            paths=paths,
+        )
+
+    # ── Audio-Mix (Post-Render, separater FFmpeg-Aufruf über das gesamte Video) ──
     audio_entries = job.get("audio", [])
     if audio_entries and not a.preview_png:
         mix_audio_into_video(

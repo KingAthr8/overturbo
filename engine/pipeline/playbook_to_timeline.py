@@ -146,6 +146,12 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     
     tl["render"]["preview_png"] = getattr(pb, "preview_png", False)
     tl["render"]["preview_sec"] = getattr(pb, "preview_sec", 0.0)
+    tl["render"]["celebration_closeup"] = bool(
+        getattr(pb, "celebration_closeup", playbook_data.get("celebration_closeup", False))
+    )
+    tl["render"]["celebration_transition"] = str(
+        getattr(pb, "celebration_transition", playbook_data.get("celebration_transition", "wipe")) or "wipe"
+    )
 
     # Resolve UI elements here so it is part of the final timeline
     assets_root = Path(paths_cfg["assets_root"])

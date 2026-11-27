@@ -190,6 +190,8 @@ class FinessePlaybook(BaseModel):
     tts_outcome_text: str = ""
     match_minute: str = "45"
     score: str = "0:0"
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
 
 class FreekickCast(BaseModel):
     shooter: str
@@ -305,6 +307,8 @@ class FreekickPlaybook(BaseModel):
         "goal_left_down", "goal_right_down", "goal_middle_high"
     ] = "goal_right_corner"
     rebound_anchor: Union[dict, None] = None
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
 
 
 class PenaltyCast(BaseModel):
@@ -405,6 +409,8 @@ class PenaltyPlaybook(BaseModel):
         "goal_left_down", "goal_right_down", "goal_middle_high"
     ] = "goal_right_corner"
     rebound_anchor: Union[dict, None] = None
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
 
 class GoalCelebrationCast(BaseModel):
     player: str
@@ -603,6 +609,8 @@ class CornerPlaybook(BaseModel):
         "goal_left_down", "goal_right_down", "goal_middle_high"
     ] = "goal_right_corner"
     rebound_anchor: Union[dict, None] = None
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
 
 class OpenPlayCast(BaseModel):
     passer: str = "weiser"
@@ -830,6 +838,8 @@ class OpenPlayPlaybook(BaseModel):
         "goal_left_down", "goal_right_down", "goal_middle_high"
     ] = "goal_right_corner"
     rebound_anchor: Union[dict, None] = None
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
 
 
 def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:

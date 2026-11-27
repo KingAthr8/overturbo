@@ -164,6 +164,8 @@ def run_scenario_dict(
     do_render: bool = False,
     overrides: Optional[List[str]] = None,
     custom_out_name: Optional[str] = None,
+    celebration_closeup: bool = False,
+    celebration_transition: str = "wipe",
 ):
     t_start = time.time()
 
@@ -214,6 +216,9 @@ def run_scenario_dict(
     canonical_event = dict(raw)
     canonical_event["view"] = target_view
     canonical_event["target_goal_side"] = goal_side
+    if celebration_closeup:
+        canonical_event["celebration_closeup"] = True
+        canonical_event["celebration_transition"] = celebration_transition
     payload = MatchEventPayload(**canonical_event)
     pb_dict = convert_match_event_to_playbook(payload, project_root=PROJECT_ROOT)
     ingest_ms = (time.time() - t_ingest_start) * 1000.0
@@ -321,6 +326,8 @@ def run_statsbomb_match_goal(
     overrides: Optional[List[str]] = None,
     custom_out_name: Optional[str] = None,
     target_goal_side: Optional[str] = None,
+    celebration_closeup: bool = False,
+    celebration_transition: str = "wipe",
 ):
     connector = StatsBombConnector(project_root=PROJECT_ROOT)
     goals = connector.extract_goal_sequences(match_id)
@@ -344,6 +351,8 @@ def run_statsbomb_match_goal(
         do_render=do_render,
         overrides=overrides,
         custom_out_name=custom_out_name,
+        celebration_closeup=celebration_closeup,
+        celebration_transition=celebration_transition,
     )
 
 
@@ -360,6 +369,8 @@ def main():
     parser.add_argument("--preview", action="store_true", help="Schnelle Validierung & Composite Erstellung")
     parser.add_argument("--out-name", type=str, default=None, help="Benutzerdefinierter Name für die Video-Ausgabedatei")
     parser.add_argument("--override", "-o", action="append", help="Parameter-Override (z. B. -o shooter_id=kane)")
+    parser.add_argument("--celebration-closeup", action="store_true", help="Paket E1: Broadcast-Wipe & Frontal-Close-Up nach dem Tor aktivieren")
+    parser.add_argument("--celebration-transition", type=str, choices=["wipe", "hard_cut"], default="wipe", help="Übergang zum Torjubel-Close-Up (wipe oder hard_cut)")
 
     args = parser.parse_args()
 
@@ -376,6 +387,8 @@ def main():
             overrides=args.override,
             custom_out_name=args.out_name,
             target_goal_side=args.target_goal_side,
+            celebration_closeup=args.celebration_closeup,
+            celebration_transition=args.celebration_transition,
         )
         return
 
@@ -395,6 +408,8 @@ def main():
         do_render=args.render,
         overrides=args.override,
         custom_out_name=args.out_name,
+        celebration_closeup=args.celebration_closeup,
+        celebration_transition=args.celebration_transition,
     )
 
 

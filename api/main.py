@@ -342,6 +342,8 @@ class SpotterRenderRequest(_SpotterBaseModel):
     deflect_style: Optional[_SpotterLiteral["body_block", "slide_tackle"]] = None
     is_rebound: bool = False
     initial_shot_outcome: Optional[_SpotterLiteral["gk_block", "miss_post", "rebound"]] = None
+    celebration_closeup: bool = True
+    celebration_transition: _SpotterLiteral["wipe", "hard_cut"] = "wipe"
     dry_run: bool = False
 
 
@@ -437,6 +439,8 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
         score_away=req.score_away,
         minute=req.minute,
         creator_brand_tag=(req.brand or "").strip() or None,
+        celebration_closeup=bool(req.celebration_closeup),
+        celebration_transition=req.celebration_transition,
     )
 
     pb_dict = convert_match_event_to_playbook(payload, project_root=BASE_DIR)
@@ -547,6 +551,8 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
             "view_used": view_used,
             "playbook_type": pb_dict.get("playbook_type"),
             "aspect_ratio": req.aspect_ratio,
+            "celebration_closeup": bool(req.celebration_closeup),
+            "celebration_transition": req.celebration_transition,
         },
     }
 

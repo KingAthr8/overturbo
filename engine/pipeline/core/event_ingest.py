@@ -303,6 +303,10 @@ class MatchEventPayload(BaseModel):
     minute: Optional[str] = None
     creator_brand_tag: Optional[str] = None
 
+    # Paket E1: Broadcast Wipe & Frontal Celebration Close-Up
+    celebration_closeup: bool = False
+    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
+
 
 # ==============================================================================
 # Broadcast TV-Director Helpers (Weg A)
@@ -628,6 +632,8 @@ def convert_match_event_to_playbook(
         extra_meta["score"] = f"{_sh}:{_sa}"
     if event.creator_brand_tag:
         extra_meta["creator_brand_tag"] = event.creator_brand_tag
+    extra_meta["celebration_closeup"] = bool(event.celebration_closeup)
+    extra_meta["celebration_transition"] = str(event.celebration_transition or "wipe")
 
     # ── CASE A: PENALTY PLAYBOOK ──────────────────────────────────────────────
     is_penalty = (

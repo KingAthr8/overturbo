@@ -1938,9 +1938,25 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
                     new_ui.append(elem)
             ui_elements = new_ui
 
-    # Goal Lower-Third (WP E Baustelle 4): Suppressed in REPLAY, added on goal
+    # Paket E1: Broadcast Wipe & Frontal Celebration Close-Up (nur bei is_goal & aktiviertem Flag)
+    cc_cfg = None
+    try:
+        from core.celebration_closeup import build_celebration_closeup_job_config
+        cc_cfg = build_celebration_closeup_job_config(
+            timeline=timeline,
+            render=render,
+            paths_cfg=paths_cfg,
+            assets_root=assets_root,
+            out_w=out_w,
+            out_h=out_h,
+        )
+    except Exception as _cc_err:
+        print(f"[Composite] WARN: celebration_closeup config failed: {_cc_err}", flush=True)
+        cc_cfg = None
+
+    # Goal Lower-Third (WP E Baustelle 4): Suppressed in REPLAY or when E1 Close-Up provides its own Scorer Card
     is_replay = bool(timeline.get("render", {}).get("is_replay", False) or render.get("is_replay", False))
-    if is_replay:
+    if is_replay or cc_cfg is not None:
         ui_elements = [e for e in ui_elements if e.get("sub_type") != "goal_lower_third"]
     elif is_goal:
         if not any(e.get("sub_type") == "goal_lower_third" for e in ui_elements):
@@ -1952,6 +1968,11 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
             ui_elements.extend(lt_elems)
 
     job["ui_elements"] = ui_elements
+    if cc_cfg is not None:
+        job["celebration_closeup"] = cc_cfg
+        # Teil 1 nur bis knapp hinter t_cut rendern (spart ~40% Hauptpass-Renderzeit!)
+        part1_render_dur = round(min(float(job.get("duration_sec", duration_sec)), float(cc_cfg["t_cut"]) + 0.12), 3)
+        job["duration_sec"] = part1_render_dur
 
     if bg_ctx and bg_ctx.get("bg_src") and "bg" not in job:
         job["bg"] = {

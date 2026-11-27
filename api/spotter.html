@@ -679,7 +679,7 @@
 
       <!-- Camera & Format + Render Button -->
       <div class="card">
-        <div class="form-grid" style="margin-bottom:12px;">
+        <div class="form-grid" style="margin-bottom:10px;">
           <div class="field">
             <label>Kamera</label>
             <div class="seg-row" id="viewRow">
@@ -694,6 +694,15 @@
               <button type="button" class="seg-btn active" data-ratio="9:16">9:16</button>
               <button type="button" class="seg-btn" data-ratio="16:9">16:9</button>
             </div>
+          </div>
+        </div>
+
+        <div class="field" style="margin-bottom:12px;">
+          <label>Jubel-Close-Up</label>
+          <div class="seg-row" id="closeupRow">
+            <button type="button" class="seg-btn active" data-closeup="wipe">Wipe</button>
+            <button type="button" class="seg-btn" data-closeup="hard_cut">Hard Cut</button>
+            <button type="button" class="seg-btn" data-closeup="off">Aus</button>
           </div>
         </div>
 
@@ -748,6 +757,7 @@
         bodyPart: "right_foot",
         view: "auto",
         aspectRatio: "9:16",
+        closeupMode: "wipe",
         attackingSide: "home",
         rendering: false,
         timerHandle: null
@@ -954,6 +964,12 @@
           updateRenderBtnLabel();
         });
       });
+      document.querySelectorAll("#closeupRow .seg-btn").forEach((b) => {
+        b.addEventListener("click", () => {
+          state.closeupMode = b.dataset.closeup;
+          document.querySelectorAll("#closeupRow .seg-btn").forEach((x) => x.classList.toggle("active", x === b));
+        });
+      });
 
       // Populate players for attacking / defending clubs
       function populateSelect(sel, list, preferredIndex = 0) {
@@ -1090,7 +1106,9 @@
           brand: document.getElementById("brandTag").value.trim() || "@OVERTURBO",
           is_deflected: !!state.scenario.is_deflected,
           is_rebound: !!state.scenario.is_rebound,
-          initial_shot_outcome: state.scenario.initial_shot_outcome || null
+          initial_shot_outcome: state.scenario.initial_shot_outcome || null,
+          celebration_closeup: state.closeupMode !== "off",
+          celebration_transition: state.closeupMode === "hard_cut" ? "hard_cut" : "wipe"
         };
 
         state.rendering = true;
