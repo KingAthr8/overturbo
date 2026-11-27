@@ -465,7 +465,7 @@ def get_or_create_broadcast_wipe_seq(
     clean_club = re.sub(r"[^a-z0-9_]", "_", str(club_id or "default").lower().strip())
 
     root_cache = cache_dir or (project_root / "cache" / "closeup_wipe")
-    seq_dir = root_cache / f"wipe_{clean_club}_{aspect_tag}_{badge_mode}"
+    seq_dir = root_cache / f"wipe_v2_{clean_club}_{aspect_tag}_{badge_mode}"
     pattern = seq_dir / "%04d.png"
     last_frame = seq_dir / f"{WIPE_NUM_FRAMES:04d}.png"
     try:
@@ -592,28 +592,45 @@ def get_or_create_broadcast_wipe_seq(
             crest_scale = 1.06 + 0.14 * p
 
         # Centered Crest Badge during Peak (alpha-composited so peak alpha stays 255 everywhere!)
+        # Paket F1.6: Helle Kontrast-Plakette + feiner Schatten & Doppelring, damit jedes Vereinswappen
+        # (z.B. rotes VfB-Wappen auf rotem Wipe) sofort knackscharf hervorsticht.
         if crest_alpha > 0.08:
             crest_layer = Image.new("RGBA", (out_w, out_h), (0, 0, 0, 0))
             cdraw = ImageDraw.Draw(crest_layer)
-            plate_r = int((crest_size * 0.72) * crest_scale)
+            plate_r = int((crest_size * 0.74) * crest_scale)
+            inner_r = max(12, plate_r - max(10, int(out_w * 0.011)))
             cx, cy = out_w // 2, out_h // 2
-            plate_a = int(235 * crest_alpha)
+            # 1. Soft drop shadow underneath medallion
+            sh_r = plate_r + max(8, int(out_w * 0.008))
+            sh_off = max(8, int(out_w * 0.009))
+            cdraw.ellipse(
+                [cx - sh_r, cy - sh_r + sh_off, cx + sh_r, cy + sh_r + sh_off],
+                fill=(6, 10, 18, int(115 * crest_alpha)),
+            )
+            # 2. High-contrast crisp off-white badge medallion with dark broadcast border
             cdraw.ellipse(
                 [cx - plate_r, cy - plate_r, cx + plate_r, cy + plate_r],
-                fill=(10, 15, 26, plate_a),
-                outline=(sr, sg, sb, int(230 * crest_alpha)),
-                width=max(4, int(out_w * 0.005)),
+                fill=(248, 250, 252, int(250 * crest_alpha)),
+                outline=(11, 16, 28, int(245 * crest_alpha)),
+                width=max(7, int(out_w * 0.008)),
+            )
+            # 3. Subtle inner club-color accent ring for TV broadcast polish
+            cdraw.ellipse(
+                [cx - inner_r, cy - inner_r, cx + inner_r, cy + inner_r],
+                fill=None,
+                outline=(pr, pg, pb, int(165 * crest_alpha)),
+                width=max(3, int(out_w * 0.003)),
             )
             if crest_img is not None:
-                cw = max(16, int(crest_size * crest_scale))
+                cw = max(16, int(crest_size * 0.96 * crest_scale))
                 c_scaled = crest_img.resize((cw, cw), Image.Resampling.LANCZOS)
                 if crest_alpha < 0.99:
                     a_ch = c_scaled.getchannel("A").point(lambda v: int(v * crest_alpha))
                     c_scaled.putalpha(a_ch)
-                crest_layer.paste(c_scaled, (cx - cw // 2, cy - cw // 2), c_scaled)
+                crest_layer.alpha_composite(c_scaled, (cx - cw // 2, cy - cw // 2))
             else:
                 f_init = _load_font(max(36, int(crest_size * 0.42 * crest_scale)))
-                cdraw.text((cx, cy), short_code, font=f_init, fill=(255, 255, 255, int(255 * crest_alpha)), anchor="mm")
+                cdraw.text((cx, cy), short_code, font=f_init, fill=(11, 16, 28, int(255 * crest_alpha)), anchor="mm")
             img = Image.alpha_composite(img, crest_layer)
 
         img.save(seq_dir / f"{frame_num:04d}.png", "PNG", compress_level=1)

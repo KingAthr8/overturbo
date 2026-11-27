@@ -1341,14 +1341,30 @@ def _resolve_dynamic_ball_z_sorting(
             p_z = float(carrier_layer.get("placement", {}).get("z_index", carrier_layer.get("z", base_ball_z)))
 
             is_kick = any(k in p_action for k in ("pass", "powershot", "chip", "kick", "finish", "direct_shot", "cross", "corner", "penalty"))
+            _, _, p_gy = _sample_pos_at_t(carrier_layer, t_mid)
+            at_contact_moment = (t_shot_ref is not None and abs(t_mid - t_shot_ref) <= 0.035)
+            # Paket F1.6: In front_view darf ein bodennaher Ball, der in der 2.5D-Tiefe HINTER der Fußlinie
+            # eines vom Zuschauer wegblickenden Schützen liegt (CAM_back: b_ground_y < p_gy - 3.0,
+            # diagonal CAM_back_l/r: b_ground_y < p_gy - 8.0), während der Ausholphase KEINEN pauschalen
+            # z_index-Boost über das Ausholbein erhalten!
+            back_depth_margin = 3.0 if p_view == "cam_back" else 8.0
+            ball_physically_behind_kicker = (
+                is_front_view
+                and ("back" in p_view)
+                and (b_ground_y < p_gy - back_depth_margin)
+                and (altitude < 85.0)
+                and not at_contact_moment
+            )
             if is_kick:
-                # Während Pass- oder Schussanimation ist der Ball vor dem Fuß des Spielers
-                placement["z_index"] = round(p_z + 2.0, 2)
+                if ball_physically_behind_kicker:
+                    placement["z_index"] = round(min(base_ball_z, p_z - 2.0), 2)
+                else:
+                    # Bei Front-/Side-Ansicht, seitlichem Kontakt oder exaktem Treffpunkt vor dem Fuß
+                    placement["z_index"] = round(p_z + 2.0, 2)
             elif "back" in p_view:
                 # CAM_back / CAM_back_right / CAM_back_left:
                 # Wenn der Ball sich weiter oben im Bild befindet als der Spieler (b_ground_y < p_gy - 5.0),
                 # verdeckt der Spielerkörper den Ball zur Kamera hin
-                _, _, p_gy = _sample_pos_at_t(carrier_layer, t_mid)
                 if b_ground_y < p_gy - 5.0:
                     placement["z_index"] = round(p_z - 2.0, 2)
                 else:

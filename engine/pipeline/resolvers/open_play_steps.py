@@ -961,6 +961,23 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
     )
 
     next_ball_target = _predict_next_step_ball_target(actor, target_pos, run_view, next_step, state, ctx)
+    # Paket F1.6 Rolling Shot Lead-In: Wenn ein Open-Play-Carry direkt in einen Schuss ('finish')
+    # mündet, übergibt der Carry den Ball ca. 38-46px VOR dem Kick-Treffpunkt in Laufrichtung,
+    # damit der Ball während der Ausholphase kontinuierlich in den Schuss rollt (kein statisches Parken!).
+    if (
+        next_step is not None
+        and getattr(next_step, "step_type", "") == "finish"
+        and next_ball_target is not None
+    ):
+        vx_c = next_ball_target[0] - start_pos[0]
+        vy_c = next_ball_target[1] - start_pos[1]
+        v_len_c = math.hypot(vx_c, vy_c)
+        if v_len_c >= 30.0:
+            lead_back = min(46.0, max(35.0, v_len_c * 0.45)) if v_len_c >= 65.0 else (v_len_c * 0.45)
+            next_ball_target = (
+                round(next_ball_target[0] - (vx_c / v_len_c) * lead_back, 2),
+                round(next_ball_target[1] - (vy_c / v_len_c) * lead_back, 2),
+            )
     init_ball_for_carry = state.ball_pos if (state.mode_timeline and state.ball_carrier == actor) else None
     ball_pos_keys, ball_scale_keys, ball_rot_keys, end_dribble_pos = compute_dribble_ball_keys(
         start_pos=start_pos,
@@ -2104,14 +2121,56 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         ball_sx = round(shot_pos[0] + anc_x, 1)
         ball_sy = round(shot_pos[1] + anc_y, 1)
 
-        # Ball bis zum Treffer halten (gleitet zum Treffpunkt am Fuß)
+        # Paket F1.6: Open-Play Rolling Shot Lead-In (kein statisches Parken während der Ausholphase!).
+        # Der Ball rollt mit sanfter Ausroll-Kurve und Bodenrotation exakt so vor, dass er bei t_kick
+        # am Treffpunkt (ball_sx, ball_sy) eintrifft.
         start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
-        hold_pos = [
-            {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
-            {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
-        ]
-        hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
-        hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+        windup_dur = max(0.01, t_kick - t_start)
+        windup_dx = ball_sx - float(start_shot_pos[0])
+        windup_dy = ball_sy - float(start_shot_pos[1])
+        windup_dist = math.hypot(windup_dx, windup_dy)
+
+        # Falls ein Open-Play-Finish ohne vorherigen Carry/Pass direkt startet (0px Abstand),
+        # sanften 40px-Vorlauf in Schussrichtung ansetzen (Standards nutzen separate Resolver!).
+        if windup_dist < 12.0 and not state.mode_timeline and windup_dur >= 0.12:
+            lead_dx = 0.0
+            lead_dy = 40.0 if ctx.is_front else 0.0
+            if not ctx.is_front:
+                lead_dx = -40.0 if ctx.is_away_goal else 40.0
+            start_shot_pos = (round(ball_sx + lead_dx, 2), round(ball_sy + lead_dy, 2))
+            windup_dx = ball_sx - start_shot_pos[0]
+            windup_dy = ball_sy - start_shot_pos[1]
+            windup_dist = math.hypot(windup_dx, windup_dy)
+
+        if windup_dist >= 8.0 and windup_dur >= 0.08:
+            n_roll = max(6, int(round(windup_dur * 30.0)))
+            rot_sign = -1.0 if windup_dx < -3.0 else 1.0
+            total_roll_rot = round(rot_sign * max(110.0, min(320.0, windup_dist * 4.2)), 1)
+            hold_pos = []
+            hold_scale = []
+            hold_rot = []
+            for ri in range(n_roll + 1):
+                u = ri / float(n_roll)
+                # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
+                u_ease = 1.0 - math.pow(1.0 - u, 1.55)
+                tk = round(t_start + windup_dur * u, 4)
+                xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
+                yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
+                sck = round(get_step_ball_scale(yk, ctx), 4)
+                rk = round(total_roll_rot * u_ease, 1)
+                hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
+                hold_scale.append({"t": tk, "s": sck})
+                hold_rot.append({"t": tk, "r": rk})
+            hold_pos[0] = {"t": t_start, "x": round(float(start_shot_pos[0]), 2), "y": round(float(start_shot_pos[1]), 2), "ground_y": round(float(start_shot_pos[1]), 2)}
+            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy}
+            hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
+        else:
+            hold_pos = [
+                {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
+                {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+            ]
+            hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
+            hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
         state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
 
     # Tor-Target auflösen
@@ -2380,39 +2439,85 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         scale_keys_2[-1] = {"t": t_goal, "s": b_sc_goal}
         state.add_ball_segment(t_deflect, t_goal, shot_keys_2, scale_keys_2, rot_keys_2)
 
-        # Segment 3 & 4: Netzeinschlag, Absinken auf den Torboden und Liegenbleiben im Netz
-        t_drop = round(t_goal + 0.35, 3)
+        # Segment 3 & 4 (Paket F1.6): Realistische Schwerkraft-Fallphysik im Tornetz auf den Rasenboden (z = 0)
+        # + kurzer gedämpfter 1. Boden-Aufprall + ruhiges Ausrollen innerhalb des Torraums (kein Schweben!).
+        if ctx.is_front:
+            goalline_y = float(lp.get("y", 706.5)) if isinstance(lp, dict) and "y" in lp else 706.5
+            net_floor_y = round(max(target_ty_low, goalline_y - 3.5), 1)
+        else:
+            net_floor_y = round(float(target_ty_low), 1)
+
+        drop_dur = 0.38
+        bounce_dur = 0.16
+        t_bounce_1 = round(t_goal + drop_dur, 3)
+        t_settle = round(t_bounce_1 + bounce_dur, 3)  # t_goal + 0.54s (< 0.60s) -> z == 0!
         t_end_total = max(6.0, round(t_goal + 4.0, 3))
         z_in_net = 1900.0 if ctx.is_front else 2900.0
-        b_sc_net = get_step_ball_scale(target_ty_low, ctx)
+        b_sc_net = get_step_ball_scale(net_floor_y, ctx)
 
-        # Segment 3: Absinken im Netz
-        shot_keys_3 = [
-            {"t": t_goal, "x": target_tx, "y": target_ty, "ground_y": target_ty_low},
-            {"t": round((t_goal + t_drop) / 2.0, 3), "x": round(target_tx + 3.0, 1), "y": round((target_ty + target_ty_low) / 2.0 - 10.0, 1), "ground_y": target_ty_low},
-            {"t": t_drop, "x": target_tx, "y": target_ty_low - 8.0, "ground_y": target_ty_low},
-        ]
+        drop_h = max(0.0, net_floor_y - target_ty)
+        bounce_h = min(16.0, max(5.0, drop_h * 0.13)) if drop_h > 12.0 else 0.0
+        net_drift_x = 10.0 if target_tx < goal_mid_x else -10.0
+
+        # Segment 3: Schwerkraft-Fall (y ~ t^2) + gedämpfter 1. Boden-Aufprall bei 30fps
+        n_drop_steps = max(10, int(round(drop_dur * 30.0)))
+        n_bounce_steps = max(5, int(round(bounce_dur * 30.0)))
+        shot_keys_3 = []
+        scale_keys_3 = []
+        rot_keys_3 = []
+        for di in range(n_drop_steps + 1):
+            u = di / float(n_drop_steps)
+            tk = round(t_goal + drop_dur * u, 4)
+            xk = round(target_tx + net_drift_x * 0.65 * (1.0 - (1.0 - u) ** 2), 2)
+            # Gravitation: beschleunigter Fall bis auf den Rasen (net_floor_y)
+            yk = round(target_ty + drop_h * (u ** 2), 2)
+            gyk = round(target_ty_low + (net_floor_y - target_ty_low) * u, 2)
+            sck = round(get_step_ball_scale(gyk, ctx), 4)
+            rk = round(1080.0 + 140.0 * u, 1)
+            shot_keys_3.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+            scale_keys_3.append({"t": tk, "s": sck})
+            rot_keys_3.append({"t": tk, "r": rk})
+
+        x_at_b1 = shot_keys_3[-1]["x"]
+        for bi in range(1, n_bounce_steps + 1):
+            v = bi / float(n_bounce_steps)
+            tk = round(t_bounce_1 + bounce_dur * v, 4)
+            xk = round(x_at_b1 + net_drift_x * 0.35 * v, 2)
+            yk = round(net_floor_y - 4.0 * bounce_h * v * (1.0 - v), 2)
+            rk = round(1220.0 + 50.0 * v, 1)
+            shot_keys_3.append({"t": tk, "x": xk, "y": yk, "ground_y": net_floor_y})
+            scale_keys_3.append({"t": tk, "s": round(b_sc_net, 4)})
+            rot_keys_3.append({"t": tk, "r": rk})
+
+        # Exakte Endpunkte für C0-Stetigkeit und garantiert z == 0 (y == ground_y == net_floor_y) bei t_settle
+        x_settle = round(target_tx + net_drift_x, 2)
+        shot_keys_3[0] = {"t": t_goal, "x": target_tx, "y": target_ty, "ground_y": target_ty_low}
+        shot_keys_3[-1] = {"t": t_settle, "x": x_settle, "y": net_floor_y, "ground_y": net_floor_y}
+        scale_keys_3[0] = {"t": t_goal, "s": round(b_sc_goal, 4)}
+        scale_keys_3[-1] = {"t": t_settle, "s": round(b_sc_net, 4)}
         state.add_ball_segment(
             t_goal,
-            t_drop,
+            t_settle,
             shot_keys_3,
-            [{"t": t_goal, "s": b_sc_goal}, {"t": t_drop, "s": b_sc_net}],
-            [{"t": t_goal, "r": 1080.0}, {"t": t_drop, "r": 1260.0}],
+            scale_keys_3,
+            rot_keys_3,
             z_index=z_in_net,
             prop_mode_id="ball_flight",
         )
 
-        # Segment 4: Liegenbleiben im Netz bis zum Videoende (ball_still)
+        # Segment 4: Ruhiges Ausrollen & Liegenbleiben auf dem Rasen im Tor (z == 0)
+        x_final = round(x_settle + (6.0 if net_drift_x > 0 else -6.0), 2)
         shot_keys_4 = [
-            {"t": t_drop, "x": target_tx, "y": target_ty_low - 8.0, "ground_y": target_ty_low},
-            {"t": t_end_total, "x": round(target_tx + 5.0, 1), "y": round(target_ty_low - 5.0, 1), "ground_y": target_ty_low},
+            {"t": t_settle, "x": x_settle, "y": net_floor_y, "ground_y": net_floor_y},
+            {"t": round(min(t_end_total, t_settle + 0.65), 3), "x": x_final, "y": net_floor_y, "ground_y": net_floor_y},
+            {"t": t_end_total, "x": x_final, "y": net_floor_y, "ground_y": net_floor_y},
         ]
         state.add_ball_segment(
-            t_drop,
+            t_settle,
             t_end_total,
             shot_keys_4,
-            [{"t": t_drop, "s": b_sc_net}, {"t": t_end_total, "s": b_sc_net}],
-            [{"t": t_drop, "r": 1260.0}, {"t": t_end_total, "r": 1280.0}],
+            [{"t": t_settle, "s": b_sc_net}, {"t": t_end_total, "s": b_sc_net}],
+            [{"t": t_settle, "r": 1270.0}, {"t": t_end_total, "r": 1300.0}],
             z_index=z_in_net,
             prop_mode_id="ball_still",
         )
