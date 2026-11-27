@@ -3,12 +3,16 @@
 # ==============================================================================
 
 # --- Large Binary Assets & Pre-Rendered Media ---
-assets/
+assets/*
+!assets/audio/
+assets/audio/*
+!assets/audio/custom/
+assets/audio/custom/*
+!assets/audio/custom/README.txt
 assets/actions/
 assets/backgrounds/
 assets/players/
 assets/props/
-assets/audio/
 assets/sfx/
 assets/ui/
 assets/heads/

@@ -1555,6 +1555,17 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         # Only use rgba if a custom RGB colorchannelmixer/alpha adjustment is requested on the sprite.
         ccm_sprite = placement.get("colorchannelmixer")
         alpha_val_sprite = float(placement.get("alpha", placement.get("opacity", 1.0)))
+        fade_in_sec = float(placement.get("fade_in_sec", 0.0) or 0.0)
+        fade_out_sec = float(placement.get("fade_out_sec", 0.0) or 0.0)
+        orig_layer_te = float(L.get("t_end", te))
+        fade_filters: List[str] = []
+        if fade_in_sec > 0.005:
+            fade_filters.append(f"fade=t=in:st={ts:.4f}:d={fade_in_sec:.4f}:alpha=1")
+        if fade_out_sec > 0.005:
+            fo_st = max(ts, orig_layer_te - fade_out_sec)
+            fade_filters.append(f"fade=t=out:st={fo_st:.4f}:d={fade_out_sec:.4f}:alpha=1")
+        fade_part = ("," + ",".join(fade_filters)) if fade_filters else ""
+
         sprite_needs_rgba = bool(ccm_sprite) or (alpha_val_sprite < 1.0)
         sprite_pix_fmt = "rgba" if sprite_needs_rgba else "yuva420p"
 
@@ -1567,14 +1578,14 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             flip_clean = "hflip," if L.get("flip_x") else ""
             fg.append(
                 f"[{idx}:v]{sc_part}{flip_clean}format={sprite_pix_fmt},"
-                f"loop=loop=-1:size=512:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}"
+                f"loop=loop=-1:size=512:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}{fade_part}"
                 f"{scaled_out}"
             )
         elif use_ram_loop_dyn:
             # Decode loop cycle ONCE into RAM, then apply dynamic depth scaling per frame
             fg.append(
                 f"[{idx}:v]loop=loop=-1:size=128:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
-                f"scale=w={scale_w_safe}:h={scale_h_safe}:eval=frame:flags=bilinear{flip_part},format={sprite_pix_fmt}"
+                f"scale=w={scale_w_safe}:h={scale_h_safe}:eval=frame:flags=bilinear{flip_part},format={sprite_pix_fmt}{fade_part}"
                 f"{scaled_out}"
             )
         elif is_static_single:
@@ -1584,12 +1595,12 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                     if fs_crop_box else ""
                 )
                 fg.append(
-                    f"[{idx}:v]setpts=PTS-STARTPTS{crop_part}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                    f"[{idx}:v]setpts=PTS-STARTPTS{crop_part}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
                 )
             else:
                 fg.append(
                     f"[{idx}:v]setpts=PTS-STARTPTS,"
-                    f"scale=w={scale_w_safe}:h={scale_h_safe}:flags=fast_bilinear{flip_part},format={sprite_pix_fmt}"
+                    f"scale=w={scale_w_safe}:h={scale_h_safe}:flags=fast_bilinear{flip_part},format={sprite_pix_fmt}{fade_part}"
                     f"{scaled_out}"
                 )
         else:
@@ -1600,7 +1611,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 if needs_shadow:
                     fg.append(
                         f"[{idx}:v]setpts={setpts_expr},"
-                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt},"
+                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part},"
                         f"split=2[{src_label}_rot_in][{layer_label}_sh_src]"
                     )
                     fg.append(
@@ -1609,17 +1620,17 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 else:
                     fg.append(f"[{idx}:v]setpts={setpts_expr},rotate={rot_safe}:ow=iw:oh=ih:c=black@0[{src_label}]")
                     fg.append(
-                        f"[{src_label}]scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                        f"[{src_label}]scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
                     )
             else:
                 if skip_fullscreen_scale:
                     fg.append(
-                        f"[{idx}:v]setpts={setpts_expr}{flip_part},format={sprite_pix_fmt}{scaled_out}"
+                        f"[{idx}:v]setpts={setpts_expr}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
                     )
                 else:
                     fg.append(
                         f"[{idx}:v]setpts={setpts_expr},"
-                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}"
+                        f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part}"
                         f"{scaled_out}"
                     )
 
@@ -1931,10 +1942,35 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     return args, filter_complex_cmd, out_file
 
 
+def _probe_video_duration_sec(video_path: str) -> Optional[float]:
+    """Quickly reads the exact video duration via ffprobe (for clean ambient loop & fade-out)."""
+    import shutil
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe or not os.path.isfile(video_path):
+        return None
+    try:
+        out = subprocess.check_output(
+            [
+                ffprobe, "-v", "error",
+                "-show_entries", "format=duration",
+                "-of", "default=noprint_wrappers=1:nokey=1",
+                video_path,
+            ],
+            text=True,
+            timeout=5.0,
+        ).strip()
+        val = float(out)
+        return val if val > 0.0 else None
+    except Exception:
+        return None
+
+
 def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, out_path: str) -> None:
     """
     Zweistufiger Audio-Mix: Video bleibt unverändert (c:v copy), nur Audio wird gemischt.
-    audio_entries: [{"src": ..., "t_start": ...}, ...]
+    Normalisiert alle Inputs (.wav/.mp3) auf 44.1 kHz Stereo (fltp), loopt Ambient-Spuren
+    nahtlos über die gesamte Videolänge inkl. sanftem Fade-In/Out und schützt via Peak-Limiter.
+    audio_entries: [{"src": ..., "t_start": ..., "volume": ..., "cue_id"?: ..., "loop"?: ...}, ...]
     out_path: Endpfad (kann gleich wie video_path sein → überschreiben via temp)
     """
     if not audio_entries:
@@ -1944,10 +1980,16 @@ def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, 
     for e in audio_entries:
         src = norm_path(e.get("src", ""))
         if src and os.path.exists(src):
+            cue_id = str(e.get("cue_id", "")).lower()
+            is_loop = bool(e.get("loop", cue_id in ("crowd_base", "crowd_ambient")))
+            is_ambient = is_loop or ("ambient" in cue_id) or cue_id in ("crowd_base", "crowd_goal_roar", "crowd_sigh")
             valid.append({
                 "src": src,
                 "t_start": float(e.get("t_start", 0.0)),
-                "volume": float(e.get("volume", 1.0))
+                "volume": float(e.get("volume", 1.0)),
+                "cue_id": cue_id,
+                "loop": is_loop,
+                "is_ambient": is_ambient,
             })
         else:
             print(f"[AudioMix] WARN: Datei nicht gefunden: {src}", flush=True)
@@ -1955,35 +1997,50 @@ def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, 
     if not valid:
         return
 
+    vid_dur = _probe_video_duration_sec(video_path)
+
     # Temp-Pfad für den Misch-Output
     tmp_path = out_path + ".audio_tmp.mp4"
 
     cmd = [ffmpeg_cmd, "-nostdin", "-y"]
     cmd += ["-i", video_path]  # Input 0: Video (ohne Audio)
 
-    # Audio-Inputs
+    # Audio-Inputs (Ambient-Loops nahtlos wiederholen, falls kürzer als Video)
     for av in valid:
-        cmd += ["-i", av["src"]]
+        if av["loop"] and vid_dur is not None:
+            cmd += ["-stream_loop", "-1", "-i", av["src"]]
+        else:
+            cmd += ["-i", av["src"]]
 
-    # Filter: adelay für Timing, volume für Gain, amix zum Mischen
+    # Filter: 44.1kHz Stereo-Normalisierung, adelay, volume, Ambient-Fade, amix + alimiter
     filter_parts = []
     labels = []
     for i, av in enumerate(valid):
         label = f"[_ta{i}]"
         delay_ms = int(round(av["t_start"] * 1000))
         vol = float(av.get("volume", 1.0))
-        f_chain = []
+        f_chain = [
+            "aresample=44100",
+            "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo",
+        ]
+        if av["loop"] and vid_dur is not None:
+            f_chain.append(f"atrim=0:{vid_dur + 0.10:.3f}")
+            f_chain.append("asetpts=PTS-STARTPTS")
         if delay_ms > 0:
             f_chain.append(f"adelay={delay_ms}|{delay_ms}")
-        else:
-            f_chain.append("anull")
         if abs(vol - 1.0) > 0.01:
-            f_chain.append(f"volume={vol:.2f}")
+            f_chain.append(f"volume={vol:.3f}")
+        if av["is_ambient"]:
+            f_chain.append("afade=t=in:st=0:d=0.25")
+            if vid_dur is not None and vid_dur > 0.8:
+                fade_out_d = min(0.65, vid_dur * 0.25)
+                fade_out_st = max(0.0, vid_dur - fade_out_d)
+                f_chain.append(f"afade=t=out:st={fade_out_st:.3f}:d={fade_out_d:.3f}")
         filter_parts.append(f"[{i+1}:a]{','.join(f_chain)}{label}")
         labels.append(label)
 
     if len(labels) == 1:
-        filter_parts[-1] = filter_parts[-1].replace(labels[0], "[_aout]")
+        filter_parts[-1] = filter_parts[-1].replace(labels[0], ",alimiter=limit=0.92:level=false[_aout]")
     else:
         filter_parts.append("".join(labels) + f"amix=inputs={len(labels)}:duration=longest:normalize=0,alimiter=limit=0.92:level=false[_aout]")
 
@@ -1995,6 +2052,8 @@ def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, 
         "-map", "[_aout]",
         "-c:v", "copy",       # kein Re-Encode!
         "-c:a", "aac",
+        "-ar", "44100",
+        "-ac", "2",
         "-b:a", "128k",
         "-shortest",
         tmp_path

@@ -507,7 +507,35 @@ def build_player_layers(
         if resolved_rot:
             layer["anim"]["rot"] = resolved_rot
 
-        layers.append(layer)
+        vis_windows = entity.get("visibility_windows")
+        if isinstance(vis_windows, list) and len(vis_windows) > 0:
+            import copy
+            for w_idx, vw in enumerate(vis_windows):
+                w_t0 = max(t_start, float(vw.get("t_start", t_start)))
+                w_t1 = min(t_end, float(vw.get("t_end", t_end)))
+                if w_t1 - w_t0 <= 0.01:
+                    continue
+                sub_layer = copy.deepcopy(layer)
+                sub_layer["name"] = f"{layer['name']}_vis{w_idx}"
+                sub_layer["t_start"] = round(w_t0, 4)
+                sub_layer["t_end"] = round(w_t1, 4)
+                fi = float(vw.get("fade_in_sec", 0.0) or 0.0)
+                fo = float(vw.get("fade_out_sec", 0.0) or 0.0)
+                if fi > 0.0:
+                    sub_layer["placement"]["fade_in_sec"] = round(fi, 4)
+                if fo > 0.0:
+                    sub_layer["placement"]["fade_out_sec"] = round(fo, 4)
+                # Keep static pos endpoints aligned to window span
+                if pos_keys:
+                    x_s, y_s, gy_s = pos_keys[0]["x"], pos_keys[0]["y"], pos_keys[0].get("ground_y", pos_keys[0]["y"])
+                    x_e, y_e, gy_e = pos_keys[-1]["x"], pos_keys[-1]["y"], pos_keys[-1].get("ground_y", pos_keys[-1]["y"])
+                    sub_layer["anim"]["pos"] = [
+                        {"t": round(w_t0, 4), "x": x_s, "y": y_s, "ground_y": gy_s},
+                        {"t": round(w_t1, 4), "x": x_e, "y": y_e, "ground_y": gy_e},
+                    ]
+                layers.append(sub_layer)
+        else:
+            layers.append(layer)
 
 
 

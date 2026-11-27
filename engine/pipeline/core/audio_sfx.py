@@ -12,10 +12,102 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
+CUSTOM_AUDIO_SLOTS: Tuple[str, ...] = (
+    "whistle",
+    "kick_power",
+    "kick_pass",
+    "net_swish",
+    "post_hit",
+    "crowd_goal",
+    "crowd_ambient",
+)
+
+CUSTOM_AUDIO_EXTENSIONS: Tuple[str, ...] = (".wav", ".mp3")
+
+# Maps internal audio_sfx.json cue_id / asset keys -> user-friendly custom slot base names
+CUE_TO_CUSTOM_SLOT: Dict[str, Tuple[str, ...]] = {
+    "referee_whistle": ("whistle",),
+    "whistle": ("whistle",),
+    "kick_power": ("kick_power",),
+    "kick_header": ("kick_power",),
+    "kick_pass": ("kick_pass",),
+    "kick_chip": ("kick_pass",),
+    "net_ripple": ("net_swish",),
+    "net_swish": ("net_swish",),
+    "post_crossbar_hit": ("post_hit",),
+    "post_hit": ("post_hit",),
+    "crowd_goal_roar": ("crowd_goal",),
+    "goal_roar": ("crowd_goal",),
+    "crowd_goal": ("crowd_goal",),
+    "crowd_base": ("crowd_ambient",),
+    "crowd_ambient": ("crowd_ambient",),
+}
+
+_AMBIENT_CONFIG_ALIASES: Dict[str, str] = {
+    "crowd_goal_roar": "goal_roar",
+    "crowd_sigh": "miss_sigh",
+}
+
+
 def _resolve_project_root(project_root: Optional[Path | str] = None) -> Path:
     if project_root:
         return Path(project_root).resolve()
     return Path(__file__).resolve().parent.parent.parent.parent
+
+
+def get_custom_audio_dir(
+    project_root: Optional[Path | str] = None,
+    custom_audio_dir: Optional[Path | str] = None,
+) -> Path:
+    """Returns the protected custom audio slot directory (`assets/audio/custom/`)."""
+    if custom_audio_dir is not None:
+        return Path(custom_audio_dir).resolve()
+    return (_resolve_project_root(project_root) / "assets" / "audio" / "custom").resolve()
+
+
+def _is_inside_custom_audio_dir(file_path: Path, project_root: Optional[Path | str] = None) -> bool:
+    """Guard helper to ensure synthetic generators can NEVER write into assets/audio/custom/."""
+    resolved = file_path.resolve()
+    parts_lower = [p.lower() for p in resolved.parts]
+    for i in range(len(parts_lower) - 2):
+        if parts_lower[i] == "assets" and parts_lower[i + 1] == "audio" and parts_lower[i + 2] == "custom":
+            return True
+    try:
+        custom_dir = get_custom_audio_dir(project_root)
+        resolved.relative_to(custom_dir)
+        return True
+    except Exception:
+        return False
+
+
+def resolve_audio_asset_path(
+    cue_name: str,
+    default_rel_path: str,
+    project_root: Optional[Path | str] = None,
+    custom_audio_dir: Optional[Path | str] = None,
+) -> Tuple[Path, bool]:
+    """
+    Resolves an audio cue asset with strict priority for user-supplied custom samples:
+      1. Checks `assets/audio/custom/<slot>.wav` and `.mp3` for mapped custom slot names.
+      2. Falls back seamlessly to the configured synthetic/default asset path under `project_root`.
+    Returns:
+      (resolved_absolute_path, is_custom)
+    """
+    root = _resolve_project_root(project_root)
+    custom_dir = get_custom_audio_dir(root, custom_audio_dir=custom_audio_dir)
+
+    if custom_dir.is_dir():
+        slot_candidates = CUE_TO_CUSTOM_SLOT.get(str(cue_name).strip().lower(), ())
+        for slot in slot_candidates:
+            for ext in CUSTOM_AUDIO_EXTENSIONS:
+                cand = custom_dir / f"{slot}{ext}"
+                if cand.is_file() and cand.stat().st_size > 0:
+                    return cand.resolve(), True
+
+    fallback_path = Path(default_rel_path)
+    if not fallback_path.is_absolute():
+        fallback_path = root / fallback_path
+    return fallback_path, False
 
 
 def load_audio_sfx_config(config_path: Optional[Path | str] = None, project_root: Optional[Path | str] = None) -> Dict[str, Any]:
@@ -57,6 +149,10 @@ class TwoPoleLP:
 
 def _generate_pcm_wav(file_path: Path, duration_sec: float, generator_fn, sample_rate: int = 44100) -> Path:
     """Generates a mono 16-bit PCM WAV file using a sample generation callback."""
+    if _is_inside_custom_audio_dir(file_path):
+        raise PermissionError(
+            f"Refusing to overwrite protected custom audio directory: {file_path}"
+        )
     file_path.parent.mkdir(parents=True, exist_ok=True)
     num_samples = int(duration_sec * sample_rate)
     raw_samples = []
@@ -666,6 +762,7 @@ def extract_audio_cues_from_timeline(
     timeline: Dict[str, Any],
     config: Optional[Dict[str, Any]] = None,
     project_root: Optional[Path | str] = None,
+    custom_audio_dir: Optional[Path | str] = None,
 ) -> List[Dict[str, Any]]:
     """
     Extracts frame-accurate audio cues from any generated timeline (open_play, freekick, penalty, corner).
@@ -894,22 +991,59 @@ def extract_audio_cues_from_timeline(
         if not is_dup:
             filtered_events.append((t_val, cue_name, desc))
 
-    # Build final audio cue structures
+    # Build final audio cue structures (Custom Audio Slot Priority -> Synthetic Fallback)
     cues_output: List[Dict[str, Any]] = []
 
     for t_val, cue_name, desc in filtered_events:
-        cfg_entry = cues_cfg.get(cue_name) or ambient_cfg.get(cue_name) or {}
+        if cue_name == "commentary_track" and isinstance(timeline.get("commentary"), dict):
+            com_d = timeline["commentary"]
+            abs_asset = Path(str(com_d.get("src") or (root / "assets" / "sfx" / "commentary_placeholder.wav")))
+            rel_path_str = str(com_d.get("rel_path") or abs_asset).replace("\\", "/")
+            vol = float(com_d.get("volume", 0.85))
+            cues_output.append({
+                "cue_id": cue_name,
+                "src": str(abs_asset).replace("\\", "/"),
+                "rel_path": rel_path_str,
+                "t_start": round(t_val, 3),
+                "timestamp_ms": int(round(t_val * 1000)),
+                "duration_sec": float(com_d.get("duration_sec", 3.2)),
+                "volume": vol,
+                "is_custom": False,
+                "loop": False,
+                "description": desc,
+            })
+            continue
+
+        alias_key = _AMBIENT_CONFIG_ALIASES.get(cue_name, "")
+        cfg_entry = (
+            cues_cfg.get(cue_name)
+            or ambient_cfg.get(cue_name)
+            or (ambient_cfg.get(alias_key) if alias_key else None)
+            or {}
+        )
         asset_rel = cfg_entry.get("asset", f"assets/sfx/{cue_name}.wav")
-        abs_asset = root / asset_rel
+        abs_asset, is_custom = resolve_audio_asset_path(
+            cue_name=cue_name,
+            default_rel_path=asset_rel,
+            project_root=root,
+            custom_audio_dir=custom_audio_dir,
+        )
+        try:
+            rel_resolved = str(abs_asset.relative_to(root)).replace("\\", "/")
+        except Exception:
+            rel_resolved = str(abs_asset).replace("\\", "/") if is_custom else asset_rel.replace("\\", "/")
         vol = float(cfg_entry.get("volume", 0.8))
+        is_loop = bool(cfg_entry.get("loop", cue_name in ("crowd_base", "crowd_ambient")))
 
         cues_output.append({
             "cue_id": cue_name,
             "src": str(abs_asset).replace("\\", "/"),
-            "rel_path": asset_rel.replace("\\", "/"),
+            "rel_path": rel_resolved,
             "t_start": round(t_val, 3),
             "timestamp_ms": int(round(t_val * 1000)),
             "volume": vol,
+            "is_custom": is_custom,
+            "loop": is_loop,
             "description": desc,
         })
 
@@ -953,7 +1087,10 @@ def build_ffmpeg_audio_filtergraph(
         input_args.extend(["-i", src_path])
 
         label = f"[_a{idx}]"
-        filters: List[str] = []
+        filters: List[str] = [
+            "aresample=44100",
+            "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo",
+        ]
 
         # 1. Timing delay
         if delay_ms > 0:
@@ -997,9 +1134,9 @@ def build_ffmpeg_audio_filtergraph(
         filter_parts.append(f"[{idx+1}:a]{filter_chain}{label}")
         mix_labels.append(label)
 
-    # Multi-input amix
+    # Multi-input amix + peak protection limiter
     if len(mix_labels) == 1:
-        filter_parts[-1] = filter_parts[-1].replace(mix_labels[0], "[_aout]")
+        filter_parts[-1] = filter_parts[-1].replace(mix_labels[0], ",alimiter=limit=0.92:level=false[_aout]")
     else:
         filter_parts.append(f"{''.join(mix_labels)}amix=inputs={len(mix_labels)}:duration=longest:normalize=0,alimiter=limit=0.92:level=false[_aout]")
 

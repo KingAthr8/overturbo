@@ -177,7 +177,7 @@ def get_or_create_name_badge(
     num_tag = f"_{number}" if number is not None else ""
     club_tag = f"{club_id}_" if club_id else ""
     h_target = 54
-    badge_path = badges_dir / f"{club_tag}{safe_name}{num_tag}.png"
+    badge_path = badges_dir / f"{club_tag}{safe_name}{num_tag}_v2.png"
     if badge_path.exists():
         try:
             with Image.open(badge_path) as _ex:
@@ -233,25 +233,28 @@ def get_or_create_name_badge(
     img = Image.new("RGBA", (w_scaled, h_scaled), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    # 1. Dark Slate Frosted Glass Capsule
+    # 1. Opaque Dark Slate Broadcast Capsule (kein Durchschimmern weißer Trikots!)
     radius = int(10 * scale)
     draw.rounded_rectangle(
         [0, 0, w_scaled - 1, h_scaled - 1],
         radius=radius,
-        fill=(11, 15, 25, 235),
-        outline=(255, 255, 255, 45),
+        fill=(11, 15, 25, 245),
+        outline=(52, 62, 82, 248),
         width=int(1.5 * scale)
     )
 
-    # 2. Club Color Accent Strip (links)
+    # 2. Club Color Accent Strip (links, sauber rechts wieder auf Dark Slate begrenzt)
     draw.rounded_rectangle(
         [0, 0, accent_w * 2, h_scaled - 1],
         radius=radius,
         fill=(club_color[0], club_color[1], club_color[2], 255)
     )
-    draw.rectangle([accent_w, 0, w_scaled - 1, h_scaled - 1], fill=None)
+    draw.rectangle(
+        [accent_w, int(2 * scale), w_scaled - int(3 * scale), h_scaled - int(3 * scale)],
+        fill=(11, 15, 25, 245)
+    )
 
-    # 3. Trikotnummern-Chip
+    # 3. Trikotnummern-Chip: blickdichte vorgeblendete Kontrastfläche (alpha=248 statt 26!)
     cursor_x = pad_left
     if num_str:
         chip_h = int(32 * scale)
@@ -260,20 +263,25 @@ def get_or_create_name_badge(
         draw.rounded_rectangle(
             [cursor_x, chip_y, cursor_x + chip_w, chip_y + chip_h],
             radius=int(5 * scale),
-            fill=(255, 255, 255, 26)
+            fill=(36, 44, 62, 248),
+            outline=(68, 80, 104, 248),
+            width=max(1, int(1 * scale)),
         )
         nb = font_num.getbbox(num_str)
         ntw = nb[2] - nb[0]
         nth = nb[3] - nb[1]
         nx = cursor_x + (chip_w - ntw) / 2 - nb[0]
         ny = chip_y + (chip_h - nth) / 2 - nb[1]
-        draw.text((nx, ny), num_str, font=font_num, fill=(240, 240, 240, 255))
+        draw.text((nx, ny), num_str, font=font_num, fill=(245, 248, 252, 255))
         cursor_x += chip_w + gap
 
-    # 4. Spielernamen Text
+    # 4. Spielernamen Text (via alpha_composite, damit Textschatten kein Alpha-Loch stanzt)
+    text_layer = Image.new("RGBA", (w_scaled, h_scaled), (0, 0, 0, 0))
+    tdraw = ImageDraw.Draw(text_layer)
     ty = (h_scaled - th) / 2 - bbox[1]
-    draw.text((cursor_x + scale, ty + scale), clean_name, font=font_main, fill=(0, 0, 0, 190))
-    draw.text((cursor_x, ty), clean_name, font=font_main, fill=(255, 255, 255, 255))
+    tdraw.text((cursor_x + scale, ty + scale), clean_name, font=font_main, fill=(0, 0, 0, 185))
+    tdraw.text((cursor_x, ty), clean_name, font=font_main, fill=(255, 255, 255, 255))
+    img = Image.alpha_composite(img, text_layer)
 
     final_img = img.resize((w_target, h_target), Image.Resampling.LANCZOS)
     final_img.save(badge_path)
@@ -425,9 +433,12 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     player_intros = []
     prev_badge_end = 0.0
     
+    player_row_map = {}
+    row_fade_out_starts = {}
     for r_idx, group in enumerate(ordered_sweep):
         row_start_t = t_curr
         for i_in_row, p_idx in enumerate(group):
+            player_row_map[p_idx] = r_idx
             p_scale = player_info[p_idx]["scale_mul"]
             p_off_y_foot = float(player_info[p_idx]["off_y"])
             raw_badge_y = round(p_off_y_foot + (58.0 * p_scale), 1)
@@ -508,8 +519,9 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         for p_idx in group:
             row_windows[p_idx] = (g_start, g_end)
             
-        # Sprung auf die nächste Reihe
+        # Sprung auf die nächste Reihe -> bereits vorgestellte vordere Reihe blendet während row_transition aus
         if r_idx < len(ordered_sweep) - 1:
+            row_fade_out_starts[r_idx] = round(row_end_t, 3)
             t_curr = round(t_curr + row_transition, 2)
 
     # ── 5. Zoom-Out + knackiger 9:16-End-Pan-Sweep über alle 11 Spieler (~20-22s) ──
@@ -611,8 +623,11 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         total_clip_dur = round(total_duration + 5.0, 2)
         team_actions = resolve_placeholders(choreo.get("player_zoomout", []), {"zoomout_dur": max(0.5, total_clip_dur)})
         
-        # 6a. Alle 11 Spieler stehen bereits ab Sekunde 0 in voller Pracht auf dem Platz!
-        timeline["entities"].append({
+        # 6a. Sichtbarkeitsfenster für Front-View (E2):
+        #     Vordere Reihen blenden nach ihrem Durchgang während row_transition sanft aus (0.25s),
+        #     damit dahinterstehende Reihen & Torwart (HEIN) komplett frei im Bild stehen,
+        #     und blenden pünktlich ab t_zoom_out_start (0.30s) für den End-Pan alle wieder ein!
+        ent_dict = {
             "entity_id": f"{team_prefix}_intro_{i}",
             "entity_type": "player", "player_id": p["p_id"],
             "club_id": cur_club, "kit_id": eff_kit,
@@ -620,8 +635,19 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             "scale_mul": p["scale_mul"],
             "z_index": p["z_index"],
             "t_offset": 0.0,
-            "actions": team_actions
-        })
+            "actions": team_actions,
+        }
+        p_row_idx = player_row_map.get(i)
+        if p_row_idx is not None and p_row_idx in row_fade_out_starts:
+            fo_start = float(row_fade_out_starts[p_row_idx])
+            fo_dur = round(min(0.25, max(0.15, row_transition)), 3)
+            fo_end = round(fo_start + fo_dur, 3)
+            if fo_end < t_zoom_out_start - 0.05:
+                ent_dict["visibility_windows"] = [
+                    {"t_start": 0.0, "t_end": fo_end, "fade_out_sec": fo_dur},
+                    {"t_start": round(t_zoom_out_start, 3), "t_end": total_clip_dur, "fade_in_sec": 0.30},
+                ]
+        timeline["entities"].append(ent_dict)
         
         # 6c. Namens-Badge: Nur während des individuellen Spieler-Fokus-Fensters sichtbar
         #     (keine Überlappung auf der Mittelachse, sicherer Abstand >= 10% vom unteren Rand)
