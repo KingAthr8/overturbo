@@ -32,6 +32,9 @@ from pipeline.resolvers.open_play_resolver import load_action_contact_timing
 
 MAX_FOLLOW_SPEED_MPS = 6.6  # Streng unter 6.8 m/s Limit (H2.6 / J1 Physik-Garantie)
 HEADER_POST_CONTACT_CUT_SEC = 0.30  # Sauberer Header-Cut nach Landung direkt in fast_run (J1.5)
+GRAVITY_MPS2 = 9.81  # Reale Erdbeschleunigung für gekoppelte Parabel-Physik (J2.5)
+GRAVITY_MIN_EFF = 8.5
+GRAVITY_MAX_EFF = 11.5
 PRIMITIVE_ACTION_TYPES = {"clearance_fail", "aerial_duel", "self_layoff", "lob_finish", "gk_parry", "gk_parry_step"}
 
 
@@ -66,6 +69,101 @@ def _dist_meters(p1: Tuple[float, float], p2: Tuple[float, float], ctx: Any) -> 
         return float(math.hypot(lx2 - lx1, ly2 - ly1))
     except Exception:
         return float(math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 30.0)
+
+
+def get_vertical_px_per_meter(ground_y: float, ctx: Any) -> float:
+    """
+    Paket J2.5 SSOT: Berechnet die exakte vertikale Skalierung (Pixel pro Höhenmeter)
+    am Bodenpunkt `ground_y` direkt aus Torhöhe (`2.44 m`) und `get_player_scale`,
+    konsistent für `front_view` und `side_view`.
+    """
+    goal_height_m = 2.44
+    gt = getattr(getattr(ctx, "pitch", None), "goal_targets", {}) or {}
+    lp_bot = gt.get("left_post_goalline") or gt.get("right_post_goalline")
+    lp_top = gt.get("left_crossbar") or gt.get("right_crossbar")
+
+    if isinstance(lp_bot, dict) and isinstance(lp_top, dict) and "y" in lp_bot and "y" in lp_top:
+        ref_y = float(lp_bot["y"])
+        goal_h_px = max(80.0, float(lp_bot["y"]) - float(lp_top["y"]))
+    else:
+        ref_y = 706.0 if (ctx is None or ctx.is_front) else 871.5
+        goal_h_px = 158.5 if (ctx is None or ctx.is_front) else 162.0
+
+    base_px_per_m = goal_h_px / goal_height_m
+    if ctx is not None and getattr(ctx, "bg_ctx", None) is not None:
+        sc_ref = max(0.05, float(get_player_scale(ref_y, ctx.bg_ctx)))
+        sc_cur = max(0.05, float(get_player_scale(ground_y, ctx.bg_ctx)))
+        return round(base_px_per_m * (sc_cur / sc_ref), 2)
+    return round(base_px_per_m, 2)
+
+
+def compute_ballistic_arc_params(
+    dist_m: float,
+    px_per_m: float,
+    mode: str = "clearance_fail",
+    explicit_flight_dur: Optional[float] = None,
+    explicit_arc_px: Optional[float] = None,
+    parry_height: str = "auto",
+) -> Tuple[float, float, float]:
+    """
+    Paket J2.5 Ballistische Gravitations-Kopplung (SSOT):
+    Koppelt Flugdauer `T` und Scheitel-Erhebung `arc_height_px` über die reale
+    Erdbeschleunigung `g = 9.81 m/s²` (`Δh = 0.125 * g * T²` bzw. `T = sqrt(8 * Δh / g)`),
+    sodass NIEMALS ein flacher, gestreckter „Helium-/Mondgravitations-Flug“ entsteht!
+
+    Returns: `(flight_dur_sec, arc_height_px, g_eff_mps2)`
+    """
+    ppm = max(25.0, float(px_per_m))
+    d_m = max(0.5, float(dist_m))
+    ph = str(parry_height or "auto").lower()
+
+    if explicit_flight_dur is not None and explicit_arc_px is None:
+        t_dur = max(0.35, min(1.45, float(explicit_flight_dur)))
+        dh_m = 0.125 * GRAVITY_MPS2 * (t_dur ** 2)
+        arc_px = dh_m * ppm
+    elif explicit_arc_px is not None and explicit_flight_dur is None:
+        dh_m = max(0.22, float(explicit_arc_px) / ppm)
+        t_dur = math.sqrt((8.0 * dh_m) / GRAVITY_MPS2)
+        t_dur = max(0.42, min(1.35, t_dur))
+        # Nach etwaigem Clamp wieder exakt an g=9.81 koppeln
+        dh_m = 0.125 * GRAVITY_MPS2 * (t_dur ** 2)
+        arc_px = dh_m * ppm
+    elif explicit_flight_dur is not None and explicit_arc_px is not None:
+        t_dur = max(0.35, min(1.45, float(explicit_flight_dur)))
+        dh_m = max(0.15, float(explicit_arc_px) / ppm)
+        g_raw = (8.0 * dh_m) / max(1e-4, t_dur ** 2)
+        if g_raw < GRAVITY_MIN_EFF or g_raw > GRAVITY_MAX_EFF:
+            g_clamped = max(GRAVITY_MIN_EFF, min(GRAVITY_MAX_EFF, g_raw))
+            dh_m = 0.125 * g_clamped * (t_dur ** 2)
+        arc_px = dh_m * ppm
+    else:
+        # Knackige, distanzabhängige Flugzeit ohne Schwebe-Streckung:
+        if mode == "gk_parry":
+            if d_m <= 4.5:
+                t_base = max(0.45, min(0.72, 0.32 + d_m / 11.5))
+            else:
+                # Typischer TW-Abpraller: ~12-15 m/s -> 0.55 - 0.78 s für 5-9 m!
+                t_base = max(0.54, min(0.78, 0.28 + d_m / 18.5))
+            if ph == "high":
+                t_dur = min(0.88, t_base + 0.10)
+            elif ph == "low":
+                t_dur = max(0.44, t_base - 0.08)
+            else:
+                t_dur = t_base
+        else:
+            # `clearance_fail` (Kopf/Fuß): 0.48-0.75 s (<=4.5 m), 0.65-0.88 s (4.5-8 m)
+            if d_m <= 4.5:
+                t_dur = max(0.48, min(0.75, 0.34 + d_m / 11.5))
+            else:
+                t_dur = max(0.65, min(0.88, 0.42 + d_m / 16.5))
+
+        dh_m = 0.125 * GRAVITY_MPS2 * (t_dur ** 2)
+        arc_px = dh_m * ppm
+
+    t_dur = round(t_dur, 3)
+    arc_px = round(arc_px, 2)
+    g_eff = round((8.0 * (arc_px / ppm)) / max(1e-4, t_dur ** 2), 2)
+    return t_dur, arc_px, g_eff
 
 
 def _ball_z(ctx: Any) -> float:
@@ -274,9 +372,11 @@ def _emit_parabolic_ball_arc(
 
     # Wenn Ziel selbst in der Luft liegt (end_landing_z > 5px): direkter Kopf-zu-Kopf-Bogen ohne Boden-Drop!
     is_aerial_target = (float(end_landing_z) > 5.0)
-    do_bounce = bool(with_bounce and not is_aerial_target and arc_height_px >= 35.0 and dur >= 0.55)
+    do_bounce = bool(with_bounce and not is_aerial_target and arc_height_px >= 32.0 and dur >= 0.55)
     bounce_split = 0.78 if do_bounce else 1.0
-    bounce_h = min(34.0, arc_height_px * 0.24) if do_bounce else 0.0
+    # Bei Aufsetzer: 1. Flugphase dauert `dur * bounce_split`, Bogenhöhe skaliert quadratisch mit t^2 (echte Gravitation!)
+    eff_leg1_arc = arc_height_px * (bounce_split ** 2) if do_bounce else arc_height_px
+    bounce_h = min(30.0, eff_leg1_arc * 0.22) if do_bounce else 0.0
 
     n_steps = max(12, int(round(dur * 30.0)))
     pos_keys, scale_keys, rot_keys = [], [], []
@@ -287,14 +387,14 @@ def _emit_parabolic_ball_arc(
         gy = start_ground_y + (end_gy - start_ground_y) * u
 
         if is_aerial_target:
-            # Direkte Parabel von Start-Kopfhöhe (sy) zur Ziel-Kopfhöhe (ty = end_gy - end_landing_z)
+            # Direkte quadratische Parabel: z(u) = (1-u)*z0 + u*z1 + 4*Δh*u*(1-u)
             base_y = sy + (ty - sy) * u
             lift = 4.0 * arc_height_px * u * (1.0 - u)
             yk = base_y - lift
         elif u <= bounce_split:
             v = u / bounce_split
             base_y = sy + (end_gy - sy) * v
-            lift = 4.0 * arc_height_px * v * (1.0 - v)
+            lift = 4.0 * eff_leg1_arc * v * (1.0 - v)
             yk = base_y - lift
         else:
             w = (u - bounce_split) / max(1e-6, 1.0 - bounce_split)
@@ -623,14 +723,17 @@ def resolve_clearance_fail_step(
         end_landing_z = 0.0
         end_ground_y = target_pos[1]
 
-    # Knackige gravitative Flugzeit (0.70 - 1.05 s für 4-8 m Kopfball-Klärung)
+    # Paket J2.5: Ballistische Gravitations-Kopplung (g = 9.81 m/s² -> knackige 0.48-0.88 s, kein Schweben!)
     dist_m = _dist_meters(contact_pos, target_pos, ctx)
-    default_arc = (105.0 if body_part == "head" else 72.0) * max(0.6, min(1.2, p_sc))
-    arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
-    if step.flight_dur is not None:
-        flight_dur = float(step.flight_dur)
-    else:
-        flight_dur = round(max(0.70, min(1.05, 0.42 + dist_m / 11.5)), 3)
+    mid_gy = 0.5 * (float(contact_pos[1]) + float(end_ground_y))
+    px_per_m = get_vertical_px_per_meter(mid_gy, ctx)
+    flight_dur, arc_h, _g_eff = compute_ballistic_arc_params(
+        dist_m=dist_m,
+        px_per_m=px_per_m,
+        mode="clearance_fail",
+        explicit_flight_dur=step.flight_dur,
+        explicit_arc_px=step.arc_height,
+    )
 
     t_land = _emit_parabolic_ball_arc(
         state=state,
@@ -1302,23 +1405,23 @@ def resolve_parry_coupled_shot(
                 shot_pos[1],
             )
 
-    # Realistische Schussgeschwindigkeit bis zum Torwart-Kontaktpunkt
-    dist_m = _dist_meters(shot_pos, goal_ref, ctx)
-    dist_px = math.hypot(impact["ball_tx"] - ball_sx, impact["ball_ty"] - ball_sy)
+    # Realistische Schussgeschwindigkeit bis zum Torwart-Kontaktpunkt (Bodenprojektion für exakte Meter-Distanz!)
+    tx, ty = impact["ball_tx"], impact["ball_ty"]
+    end_gy = 706.5 if ctx.is_front else max(ty, 845.0)
+    dist_m = _dist_meters(shot_pos, (tx, end_gy), ctx)
+    dist_px = math.hypot(tx - ball_sx, ty - ball_sy)
     if step.flight_dur is not None:
         flight_dur = max(0.24, float(step.flight_dur))
     else:
         # ~18-24 m/s Schuss / ~14-18 m/s Kopfball -> knackig und realistisch!
-        speed_mps = 15.5 if is_header_shot else 21.0
-        flight_dur = round(max(0.32, min(0.75, max(dist_m / speed_mps, dist_px / 760.0))), 3)
+        speed_mps = 16.5 if is_header_shot else 21.5
+        flight_dur = round(max(0.30, min(0.70, max(dist_m / speed_mps, dist_px / 820.0))), 3)
     t_parry = round(t_kick + flight_dur, 3)
 
     # Leicht gewölbter Schussflug bis exakt zum GK-Handschuh-Punkt
     n_steps = max(10, int(round(flight_dur * 30.0)))
     shot_arc = 14.0 if is_header_shot else 10.0
     pos_keys, scale_keys, rot_keys = [], [], []
-    tx, ty = impact["ball_tx"], impact["ball_ty"]
-    end_gy = 706.5 if ctx.is_front else max(ty, 845.0)
     for i in range(n_steps + 1):
         u = i / float(n_steps)
         tk = round(t_kick + flight_dur * u, 4)
@@ -1487,14 +1590,18 @@ def resolve_gk_parry_step(
         end_landing_z = 0.0
         end_ground_y = rebound_target[1]
 
+    # Paket J2.5: Ballistische Gravitations-Kopplung für den TW-Abpraller (g = 9.81 m/s², kein Schwebe-Stillstand!)
     dist_m = _dist_meters((glove_x, glove_ground_y), rebound_target, ctx)
-    p_sc_reb = get_player_scale(rebound_target[1], ctx.bg_ctx)
-    default_arc = (92.0 if next_aerial is not None else 58.0) * max(0.55, min(1.2, p_sc_reb))
-    arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
-    if step.flight_dur is not None:
-        reb_dur = max(0.35, float(step.flight_dur))
-    else:
-        reb_dur = round(max(0.52, min(0.95, 0.34 + dist_m / 13.0)), 3)
+    mid_gy_reb = 0.5 * (float(glove_ground_y) + float(end_ground_y))
+    px_per_m_reb = get_vertical_px_per_meter(mid_gy_reb, ctx)
+    reb_dur, arc_h, _g_eff_reb = compute_ballistic_arc_params(
+        dist_m=dist_m,
+        px_per_m=px_per_m_reb,
+        mode="gk_parry",
+        explicit_flight_dur=step.flight_dur,
+        explicit_arc_px=step.arc_height,
+        parry_height=parry_height,
+    )
 
     t_rebound = _emit_parabolic_ball_arc(
         state=state,

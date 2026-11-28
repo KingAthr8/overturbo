@@ -453,3 +453,169 @@ def test_j2_director_ui_assets_contain_gk_parry_and_team_overrides():
     assert "TW-Parade" in prim_js
     assert "addTrackAction('gk_parry')" in index_html
     assert "team_display_overrides" in prefill_js
+
+
+@pytest.mark.parametrize("view_id", ["front_view", "side_view"])
+def test_j2_5_ballistic_gravity_coupling_no_float_freeze_on_parry_and_clearances(view_id: str):
+    """
+    Paket J2.5 Physik-Regression:
+      - `gk_parry` und verkettete `clearance_fail(head)`-Bögen folgen echter Erdbeschleunigung
+        (`7.0 <= g_eff <= 13.5 m/s²`, kein Mondgravitations- oder Helium-Schweben!).
+      - Für kurze Distanzen (`<= 5 m`) liegt `flight_dur <= 0.85 s`.
+      - Kein statisches Hold-Segment zwischen `t_parry` und den Kopfball-Kontakten,
+        und spürbare Ballbewegung in jedem `0.10 s`-Fenster.
+    """
+    from types import SimpleNamespace
+    from engine.pipeline.resolvers.open_play_primitives import (
+        compute_ballistic_arc_params,
+        get_vertical_px_per_meter,
+    )
+
+    pitch = get_pitch_for_view(view_id, "home")
+    ctx_stub = SimpleNamespace(pitch=pitch, bg_ctx={"view": view_id, "bg_view": view_id}, is_front=(view_id == "front_view"))
+    ppm = get_vertical_px_per_meter(750.0 if view_id == "front_view" else 870.0, ctx_stub)
+
+    # 1. Direkte Ballistik-Formel für kurze & mittlere Distanzen + explizites arc_height
+    t_short, arc_short, g_short = compute_ballistic_arc_params(dist_m=3.8, px_per_m=ppm, mode="gk_parry")
+    assert 0.44 <= t_short <= 0.75, f"Kurzer Abpraller muss knackig sein: {t_short}s"
+    assert 8.5 <= g_short <= 11.5, f"g_eff außerhalb [8.5..11.5]: {g_short}"
+
+    t_clr, arc_clr, g_clr = compute_ballistic_arc_params(dist_m=4.2, px_per_m=ppm, mode="clearance_fail")
+    assert 0.45 <= t_clr <= 0.80, f"Kurze Klärung muss knackig sein: {t_clr}s"
+    assert 8.5 <= g_clr <= 11.5, f"g_eff außerhalb [8.5..11.5]: {g_clr}"
+
+    t_high, arc_high, g_high = compute_ballistic_arc_params(dist_m=5.0, px_per_m=ppm, mode="gk_parry", explicit_arc_px=95.0)
+    assert 8.5 <= g_high <= 11.5, f"Expliziter hoher Bogen muss T an g koppeln: T={t_high}s, g={g_high}"
+
+    # 2. End-to-End 5-Stationen-Chaos-Kette inkl. kurzem Abpraller (<= 5 m) & 2x Kopfball-Klärung
+    flanker_pos = list(pitch.logical_to_screen(-38.0, 12.5))
+    first_hdr_pos = list(pitch.logical_to_screen(-43.0, 2.5))
+    def1_pos = list(pitch.logical_to_screen(-48.0, -1.8))  # ~4.8 m vor Torlinie -> kurzer direkter Abpraller!
+    def2_pos = list(pitch.logical_to_screen(-44.0, 2.6))   # ~5.9 m Kopf-zu-Kopf
+    friedl_pos = list(pitch.logical_to_screen(-43.5, -0.5))
+
+    pb = _build_chaos_chain_playbook(view_id)
+    pb["steps"] = [
+        {
+            "step_type": "flank",
+            "actor": "arthur",
+            "secondary_actor": "fullkrug",
+            "pass_style": "cross",
+            "flight_dur": 0.95,
+            "apex_height": 180.0,
+            "start_pos": flanker_pos,
+            "target_pos": first_hdr_pos,
+            "receiver_start_pos": list(pitch.logical_to_screen(-40.5, 4.2)),
+        },
+        {
+            "step_type": "finish",
+            "actor": "fullkrug",
+            "secondary_actor": "bredlow",
+            "finish_type": "header",
+            "finish_target": "goal_right_down",
+            "outcome": "gk_block",
+            "start_pos": first_hdr_pos,
+        },
+        {
+            "step_type": "gk_parry",
+            "actor": "bredlow",
+            "secondary_actor": "chabot",
+            "dive_side": "right",
+            "parry_height": "mid",
+            "recovery_mode": "stay_down",
+            "target_pos": def1_pos,
+        },
+        {
+            "step_type": "clearance_fail",
+            "actor": "chabot",
+            "team_role": "defense",
+            "secondary_actor": "karazor",
+            "body_part": "head",
+            "start_pos": def1_pos,
+            "target_pos": def2_pos,
+        },
+        {
+            "step_type": "clearance_fail",
+            "actor": "karazor",
+            "team_role": "defense",
+            "secondary_actor": "friedl",
+            "body_part": "head",
+            "start_pos": def2_pos,
+            "target_pos": friedl_pos,
+        },
+        {
+            "step_type": "finish",
+            "actor": "friedl",
+            "secondary_actor": "bredlow",
+            "finish_type": "power",
+            "finish_foot": "left",
+            "finish_target": "goal_left_down",
+            "outcome": "goal",
+            "start_pos": friedl_pos,
+        },
+    ]
+
+    tl = generate_timeline_from_playbook(pb)
+    t_parry = float((tl.get("metadata") or {}).get("t_parry", 0.0))
+    assert t_parry > 0.5
+
+    ball_prop = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    modes = ball_prop["mode_timeline"]
+
+    # Finde das Parade-Abprall-Segment (startet exakt bei t_parry) und das 1. Kopfball-Klärungs-Segment direkt danach
+    parry_idx = next(i for i, m in enumerate(modes) if abs(float(m["t_start"]) - t_parry) <= 0.02)
+    parry_seg = modes[parry_idx]
+    clr1_seg = modes[parry_idx + 1]
+
+    # Kein künstliches Hold-Segment zwischen Parade und 1. Klärung
+    assert abs(float(clr1_seg["t_start"]) - float(parry_seg["t_end"])) <= 0.02
+
+    parry_dur = float(parry_seg["t_end"]) - float(parry_seg["t_start"])
+    assert parry_dur <= 0.85, f"Kurzer Abpraller in {view_id} zu lang: {parry_dur:.3f}s"
+
+    for seg_label, seg in (("gk_parry", parry_seg), ("clearance_1", clr1_seg)):
+        pos_keys = seg["anim"]["pos"]
+        dur = float(seg["t_end"]) - float(seg["t_start"])
+        assert len(pos_keys) >= 10
+        p0, pm, p1 = pos_keys[0], pos_keys[len(pos_keys) // 2], pos_keys[-1]
+
+        # Effektive Erdbeschleunigung aus den tatsächlichen Ball-Keyframes messen:
+        z0 = float(p0["ground_y"]) - float(p0["y"])
+        zm = float(pm["ground_y"]) - float(pm["y"])
+        z1 = float(p1["ground_y"]) - float(p1["y"])
+        t_span_k = max(1e-4, float(p1["t"]) - float(p0["t"]))
+        u_m = (float(pm["t"]) - float(p0["t"])) / t_span_k
+        chord_m = (1.0 - u_m) * z0 + u_m * z1
+        dh_px = (zm - chord_m) / max(1e-4, 4.0 * u_m * (1.0 - u_m))
+        seg_ppm = get_vertical_px_per_meter(float(pm["ground_y"]), ctx_stub)
+        g_eff = (8.0 * (dh_px / seg_ppm)) / max(1e-4, dur ** 2)
+        assert 7.0 <= g_eff <= 13.5, (
+            f"{seg_label} in {view_id} hat unphysikalische Gravitation g_eff={g_eff:.2f} m/s² "
+            f"(dur={dur:.3f}s, dh_px={dh_px:.1f}, ppm={seg_ppm:.1f})"
+        )
+
+        # In jedem 0.10 s-Fenster bewegt sich der Ball spürbar (kein Einfrieren am Scheitelpunkt!)
+        t0_k = float(p0["t"])
+        t1_k = float(p1["t"])
+
+        def _sample_xy(t_q: float):
+            for a, b in zip(pos_keys, pos_keys[1:]):
+                if float(a["t"]) - 1e-6 <= t_q <= float(b["t"]) + 1e-6:
+                    span = max(1e-6, float(b["t"]) - float(a["t"]))
+                    f = (t_q - float(a["t"])) / span
+                    return (
+                        float(a["x"]) + (float(b["x"]) - float(a["x"])) * f,
+                        float(a["y"]) + (float(b["y"]) - float(a["y"])) * f,
+                    )
+            return float(p1["x"]), float(p1["y"])
+
+        t_cur = t0_k
+        t_lim = t1_k - 0.10
+        while t_cur <= t_lim + 1e-4:
+            x0, y0 = _sample_xy(t_cur)
+            x1, y1 = _sample_xy(t_cur + 0.10)
+            step_disp = math.hypot(x1 - x0, y1 - y0)
+            assert step_disp >= 3.5, (
+                f"{seg_label} in {view_id} friert bei t={t_cur:.2f}..{t_cur+0.10:.2f}s ein (disp={step_disp:.2f}px)"
+            )
+            t_cur += 0.10
