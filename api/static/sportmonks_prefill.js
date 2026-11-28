@@ -373,14 +373,15 @@
         }
     }
 
-    function hydrateGoal(index) {
-        const fx = state.fixture;
-        if (!fx || !fx.goals || !fx.goals[index]) return;
-        const goal = fx.goals[index];
+    function hydrateGoalObject(goal, fixtureMeta) {
+        if (!goal) return;
+        const fx = fixtureMeta || state.fixture || {
+            fixture_id: goal.fixture_id || 0,
+            team_display_overrides: goal.team_display_overrides || {},
+        };
         const pb = goal.playbook || {};
         const pbType = pb.playbook_type || goal.playbook_type;
 
-        state.activeSelection = { kind: 'goal', index };
         state.activeMeta = {
             playbook_type: pbType,
             attacking_team: pb.attacking_team,
@@ -391,9 +392,9 @@
             celebration_transition: pb.celebration_transition || 'wipe',
             match_minute: pb.match_minute || goal.minute,
             score: pb.score || goal.score_before,
-            out_name: `sm_${fx.fixture_id}_g${goal.index}_${slugify(goal.scorer_name)}`,
-            player_display_overrides: deepClone(pb.player_display_overrides || {}),
-            team_display_overrides: deepClone(pb.team_display_overrides || fx.team_display_overrides || {}),
+            out_name: `sm_${fx.fixture_id || goal.fixture_id || 0}_g${goal.index || 1}_${slugify(goal.scorer_name)}`,
+            player_display_overrides: deepClone(pb.player_display_overrides || goal.player_display_overrides || {}),
+            team_display_overrides: deepClone(pb.team_display_overrides || goal.team_display_overrides || fx.team_display_overrides || {}),
         };
 
         hydrateCommonTeamsAndContext(pb);
@@ -493,6 +494,22 @@
 
         if (typeof updateJsonPreview === 'function') updateJsonPreview();
         setStatus(`✅ Szene geladen: ${goal.label}`, false);
+    }
+
+    function hydrateGoal(index) {
+        const fx = state.fixture;
+        if (!fx || !fx.goals || !fx.goals[index]) return;
+        state.activeSelection = { kind: 'goal', index };
+        hydrateGoalObject(fx.goals[index], fx);
+    }
+
+    function hydrateExternalGoal(goalPayload) {
+        if (!goalPayload) return;
+        state.activeSelection = null;
+        hydrateGoalObject(goalPayload, {
+            fixture_id: goalPayload.fixture_id || 0,
+            team_display_overrides: goalPayload.team_display_overrides || {},
+        });
     }
 
     function fillLineupSlots(side, teamLineup) {
@@ -612,6 +629,7 @@
     window.SportmonksPrefill = {
         loadFixture,
         hydrateGoal,
+        hydrateExternalGoal,
         hydrateLineup,
         clearActiveMetadata,
         applyMetadataToPayload,

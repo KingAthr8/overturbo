@@ -1,0 +1,1026 @@
+"""
+Paket K: Live-Spieltags-Watcher (`/livescores/inplay`), Event-vor-Kommentar-Debounce,
+VAR-Schutz, atomare Persistenz & Offline-Replay-Simulator.
+
+Architektur:
+- 100 % offline testbare, deterministische State-Machine (`process_inplay_snapshot`)
+  entkoppelt vom HTTP-Transport und vom FastAPI-Router (`api/routes_live_watcher.py`).
+- Alle blockierenden Operationen (Sportmonks HTTP, Video-Render) laufen im Background-Loop
+  strikt über `asyncio.to_thread(...)`, sodass die Director-UI niemals blockiert.
+- Token wird niemals geloggt oder im State persistiert.
+"""
+from __future__ import annotations
+
+import asyncio
+import copy
+import json
+import os
+import re
+import subprocess
+import sys
+import threading
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+
+from .director_prefill import (
+    _build_canvas_anchors,
+    _cache_file_for_fixture,
+    _pattern_badge,
+    _sample_fixture_path,
+    build_sequencer_tracks_from_playbook,
+)
+from .sportmonks_connector import (
+    _extract_participants_map,
+    _format_sportmonks_minute,
+    _match_goal_comment_and_pre_context,
+    _pick_default_kits_for_club,
+    _resolve_project_root,
+    _unwrap_fixture,
+    convert_sportmonks_goal_to_playbook,
+    fetch_sportmonks_fixture,
+    fetch_sportmonks_inplay,
+    resolve_team_sprite_club,
+    sportmonks_fixture_to_goal_records,
+)
+
+MIN_POLL_INTERVAL_SEC = 10.0
+DEFAULT_POLL_INTERVAL_SEC = 15.0
+DEFAULT_COMMENTARY_WAIT_SEC = 35.0
+TERMINAL_OR_READY_STATUSES = {"READY", "RENDERING", "RENDERED", "ERROR", "DISMISSED"}
+
+
+@dataclass
+class LiveWatcherConfig:
+    poll_interval_sec: float = DEFAULT_POLL_INTERVAL_SEC
+    commentary_wait_sec: float = DEFAULT_COMMENTARY_WAIT_SEC
+    mode: str = "inbox"  # "inbox" | "auto_render"
+    team_filter: str = ""
+    league_ids: List[int] = field(default_factory=list)
+    view: str = "front_view"
+    aspect_ratio: str = "9:16"
+    celebration_closeup: bool = True
+
+    def normalized(self) -> "LiveWatcherConfig":
+        mode_clean = str(self.mode or "inbox").strip().lower()
+        if mode_clean not in ("inbox", "auto_render"):
+            mode_clean = "inbox"
+        view_clean = str(self.view or "front_view").strip() or "front_view"
+        aspect_clean = str(self.aspect_ratio or "9:16").strip() or "9:16"
+        leagues: List[int] = []
+        for lid in (self.league_ids or []):
+            try:
+                iv = int(lid)
+                if iv > 0 and iv not in leagues:
+                    leagues.append(iv)
+            except (TypeError, ValueError):
+                continue
+        return LiveWatcherConfig(
+            poll_interval_sec=max(MIN_POLL_INTERVAL_SEC, float(self.poll_interval_sec or DEFAULT_POLL_INTERVAL_SEC)),
+            commentary_wait_sec=max(0.0, float(self.commentary_wait_sec if self.commentary_wait_sec is not None else DEFAULT_COMMENTARY_WAIT_SEC)),
+            mode=mode_clean,
+            team_filter=str(self.team_filter or "").strip(),
+            league_ids=leagues,
+            view=view_clean,
+            aspect_ratio=aspect_clean,
+            celebration_closeup=bool(self.celebration_closeup),
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "poll_interval_sec": self.poll_interval_sec,
+            "commentary_wait_sec": self.commentary_wait_sec,
+            "mode": self.mode,
+            "team_filter": self.team_filter,
+            "league_ids": list(self.league_ids),
+            "view": self.view,
+            "aspect_ratio": self.aspect_ratio,
+            "celebration_closeup": self.celebration_closeup,
+        }
+
+
+def _extract_goal_events_from_fixture(fx: Dict[str, Any]) -> List[Dict[str, Any]]:
+    events = fx.get("events") or []
+    goals: List[Dict[str, Any]] = []
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        t_obj = ev.get("type") if isinstance(ev.get("type"), dict) else {}
+        t_code = str(t_obj.get("code") or t_obj.get("developer_name") or "").lower()
+        t_id = ev.get("type_id")
+        if "disallowed" in t_code or "missed" in t_code:
+            continue
+        if t_id in (14, 15, 16) or t_code in ("goal", "penalty", "own-goal", "owngoal"):
+            goals.append(ev)
+    goals.sort(
+        key=lambda e: (
+            int(e.get("minute") or 0),
+            int(e.get("extra_minute") or 0),
+            int(e.get("sort_order") or 0),
+            int(e.get("id") or 0),
+        )
+    )
+    return goals
+
+
+def make_goal_key(fixture_id: int, ev: Dict[str, Any]) -> str:
+    """Eindeutiger Key pro Tor: `{fixture_id}:{event_id}` mit Fallback."""
+    ev_id = ev.get("id")
+    if ev_id is not None and str(ev_id).strip() != "":
+        return f"{int(fixture_id)}:{ev_id}"
+    m = int(ev.get("minute") or 0)
+    ex = int(ev.get("extra_minute") or 0)
+    pid = ev.get("player_id") or ev.get("player_name") or "unknown"
+    return f"{int(fixture_id)}:{m}:{ex}:{pid}"
+
+
+def _make_item_id(goal_key: str) -> str:
+    return re.sub(r"[^a-zA-Z0-9_-]", "_", f"goal_{goal_key}")
+
+
+def _extract_live_score_and_minute(fx: Dict[str, Any]) -> Tuple[str, str]:
+    scores = fx.get("scores") or []
+    h_val, a_val = 0, 0
+    found_score = False
+    for sc in scores:
+        if not isinstance(sc, dict):
+            continue
+        desc = str(sc.get("description") or "").upper()
+        if desc in ("CURRENT", "2ND_HALF", "1ST_HALF", "FT"):
+            s_obj = sc.get("score") or {}
+            part = str(s_obj.get("participant") or "").lower()
+            goals_n = int(s_obj.get("goals") or 0)
+            if part == "home":
+                h_val = goals_n
+                found_score = True
+            elif part == "away":
+                a_val = goals_n
+                found_score = True
+
+    goals = _extract_goal_events_from_fixture(fx)
+    if not found_score and goals:
+        last_res = str(goals[-1].get("result") or "")
+        m = re.match(r"^\s*(\d+)\s*[-:]\s*(\d+)\s*$", last_res)
+        if m:
+            h_val, a_val = int(m.group(1)), int(m.group(2))
+
+    # Spielminute aus Fixture-Metadaten, letztem Event oder Kommentar schätzen
+    cur_min = fx.get("current_minute") or fx.get("minute")
+    if cur_min is None:
+        all_ev = [e for e in (fx.get("events") or []) if isinstance(e, dict) and e.get("minute") is not None]
+        if all_ev:
+            last_ev = max(all_ev, key=lambda e: (int(e.get("minute") or 0), int(e.get("extra_minute") or 0)))
+            cur_min = _format_sportmonks_minute(last_ev.get("minute"), last_ev.get("extra_minute"))
+        else:
+            cur_min = "LIVE"
+    else:
+        cur_min = str(cur_min)
+        if not cur_min.endswith("'") and cur_min.isdigit():
+            cur_min = f"{cur_min}'"
+    return f"{h_val}:{a_val}", str(cur_min)
+
+
+def _slugify_filename(text: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "_", str(text or "goal").lower()).strip("_")[:40] or "goal"
+
+
+class LiveMatchdayWatcher:
+    """
+    Zentrale Live-Spieltags-Watcher State-Machine + Async-Background-Poller.
+
+    - `process_inplay_snapshot(fixtures, now_ts)` ist 100 % synchron, deterministisch
+      und offline testbar (ohne HTTP, ohne Sleep).
+    - `start()` / `stop()` führen den Polling-Loop und etwaiges `auto_render`
+      vollständig non-blocking über `asyncio.to_thread(...)` aus.
+    """
+
+    def __init__(
+        self,
+        project_root: Optional[Path | str] = None,
+        state_file: Optional[Path | str] = None,
+        config: Optional[LiveWatcherConfig] = None,
+        inplay_fetcher: Optional[Callable[[], List[Dict[str, Any]]]] = None,
+        fixture_fetcher: Optional[Callable[[int], Dict[str, Any]]] = None,
+        render_fn: Optional[Callable[[Dict[str, Any], Path], Path]] = None,
+        clock_fn: Optional[Callable[[], float]] = None,
+    ) -> None:
+        self.project_root = _resolve_project_root(project_root)
+        self.state_file = (
+            Path(state_file)
+            if state_file is not None
+            else (self.project_root / "cache" / "sportmonks" / "live_watcher_state.json")
+        )
+        self.config: LiveWatcherConfig = (config or LiveWatcherConfig()).normalized()
+        self._inplay_fetcher = inplay_fetcher
+        self._fixture_fetcher = fixture_fetcher
+        self._render_fn = render_fn
+        self._clock = clock_fn or time.time
+
+        self._lock = threading.RLock()
+        self._lineup_cache: Dict[int, Dict[str, Any]] = {}
+        self.seen_keys: Set[str] = set()
+        self.inbox: Dict[str, Dict[str, Any]] = {}  # item_id -> full item dict
+        self._key_to_item_id: Dict[str, str] = {}
+        self.live_fixtures: List[Dict[str, Any]] = []
+
+        # Laufzeit-Status
+        self.running: bool = False
+        self.simulating: bool = False
+        self.poll_count: int = 0
+        self.last_poll_ts: Optional[float] = None
+        self.last_error: Optional[str] = None
+        self._consecutive_errors: int = 0
+
+        self._poll_task: Optional[asyncio.Task] = None
+        self._sim_task: Optional[asyncio.Task] = None
+        self._render_tasks: Set[asyncio.Task] = set()
+
+        self._load_state()
+
+    # ── Persistenz (atomar) ───────────────────────────────────────────────────
+
+    def _load_state(self) -> None:
+        if not self.state_file.is_file():
+            return
+        try:
+            raw = json.loads(self.state_file.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                return
+            self.seen_keys = set(str(k) for k in (raw.get("seen_keys") or []))
+            loaded_inbox = raw.get("inbox") or {}
+            if isinstance(loaded_inbox, dict):
+                for item_id, item in loaded_inbox.items():
+                    if isinstance(item, dict) and item.get("goal_key"):
+                        self.inbox[str(item_id)] = item
+                        self._key_to_item_id[str(item["goal_key"])] = str(item_id)
+        except Exception:
+            # Korruptes Cache-File darf Startup nie brechen
+            pass
+
+    def _save_state(self) -> None:
+        try:
+            self.state_file.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "version": 1,
+                "saved_ts": round(float(self._clock()), 3),
+                "seen_keys": sorted(self.seen_keys),
+                "inbox": self.inbox,
+            }
+            tmp_path = self.state_file.with_suffix(".json.tmp")
+            tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            os.replace(str(tmp_path), str(self.state_file))
+        except OSError:
+            pass
+
+    def reset_state(self) -> None:
+        with self._lock:
+            self.seen_keys.clear()
+            self.inbox.clear()
+            self._key_to_item_id.clear()
+            self._lineup_cache.clear()
+            self.live_fixtures = []
+            self.last_error = None
+            self.poll_count = 0
+            self._consecutive_errors = 0
+            self._save_state()
+
+    # ── Filter & Lineup-Cache ─────────────────────────────────────────────────
+
+    def _matches_filters(self, fx: Dict[str, Any]) -> bool:
+        if self.config.league_ids:
+            lid = fx.get("league_id")
+            try:
+                if lid is None or int(lid) not in self.config.league_ids:
+                    return False
+            except (TypeError, ValueError):
+                return False
+
+        raw_filter = str(self.config.team_filter or "").strip()
+        if not raw_filter:
+            return True
+
+        tokens = [t.strip().lower() for t in raw_filter.split(",") if t.strip()]
+        if not tokens:
+            return True
+
+        home_p, away_p = _extract_participants_map(fx)
+        haystack = " ".join(
+            str(v or "")
+            for v in (
+                fx.get("name"),
+                home_p.get("name"),
+                home_p.get("short_code"),
+                away_p.get("name"),
+                away_p.get("short_code"),
+            )
+        ).lower()
+        return any(tok in haystack for tok in tokens)
+
+    def _ensure_fixture_lineups(self, fx: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Stellt sicher, dass für jede aktive `fixture_id` Lineups & Formationen genau
+        EINMALIG geladen und gecacht werden (spart Bandbreite beim 15s-Inplay-Polling).
+        """
+        fid = int(fx.get("id") or 0)
+        if fid <= 0:
+            return fx
+
+        # Wenn der Snapshot selbst bereits Lineups mitbringt (z. B. Simulator/Test), direkt cachen
+        if fx.get("lineups") and fid not in self._lineup_cache:
+            self._lineup_cache[fid] = {
+                "lineups": copy.deepcopy(fx.get("lineups") or []),
+                "formations": copy.deepcopy(fx.get("formations") or []),
+            }
+            return fx
+
+        if fid not in self._lineup_cache:
+            full_fx: Optional[Dict[str, Any]] = None
+            # 1. Lokaler Disk-Cache (`cache/sportmonks/fixture_{fid}.json`)
+            cache_file = _cache_file_for_fixture(fid, self.project_root)
+            if cache_file.is_file():
+                try:
+                    cached_raw = json.loads(cache_file.read_text(encoding="utf-8"))
+                    full_fx = _unwrap_fixture(cached_raw)
+                except Exception:
+                    full_fx = None
+
+            # 2. Sample-Fixture prüfen, falls identische ID
+            if full_fx is None:
+                sample_file = _sample_fixture_path(self.project_root)
+                if sample_file.is_file():
+                    try:
+                        s_raw = json.loads(sample_file.read_text(encoding="utf-8"))
+                        s_fx = _unwrap_fixture(s_raw)
+                        if int(s_fx.get("id") or 0) == fid:
+                            full_fx = s_fx
+                    except Exception:
+                        pass
+
+            # 3. Einmaliger Live-Fetch über fixture_fetcher (oder fetch_sportmonks_fixture)
+            if full_fx is None:
+                try:
+                    fetcher = self._fixture_fetcher or (
+                        lambda f_id: fetch_sportmonks_fixture(f_id, project_root=self.project_root)
+                    )
+                    fetched = fetcher(fid)
+                    full_fx = _unwrap_fixture(fetched) if isinstance(fetched, dict) else None
+                except Exception:
+                    full_fx = None
+
+            self._lineup_cache[fid] = {
+                "lineups": copy.deepcopy((full_fx or {}).get("lineups") or []),
+                "formations": copy.deepcopy((full_fx or {}).get("formations") or []),
+            }
+
+        cached = self._lineup_cache.get(fid) or {}
+        if cached.get("lineups") or cached.get("formations"):
+            merged = dict(fx)
+            if not merged.get("lineups") and cached.get("lineups"):
+                merged["lineups"] = cached["lineups"]
+            if not merged.get("formations") and cached.get("formations"):
+                merged["formations"] = cached["formations"]
+            return merged
+        return fx
+
+    # ── Hydration eines einzelnen Tors ────────────────────────────────────────
+
+    def _hydrate_goal_for_inbox(
+        self,
+        fx: Dict[str, Any],
+        target_ev: Dict[str, Any],
+        goal_key: str,
+    ) -> Dict[str, Any]:
+        """
+        Hydriert das erkannte Tor 1:1 über `sportmonks_connector` + `director_prefill`,
+        sodass alle Playbook-Felder, `sequencer_tracks`, `player_display_overrides`
+        und `team_display_overrides` fertig für die Director-UI bereitstehen.
+        """
+        home_p, away_p = _extract_participants_map(fx)
+        home_name = str(home_p.get("name") or "Home")
+        away_name = str(away_p.get("name") or "Away")
+        home_club_id = resolve_team_sprite_club(home_name, project_root=self.project_root)
+        away_club_id = resolve_team_sprite_club(away_name, project_root=self.project_root, avoid_club=home_club_id)
+        _, h_gk_kit = _pick_default_kits_for_club(home_club_id, self.project_root)
+        _, a_gk_kit = _pick_default_kits_for_club(away_club_id, self.project_root)
+
+        records = sportmonks_fixture_to_goal_records(
+            fixture_data=fx,
+            view=self.config.view,
+            aspect_ratio=self.config.aspect_ratio,
+            celebration_closeup=self.config.celebration_closeup,
+            project_root=self.project_root,
+        )
+
+        # Finde exakt den Record, der zu `target_ev` gehört
+        ev_id_str = str(target_ev.get("id") or "").strip()
+        target_min = _format_sportmonks_minute(target_ev.get("minute"), target_ev.get("extra_minute"))
+        target_player = str(target_ev.get("player_name") or "").strip().lower()
+
+        matched_rec: Optional[Dict[str, Any]] = None
+        for rec in records:
+            ev_p = rec["event_payload"]
+            if ev_id_str and ev_p.event_id.endswith(f"_{ev_id_str}"):
+                matched_rec = rec
+                break
+        if matched_rec is None:
+            for rec in records:
+                if rec["minute"] == target_min and (
+                    not target_player or target_player in str(rec["scorer_name"]).lower()
+                ):
+                    matched_rec = rec
+                    break
+        if matched_rec is None and records:
+            matched_rec = records[-1]
+
+        if matched_rec is None:
+            raise RuntimeError(f"Konnte kein Goal-Record für {goal_key} hydrieren.")
+
+        ev_payload = matched_rec["event_payload"]
+        pb_dict = convert_sportmonks_goal_to_playbook(ev_payload, project_root=self.project_root)
+        pb_dict.setdefault("home_gk_kit", h_gk_kit)
+        pb_dict.setdefault("away_gk_kit", a_gk_kit)
+        if pb_dict.get("defending_team") == home_club_id:
+            pb_dict["gk_kit"] = h_gk_kit
+        else:
+            pb_dict["gk_kit"] = a_gk_kit
+
+        badge = _pattern_badge(
+            str(ev_payload.event_type or "open_play"),
+            str(ev_payload.play_pattern or "regular_play"),
+            bool(ev_payload.is_rebound),
+        )
+        label = f"{matched_rec['minute']} · {matched_rec['score_after']} · {matched_rec['scorer_name']} · {badge}"
+        seq_tracks = build_sequencer_tracks_from_playbook(pb_dict, project_root=self.project_root)
+        canvas_anchors = _build_canvas_anchors(pb_dict)
+
+        hydration_raw = {
+            "fixture_id": int(fx.get("id") or 0),
+            "match_name": str(fx.get("name") or f"{home_name} vs {away_name}"),
+            "home_name": home_name,
+            "away_name": away_name,
+            "home_team": home_club_id,
+            "away_team": away_club_id,
+            "index": matched_rec["index"],
+            "label": label,
+            "badge": badge,
+            "minute": matched_rec["minute"],
+            "scoring_side": matched_rec["scoring_side"],
+            "scoring_team_name": matched_rec["scoring_team_name"],
+            "scorer_name": matched_rec["scorer_name"],
+            "assist_name": matched_rec["assist_name"],
+            "score_before": matched_rec["score_before"],
+            "score_after": matched_rec["score_after"],
+            "commentary": matched_rec["commentary"],
+            "pre_context_comments": matched_rec["pre_context_comments"],
+            "playbook_type": pb_dict.get("playbook_type"),
+            "event_payload": ev_payload.model_dump(mode="json"),
+            "playbook": pb_dict,
+            "sequencer_tracks": seq_tracks,
+            "canvas_anchors": canvas_anchors,
+            "player_display_overrides": pb_dict.get("player_display_overrides") or {},
+            "team_display_overrides": pb_dict.get("team_display_overrides") or {
+                home_club_id: home_name,
+                away_club_id: away_name,
+            },
+        }
+        return json.loads(json.dumps(hydration_raw, ensure_ascii=False, default=str))
+
+    # ── Kern-State-Machine (100 % deterministisch & offline testbar!) ─────────
+
+    def process_inplay_snapshot(
+        self,
+        fixtures: List[Dict[str, Any]],
+        now_ts: Optional[float] = None,
+    ) -> Dict[str, Any]:
+        """
+        Verarbeitet einen Inplay-Snapshot (Liste von Sportmonks-Fixture-Dicts):
+          1. Filtert nach `team_filter` & `league_ids`.
+          2. Cacht Lineups einmalig pro neuer `fixture_id`.
+          3. Führt Event-vor-Kommentar-Debounce (`DETECTED` -> `READY`) und VAR-Schutz
+             (`DETECTED` -> `CANCELLED_VAR`) deterministisch aus.
+          4. Persistiert Zustand atomar in `self.state_file`.
+
+        Returns Zusammenfassung inkl. `newly_detected`, `newly_ready`, `cancelled_var`.
+        """
+        ts = float(now_ts if now_ts is not None else self._clock())
+        newly_detected: List[str] = []
+        newly_ready: List[str] = []
+        cancelled_var: List[str] = []
+        live_summary: List[Dict[str, Any]] = []
+
+        with self._lock:
+            self.poll_count += 1
+            self.last_poll_ts = round(ts, 3)
+
+            for raw_fx in (fixtures or []):
+                if not isinstance(raw_fx, dict):
+                    continue
+                fx = _unwrap_fixture(raw_fx)
+                if not self._matches_filters(fx):
+                    continue
+
+                fid = int(fx.get("id") or 0)
+                if fid <= 0:
+                    continue
+
+                fx = self._ensure_fixture_lineups(fx)
+                home_p, away_p = _extract_participants_map(fx)
+                home_sm_id = home_p.get("id")
+                home_name = str(home_p.get("name") or "Home")
+                away_name = str(away_p.get("name") or "Away")
+                score_str, min_str = _extract_live_score_and_minute(fx)
+
+                live_summary.append({
+                    "fixture_id": fid,
+                    "league_id": fx.get("league_id"),
+                    "match_name": str(fx.get("name") or f"{home_name} vs {away_name}"),
+                    "home_name": home_name,
+                    "away_name": away_name,
+                    "score_display": score_str,
+                    "minute": min_str,
+                })
+
+                goal_events = _extract_goal_events_from_fixture(fx)
+                comments = fx.get("comments") or []
+                current_keys: Set[str] = set()
+
+                for ev in goal_events:
+                    gkey = make_goal_key(fid, ev)
+                    current_keys.add(gkey)
+
+                    existing_id = self._key_to_item_id.get(gkey)
+                    existing_item = self.inbox.get(existing_id) if existing_id else None
+
+                    # Bereits fertig verarbeitetes oder persistiertes Tor -> niemals doppelt auslösen!
+                    if gkey in self.seen_keys and (
+                        existing_item is None or existing_item.get("status") in TERMINAL_OR_READY_STATUSES
+                    ):
+                        continue
+
+                    t_obj = ev.get("type") if isinstance(ev.get("type"), dict) else {}
+                    t_code = str(t_obj.get("code") or t_obj.get("developer_name") or "").lower()
+                    is_own_goal = (ev.get("type_id") == 15) or ("own" in t_code)
+                    is_home_ev = (ev.get("participant_id") == home_sm_id)
+                    scoring_side = ("away" if is_home_ev else "home") if is_own_goal else ("home" if is_home_ev else "away")
+                    scoring_team_name = home_name if scoring_side == "home" else away_name
+
+                    minute_fmt = _format_sportmonks_minute(ev.get("minute"), ev.get("extra_minute"))
+                    scorer_disp = str(ev.get("player_name") or "Torschütze").strip()
+                    result_disp = str(ev.get("result") or score_str).replace("-", ":")
+
+                    if existing_item is None:
+                        item_id = _make_item_id(gkey)
+                        existing_item = {
+                            "item_id": item_id,
+                            "goal_key": gkey,
+                            "fixture_id": fid,
+                            "match_name": f"{home_name} vs {away_name}",
+                            "home_name": home_name,
+                            "away_name": away_name,
+                            "minute": minute_fmt,
+                            "scorer_name": scorer_disp,
+                            "scoring_team_name": scoring_team_name,
+                            "scoring_side": scoring_side,
+                            "score_after": result_disp,
+                            "score_before": "",
+                            "status": "DETECTED",
+                            "first_seen_ts": round(ts, 3),
+                            "updated_ts": round(ts, 3),
+                            "ready_ts": None,
+                            "ready_reason": None,
+                            "commentary": "",
+                            "playbook_type": None,
+                            "badge": None,
+                            "label": f"{minute_fmt} · {result_disp} · {scorer_disp}",
+                            "dismissed": False,
+                            "video_url": None,
+                            "render_error": None,
+                            "hydration": None,
+                        }
+                        self.inbox[item_id] = existing_item
+                        self._key_to_item_id[gkey] = item_id
+                        newly_detected.append(item_id)
+
+                    if existing_item.get("status") == "DETECTED":
+                        matched_comment, _ = _match_goal_comment_and_pre_context(ev, comments, scoring_team_name)
+                        has_comment = bool(matched_comment and str(matched_comment.get("comment") or "").strip())
+                        elapsed = ts - float(existing_item.get("first_seen_ts", ts))
+
+                        if has_comment or elapsed >= self.config.commentary_wait_sec:
+                            hydration = self._hydrate_goal_for_inbox(fx, ev, gkey)
+                            existing_item["status"] = "READY"
+                            existing_item["ready_ts"] = round(ts, 3)
+                            existing_item["updated_ts"] = round(ts, 3)
+                            existing_item["ready_reason"] = "commentary_arrived" if has_comment else "timeout_fallback"
+                            existing_item["commentary"] = hydration.get("commentary") or ""
+                            existing_item["score_before"] = hydration.get("score_before") or ""
+                            existing_item["score_after"] = hydration.get("score_after") or result_disp
+                            existing_item["scorer_name"] = hydration.get("scorer_name") or scorer_disp
+                            existing_item["scoring_team_name"] = hydration.get("scoring_team_name") or scoring_team_name
+                            existing_item["playbook_type"] = hydration.get("playbook_type")
+                            existing_item["badge"] = hydration.get("badge")
+                            existing_item["label"] = hydration.get("label") or existing_item["label"]
+                            existing_item["hydration"] = hydration
+                            self.seen_keys.add(gkey)
+                            newly_ready.append(existing_item["item_id"])
+
+                # VAR-Schutz: DETECTED-Tore dieses Fixtures, die nicht mehr in `events` stehen -> CANCELLED_VAR!
+                for item_id, item in list(self.inbox.items()):
+                    if int(item.get("fixture_id") or 0) == fid and item.get("status") == "DETECTED":
+                        if item.get("goal_key") not in current_keys:
+                            item["status"] = "CANCELLED_VAR"
+                            item["updated_ts"] = round(ts, 3)
+                            item["ready_reason"] = "var_cancelled"
+                            cancelled_var.append(item_id)
+
+            self.live_fixtures = live_summary
+            self._save_state()
+
+        return {
+            "poll_count": self.poll_count,
+            "live_fixtures_count": len(live_summary),
+            "newly_detected": newly_detected,
+            "newly_ready": newly_ready,
+            "cancelled_var": cancelled_var,
+        }
+
+    # ── Synchroner Einmal-Poll & Auto-Render Helper ───────────────────────────
+
+    def poll_once(self) -> Dict[str, Any]:
+        fetcher = self._inplay_fetcher or (
+            lambda: fetch_sportmonks_inplay(timeout=15.0, project_root=self.project_root)
+        )
+        fixtures = fetcher()
+        self.last_error = None
+        self._consecutive_errors = 0
+        return self.process_inplay_snapshot(fixtures)
+
+    def _default_render_item(self, playbook_dict: Dict[str, Any], out_mp4: Path) -> Path:
+        from config.path_resolver import load_paths_config
+        from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+        from pipeline.timeline_to_composite import generate_composite_job
+
+        paths_json = self.project_root / "config" / "paths_config.json"
+        paths_cfg = load_paths_config(paths_json)
+        tl = generate_timeline_from_playbook(playbook_dict)
+        comp_job = generate_composite_job(tl, paths_cfg)
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        comp_job["out_mp4"] = str(out_mp4)
+        comp_json = out_mp4.with_suffix(".comp.json")
+        comp_json.write_text(json.dumps(comp_job, indent=2), encoding="utf-8")
+
+        env = os.environ.copy()
+        env["PYTHONUTF8"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
+        cmd = [
+            sys.executable,
+            str(paths_cfg["worker_composite_layers_py"]),
+            "--job",
+            str(comp_json),
+            "--paths",
+            str(paths_json),
+        ]
+        proc = subprocess.run(
+            cmd,
+            cwd=str(self.project_root),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+        )
+        if proc.returncode != 0 or not out_mp4.is_file():
+            raise RuntimeError(f"Auto-Render fehlgeschlagen (rc={proc.returncode}): {(proc.stderr or proc.stdout)[-400:]}")
+        return out_mp4
+
+    def _render_inbox_item_sync(self, item_id: str) -> Optional[str]:
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
+                return None
+            item["status"] = "RENDERING"
+            item["updated_ts"] = round(float(self._clock()), 3)
+            pb = copy.deepcopy(item["hydration"]["playbook"])
+            fid = int(item.get("fixture_id") or 0)
+            slug = _slugify_filename(f"{item.get('minute', '')}_{item.get('scorer_name', 'goal')}")
+            out_dir = self.project_root / "output" / "live_matchday" / str(fid)
+            out_mp4 = out_dir / f"{item_id}_{slug}.mp4"
+            self._save_state()
+
+        try:
+            rfn = self._render_fn or self._default_render_item
+            final_path = rfn(pb, out_mp4)
+            rel_url = f"/output/live_matchday/{fid}/{Path(final_path).name}"
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["status"] = "RENDERED"
+                    self.inbox[item_id]["video_url"] = rel_url
+                    self.inbox[item_id]["render_error"] = None
+                    self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                    self._save_state()
+            return rel_url
+        except Exception as exc:
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["status"] = "ERROR"
+                    self.inbox[item_id]["render_error"] = str(exc)[:300]
+                    self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                    self._save_state()
+            return None
+
+    def _schedule_auto_renders(self, newly_ready_ids: List[str]) -> None:
+        if self.config.mode != "auto_render" or not newly_ready_ids:
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        for iid in newly_ready_ids:
+            task = loop.create_task(asyncio.to_thread(self._render_inbox_item_sync, iid))
+            self._render_tasks.add(task)
+            task.add_done_callback(self._render_tasks.discard)
+
+    # ── Async Background Polling Loop ─────────────────────────────────────────
+
+    async def start(self, config: Optional[LiveWatcherConfig] = None) -> Dict[str, Any]:
+        if config is not None:
+            self.config = config.normalized()
+        await self.stop_simulation()
+        if self.running and self._poll_task and not self._poll_task.done():
+            return self.get_status_payload()
+
+        self.running = True
+        self.last_error = None
+        self._poll_task = asyncio.create_task(self._poll_loop())
+        return self.get_status_payload()
+
+    async def _poll_loop(self) -> None:
+        try:
+            while self.running:
+                try:
+                    res = await asyncio.to_thread(self.poll_once)
+                    self._schedule_auto_renders(res.get("newly_ready") or [])
+                    sleep_sec = self.config.poll_interval_sec
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    self._consecutive_errors += 1
+                    self.last_error = str(exc)[:240]
+                    # Exponentielles Backoff bei Rate-Limit/Netzwerkfehler, max 120s
+                    sleep_sec = min(120.0, self.config.poll_interval_sec * (2 ** min(3, self._consecutive_errors - 1)))
+                await asyncio.sleep(sleep_sec)
+        except asyncio.CancelledError:
+            pass
+        finally:
+            self.running = False
+
+    async def stop(self) -> Dict[str, Any]:
+        self.running = False
+        if self._poll_task and not self._poll_task.done():
+            self._poll_task.cancel()
+            try:
+                await self._poll_task
+            except asyncio.CancelledError:
+                pass
+        self._poll_task = None
+        await self.stop_simulation()
+        return self.get_status_payload()
+
+    async def stop_simulation(self) -> None:
+        self.simulating = False
+        if self._sim_task and not self._sim_task.done():
+            self._sim_task.cancel()
+            try:
+                await self._sim_task
+            except asyncio.CancelledError:
+                pass
+        self._sim_task = None
+
+    async def start_simulation(
+        self,
+        tick_interval_sec: float = 2.0,
+        reset_before_start: bool = True,
+        sample_path: Optional[Path | str] = None,
+    ) -> Dict[str, Any]:
+        await self.stop()
+        if reset_before_start:
+            self.reset_state()
+
+        sim = LiveMatchdaySimulator(project_root=self.project_root, sample_path=sample_path)
+        self.simulating = True
+        self.last_error = None
+
+        async def _sim_runner() -> None:
+            try:
+                snapshots = sim.build_simulation_snapshots()
+                base_ts = float(self._clock())
+                for idx, snap in enumerate(snapshots):
+                    if not self.simulating:
+                        break
+                    # Zeitraffer: jeder Tick simuliert +12s Spielzeit/Wartezeit
+                    res = await asyncio.to_thread(
+                        self.process_inplay_snapshot,
+                        [snap],
+                        base_ts + idx * 12.0,
+                    )
+                    self._schedule_auto_renders(res.get("newly_ready") or [])
+                    if idx + 1 < len(snapshots):
+                        await asyncio.sleep(max(0.05, float(tick_interval_sec)))
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                self.last_error = str(exc)[:240]
+            finally:
+                self.simulating = False
+
+        self._sim_task = asyncio.create_task(_sim_runner())
+        return self.get_status_payload()
+
+    # ── Status & Inbox-Abfragen für FastAPI ───────────────────────────────────
+
+    def dismiss_item(self, item_id: str) -> bool:
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item:
+                return False
+            item["dismissed"] = True
+            if item.get("status") == "READY":
+                item["status"] = "DISMISSED"
+            item["updated_ts"] = round(float(self._clock()), 3)
+            self._save_state()
+            return True
+
+    def get_inbox_item_hydration(self, item_id: str) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item:
+                return None
+            return copy.deepcopy(item)
+
+    def get_status_payload(self, include_dismissed: bool = False) -> Dict[str, Any]:
+        with self._lock:
+            items_summary: List[Dict[str, Any]] = []
+            for item in self.inbox.values():
+                if not include_dismissed and item.get("dismissed"):
+                    continue
+                items_summary.append({
+                    "item_id": item["item_id"],
+                    "goal_key": item["goal_key"],
+                    "fixture_id": item["fixture_id"],
+                    "match_name": item["match_name"],
+                    "home_name": item["home_name"],
+                    "away_name": item["away_name"],
+                    "minute": item["minute"],
+                    "scorer_name": item["scorer_name"],
+                    "scoring_team_name": item["scoring_team_name"],
+                    "scoring_side": item["scoring_side"],
+                    "score_before": item.get("score_before") or "",
+                    "score_after": item.get("score_after") or "",
+                    "status": item["status"],
+                    "first_seen_ts": item["first_seen_ts"],
+                    "updated_ts": item["updated_ts"],
+                    "ready_ts": item.get("ready_ts"),
+                    "ready_reason": item.get("ready_reason"),
+                    "commentary": item.get("commentary") or "",
+                    "playbook_type": item.get("playbook_type"),
+                    "badge": item.get("badge"),
+                    "label": item.get("label") or "",
+                    "has_hydration": bool(item.get("hydration")),
+                    "video_url": item.get("video_url"),
+                    "render_error": item.get("render_error"),
+                    "dismissed": bool(item.get("dismissed", False)),
+                })
+
+            # Neueste oben sortieren
+            items_summary.sort(
+                key=lambda x: (float(x.get("first_seen_ts") or 0.0), str(x.get("item_id") or "")),
+                reverse=True,
+            )
+
+            return {
+                "running": self.running,
+                "simulating": self.simulating,
+                "mode": self.config.mode,
+                "poll_interval_sec": self.config.poll_interval_sec,
+                "commentary_wait_sec": self.config.commentary_wait_sec,
+                "team_filter": self.config.team_filter,
+                "league_ids": list(self.config.league_ids),
+                "view": self.config.view,
+                "last_poll_ts": self.last_poll_ts,
+                "poll_count": self.poll_count,
+                "last_error": self.last_error,
+                "live_fixtures": list(self.live_fixtures),
+                "inbox": items_summary,
+                "seen_count": len(self.seen_keys),
+            }
+
+
+class LiveMatchdaySimulator:
+    """
+    100 % offline laufender Spieltags-Simulator auf Basis von `scratch/sportmonks_sample_fixture.json`
+    (`fixture_id=19735100`, Werder Bremen 3:3 Borussia Mönchengladbach).
+
+    Simuliert realistische Live-Übergänge:
+      - Tick 0: 0:0 (Anpfiff, 12')
+      - Tick 1: 27' Kevin Diks (Elfmeter) OHNE Kommentar -> `DETECTED` (Warte auf Kommentar)
+      - Tick 2: 27'-Kommentar trifft ein -> `READY` (hydriert inkl. `Borussia Mönchengladbach`)
+      - Tick 3: Simuliertes 41'-VAR-Phantom-Tor (`DETECTED`) + 46' Franck Honorat (ohne Kommentar)
+      - Tick 4: 41'-Tor verschwindet (VAR -> `CANCELLED_VAR`!) + 46' & 78' Honorat Kommentare -> `READY`
+      - Tick 5: 90+2' Niclas Füllkrug (`3:3`) inkl. Kommentar -> `READY`
+    """
+
+    def __init__(
+        self,
+        project_root: Optional[Path | str] = None,
+        sample_path: Optional[Path | str] = None,
+    ) -> None:
+        self.project_root = _resolve_project_root(project_root)
+        self.sample_path = Path(sample_path) if sample_path else _sample_fixture_path(self.project_root)
+
+    def _load_base_fixture(self) -> Dict[str, Any]:
+        if not self.sample_path.is_file():
+            raise FileNotFoundError(f"Offline-Simulator-Sample fehlt: {self.sample_path}")
+        raw = json.loads(self.sample_path.read_text(encoding="utf-8"))
+        return _unwrap_fixture(raw)
+
+    def build_simulation_snapshots(self) -> List[Dict[str, Any]]:
+        base_fx = self._load_base_fixture()
+        all_events = list(base_fx.get("events") or [])
+        all_comments = list(base_fx.get("comments") or [])
+        goals = _extract_goal_events_from_fixture(base_fx)
+
+        def _make_snap(
+            cur_min: str,
+            h_score: int,
+            a_score: int,
+            included_goals: List[Dict[str, Any]],
+            max_comment_minute: int,
+            extra_events: Optional[List[Dict[str, Any]]] = None,
+        ) -> Dict[str, Any]:
+            snap = {
+                "id": base_fx.get("id", 19735100),
+                "league_id": base_fx.get("league_id", 82),
+                "name": base_fx.get("name", "Werder Bremen vs Borussia Mönchengladbach"),
+                "current_minute": cur_min,
+                "participants": copy.deepcopy(base_fx.get("participants") or []),
+                "lineups": copy.deepcopy(base_fx.get("lineups") or []),
+                "formations": copy.deepcopy(base_fx.get("formations") or []),
+                "scores": [
+                    {"description": "CURRENT", "score": {"participant": "home", "goals": h_score}},
+                    {"description": "CURRENT", "score": {"participant": "away", "goals": a_score}},
+                ],
+                "events": copy.deepcopy(included_goals) + copy.deepcopy(extra_events or []),
+                "comments": [
+                    copy.deepcopy(c)
+                    for c in all_comments
+                    if int(c.get("minute") or 0) <= max_comment_minute
+                ],
+            }
+            return snap
+
+        # Identifiziere die echten Tore aus 19735100
+        g_27 = next((g for g in goals if int(g.get("minute") or 0) == 27), goals[0] if goals else None)
+        g_38 = next((g for g in goals if int(g.get("minute") or 0) == 38), None)
+        g_46 = next((g for g in goals if int(g.get("minute") or 0) == 46), None)
+        g_78 = next((g for g in goals if int(g.get("minute") or 0) == 78), None)
+        g_85 = next((g for g in goals if int(g.get("minute") or 0) == 85), None)
+        g_92 = next((g for g in goals if int(g.get("minute") or 0) >= 90), goals[-1] if goals else None)
+
+        home_p, _ = _extract_participants_map(base_fx)
+        var_phantom = {
+            "id": 999999041,
+            "type_id": 14,
+            "type": {"code": "goal", "developer_name": "GOAL"},
+            "participant_id": home_p.get("id"),
+            "player_id": 999999,
+            "player_name": "VAR Check (Abseits)",
+            "minute": 41,
+            "extra_minute": None,
+            "result": "2-1",
+            "sort_order": 99,
+        }
+
+        snapshots: List[Dict[str, Any]] = []
+        # Tick 0: 0:0, noch keine Tore
+        snapshots.append(_make_snap("12'", 0, 0, [], max_comment_minute=12))
+
+        # Tick 1: 27' Diks Elfer erscheint ZUERST ohne Kommentar (Kommentare nur bis 25') -> DETECTED!
+        if g_27:
+            snapshots.append(_make_snap("27'", 0, 1, [g_27], max_comment_minute=25))
+            # Tick 2: 27'-Kommentar trifft nach -> READY!
+            snapshots.append(_make_snap("28'", 0, 1, [g_27], max_comment_minute=28))
+
+        # Tick 3: 38' + 41' VAR-Phantom (ohne Kommentar) + 46' Honorat (noch ohne 46'-Kommentar)
+        t3_goals = [g for g in (g_27, g_38, g_46) if g is not None]
+        snapshots.append(_make_snap("46'", 1, 2, t3_goals, max_comment_minute=40, extra_events=[var_phantom]))
+
+        # Tick 4: 41' VAR-Phantom verschwindet (-> CANCELLED_VAR!), 46' & 78' Honorat Kommentare da -> READY!
+        t4_goals = [g for g in (g_27, g_38, g_46, g_78) if g is not None]
+        snapshots.append(_make_snap("78'", 1, 3, t4_goals, max_comment_minute=79))
+
+        # Tick 5: 85' Dinkçi + 90+2' Füllkrug 3:3 inkl. aller Kommentare -> READY!
+        t5_goals = [g for g in (g_27, g_38, g_46, g_78, g_85, g_92) if g is not None]
+        snapshots.append(_make_snap("90+2'", 3, 3, t5_goals, max_comment_minute=120))
+
+        return snapshots

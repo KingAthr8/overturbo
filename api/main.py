@@ -41,11 +41,10 @@ except Exception:
 if platform.system() == "Windows":
     asyncio.set_event_loop_policy(asyncio.WindowsProactorEventLoopPolicy())
 from pathlib import Path
+from contextlib import AsyncExitStack, asynccontextmanager
 from fastapi import FastAPI, HTTPException, BackgroundTasks, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-
-app = FastAPI(title="OverTurbo Render Engine", version="1.0")
 
 # Pfade zur Engine
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -54,6 +53,19 @@ PATHS_JSON = BASE_DIR / "config" / "paths_config.json"
 # Engine-Tools importierbar machen
 sys.path.insert(0, str(BASE_DIR))
 sys.path.insert(0, str(BASE_DIR / "engine"))
+from api.routes_live_watcher import router as live_watcher_router, shutdown_live_watcher
+
+
+@asynccontextmanager
+async def _app_lifespan(app_instance: FastAPI):
+    try:
+        yield
+    finally:
+        await shutdown_live_watcher()
+
+
+app = FastAPI(title="OverTurbo Render Engine", version="1.0", lifespan=_app_lifespan)
+app.include_router(live_watcher_router)
 from config.path_resolver import load_paths_config
 from pipeline.playbook_models import AnyPlaybook, PlaybookAdapter
 from pipeline.playbook_to_timeline import generate_timeline_from_playbook
@@ -127,8 +139,6 @@ app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/videos", StaticFiles(directory=VIDEOS_DIR), name="videos")
 app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 app.mount("/output", StaticFiles(directory=OUTPUT_DIR), name="output")
-
-from contextlib import AsyncExitStack, asynccontextmanager
 
 
 class ActionLockManager:

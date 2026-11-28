@@ -638,12 +638,24 @@ window.onerror = function(msg, url, line, col, error) {
         </div>
 
         <!-- SPORTMONKS LIVE-IMPORT (PAKET I2) -->
-        <details id="sportmonks_import_panel" style="background: rgba(0, 229, 255, 0.04); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;">
+        <details id="sportmonks_import_panel" style="background: rgba(0, 229, 255, 0.04); border: 1px solid rgba(0, 229, 255, 0.25); border-radius: 8px; padding: 10px 12px; margin-bottom: 10px;">
             <summary style="cursor:pointer; font-size:12px; font-weight:700; color:var(--accent); letter-spacing:0.4px; list-style:none; display:flex; justify-content:space-between; align-items:center;">
                 <span>⚽ Sportmonks Live-Import</span>
                 <span id="sm_badge" style="font-size:10px; color:var(--text-dim); font-weight:500;">Fixture → UI</span>
             </summary>
             <div id="sm_panel_body" style="margin-top:10px;"></div>
+        </details>
+
+        <!-- LIVE-SPIELTAGS-WATCHER & LIVE-TOR-INBOX (PAKET K) -->
+        <details id="live_watcher_panel" style="background: rgba(0, 230, 118, 0.04); border: 1px solid rgba(0, 230, 118, 0.25); border-radius: 8px; padding: 10px 12px; margin-bottom: 14px;">
+            <summary style="cursor:pointer; font-size:12px; font-weight:700; color:#00e676; letter-spacing:0.4px; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+                <span style="display:flex; align-items:center; gap:6px;">
+                    <span id="lw_status_dot" style="width:8px; height:8px; border-radius:50%; background:#64748b; display:inline-block;"></span>
+                    <span>📡 Live-Spieltags-Watcher</span>
+                </span>
+                <span id="lw_badge" style="font-size:10px; color:var(--text-dim); font-weight:500;">AUS · 0 Tore</span>
+            </summary>
+            <div id="live_watcher_panel_body" style="margin-top:10px;"></div>
         </details>
 
         <!-- GLOBAL MATCH SETUP (TEAMS & KITS) -->
@@ -12885,6 +12897,7 @@ async function refreshActionLibraryAudit() {
 
     <script src="/static/open_play_primitives_ui.js"></script>
     <script src="/static/sportmonks_prefill.js"></script>
+    <script src="/static/live_watcher_ui.js"></script>
 </body>
 </html>
 

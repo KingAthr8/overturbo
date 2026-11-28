@@ -17,12 +17,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from pipeline.core.event_ingest import (
     MatchEventPayload,
@@ -38,6 +39,7 @@ DEFAULT_FIXTURE_INCLUDES = (
     "participants;scores;events.type;events.subType;"
     "lineups.player;lineups.position;formations;comments"
 )
+DEFAULT_INPLAY_INCLUDES = "participants;scores;events.type;events.subType;comments"
 
 
 # ==============================================================================
@@ -123,6 +125,89 @@ def fetch_sportmonks_fixture(
     if isinstance(payload, dict):
         return payload
     raise RuntimeError(f"Unerwartetes Sportmonks-Antwortformat für fixture_id={fid}")
+
+
+def fetch_sportmonks_inplay(
+    timeout: float = 15.0,
+    token: Optional[str] = None,
+    includes: str = DEFAULT_INPLAY_INCLUDES,
+    max_retries: int = 3,
+    backoff_base_sec: float = 1.5,
+    sleep_fn: Optional[Callable[[float], None]] = None,
+    project_root: Optional[Path | str] = None,
+) -> List[Dict[str, Any]]:
+    """
+    Paket K: Ruft laufende Spiele über `GET /v3/football/livescores/inplay` mit
+    leichtgewichtigen Includes ab. Token wird ausschließlich aus ENV/.env gelesen
+    und niemals geloggt oder in Fehlermeldungen ausgegeben.
+    Behandelt leere `data`-Antworten sauber als `[]` und HTTP 429 / Timeouts
+    mit exponentiellem Backoff ohne Crash.
+    """
+    eff_token = (token or "").strip() or _load_sportmonks_token(project_root=project_root)
+    query = urllib.parse.urlencode({"include": includes, "api_token": eff_token})
+    url = f"{SPORTMONKS_BASE_URL}/livescores/inplay?{query}"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "User-Agent": "OverTurbo-LiveWatcher/1.0",
+        },
+        method="GET",
+    )
+
+    wait_fn = sleep_fn or time.sleep
+    attempts = max(1, int(max_retries))
+    last_err: Optional[str] = None
+
+    for attempt in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=float(timeout)) as resp:
+                raw_body = resp.read().decode("utf-8", errors="replace")
+                payload = json.loads(raw_body) if raw_body.strip() else {}
+            if not isinstance(payload, dict):
+                return []
+            data = payload.get("data")
+            if data is None:
+                return []
+            if isinstance(data, list):
+                return [item for item in data if isinstance(item, dict)]
+            if isinstance(data, dict):
+                return [data]
+            return []
+        except urllib.error.HTTPError as exc:
+            code = int(getattr(exc, "code", 0) or 0)
+            err_msg = ""
+            try:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                err_json = json.loads(err_body)
+                err_msg = str(err_json.get("message") or "")[:180]
+            except Exception:
+                pass
+            last_err = f"Sportmonks Inplay HTTP {code}" + (f": {err_msg}" if err_msg else "")
+            if code in (429, 500, 502, 503, 504) and attempt + 1 < attempts:
+                retry_after = 0.0
+                try:
+                    hdrs = getattr(exc, "headers", None)
+                    ra_raw = hdrs.get("Retry-After") if hdrs else None
+                    if ra_raw is not None:
+                        retry_after = float(ra_raw)
+                except Exception:
+                    retry_after = 0.0
+                delay = max(retry_after, float(backoff_base_sec) * (2 ** attempt))
+                wait_fn(min(30.0, delay))
+                continue
+            raise RuntimeError(last_err) from None
+        except (urllib.error.URLError, TimeoutError) as exc:
+            reason = getattr(exc, "reason", str(exc))
+            last_err = f"Sportmonks Inplay Verbindungsfehler/Timeout: {reason}"
+            if attempt + 1 < attempts:
+                wait_fn(min(15.0, float(backoff_base_sec) * (2 ** attempt)))
+                continue
+            raise RuntimeError(last_err) from None
+        except json.JSONDecodeError:
+            raise RuntimeError("Sportmonks Inplay lieferte ungültiges JSON.") from None
+
+    raise RuntimeError(last_err or "Sportmonks Inplay Abruf fehlgeschlagen.")
 
 
 def _unwrap_fixture(fixture_data: Dict[str, Any]) -> Dict[str, Any]:
