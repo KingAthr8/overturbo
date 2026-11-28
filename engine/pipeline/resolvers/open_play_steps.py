@@ -3079,33 +3079,37 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             else:
                 break
 
-    # 2. Ermittle den initialen Ballbesitzer (Paket I2.5: Pass-/Flankengeber-Wurzel hat Vorrang vor Tab-Reihenfolge!)
-    pass_target_keys = set()
-    pass_sender_keys = set()
+    # 2. Ermittle den initialen Ballbesitzer (Paket J2.6: Echte Graph-Wurzel über ALLE ball-übergebenden Aktionen!)
+    BALL_TRANSFER_TYPES = ("pass", "flank", "clearance_fail", "aerial_duel", "gk_parry", "gk_parry_step")
+    in_degree = {k: 0 for k in track_keys}
+    out_degree = {k: 0 for k in track_keys}
     for k in track_keys:
         for act in actions_map[k][cursors[k]:]:
-            if get_val(act, "action_type") in ("pass", "flank"):
-                pass_sender_keys.add(k)
+            a_t = get_val(act, "action_type")
+            if a_t in BALL_TRANSFER_TYPES:
+                if a_t == "aerial_duel" and bool(get_val(act, "self_follow", False)) and not get_val(act, "target_actor"):
+                    continue
                 raw_t = get_val(act, "target_actor")
                 rk = (actor_lookup.get(str(raw_t).lower()) or actor_lookup.get(raw_t)) if raw_t else None
-                if not rk:
+                if not rk and a_t in ("pass", "flank"):
                     rk = next((cand for cand in track_keys if cand != k), None)
-                if rk and rk != k:
-                    pass_target_keys.add(rk)
+                if rk and rk != k and rk in in_degree:
+                    in_degree[rk] += 1
+                    out_degree[k] += 1
 
     initial_carrier = None
-    # Priorität A: Echte Ballbesitz-Wurzel (startet mit Ball-Action und ist NICHT selbst Ziel eines Passes/einer Flanke)
+    # Priorität A: Echte Graph-Wurzel (in_degree == 0 und ausgehende Ball-Übergabe, z. B. p2 -> p3 -> p1!)
     for k in track_keys:
-        t_acts = actions_map[k]
-        idx = cursors[k]
-        if k not in pass_target_keys and idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
+        if in_degree[k] == 0 and out_degree[k] > 0:
             initial_carrier = k
             break
 
-    # Priorität B: Pass-/Flankengeber ohne vorgeschalteten Zulieferer (z.B. Run -> Flanke als Tab 2)
+    # Priorität B: Kein Transfer-Ziel (in_degree == 0) und startet mit Ball-Aktion (Solo-Angriff)
     if not initial_carrier:
         for k in track_keys:
-            if k in pass_sender_keys and k not in pass_target_keys:
+            t_acts = actions_map[k]
+            idx = cursors[k]
+            if in_degree[k] == 0 and idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
                 initial_carrier = k
                 break
 
@@ -3152,13 +3156,29 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         a_type = get_val(act, "action_type", "run")
         p_actor = actor_id_map[cur_k]
 
-        if a_type in ("carry", "run"):
+        if a_type == "carry":
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
             steps.append(PlayStep(
                 step_type="carry",
                 actor=p_actor,
                 speed=get_val(act, "speed", 6.5),
                 action_override=get_val(act, "action_override"),
+                turn_transition=get_val(act, "turn_transition", "none"),
+                view_override=get_val(act, "view_override", "auto"),
+                start_pos=cur_pos[cur_k],
+                target_pos=t_pos
+            ))
+            cur_pos[cur_k] = t_pos
+            cursors[cur_k] += 1
+
+        elif a_type == "run":
+            # Paket J2.6: `run` ist IMMER ein ballfreier Lauf — niemals stillschweigend in `carry` umschreiben!
+            t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
+            steps.append(PlayStep(
+                step_type="run",
+                actor=p_actor,
+                speed=get_val(act, "speed", 6.5),
+                action_override=get_val(act, "action_override") or "fast_run",
                 turn_transition=get_val(act, "turn_transition", "none"),
                 view_override=get_val(act, "view_override", "auto"),
                 start_pos=cur_pos[cur_k],
@@ -3378,6 +3398,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
 
         elif a_type in ("clearance_fail", "aerial_duel", "self_layoff", "lob_finish", "gk_parry", "gk_parry_step"):
             from pipeline.resolvers.open_play_primitives import convert_primitive_track_action
+            prep_steps: List[PlayStep] = []
             p_step, next_k, new_bpos = convert_primitive_track_action(
                 a_type=a_type,
                 act=act,
@@ -3389,7 +3410,12 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 actor_id_map=actor_id_map,
                 actor_lookup=actor_lookup,
                 pitch=pitch,
+                actions_map=actions_map,
+                cursors=cursors,
+                prep_steps_out=prep_steps,
             )
+            if prep_steps:
+                steps.extend(prep_steps)
             steps.append(p_step)
             cursors[cur_k] += 1
             if a_type == "lob_finish":

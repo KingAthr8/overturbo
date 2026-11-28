@@ -619,3 +619,233 @@ def test_j2_5_ballistic_gravity_coupling_no_float_freeze_on_parry_and_clearances
                 f"{seg_label} in {view_id} friert bei t={t_cur:.2f}..{t_cur+0.10:.2f}s ein (disp={step_disp:.2f}px)"
             )
             t_cur += 0.10
+
+
+def _build_j2_6_dinkci_tracks(p1_has_leading_run: bool) -> dict:
+    """
+    Exaktes Praxisszenario aus dem Director-UI (`85'` Dinkçi, side_view):
+      - p1 (`dinkci`, Tab 1): optional `run` (1236,808)->(968,808), dann `carry` (968,808)->(799,808) + `finish`
+      - p2 (`deman`, Tab 2): `carry` -> `flank` auf `p3`
+      - p3 (`mittelstadt`, Tab 3, defense): `clearance_fail(head)` auf `p1` (`target_sync="receiver_run"`)
+    """
+    p1_actions = []
+    if p1_has_leading_run:
+        p1_actions.append({
+            "action_type": "run",
+            "target_pos": {"x": 968.0, "y": 808.0},
+            "speed": 6.5,
+            "action_override": "fast_run",
+        })
+    p1_actions.extend([
+        {
+            "action_type": "carry",
+            "target_pos": {"x": 799.0, "y": 808.0},
+            "speed": 6.2,
+            "action_override": "run_with_ball",
+        },
+        {
+            "action_type": "finish",
+            "finish_type": "power",
+            "finish_foot": "left",
+            "finish_target": "goal_right_down",
+            "outcome": "goal",
+        },
+    ])
+
+    return {
+        "p1": {
+            "player_id": "dinkci",
+            "team_role": "attack",
+            "spawn_pos": {"x": 1236.0 if p1_has_leading_run else 968.0, "y": 808.0},
+            "actions": p1_actions,
+        },
+        "p2": {
+            "player_id": "deman",
+            "team_role": "attack",
+            "spawn_pos": {"x": 1520.0, "y": 930.0},
+            "actions": [
+                {
+                    "action_type": "carry",
+                    "target_pos": {"x": 1410.0, "y": 910.0},
+                    "speed": 6.5,
+                },
+                {
+                    "action_type": "flank",
+                    "target_actor": "p3",
+                    "target_sync": "receiver_stand",
+                    "pass_style": "cross",
+                    "flight_dur": 0.9,
+                    "apex_height": 150.0,
+                    "target_pos": {"x": 920.0, "y": 855.0},
+                },
+            ],
+        },
+        "p3": {
+            "player_id": "mittelstadt",
+            "team_role": "defense",
+            "spawn_pos": {"x": 920.0, "y": 855.0},
+            "actions": [
+                {
+                    "action_type": "clearance_fail",
+                    "target_actor": "p1",
+                    "target_sync": "receiver_run",
+                    "body_part": "head",
+                    "arc_height": 120.0,
+                    # Absichtlich falscher/veralteter Spawn-Wert im Payload, um echte Backend-Sync zu beweisen:
+                    "target_pos": {"x": 1236.0, "y": 808.0},
+                }
+            ],
+        },
+    }
+
+
+def test_j2_6_clearance_fail_syncs_receiver_run_and_never_turns_run_into_carry():
+    """
+    Paket J2.6 Test 1 (Bug A + Bug B):
+      - `p2` (Deman) -> `p3` (Mittelstädt, `clearance_fail(head)` mit `target_sync="receiver_run"`)
+        -> `p1` (Dinkçi, `run (1236,808)->(968,808)` + `carry (968,808)->(799,808)` + `finish`).
+      - `p2` startet bei `t = 0.0` (Graph-Wurzel trotz `p1` auf Tab 1).
+      - `clearance_fail` landet bei `(968, 808)` (Laufziel von `p1`, NICHT Spawn `(1236, 808)`!).
+      - `p1` hat exakt EINEN `carry`-Step (`(968, 808) -> (799, 808)`), KEIN `carry` für den off-ball `run`.
+      - In der generierten Timeline läuft `p1` ballfrei per `fast_run` von `(1236, 808)` nach `(968, 808)`
+        synchronisiert zur Kopfball-Flugphase und übernimmt dort direkt den Ball zum Dribbling & Abschluss.
+    """
+    from engine.pipeline.resolvers.open_play_steps import convert_player_tracks_to_steps
+
+    pitch = get_pitch_for_view("side_view", "home")
+    tracks = _build_j2_6_dinkci_tracks(p1_has_leading_run=True)
+
+    steps = convert_player_tracks_to_steps(tracks, pitch)
+    assert len(steps) >= 5, f"Zu wenige Steps erzeugt: {[s.step_type for s in steps]}"
+
+    # 1. Graph-Wurzel p2 (deman) startet bei t = 0.0
+    assert steps[0].actor == "deman", f"Erwartet deman als Startspieler, bekam {steps[0].actor}"
+    assert [s.step_type for s in steps] == ["carry", "flank", "clearance_fail", "carry", "finish"]
+
+    # 2. clearance_fail landet beim Run-Ziel (968, 808) und speichert receiver_start_pos=(1236, 808)
+    clr_step = steps[2]
+    assert clr_step.actor == "mittelstadt"
+    assert clr_step.secondary_actor == "dinkci"
+    assert clr_step.target_pos is not None
+    assert math.hypot(clr_step.target_pos[0] - 968.0, clr_step.target_pos[1] - 808.0) < 2.0, (
+        f"clearance_fail muss bei (968, 808) landen, nicht {clr_step.target_pos}"
+    )
+    assert clr_step.receiver_start_pos is not None
+    assert math.hypot(clr_step.receiver_start_pos[0] - 1236.0, clr_step.receiver_start_pos[1] - 808.0) < 2.0
+
+    # 3. Exakt EIN carry-Step für dinkci, ab (968, 808) -> (799, 808) (kein `run`->`carry`!)
+    dinkci_carries = [s for s in steps if s.actor == "dinkci" and s.step_type == "carry"]
+    assert len(dinkci_carries) == 1, f"Dinkçi darf exakt 1 carry-Step haben, bekam {len(dinkci_carries)}"
+    assert math.hypot(dinkci_carries[0].start_pos[0] - 968.0, dinkci_carries[0].start_pos[1] - 808.0) < 2.0
+    assert math.hypot(dinkci_carries[0].target_pos[0] - 799.0, dinkci_carries[0].target_pos[1] - 808.0) < 2.0
+
+    # 4. End-to-End Timeline-Check: Dinkçi startet bei (1236, 808), läuft off-ball während des Flugs nach (968, 808)
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "is_goal": True,
+        "cast": {"striker": "dinkci", "passer": "deman", "defender": "mittelstadt", "gk": "bredlow"},
+        "player_tracks": tracks,
+    }
+    tl = generate_timeline_from_playbook(pb)
+    dinkci_ent = next(e for e in tl["entities"] if e.get("player_id") == "dinkci" and not e.get("is_ambient"))
+    sp = dinkci_ent["spawn_offset"]
+    assert math.hypot(float(sp["x"]) - 1236.0, float(sp["y"]) - 808.0) < 5.0, (
+        f"Dinkçi muss an seinem Run-Startpunkt (1236, 808) spawnen, bekam {sp}"
+    )
+
+    def _action_windows(ent: dict):
+        out = []
+        t_cur = 0.0
+        for a in ent.get("actions") or []:
+            dur = float(a.get("duration_sec", 0.0))
+            out.append((t_cur, t_cur + dur, a))
+            t_cur += dur
+        return out
+
+    wins = _action_windows(dinkci_ent)
+    fast_runs = [(ts, te, a) for ts, te, a in wins if a.get("action_id") == "fast_run"]
+    rwb_acts = [(ts, te, a) for ts, te, a in wins if a.get("action_id") == "run_with_ball"]
+    assert len(fast_runs) >= 1, f"Kein off-ball fast_run für Dinkçi geplant: {[a.get('action_id') for _, _, a in wins]}"
+    assert len(rwb_acts) == 1, f"Erwartet genau 1 run_with_ball-Dribbling für Dinkçi: {[a.get('action_id') for _, _, a in wins]}"
+
+    # Der off-ball Lauf endet synchron vor/beim Start des Dribblings (kein 5-Sekunden-Idle-Stall!)
+    run_ts, run_te, _ = fast_runs[0]
+    drb_ts, drb_te, _ = rwb_acts[0]
+    assert run_te <= drb_ts + 0.08
+    assert drb_ts - run_te < 0.25, (
+        f"Lücke zwischen off-ball Lauf ({run_te:.2f}s) und Dribbling ({drb_ts:.2f}s) zu groß!"
+    )
+
+    # Deman & Mittelstädt sind beide aktiv in der Timeline vorhanden
+    active_ids = {e.get("player_id") for e in tl["entities"] if not e.get("is_ambient")}
+    assert {"deman", "mittelstadt", "dinkci"}.issubset(active_ids)
+
+
+def test_j2_6_graph_root_starts_with_p2_even_when_p1_begins_directly_with_carry():
+    """
+    Paket J2.6 Test 2 (Bug B):
+      - `p1` (Tab 1, Dinkçi) hat KEIN `run`, sondern startet direkt mit `carry` + `finish`.
+      - Trotzdem muss `p2` (Deman) als Graph-Wurzel (`in_degree == 0`, `out_degree > 0`) bei `t = 0.0` starten,
+        an `p3` (Mittelstädt) flanken, dieser per `clearance_fail(head)` an `p1` (Dinkçi) abprallen lassen,
+        und erst danach übernimmt `p1` mit `carry` + `finish` (keiner der ergänzten Tabs wird ignoriert!).
+    """
+    from engine.pipeline.resolvers.open_play_steps import convert_player_tracks_to_steps
+
+    pitch = get_pitch_for_view("side_view", "home")
+    tracks = _build_j2_6_dinkci_tracks(p1_has_leading_run=False)
+
+    steps = convert_player_tracks_to_steps(tracks, pitch)
+    assert [s.step_type for s in steps] == ["carry", "flank", "clearance_fail", "carry", "finish"]
+    assert [s.actor for s in steps] == ["deman", "deman", "mittelstadt", "dinkci", "dinkci"]
+
+    # Auch End-to-End Timeline startet mit Deman, nicht Dinkçi
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "is_goal": True,
+        "cast": {"striker": "dinkci", "passer": "deman", "defender": "mittelstadt", "gk": "bredlow"},
+        "player_tracks": tracks,
+    }
+    tl = generate_timeline_from_playbook(pb)
+    deman_ent = next(e for e in tl["entities"] if e.get("player_id") == "deman" and not e.get("is_ambient"))
+    dinkci_ent = next(e for e in tl["entities"] if e.get("player_id") == "dinkci" and not e.get("is_ambient"))
+
+    def _first_non_idle(ent: dict):
+        t_cur = 0.0
+        for a in ent.get("actions") or []:
+            dur = float(a.get("duration_sec", 0.0))
+            if a.get("action_id") != "idle":
+                return t_cur, t_cur + dur, a
+            t_cur += dur
+        raise AssertionError(f"Keine non-idle Aktion auf {ent.get('entity_id')}")
+
+    deman_ts, deman_te, deman_act = _first_non_idle(deman_ent)
+    dinkci_ts, dinkci_te, dinkci_act = _first_non_idle(dinkci_ent)
+    assert deman_ts < 0.25, f"Deman muss bei t~0 starten, bekam t={deman_ts:.2f}s ({deman_act})"
+    assert dinkci_ts > deman_te, (
+        f"Dinkçi darf erst nach Deman & Mittelstädt starten: deman=[{deman_ts:.2f}..{deman_te:.2f}], "
+        f"dinkci=[{dinkci_ts:.2f}..{dinkci_te:.2f}]"
+    )
+
+    # UI-Assets enthalten Graph-Root (`inDegree`/`outDegree`) & Transfer-Sync für J1/J2-Primitives
+    prim_js = (ROOT / "api" / "static" / "open_play_primitives_ui.js").read_text(encoding="utf-8")
+    index_html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    assert "consumeReceiverRunIfSynced" in prim_js
+    assert "resolveReceiverRunOrSpawnPos" in prim_js
+    assert "inDegree" in index_html and "outDegree" in index_html
+    assert "isTransferAct" in index_html

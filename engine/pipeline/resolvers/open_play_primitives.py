@@ -508,8 +508,16 @@ def convert_primitive_track_action(
     actor_id_map: Dict[str, str],
     actor_lookup: Dict[str, str],
     pitch: Any,
+    actions_map: Optional[Dict[str, List[Any]]] = None,
+    cursors: Optional[Dict[str, int]] = None,
+    prep_steps_out: Optional[List[PlayStep]] = None,
 ) -> Tuple[PlayStep, Optional[str], Tuple[float, float]]:
-    """Wandelt eine J1-Primitive-Action aus `PlayerTrack.actions` in einen `PlayStep` um."""
+    """
+    Wandelt eine J1/J2-Primitive-Action aus `PlayerTrack.actions` in einen `PlayStep` um.
+    Paket J2.6: Unterstützt vollständige `receiver_run`-Synchronisierung für `clearance_fail`,
+    `aerial_duel` (ohne `self_follow`) und `gk_parry`, sodass ein off-ball `run` des Empfängers
+    als synchronisierter Anlauf konsumiert wird (niemals stillschweigend als `carry`!).
+    """
     t_role = str(_get_val(tracks.get(cur_k), "team_role", "attack")).lower().strip()
     team_role_val = "defense" if t_role == "defense" else "attack"
 
@@ -518,11 +526,96 @@ def convert_primitive_track_action(
     if raw_target_actor:
         next_k = actor_lookup.get(str(raw_target_actor).lower()) or actor_lookup.get(raw_target_actor)
 
+    def _consume_receiver_run_if_synced(
+        rec_k: Optional[str],
+        default_tgt: Tuple[float, float],
+    ) -> Tuple[Tuple[float, float], Optional[Tuple[float, float]], str, str]:
+        """
+        Prüft für eine Ball-Übergabe auf `rec_k`, ob `target_sync` auf `receiver_run` steht
+        und `rec_k` als nächste Aktion einen ballfreien `run` hat. Falls ja:
+          - konsumiert etwaige führende `turn`/`idle`-Vorbereitung + den `run`-Step
+          - setzt den Ball-Zielpunkt auf das Laufziel (`run.target_pos`)
+          - liefert `(final_t_pos, receiver_start_pos, receiver_action, receiver_view)` zurück.
+        """
+        raw_t_pos = _get_val(act, "target_pos")
+        target_sync = str(_get_val(act, "target_sync", "receiver_run") or "receiver_run").lower().strip()
+        rec_start_pos: Optional[Tuple[float, float]] = None
+        rec_action = str(_get_val(act, "receiver_action", "fast_run") or "fast_run")
+        rec_view = str(_get_val(act, "receiver_view", "auto") or "auto")
+
+        if (
+            not rec_k
+            or rec_k == cur_k
+            or actions_map is None
+            or cursors is None
+            or rec_k not in actions_map
+        ):
+            return _to_screen(raw_t_pos, pitch, default_tgt), None, rec_action, rec_view
+
+        rec_acts = actions_map.get(rec_k) or []
+        rec_idx = int(cursors.get(rec_k, 0))
+        rec_actor = actor_id_map.get(rec_k, str(rec_k))
+        last_turn_view: Optional[str] = None
+
+        # 1. Führende In-Place-Vorbereitung (`turn`/`idle`) des Empfängers vor dem Anlauf
+        if target_sync in ("receiver_run", "auto"):
+            while rec_idx < len(rec_acts):
+                nxt_act = rec_acts[rec_idx]
+                nt = _get_val(nxt_act, "action_type")
+                if nt == "turn":
+                    tv = _get_val(nxt_act, "view_override", "auto")
+                    if tv and tv != "auto":
+                        last_turn_view = str(tv)
+                    if prep_steps_out is not None:
+                        prep_steps_out.append(PlayStep(
+                            step_type="turn",
+                            actor=rec_actor,
+                            action_override=_get_val(nxt_act, "action_override", "turn_to_run_r"),
+                            view_override=tv,
+                            duration=_get_val(nxt_act, "duration", 0.7),
+                            start_pos=cur_pos[rec_k],
+                        ))
+                    cursors[rec_k] += 1
+                    rec_idx += 1
+                elif nt == "idle":
+                    if prep_steps_out is not None:
+                        prep_steps_out.append(PlayStep(
+                            step_type="idle",
+                            actor=rec_actor,
+                            duration=_get_val(nxt_act, "duration", 1.0),
+                            start_pos=cur_pos[rec_k],
+                        ))
+                    cursors[rec_k] += 1
+                    rec_idx += 1
+                else:
+                    break
+
+        # 2. Ballfreier Empfänger-Lauf (`action_type == "run"`) synchron zur Ballflugphase
+        if target_sync in ("receiver_run", "auto") and rec_idx < len(rec_acts):
+            nxt_act = rec_acts[rec_idx]
+            if _get_val(nxt_act, "action_type") == "run":
+                rec_start_pos = cur_pos.get(rec_k, default_tgt)
+                rec_action = str(_get_val(nxt_act, "action_override", "fast_run") or "fast_run")
+                rv = _get_val(nxt_act, "view_override", "auto")
+                if rv and rv != "auto":
+                    rec_view = str(rv)
+                elif last_turn_view:
+                    rec_view = last_turn_view
+                run_tgt = _get_val(nxt_act, "target_pos")
+                run_end = _to_screen(run_tgt, pitch, rec_start_pos)
+                cursors[rec_k] += 1
+                return run_end, rec_start_pos, rec_action, rec_view
+
+        if target_sync == "receiver_stand" and rec_k in cur_pos:
+            return cur_pos[rec_k], None, rec_action, rec_view
+
+        return _to_screen(raw_t_pos, pitch, default_tgt), None, rec_action, rec_view
+
     if a_type == "clearance_fail":
         default_tgt = (cur_pos[cur_k][0] + 120.0, cur_pos[cur_k][1] - 40.0)
         if next_k and next_k in cur_pos:
             default_tgt = cur_pos[next_k]
-        t_pos = _to_screen(_get_val(act, "target_pos"), pitch, default_tgt)
+        t_pos, rec_start_pos, rec_action, rec_view = _consume_receiver_run_if_synced(next_k, default_tgt)
         step = PlayStep(
             step_type="clearance_fail",
             actor=p_actor,
@@ -531,6 +624,9 @@ def convert_primitive_track_action(
             body_part=_get_val(act, "body_part", "head"),
             arc_height=_get_val(act, "arc_height", None),
             view_override=_get_val(act, "view_override", "auto"),
+            receiver_start_pos=rec_start_pos,
+            receiver_action=rec_action,
+            receiver_view=rec_view,
             start_pos=cur_pos[cur_k],
             target_pos=t_pos,
         )
@@ -541,8 +637,14 @@ def convert_primitive_track_action(
         chal_k = (actor_lookup.get(str(raw_chal).lower()) or actor_lookup.get(raw_chal)) if raw_chal else None
         chal_actor = actor_id_map.get(chal_k, raw_chal) if raw_chal else None
         default_tgt = (cur_pos[cur_k][0] - 110.0, cur_pos[cur_k][1])
-        t_pos = _to_screen(_get_val(act, "target_pos"), pitch, default_tgt)
         self_follow = bool(_get_val(act, "self_follow", False))
+        if self_follow:
+            t_pos = _to_screen(_get_val(act, "target_pos"), pitch, default_tgt)
+            rec_start_pos, rec_action, rec_view = None, "fast_run", "auto"
+        else:
+            if next_k and next_k in cur_pos:
+                default_tgt = cur_pos[next_k]
+            t_pos, rec_start_pos, rec_action, rec_view = _consume_receiver_run_if_synced(next_k, default_tgt)
         winner = str(_get_val(act, "winner", "actor"))
         step = PlayStep(
             step_type="aerial_duel",
@@ -554,6 +656,9 @@ def convert_primitive_track_action(
             self_follow=self_follow,
             arc_height=_get_val(act, "arc_height", None),
             view_override=_get_val(act, "view_override", "auto"),
+            receiver_start_pos=rec_start_pos,
+            receiver_action=rec_action,
+            receiver_view=rec_view,
             start_pos=cur_pos[cur_k],
             target_pos=t_pos,
         )
@@ -580,7 +685,7 @@ def convert_primitive_track_action(
 
     if a_type in ("gk_parry", "gk_parry_step"):
         default_tgt = cur_pos[next_k] if (next_k and next_k in cur_pos) else (1200.0, 810.0)
-        t_pos = _to_screen(_get_val(act, "target_pos"), pitch, default_tgt)
+        t_pos, rec_start_pos, rec_action, rec_view = _consume_receiver_run_if_synced(next_k, default_tgt)
         step = PlayStep(
             step_type="gk_parry",
             actor=_get_val(act, "actor", "gk") or "gk",
@@ -590,6 +695,9 @@ def convert_primitive_track_action(
             dive_side=_get_val(act, "dive_side", "auto"),
             arc_height=_get_val(act, "arc_height", None),
             recovery_mode=_get_val(act, "recovery_mode", "stay_down"),
+            receiver_start_pos=rec_start_pos,
+            receiver_action=rec_action,
+            receiver_view=rec_view,
             target_pos=t_pos,
         )
         return step, next_k, t_pos
@@ -610,6 +718,67 @@ def convert_primitive_track_action(
         start_pos=cur_pos[cur_k],
     )
     return step, None, cur_pos[cur_k]
+
+
+def _schedule_synchronized_receiver_run(
+    step: PlayStep,
+    state: Any,
+    ctx: Any,
+    resolve_actor_fn: Callable[[Optional[str], Any, str], str],
+    sender_actor: str,
+    t_ball_start: float,
+    t_ball_arrive: float,
+    target_pos: Tuple[float, float],
+    next_aerial: Optional[Dict[str, Any]] = None,
+) -> None:
+    """
+    Paket J2.6: Synchronisiert einen ballfreien Empfänger-Anlauf (`receiver_start_pos` -> `target_pos`)
+    exakt auf die Ballankunft (`t_ball_arrive`) bei `clearance_fail`, `aerial_duel` oder `gk_parry`.
+    """
+    rec_start_raw = getattr(step, "receiver_start_pos", None)
+    sec_raw = getattr(step, "secondary_actor", None)
+    if rec_start_raw is None or not sec_raw:
+        return
+
+    rec_actor = resolve_actor_fn(sec_raw, ctx.playbook, "striker")
+    if not rec_actor or rec_actor == sender_actor:
+        return
+
+    rec_start = _to_screen(rec_start_raw, ctx.pitch, target_pos)
+    if math.hypot(target_pos[0] - rec_start[0], target_pos[1] - rec_start[1]) <= 6.0:
+        return
+
+    rec_cur_end = float(state.entity_end_times.get(rec_actor, 0.0))
+    t_rec_arrive = float(t_ball_arrive)
+    if next_aerial is not None and next_aerial.get("contact_sec"):
+        t_rec_arrive = max(rec_cur_end + 0.25, t_ball_arrive - float(next_aerial["contact_sec"]))
+
+    avail = max(0.0, t_rec_arrive - rec_cur_end)
+    if avail < 0.20:
+        return
+
+    dist_m = _dist_meters(rec_start, target_pos, ctx)
+    desired_dur = max(0.45, dist_m / 5.8)
+    run_dur = round(min(avail, max(0.32, desired_dur)), 3)
+    t_run_start = round(max(rec_cur_end, t_rec_arrive - run_dur), 3)
+
+    rec_act = str(getattr(step, "receiver_action", None) or "fast_run")
+    raw_rv = getattr(step, "receiver_view", None)
+    if raw_rv and raw_rv not in ("auto", None, ""):
+        rec_view = str(raw_rv)
+    else:
+        rec_view = _resolve_view_toward(rec_start, target_pos, ctx, fallback="CAM_back" if ctx.is_front else "CAM_side_left")
+
+    state.schedule_actor_action(
+        actor=rec_actor,
+        action_id=rec_act,
+        t_start=t_run_start,
+        dur=run_dur,
+        start_pos=rec_start,
+        target_pos=target_pos,
+        view=rec_view,
+        loop=True,
+    )
 
 
 # ==============================================================================
@@ -747,6 +916,17 @@ def resolve_clearance_fail_step(
         with_bounce=(next_aerial is None),
         end_landing_z=end_landing_z,
         target_ground_y=end_ground_y,
+    )
+    _schedule_synchronized_receiver_run(
+        step=step,
+        state=state,
+        ctx=ctx,
+        resolve_actor_fn=resolve_actor_fn,
+        sender_actor=actor,
+        t_ball_start=t_contact,
+        t_ball_arrive=t_land,
+        target_pos=target_pos,
+        next_aerial=next_aerial,
     )
 
     if next_aerial is not None:
@@ -991,6 +1171,17 @@ def resolve_aerial_duel_step(
             with_bounce=(next_aerial is None),
             end_landing_z=end_lz,
             target_ground_y=end_gy,
+        )
+        _schedule_synchronized_receiver_run(
+            step=step,
+            state=state,
+            ctx=ctx,
+            resolve_actor_fn=resolve_actor_fn,
+            sender_actor=winner_id,
+            t_ball_start=t_contact,
+            t_ball_arrive=t_ball_end,
+            target_pos=target_pos,
+            next_aerial=next_aerial,
         )
         if next_aerial is not None:
             state.incoming_aerial_contact = {
@@ -1615,6 +1806,17 @@ def resolve_gk_parry_step(
         with_bounce=(next_aerial is None),
         end_landing_z=end_landing_z,
         target_ground_y=end_ground_y,
+    )
+    _schedule_synchronized_receiver_run(
+        step=step,
+        state=state,
+        ctx=ctx,
+        resolve_actor_fn=resolve_actor_fn,
+        sender_actor=gk_actor,
+        t_ball_start=t_parry,
+        t_ball_arrive=t_rebound,
+        target_pos=rebound_target,
+        next_aerial=next_aerial,
     )
 
     if next_aerial is not None:

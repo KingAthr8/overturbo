@@ -105,6 +105,20 @@
         if (typeof updateJsonPreview === 'function') updateJsonPreview();
     }
 
+    function resolveReceiverRunOrSpawnPos(recTrack) {
+        if (!recTrack) return null;
+        const acts = recTrack.actions || [];
+        for (let i = 0; i < acts.length; i++) {
+            const a = acts[i];
+            if (a.action_type === 'turn' || a.action_type === 'idle') continue;
+            if (a.action_type === 'run' && a.target_pos) {
+                return { x: a.target_pos.x, y: a.target_pos.y };
+            }
+            break;
+        }
+        return recTrack.spawn_pos ? { x: recTrack.spawn_pos.x, y: recTrack.spawn_pos.y } : null;
+    }
+
     function createDefaultPrimitiveAction(actionType, activeTrackId, curPos, tracks) {
         const px = curPos ? curPos.x : 1200;
         const py = curPos ? curPos.y : 880;
@@ -139,11 +153,12 @@
 
         if (actionType === 'clearance_fail') {
             const nextKey = otherKeys[0] || '';
-            const nextPos = nextKey && tracks[nextKey]?.spawn_pos ? tracks[nextKey].spawn_pos : null;
+            const nextPos = nextKey ? resolveReceiverRunOrSpawnPos(tracks[nextKey]) : null;
             return {
                 action_type: 'clearance_fail',
                 body_part: 'head',
                 target_actor: nextKey,
+                target_sync: nextKey ? 'receiver_run' : 'free_pitch',
                 arc_height: 130,
                 view_override: 'auto',
                 target_pos: nextPos ? { x: nextPos.x, y: nextPos.y } : { x: Math.min(2000, px + 140), y: Math.max(740, py + 25) },
@@ -152,13 +167,14 @@
 
         if (actionType === 'gk_parry' || actionType === 'gk_parry_step') {
             const nextKey = otherKeys[0] || '';
-            const nextPos = nextKey && tracks[nextKey]?.spawn_pos ? tracks[nextKey].spawn_pos : null;
+            const nextPos = nextKey ? resolveReceiverRunOrSpawnPos(tracks[nextKey]) : null;
             return {
                 action_type: 'gk_parry',
                 dive_side: 'auto',
                 parry_height: 'auto',
                 recovery_mode: 'stay_down',
                 target_actor: nextKey,
+                target_sync: nextKey ? 'receiver_run' : 'free_pitch',
                 arc_height: 95,
                 target_pos: nextPos ? { x: nextPos.x, y: nextPos.y } : { x: 1180, y: 810 },
             };
@@ -248,6 +264,14 @@
                         </select>
                     </div>
                     <div class="form-group">
+                        <label>Ziel-Sync</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'target_sync', this.value)">
+                            <option value="receiver_run" ${(!act.target_sync || act.target_sync === 'receiver_run' || act.target_sync === 'auto') ? 'selected' : ''}>🏃 In den Lauf</option>
+                            <option value="receiver_stand" ${act.target_sync === 'receiver_stand' ? 'selected' : ''}>🧍 In den Fuß</option>
+                            <option value="free_pitch" ${act.target_sync === 'free_pitch' ? 'selected' : ''}>📍 Freier Punkt</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
                         <label>Bogenhöhe (px)</label>
                         <input type="number" value="${act.arc_height || 130}" min="30" max="260" step="10"
                             onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 130)">
@@ -298,6 +322,14 @@
                         </select>
                     </div>
                     <div class="form-group">
+                        <label>Ziel-Sync</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'target_sync', this.value)">
+                            <option value="receiver_run" ${(!act.target_sync || act.target_sync === 'receiver_run' || act.target_sync === 'auto') ? 'selected' : ''}>🏃 In den Lauf</option>
+                            <option value="receiver_stand" ${act.target_sync === 'receiver_stand' ? 'selected' : ''}>🧍 In den Fuß</option>
+                            <option value="free_pitch" ${act.target_sync === 'free_pitch' ? 'selected' : ''}>📍 Freier Punkt</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
                         <label>Abprall-Bogenhöhe (px)</label>
                         <input type="number" value="${act.arc_height || 95}" min="25" max="240" step="10"
                             onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 95)">
@@ -309,13 +341,83 @@
         return '';
     }
 
-    function syncPrimitiveActionToStep(aType, act, curK, pActor, curPos, tracks, trackKeys, actorIdMap, actorLookup) {
+    function syncPrimitiveActionToStep(aType, act, curK, pActor, curPos, tracks, trackKeys, actorIdMap, actorLookup, actionsMap, cursors, stepsOut) {
         const teamRole = (tracks[curK] && tracks[curK].team_role === 'defense') ? 'defense' : 'attack';
         const rawTarget = act.target_actor;
         const nextK = rawTarget ? (actorLookup[String(rawTarget).toLowerCase()] || actorLookup[rawTarget] || null) : null;
-        const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : { x: curPos[curK].x, y: curPos[curK].y };
+        let tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : { x: curPos[curK].x, y: curPos[curK].y };
+
+        function consumeReceiverRunIfSynced(recK) {
+            const targetSync = String(act.target_sync || 'receiver_run').toLowerCase();
+            let recStartPos = undefined;
+            let recAction = act.receiver_action || 'fast_run';
+            let recView = act.receiver_view || 'auto';
+            if (!recK || recK === curK || !actionsMap || !cursors || !actionsMap[recK]) {
+                return { targetPos: tPos, recStartPos, recAction, recView };
+            }
+            const recActs = actionsMap[recK] || [];
+            let recIdx = cursors[recK] || 0;
+            const recActor = actorIdMap[recK] || recK;
+            let lastTurnView = null;
+
+            if (targetSync === 'receiver_run' || targetSync === 'auto') {
+                while (recIdx < recActs.length) {
+                    const nxt = recActs[recIdx];
+                    if (nxt.action_type === 'turn') {
+                        const tv = nxt.view_override || 'auto';
+                        if (tv && tv !== 'auto') lastTurnView = tv;
+                        if (Array.isArray(stepsOut)) {
+                            stepsOut.push({
+                                step_type: 'turn',
+                                actor: recActor,
+                                action_override: nxt.action_override || 'turn_to_run_r',
+                                view_override: tv,
+                                duration: nxt.duration || 0.7,
+                                start_pos: { x: curPos[recK].x, y: curPos[recK].y },
+                                target_pos: null,
+                            });
+                        }
+                        cursors[recK]++;
+                        recIdx++;
+                    } else if (nxt.action_type === 'idle') {
+                        if (Array.isArray(stepsOut)) {
+                            stepsOut.push({
+                                step_type: 'idle',
+                                actor: recActor,
+                                duration: nxt.duration || 1.0,
+                                start_pos: { x: curPos[recK].x, y: curPos[recK].y },
+                                target_pos: null,
+                            });
+                        }
+                        cursors[recK]++;
+                        recIdx++;
+                    } else {
+                        break;
+                    }
+                }
+                if (recIdx < recActs.length && recActs[recIdx].action_type === 'run') {
+                    const runAct = recActs[recIdx];
+                    recStartPos = { x: curPos[recK].x, y: curPos[recK].y };
+                    recAction = runAct.action_override || 'fast_run';
+                    if (runAct.view_override && runAct.view_override !== 'auto') {
+                        recView = runAct.view_override;
+                    } else if (lastTurnView) {
+                        recView = lastTurnView;
+                    }
+                    const runEnd = runAct.target_pos ? { x: runAct.target_pos.x, y: runAct.target_pos.y } : recStartPos;
+                    cursors[recK]++;
+                    return { targetPos: runEnd, recStartPos, recAction, recView };
+                }
+            }
+            if (targetSync === 'receiver_stand' && curPos[recK]) {
+                return { targetPos: { x: curPos[recK].x, y: curPos[recK].y }, recStartPos, recAction, recView };
+            }
+            return { targetPos: tPos, recStartPos, recAction, recView };
+        }
 
         if (aType === 'clearance_fail') {
+            const syncRes = consumeReceiverRunIfSynced(nextK);
+            tPos = syncRes.targetPos;
             return {
                 step: {
                     step_type: 'clearance_fail',
@@ -325,6 +427,9 @@
                     body_part: act.body_part || 'head',
                     arc_height: act.arc_height || 130,
                     view_override: act.view_override || 'auto',
+                    receiver_start_pos: syncRes.recStartPos,
+                    receiver_action: syncRes.recAction,
+                    receiver_view: syncRes.recView,
                     start_pos: { x: curPos[curK].x, y: curPos[curK].y },
                     target_pos: tPos,
                 },
@@ -338,6 +443,8 @@
             const chalK = chalRaw ? (actorLookup[String(chalRaw).toLowerCase()] || actorLookup[chalRaw]) : null;
             const chalActor = chalK ? actorIdMap[chalK] : chalRaw;
             const selfFollow = Boolean(act.self_follow);
+            const syncRes = selfFollow ? { targetPos: tPos, recStartPos: undefined, recAction: 'fast_run', recView: 'auto' } : consumeReceiverRunIfSynced(nextK);
+            tPos = syncRes.targetPos;
             return {
                 step: {
                     step_type: 'aerial_duel',
@@ -349,6 +456,9 @@
                     self_follow: selfFollow,
                     arc_height: act.arc_height || 90,
                     view_override: act.view_override || 'auto',
+                    receiver_start_pos: syncRes.recStartPos,
+                    receiver_action: syncRes.recAction,
+                    receiver_view: syncRes.recView,
                     start_pos: { x: curPos[curK].x, y: curPos[curK].y },
                     target_pos: tPos,
                 },
@@ -377,6 +487,8 @@
         }
 
         if (aType === 'gk_parry' || aType === 'gk_parry_step') {
+            const syncRes = consumeReceiverRunIfSynced(nextK);
+            tPos = syncRes.targetPos;
             return {
                 step: {
                     step_type: 'gk_parry',
@@ -387,6 +499,9 @@
                     parry_height: act.parry_height || 'auto',
                     recovery_mode: act.recovery_mode || 'stay_down',
                     arc_height: act.arc_height || 95,
+                    receiver_start_pos: syncRes.recStartPos,
+                    receiver_action: syncRes.recAction,
+                    receiver_view: syncRes.recView,
                     target_pos: tPos,
                 },
                 nextCarrier: nextK,

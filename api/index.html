@@ -7462,20 +7462,27 @@ function drawMarker(rawX, rawY) {
             Object.keys(playerTracks).forEach(tId => {
                 const track = playerTracks[tId];
                 (track.actions || []).forEach((act, actIdx) => {
-                    const isPassOrFlank = (act.action_type === 'pass' || act.action_type === 'flank');
-                    if (isPassOrFlank && (act.target_sync === 'receiver_run' || act.target_sync === 'auto' || !act.target_sync) && act.target_actor) {
+                    const isTransferAct = (
+                        act.action_type === 'pass'
+                        || act.action_type === 'flank'
+                        || act.action_type === 'clearance_fail'
+                        || (act.action_type === 'aerial_duel' && !act.self_follow)
+                        || act.action_type === 'gk_parry'
+                        || act.action_type === 'gk_parry_step'
+                    );
+                    if (isTransferAct && (act.target_sync === 'receiver_run' || act.target_sync === 'auto' || !act.target_sync) && act.target_actor) {
                         const recPos = getReceiverTargetPos(act.target_actor, act.target_action_index, tId, actIdx);
                         if (recPos && (!act.target_pos || act.target_pos.x !== recPos.x || act.target_pos.y !== recPos.y)) {
                             act.target_pos = { x: recPos.x, y: recPos.y };
                             changed = true;
                         }
-                    } else if (isPassOrFlank && act.target_sync === 'receiver_stand' && act.target_actor) {
+                    } else if (isTransferAct && act.target_sync === 'receiver_stand' && act.target_actor) {
                         const recTrack = playerTracks[act.target_actor];
                         if (recTrack && recTrack.spawn_pos && (!act.target_pos || act.target_pos.x !== recTrack.spawn_pos.x || act.target_pos.y !== recTrack.spawn_pos.y)) {
                             act.target_pos = { x: recTrack.spawn_pos.x, y: recTrack.spawn_pos.y };
                             changed = true;
                         }
-                    } else if (isPassOrFlank && act.target_sync === 'explicit_action' && act.target_actor && act.target_action_index !== null && act.target_action_index !== undefined) {
+                    } else if (isTransferAct && act.target_sync === 'explicit_action' && act.target_actor && act.target_action_index !== null && act.target_action_index !== undefined) {
                         const recPos = getReceiverTargetPos(act.target_actor, act.target_action_index, tId, actIdx);
                         if (recPos && (!act.target_pos || act.target_pos.x !== recPos.x || act.target_pos.y !== recPos.y)) {
                             act.target_pos = { x: recPos.x, y: recPos.y };
@@ -7809,7 +7816,7 @@ function drawMarker(rawX, rawY) {
                 value = parseFloat(value) || (field === 'speed' ? 6.5 : 0.7);
             }
             track.actions[actIdx][field] = value;
-            if (field === 'target_pos' || field === 'action_type') {
+            if (field === 'target_pos' || field === 'action_type' || field === 'target_actor' || field === 'target_sync') {
                 syncPassTargetsToReceivers();
             }
             syncPlayerTracksToSteps();
@@ -7912,35 +7919,41 @@ function drawMarker(rawX, rawY) {
                 }
             });
 
-            // 2. Identify initial ball carrier (Paket I2.5: Pass-/Flankengeber-Wurzel hat Vorrang vor Tab-Reihenfolge)
-            const passTargetKeys = new Set();
-            const passSenderKeys = new Set();
+            // 2. Identify initial ball carrier (Paket J2.6: Echte Graph-Wurzel über ALLE ball-übergebenden Aktionen!)
+            const transferTypes = new Set(['pass', 'flank', 'clearance_fail', 'aerial_duel', 'gk_parry', 'gk_parry_step']);
+            const inDegree = {};
+            const outDegree = {};
+            trackKeys.forEach(k => { inDegree[k] = 0; outDegree[k] = 0; });
             for (const k of trackKeys) {
                 const tActs = actionsMap[k] || [];
                 for (let j = cursors[k]; j < tActs.length; j++) {
                     const actJ = tActs[j];
-                    if (actJ.action_type === 'pass' || actJ.action_type === 'flank') {
-                        passSenderKeys.add(k);
+                    const aTJ = actJ.action_type;
+                    if (transferTypes.has(aTJ)) {
+                        if (aTJ === 'aerial_duel' && actJ.self_follow && !actJ.target_actor) continue;
                         const rawT = actJ.target_actor;
                         let rk = rawT ? (actorLookup[String(rawT).toLowerCase()] || actorLookup[rawT]) : null;
-                        if (!rk) rk = trackKeys.find(cand => cand !== k) || null;
-                        if (rk && rk !== k) passTargetKeys.add(rk);
+                        if (!rk && (aTJ === 'pass' || aTJ === 'flank')) rk = trackKeys.find(cand => cand !== k) || null;
+                        if (rk && rk !== k && Object.prototype.hasOwnProperty.call(inDegree, rk)) {
+                            inDegree[rk]++;
+                            outDegree[k]++;
+                        }
                     }
                 }
             }
 
             let initialCarrier = null;
             for (const k of trackKeys) {
-                const tActs = actionsMap[k];
-                const idx = cursors[k];
-                if (!passTargetKeys.has(k) && idx < tActs.length && withBallTypes.has(tActs[idx].action_type)) {
+                if (inDegree[k] === 0 && outDegree[k] > 0) {
                     initialCarrier = k;
                     break;
                 }
             }
             if (!initialCarrier) {
                 for (const k of trackKeys) {
-                    if (passSenderKeys.has(k) && !passTargetKeys.has(k)) {
+                    const tActs = actionsMap[k];
+                    const idx = cursors[k];
+                    if (inDegree[k] === 0 && idx < tActs.length && withBallTypes.has(tActs[idx].action_type)) {
                         initialCarrier = k;
                         break;
                     }
@@ -7989,13 +8002,27 @@ function drawMarker(rawX, rawY) {
                 const aType = act.action_type || 'run';
                 const pActor = actorIdMap[curK];
 
-                if (aType === 'carry' || aType === 'run') {
+                if (aType === 'carry') {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
                     steps.push({
                         step_type: 'carry',
                         actor: pActor,
                         speed: act.speed || 6.5,
                         action_override: act.action_override,
+                        turn_transition: act.turn_transition || 'none',
+                        view_override: act.view_override || 'auto',
+                        start_pos: { x: curPos[curK].x, y: curPos[curK].y },
+                        target_pos: { x: tPos.x, y: tPos.y }
+                    });
+                    curPos[curK] = tPos;
+                    cursors[curK]++;
+                } else if (aType === 'run') {
+                    const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
+                    steps.push({
+                        step_type: 'run',
+                        actor: pActor,
+                        speed: act.speed || 6.5,
+                        action_override: act.action_override || 'fast_run',
                         turn_transition: act.turn_transition || 'none',
                         view_override: act.view_override || 'auto',
                         start_pos: { x: curPos[curK].x, y: curPos[curK].y },
@@ -8125,7 +8152,7 @@ function drawMarker(rawX, rawY) {
                     currentCarrierKey = recK;
                 } else if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.PRIMITIVE_TYPES.has(aType)) {
                     const pRes = window.OpenPlayPrimitivesUI.syncPrimitiveActionToStep(
-                        aType, act, curK, pActor, curPos, playerTracks, trackKeys, actorIdMap, actorLookup
+                        aType, act, curK, pActor, curPos, playerTracks, trackKeys, actorIdMap, actorLookup, actionsMap, cursors, steps
                     );
                     if (pRes && pRes.step) {
                         steps.push(pRes.step);
