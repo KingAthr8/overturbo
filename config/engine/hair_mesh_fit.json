@@ -1,0 +1,404 @@
+{
+  "schema_version": 1,
+  "reference_mesh": "Player_01",
+  "blend_file": "blender/player.blend",
+  "default_shader": {
+    "roughness_base": 0.82,
+    "roughness_variation": 0.06,
+    "specular_ior_level": 0.16,
+    "coat_weight": 0.0,
+    "bump_strength": 0.32,
+    "bump_distance": 0.0028,
+    "strand_scale": 44.0,
+    "strand_anisotropy_z": 0.24,
+    "micro_noise_scale": 140.0,
+    "color_variation_strength": 0.16,
+    "root_ao_darken": 0.24
+  },
+  "fade_profiles": {
+    "none": {
+      "enabled": false,
+      "strength": 0.0,
+      "temple_z_bottom": 1.92,
+      "temple_z_top": 1.96,
+      "nape_z_bottom": 1.90,
+      "nape_z_top": 1.95,
+      "forehead_z_min": 1.93,
+      "stubble_scale": 160.0
+    },
+    "high_fade": {
+      "enabled": true,
+      "strength": 0.84,
+      "temple_z_bottom": 1.825,
+      "temple_z_top": 1.902,
+      "nape_z_bottom": 1.810,
+      "nape_z_top": 1.892,
+      "forehead_z_min": 1.910,
+      "stubble_scale": 175.0
+    },
+    "mid_fade": {
+      "enabled": true,
+      "strength": 0.88,
+      "temple_z_bottom": 1.792,
+      "temple_z_top": 1.882,
+      "nape_z_bottom": 1.772,
+      "nape_z_top": 1.868,
+      "forehead_z_min": 1.908,
+      "stubble_scale": 165.0
+    },
+    "low_fade": {
+      "enabled": true,
+      "strength": 0.88,
+      "temple_z_bottom": 1.768,
+      "temple_z_top": 1.855,
+      "nape_z_bottom": 1.745,
+      "nape_z_top": 1.840,
+      "forehead_z_min": 1.905,
+      "stubble_scale": 155.0
+    },
+    "taper": {
+      "enabled": true,
+      "strength": 0.75,
+      "temple_z_bottom": 1.760,
+      "temple_z_top": 1.835,
+      "nape_z_bottom": 1.735,
+      "nape_z_top": 1.815,
+      "forehead_z_min": 1.912,
+      "stubble_scale": 155.0
+    },
+    "buzz": {
+      "enabled": true,
+      "strength": 0.94,
+      "temple_z_bottom": 1.780,
+      "temple_z_top": 1.865,
+      "nape_z_bottom": 1.758,
+      "nape_z_top": 1.855,
+      "forehead_z_min": 1.902,
+      "stubble_scale": 190.0
+    }
+  },
+  "hairs": {
+    "short_1": {
+      "blender_object": "fade_buzzcut_clean",
+      "classification": "helmet_breakup_and_fade",
+      "location_offset": [-0.002, 0.001, -0.005],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "buzz",
+      "helmet_breakup": true,
+      "cap_hug_strength": 0.025,
+      "rim_tuck_strength": 0.065,
+      "strand_displace_mm": 2.8,
+      "shader_overrides": {
+        "roughness_base": 0.88,
+        "specular_ior_level": 0.12,
+        "bump_strength": 0.48,
+        "strand_scale": 82.0,
+        "strand_anisotropy_z": 0.72
+      }
+    },
+    "short_2": {
+      "blender_object": "fade_box_crop",
+      "classification": "helmet_breakup_and_fade",
+      "location_offset": [0.001, 0.002, -0.005],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "high_fade",
+      "helmet_breakup": true,
+      "cap_hug_strength": 0.025,
+      "rim_tuck_strength": 0.085,
+      "strand_displace_mm": 2.4,
+      "shader_overrides": {
+        "roughness_base": 0.86,
+        "bump_strength": 0.42
+      }
+    },
+    "short_3": {
+      "blender_object": "fade_crew_caesar",
+      "classification": "helmet_breakup_and_fade",
+      "location_offset": [0.0, 0.003, -0.008],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": true,
+      "cap_hug_strength": 0.025,
+      "rim_tuck_strength": 0.085,
+      "strand_displace_mm": 2.4,
+      "shader_overrides": {
+        "roughness_base": 0.85,
+        "bump_strength": 0.40
+      }
+    },
+    "short_4": {
+      "blender_object": "fade_receding_veteran",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.002, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "short_5": {
+      "blender_object": "hair09",
+      "classification": "helmet_breakup_and_legacy_mat",
+      "location_offset": [-0.003, 0.002, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "low_fade",
+      "helmet_breakup": true,
+      "cap_hug_strength": 0.03,
+      "rim_tuck_strength": 0.075,
+      "strand_displace_mm": 2.6,
+      "shader_overrides": {
+        "roughness_base": 0.86,
+        "bump_strength": 0.42
+      }
+    },
+    "short_6": {
+      "blender_object": "hair12",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.005, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "mid_1": {
+      "blender_object": "crop_broccoli_fade",
+      "classification": "reference_good_mesh_shader_and_fade",
+      "location_offset": [0.0, 0.0, -0.003],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": false,
+      "shader_overrides": {
+        "roughness_base": 0.84,
+        "specular_ior_level": 0.15,
+        "bump_strength": 0.24
+      }
+    },
+    "mid_2": {
+      "blender_object": "crop_forward_mop",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.003, 0.0, 0.002],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "mid_3": {
+      "blender_object": "crop_messy_texture",
+      "classification": "fit_and_fade",
+      "location_offset": [-0.004, 0.0, -0.004],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": false
+    },
+    "mid_4": {
+      "blender_object": "hair10",
+      "classification": "shader_and_fade",
+      "location_offset": [0.0, 0.0, 0.002],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "low_fade",
+      "helmet_breakup": false
+    },
+    "mid_5": {
+      "blender_object": "crop_french_textured",
+      "classification": "corrupted_transform_fixed",
+      "override_location": [0.084, -0.312, 1.836],
+      "override_scale": [0.326, 0.330, 0.326],
+      "location_offset": [0.0, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "low_fade",
+      "helmet_breakup": false
+    },
+    "quiff_1": {
+      "blender_object": "quiff_brush_side",
+      "classification": "toupet_fit_and_fade",
+      "location_offset": [-0.011, -0.003, -0.012],
+      "scale_mul": [1.02, 1.01, 1.01],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": false,
+      "shader_overrides": {
+        "roughness_base": 0.80,
+        "specular_ior_level": 0.17,
+        "bump_strength": 0.34,
+        "color_variation_strength": 0.20
+      }
+    },
+    "quiff_2": {
+      "blender_object": "quiff_modern_high",
+      "classification": "toupet_fit_and_fade",
+      "location_offset": [0.0, 0.0, -0.010],
+      "scale_mul": [1.03, 1.01, 0.98],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "high_fade",
+      "helmet_breakup": false
+    },
+    "quiff_3": {
+      "blender_object": "quiff_textured_crest",
+      "classification": "toupet_fit_and_fade",
+      "location_offset": [0.010, -0.002, -0.012],
+      "scale_mul": [1.02, 1.01, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "high_fade",
+      "helmet_breakup": false
+    },
+    "quiff_4": {
+      "blender_object": "hair07",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.002, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "quiff_5": {
+      "blender_object": "quiff_volume_pomp",
+      "classification": "fit_and_taper",
+      "location_offset": [0.003, 0.002, 0.006],
+      "scale_mul": [0.99, 0.99, 0.99],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "quiff_6": {
+      "blender_object": "quiff_sport_taper",
+      "classification": "corrupted_transform_fixed",
+      "override_location": [0.088, -0.312, 1.818],
+      "override_scale": [0.460, 0.435, 0.495],
+      "location_offset": [0.0, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": false
+    },
+    "part_1": {
+      "blender_object": "part_classic_executive",
+      "classification": "shader_and_taper",
+      "location_offset": [0.0, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "part_2": {
+      "blender_object": "part_middle_curtains",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.004, 0.0, 0.002],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "part_3": {
+      "blender_object": "part_side_flow",
+      "classification": "fit_and_taper",
+      "location_offset": [-0.003, 0.004, 0.013],
+      "scale_mul": [1.0, 0.99, 0.99],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "part_4": {
+      "blender_object": "hair11",
+      "classification": "shader_and_taper",
+      "location_offset": [-0.006, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "afro_1": {
+      "blender_object": "afro_ringlets_sphere",
+      "classification": "reference_good_mesh_shader_only",
+      "location_offset": [0.0, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "none",
+      "helmet_breakup": false,
+      "shader_overrides": {
+        "roughness_base": 0.87,
+        "specular_ior_level": 0.13,
+        "bump_strength": 0.22
+      }
+    },
+    "afro_2": {
+      "blender_object": "afro_blowout_taper",
+      "classification": "reference_good_mesh_shader_and_fade",
+      "location_offset": [-0.006, 0.0, -0.004],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "mid_fade",
+      "helmet_breakup": false,
+      "shader_overrides": {
+        "roughness_base": 0.86,
+        "specular_ior_level": 0.14,
+        "bump_strength": 0.22
+      }
+    },
+    "afro_3": {
+      "blender_object": "hair05",
+      "classification": "fit_and_shader",
+      "location_offset": [-0.012, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "low_fade",
+      "helmet_breakup": false,
+      "shader_overrides": {
+        "roughness_base": 0.86,
+        "specular_ior_level": 0.14
+      }
+    },
+    "dreads_1": {
+      "blender_object": "braids_undercut_strands",
+      "classification": "shader_and_fade",
+      "location_offset": [0.006, 0.0, -0.004],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "high_fade",
+      "helmet_breakup": false
+    },
+    "dreads_2": {
+      "blender_object": "dreads_crop_top",
+      "classification": "negative_scale_fixed_and_fade",
+      "fix_negative_scale": true,
+      "location_offset": [-0.005, 0.0, -0.006],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "high_fade",
+      "helmet_breakup": false
+    },
+    "dreads_3": {
+      "blender_object": "dreads_mullet_flow",
+      "classification": "shader_and_taper",
+      "location_offset": [0.007, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "long_1": {
+      "blender_object": "long_half_tied_bun",
+      "classification": "shader_and_taper",
+      "location_offset": [0.002, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "taper",
+      "helmet_breakup": false
+    },
+    "bald": {
+      "blender_object": null,
+      "classification": "no_mesh",
+      "location_offset": [0.0, 0.0, 0.0],
+      "scale_mul": [1.0, 1.0, 1.0],
+      "rotation_deg": [0.0, 0.0, 0.0],
+      "fade_profile": "none",
+      "helmet_breakup": false
+    }
+  }
+}

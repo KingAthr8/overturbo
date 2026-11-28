@@ -476,6 +476,7 @@ def apply_modular_head(
             obj.hide_render = True
 
         # Step 2: Only enable the matched hair object if hair is not disabled
+        active_hair_obj = None
         if is_hair_disabled:
             print(f"[FACE][INFO] Hair mesh disabled ('{hair_type or 'none'}'). All {len(hair_children)} hair_anchor children hidden.", flush=True)
         else:
@@ -486,6 +487,7 @@ def apply_modular_head(
                 if norm_obj_name == norm_target:
                     obj.hide_viewport = False
                     obj.hide_render = False
+                    active_hair_obj = obj
                     matched_hair = True
                     if debug:
                         print(f"[FACE][OK] Enabled hair_anchor child: '{obj.name}'", flush=True)
@@ -494,12 +496,28 @@ def apply_modular_head(
                 if fallback_obj:
                     fallback_obj.hide_viewport = False
                     fallback_obj.hide_render = False
+                    active_hair_obj = fallback_obj
                     hair_type = fallback_obj.name
-                    print(f"[FACE][WARN] Hair '{hair_type}' not found among hair_anchor.children. Falling back to 'hair03'.", flush=True)
+                    print(f"[FACE][WARN] Hair '{hair_type}' not found among hair_anchor.children. Falling back to '{fallback_obj.name}'.", flush=True)
                 else:
                     print(f"[FACE][WARN] Hair '{hair_type}' not found among hair_anchor.children. All hairs remain hidden.", flush=True)
     else:
+        active_hair_obj = None
         print("[FACE][WARN] Object 'hair_anchor' not found in scene!", flush=True)
+
+    # Paket L2: Nicht-destruktiver Hair-Fit, Matte-Strand-Shader & Kopfhaut-Fade
+    try:
+        from engine.blender_core.hair_polish import apply_hair_polish
+        apply_hair_polish(
+            hair_id="bald" if is_hair_disabled else hair_type,
+            hair_obj=active_hair_obj,
+            player_mesh=player_mesh,
+            hair_hex=hair_hex or "#1A1A1A",
+            skin_hex=skin_hex or "#D8B094",
+            debug=debug,
+        )
+    except Exception as e:
+        print(f"[FACE][WARN] Hair-Polish-Overhaul uebersprungen ({e})", flush=True)
 
     # Sync hair color across hair materials
     if hair_hex:

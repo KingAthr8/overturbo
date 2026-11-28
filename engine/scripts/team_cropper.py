@@ -371,71 +371,87 @@ def predict_hair_archetype(aligned_rgb: np.ndarray, skin_hex: str = None) -> tup
         is_skin = (skin_dist < 42.0) | ((r > 165) & (g > 125) & (b > 95) & (r > b + 15) & (brightness > 130))
         return non_bg & (~is_skin)
 
-    # 1. Top hair patch Y: 140-380, X: 320-704
-    top_patch = aligned_rgb[140:380, 320:704]
+    # Paket L2: Kalibrierte UV-Zonen (passend zur 1024x1024 Base-Head UV-SSOT, Augen bei Y~557)
+    # 1. Crown / Top-Zone Y: 210-420, X: 320-720
+    top_patch = aligned_rgb[210:420, 320:720]
     top_mask = get_hair_mask(top_patch)
     top_ratio = float(np.mean(top_mask))
 
-    # 2. High volume patch Y: 60-220, X: 360-664
-    high_patch = aligned_rgb[60:220, 360:664]
+    # 2. High-Volume / Quiff-Zone Y: 175-290, X: 360-680
+    high_patch = aligned_rgb[175:290, 360:680]
     high_mask = get_hair_mask(high_patch)
     high_ratio = float(np.mean(high_mask))
 
-    # 3. Side patches Y: 260-480 (Links: 220-340, Rechts: 684-804)
-    side_l_mask = get_hair_mask(aligned_rgb[260:480, 220:340])
-    side_r_mask = get_hair_mask(aligned_rgb[260:480, 684:804])
+    # 3. Side-Zones Y: 320-510 (Links: 240-360, Rechts: 680-800)
+    side_l_mask = get_hair_mask(aligned_rgb[320:510, 240:360])
+    side_r_mask = get_hair_mask(aligned_rgb[320:510, 680:800])
     side_ratio = float((np.mean(side_l_mask) + np.mean(side_r_mask)) / 2.0)
 
-    # 4. Textur & Locken via Laplacian auf erodierter Haarmaske
+    # 3b. Links/Rechts-Asymmetrie der Krone (erkennt Seitenscheitel & Comb-Over Quiff!)
+    crown_asym = abs(float(np.mean(top_mask[:, :200])) - float(np.mean(top_mask[:, 200:])))
+
+    # 4. Textur & Locken via Laplacian auf erodierter Haarmaske (kalibriert fuer 1024px Studio-Portraets: 20..250)
     gray_top = cv2.cvtColor(top_patch, cv2.COLOR_RGB2GRAY)
-    kernel = np.ones((7, 7), np.uint8)
+    kernel = np.ones((5, 5), np.uint8)
     eroded_mask = cv2.erode(top_mask.astype(np.uint8), kernel)
     lap = cv2.Laplacian(gray_top, cv2.CV_64F)
-    if np.sum(eroded_mask) > 100:
+    if np.sum(eroded_mask) > 80:
         masked_lap_var = float(np.var(lap[eroded_mask > 0]))
     else:
         masked_lap_var = 0.0
 
     # 5. Oberste Haargrenze (TopY)
-    col_hair = get_hair_mask(aligned_rgb[0:450, 320:704])
-    hair_rows = np.where(np.sum(col_hair, axis=1) > 20)[0]
-    top_y = int(hair_rows[0]) if len(hair_rows) > 0 else 450
+    col_hair = get_hair_mask(aligned_rgb[100:460, 340:700])
+    hair_rows = np.where(np.sum(col_hair, axis=1) > 25)[0]
+    top_y = int(100 + hair_rows[0]) if len(hair_rows) > 0 else 460
 
-    # Regelbasierte Zuordnung zu den 6 Archetyp-Gruppen
-    if top_ratio < 0.40 or (high_ratio < 0.02 and top_y > 220):
-        # Gruppe 1: 01_SHORT_FADE
-        if top_ratio < 0.25:
+    # Kalibrierte regelbasierte Zuordnung (verhindert Katalog-Kollaps auf 2 IDs!)
+    if top_ratio < 0.14 and top_y > 365:
+        archetype = "bald"
+    elif top_ratio < 0.44 or (high_ratio < 0.03 and top_y > 282):
+        # Gruppe 1: 01_SHORT_FADE (Buzz / Box / Caesar)
+        if top_ratio < 0.34 and side_ratio < 0.16:
             archetype = "fade_buzzcut_clean"
-        elif masked_lap_var < 500:
+        elif masked_lap_var >= 75.0:
+            archetype = "fade_box_crop"
+        elif side_ratio >= 0.30:
             archetype = "fade_crew_caesar"
         else:
-            archetype = "fade_box_crop"
-    elif high_ratio > 0.28 or top_y < 155:
-        # Gruppe 3 oder Gruppe 5 (Afro / Volumen / Quiff)
-        if masked_lap_var > 600:
-            if side_ratio > 0.70:
-                archetype = "afro_ringlets_sphere"
-            else:
-                archetype = "afro_blowout_taper"
+            archetype = "fade_buzzcut_clean"
+    elif high_ratio >= 0.28 and side_ratio >= 0.80:
+        # Gruppe 5 / 4: Sehr viel Volumen an Krone & Seiten (Afro / Flow)
+        if crown_asym >= 0.045:
+            archetype = "part_side_flow"
+        elif masked_lap_var >= 110.0:
+            archetype = "afro_ringlets_sphere"
         else:
+            archetype = "afro_blowout_taper"
+    elif crown_asym >= 0.04 and high_ratio >= 0.12:
+        # Asymmetrischer Scheitel oder Brush-Side Quiff (z.B. Fuehrich, Weiser)
+        if side_ratio >= 0.62:
+            archetype = "part_classic_executive" if masked_lap_var >= 100.0 else "part_side_flow"
+        else:
+            archetype = "quiff_brush_side"
+    elif high_ratio >= 0.20 or top_y <= 258:
+        # Gruppe 3: Tolle / Sport Taper / Pompadour
+        if side_ratio < 0.42:
             archetype = "quiff_modern_high"
-    elif masked_lap_var > 850:
-        # Gruppe 2: 02_TEXTURED_CROP (Broccoli / Curls)
-        if top_ratio > 0.50:
+        elif masked_lap_var >= 95.0:
+            archetype = "quiff_textured_crest"
+        else:
+            archetype = "quiff_sport_taper"
+    elif masked_lap_var >= 115.0:
+        # Gruppe 2: Strukturierter Crop / Broccoli / Spikes
+        if side_ratio >= 0.55:
             archetype = "crop_broccoli_fade"
         else:
             archetype = "crop_messy_texture"
-    elif side_ratio > 0.45:
-        # Gruppe 4: 04_CLASSIC_PARTED (Flow / Seitenscheitel)
-        if masked_lap_var < 400:
-            archetype = "part_side_flow"
-        else:
-            archetype = "crop_messy_texture"
+    elif side_ratio >= 0.58:
+        # Gruppe 4: Scheitel / Forward Mop
+        archetype = "part_side_flow" if crown_asym >= 0.025 else "crop_forward_mop"
     else:
-        if masked_lap_var > 500:
-            archetype = "crop_forward_mop"
-        else:
-            archetype = "part_side_flow"
+        # Kompakter moderner French Crop (mittlere Laenge, saubere Seiten)
+        archetype = "crop_french_textured"
 
     archetype_short = resolve_to_short_id(archetype)
     stats = {
@@ -444,6 +460,7 @@ def predict_hair_archetype(aligned_rgb: np.ndarray, skin_hex: str = None) -> tup
         "top_ratio": round(top_ratio, 3),
         "high_ratio": round(high_ratio, 3),
         "side_ratio": round(side_ratio, 3),
+        "crown_asym": round(crown_asym, 3),
         "lap_var": round(masked_lap_var, 1),
         "top_y": top_y
     }
