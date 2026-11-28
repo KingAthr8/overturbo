@@ -432,3 +432,172 @@ def test_j1_ui_static_asset_and_html_wiring():
     html_txt = body_html.decode("utf-8")
     for token in ("/static/open_play_primitives_ui.js", "addTrackAction('aerial_duel')", "addTrackAction('self_layoff')", "addTrackAction('clearance_fail')", 'value="lob"'):
         assert token in html_txt
+
+
+@pytest.mark.parametrize("view_id", ["side_view", "front_view"])
+def test_j1_5_head_anchor_lookahead_no_ground_drop_and_crisp_layoff_flight(view_id: str):
+    """
+    Paket J1.5:
+    1. Bei `flank -> aerial_duel(self_follow=True)` UND `clearance_fail(head) -> clearance_fail(head)`
+       landet die eingehende Parabel direkt auf Kopfhöhe (`ground_y - y` deutlich > 0, kein Drop auf z=0
+       mit anschließendem Hochschweben) exakt zu `t_contact`.
+    2. Kurze Kopfball-Vorlage (`<= 6 m`) hat knackige Flugdauer `0.65 s <= dur <= 1.30 s`
+       und sauberen Header-Cut in `fast_run` (kein > 2 s Zeitlupen-Schweben!).
+    """
+    pitch = get_pitch_for_view(view_id, "home")
+    min_head_px = 22.0 if view_id == "side_view" else 42.0
+
+    # --- A. Flanke -> Aerial Duel (self_follow=True, ~5.5 m Vorlage) -> Lob Finish ---
+    arthur_pos = list(pitch.logical_to_screen(-20.0, 14.0))
+    duel_spot = list(pitch.logical_to_screen(-40.0, 1.8))
+    layoff_spot = list(pitch.logical_to_screen(-45.5, 1.2))  # ~5.5 m vorwärts!
+
+    pb_a = {
+        "playbook_type": "open_play",
+        "view": view_id,
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen",
+        "defending_team": "vfb_stuttgart",
+        "cast": {"passer": "arthur", "striker": "fullkrug", "defender": "chabot", "gk": "bredlow"},
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "arthur",
+                "secondary_actor": "fullkrug",
+                "pass_style": "cross",
+                "flight_dur": 1.15,
+                "apex_height": 200.0,
+                "start_pos": arthur_pos,
+                "target_pos": duel_spot,
+                "receiver_start_pos": list(pitch.logical_to_screen(-37.0, 3.5)),
+            },
+            {
+                "step_type": "aerial_duel",
+                "actor": "fullkrug",
+                "team_role": "attack",
+                "challenger_id": "chabot",
+                "winner": "actor",
+                "self_follow": True,
+                "start_pos": duel_spot,
+                "target_pos": layoff_spot,
+            },
+            {
+                "step_type": "lob_finish",
+                "actor": "fullkrug",
+                "secondary_actor": "bredlow",
+                "finish_type": "lob",
+                "finish_trajectory": "lob",
+                "finish_target": "goal_right_down",
+                "outcome": "goal",
+                "start_pos": layoff_spot,
+            },
+        ],
+    }
+    tl_a = generate_timeline_from_playbook(pb_a)
+    _assert_ball_timeline_gapless(tl_a)
+
+    fullkrug = next(e for e in tl_a["entities"] if e.get("player_id") == "fullkrug" and not e.get("is_ambient"))
+    t_hdr, _, act_hdr = _entity_action_start_and_pos(fullkrug, "header")
+    hdr_csec, _ = load_action_contact_timing(ROOT, "fullkrug", "header", act_hdr["view"])
+    t_contact = round(t_hdr + hdr_csec, 3)
+
+    # Header-Cut: Gewinner-Header wird ~0.30s nach Kontakt sauber in fast_run gekürzt (kein langer Auslauf!)
+    assert float(act_hdr["duration_sec"]) <= hdr_csec + 0.38, (
+        f"Header-Cut fehlt: dur={act_hdr['duration_sec']}s > hdr_csec({hdr_csec}) + 0.38s"
+    )
+
+    ball_prop_a = next(p for p in tl_a["props"] if "ball" in str(p.get("prop_id", "")).lower())
+    segs_a = sorted(ball_prop_a["mode_timeline"], key=lambda s: float(s["t_start"]))
+    # Eingehendes Flankensegment endet exakt bei t_contact auf Kopfhöhe (NICHT bei z=0!)
+    in_seg = min(segs_a, key=lambda s: abs(float(s["t_end"]) - t_contact))
+    assert abs(float(in_seg["t_end"]) - t_contact) <= 0.04, (
+        f"Eingehende Flanke endet bei {in_seg['t_end']} statt t_contact={t_contact}"
+    )
+    last_in_kf = in_seg["anim"]["pos"][-1]
+    in_end_height = float(last_in_kf["ground_y"]) - float(last_in_kf["y"])
+    assert in_end_height >= min_head_px, (
+        f"Flanke droppte vor Kopfball auf Boden! end_height={in_end_height:.1f}px < {min_head_px}px"
+    )
+
+    # Ausgehendes Layoff-Segment startet exakt bei t_contact und dauert knackige 0.65 - 1.30 s!
+    out_seg = min(segs_a, key=lambda s: abs(float(s["t_start"]) - t_contact))
+    assert abs(float(out_seg["t_start"]) - t_contact) <= 0.04
+    layoff_dur = float(out_seg["t_end"]) - float(out_seg["t_start"])
+    assert 0.65 <= layoff_dur <= 1.30, f"Kopfball-Vorlage Flugdauer unrealistisch: {layoff_dur:.3f}s"
+
+    # --- B. Verkettete Kopfball-Klärung (`clearance_fail(head)` -> `clearance_fail(head)`) ---
+    winger_pos = list(pitch.logical_to_screen(-38.0, 14.0))
+    def1_pos = list(pitch.logical_to_screen(-44.0, 4.0))
+    def2_pos = list(pitch.logical_to_screen(-41.0, -3.0))
+    friedl_pos = list(pitch.logical_to_screen(-43.0, -0.5))
+
+    pb_b = {
+        "playbook_type": "open_play",
+        "view": view_id,
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen",
+        "defending_team": "vfb_stuttgart",
+        "cast": {"passer": "weiser", "striker": "friedl", "defender": "chabot", "gk": "bredlow"},
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "weiser",
+                "secondary_actor": "chabot",
+                "pass_style": "cross",
+                "flight_dur": 1.0,
+                "apex_height": 180.0,
+                "start_pos": winger_pos,
+                "target_pos": def1_pos,
+            },
+            {
+                "step_type": "clearance_fail",
+                "actor": "chabot",
+                "team_role": "defense",
+                "body_part": "head",
+                "start_pos": def1_pos,
+                "target_pos": def2_pos,
+            },
+            {
+                "step_type": "clearance_fail",
+                "actor": "karazor",
+                "team_role": "defense",
+                "body_part": "head",
+                "start_pos": def2_pos,
+                "target_pos": friedl_pos,
+            },
+            {
+                "step_type": "finish",
+                "actor": "friedl",
+                "secondary_actor": "bredlow",
+                "finish_type": "power",
+                "finish_target": "goal_right_down",
+                "outcome": "goal",
+                "start_pos": friedl_pos,
+            },
+        ],
+    }
+    tl_b = generate_timeline_from_playbook(pb_b)
+    _assert_ball_timeline_gapless(tl_b)
+
+    d2 = next(e for e in tl_b["entities"] if e.get("player_id") == "karazor" and not e.get("is_ambient"))
+    t_d2_hdr, _, act_d2 = _entity_action_start_and_pos(d2, "header")
+    d2_csec, _ = load_action_contact_timing(ROOT, "karazor", "header", act_d2["view"])
+    t_d2_contact = round(t_d2_hdr + d2_csec, 3)
+
+    ball_prop_b = next(p for p in tl_b["props"] if "ball" in str(p.get("prop_id", "")).lower())
+    segs_b = sorted(ball_prop_b["mode_timeline"], key=lambda s: float(s["t_start"]))
+    seg_to_d2 = min(segs_b, key=lambda s: abs(float(s["t_end"]) - t_d2_contact))
+    assert abs(float(seg_to_d2["t_end"]) - t_d2_contact) <= 0.04
+    d2_in_kf = seg_to_d2["anim"]["pos"][-1]
+    d2_end_h = float(d2_in_kf["ground_y"]) - float(d2_in_kf["y"])
+    assert d2_end_h >= min_head_px, (
+        f"Klärung 1->2 droppte auf Boden vor 2. Kopfball! end_h={d2_end_h:.1f}px < {min_head_px}px"
+    )
+    clr_dur = float(seg_to_d2["t_end"]) - float(seg_to_d2["t_start"])
+    assert 0.65 <= clr_dur <= 1.15, f"Kopfball-Klärungsdauer außerhalb 0.65-1.15s: {clr_dur:.3f}s"

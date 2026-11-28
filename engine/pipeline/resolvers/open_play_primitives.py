@@ -1,13 +1,15 @@
 """
-Paket J1: Atomare Open-Play-Bausteine (Primitives) für Angreifer & aktive Verteidiger.
+Paket J1 / J1.5: Atomare Open-Play-Bausteine (Primitives) für Angreifer & aktive Verteidiger.
 
-Kapselt die gesamte neue Resolver- und Physik-Logik außerhalb von `open_play_steps.py`
+Kapselt die gesamte Resolver- und Physik-Logik außerhalb von `open_play_steps.py`
 (Anti-Gott-Datei-Architektur):
   1. Aktive Verteidiger (`team_role="defense"`) inkl. Club-/Kit-Auflösung
-  2. `clearance_fail` — Fehlgeschlagener Klärungsversuch / zweiter Ball (Kopf oder Fuß)
-  3. `aerial_duel` — Synchronisierter Luftzweikampf ohne Clipping (`~1.2 m` Versatz) + `self_follow`
-  4. `self_layoff` — Kopfball-/Fuß-Mitnahme in den eigenen Lauf (Speed-Cap `<= 6.8 m/s`)
-  5. `lob_finish` — Kompakte Abschluss-Action (`pass_r/l`) + steiler Lupfer-Bogen über den Torwart
+  2. Kopfball-Anchor-Lookahead (`predict_aerial_contact_target`): eingehende Pässe/Flanken/Klärungen
+     landen direkt auf Kopfhöhe (`z ≈ 2.0-2.15 m`) bei `t_contact` — kein Boden-Drop & Hochschweben!
+  3. `clearance_fail` — Fehlgeschlagener Klärungsversuch / zweiter Ball (Kopf oder Fuß, 0.70-1.05s)
+  4. `aerial_duel` — Synchronisierter Luftzweikampf (`1.25 m` Versatz) + `self_follow` mit Header-Cut
+  5. `self_layoff` — Kopfball-/Fuß-Mitnahme in den eigenen Lauf (0.80-1.15s, Speed-Cap `<= 6.8 m/s`)
+  6. `lob_finish` — Kompakte Abschluss-Action (`pass_r/l`) + steiler Lupfer-Bogen über den Torwart
 
 Funktioniert konsistent für `side_view` UND `front_view` und hält `state.mode_timeline`
 lückenlos C0-stetig für die 9:16 Ball-First-Kamera (I2.5).
@@ -29,6 +31,7 @@ from pipeline.playbook_models import PlayStep
 from pipeline.resolvers.open_play_resolver import load_action_contact_timing
 
 MAX_FOLLOW_SPEED_MPS = 6.6  # Streng unter 6.8 m/s Limit (H2.6 / J1 Physik-Garantie)
+HEADER_POST_CONTACT_CUT_SEC = 0.30  # Sauberer Header-Cut nach Landung direkt in fast_run (J1.5)
 PRIMITIVE_ACTION_TYPES = {"clearance_fail", "aerial_duel", "self_layoff", "lob_finish"}
 
 
@@ -54,6 +57,15 @@ def _to_screen(pos_val: Any, pitch: Any, fallback: Tuple[float, float]) -> Tuple
             return (float(sx), float(sy))
         return (lx, ly)
     return (float(fallback[0]), float(fallback[1]))
+
+
+def _dist_meters(p1: Tuple[float, float], p2: Tuple[float, float], ctx: Any) -> float:
+    try:
+        lx1, ly1 = ctx.pitch.screen_to_logical(p1[0], p1[1])
+        lx2, ly2 = ctx.pitch.screen_to_logical(p2[0], p2[1])
+        return float(math.hypot(lx2 - lx1, ly2 - ly1))
+    except Exception:
+        return float(math.hypot(p2[0] - p1[0], p2[1] - p1[1]) / 30.0)
 
 
 def _ball_z(ctx: Any) -> float:
@@ -89,6 +101,67 @@ def _resolve_view_toward(
     )
 
 
+def predict_aerial_contact_target(
+    next_step: Optional[PlayStep],
+    default_ground_pos: Tuple[float, float],
+    ctx: Any,
+    fallback_actor: str = "striker",
+) -> Optional[Dict[str, Any]]:
+    """
+    Paket J1.5 Anchor-Lookahead (SSOT):
+    Prüft, ob `next_step` einen Luft-/Kopfball-Kontakt erwartet (`aerial_duel`,
+    `clearance_fail(head)`, `self_layoff(head)` oder `finish(header)`), und liefert
+    exakte Kopf-Kontaktkoordinaten `(head_x, head_y)`, `landing_z > 0` und `contact_sec`,
+    sodass eingehende Pässe/Flanken/Klärungen NIEMALS auf `z = 0` droppen und danach hochschweben!
+    """
+    if next_step is None or ctx is None:
+        return None
+    st_type = str(getattr(next_step, "step_type", "") or "").lower()
+    bp = str(getattr(next_step, "body_part", None) or "head").lower()
+    f_type = str(getattr(next_step, "finish_type", None) or "").lower()
+
+    is_aerial_next = (
+        st_type == "aerial_duel"
+        or (st_type == "clearance_fail" and bp == "head")
+        or (st_type == "self_layoff" and bp == "head")
+        or (st_type == "finish" and f_type in ("header", "flying_header"))
+    )
+    if not is_aerial_next:
+        return None
+
+    ground_pos = _to_screen(getattr(next_step, "start_pos", None), ctx.pitch, default_ground_pos)
+    target_pos = _to_screen(getattr(next_step, "target_pos", None), ctx.pitch, ground_pos)
+    actor_name = str(getattr(next_step, "actor", "") or fallback_actor)
+
+    v_ov = getattr(next_step, "view_override", None)
+    if v_ov and v_ov not in ("auto", None, ""):
+        view = str(v_ov)
+    elif math.hypot(target_pos[0] - ground_pos[0], target_pos[1] - ground_pos[1]) > 5.0:
+        view = _resolve_view_toward(ground_pos, target_pos, ctx, fallback="CAM_back" if ctx.is_front else "CAM_side_left")
+    else:
+        view = "CAM_back" if ctx.is_front else ("CAM_side_right" if ctx.is_away_goal else "CAM_side_left")
+
+    contact_sec, _ = load_action_contact_timing(ctx.project_root, actor_name, "header", view)
+    p_sc = get_player_scale(ground_pos[1], ctx.bg_ctx)
+    anc_x, anc_y = get_action_contact_screen_offset("header", view, p_sc, ctx.project_root / "config" / "actions")
+
+    # Sicherheits-Untergrenze für echte Kopfhöhe (~2.0-2.15m über Rasen, niemals nahe z=0)
+    min_head_z = (95.0 if ctx.is_front else 42.0) * max(0.45, p_sc)
+    landing_z = max(min_head_z, max(0.0, -float(anc_y)))
+    eff_anc_y = -landing_z
+
+    return {
+        "ground_pos": ground_pos,
+        "anc_x": round(float(anc_x), 2),
+        "anc_y": round(float(eff_anc_y), 2),
+        "contact_xy": (round(ground_pos[0] + float(anc_x), 2), round(ground_pos[1] + float(eff_anc_y), 2)),
+        "landing_z": round(float(landing_z), 2),
+        "contact_sec": round(float(contact_sec), 3),
+        "view": view,
+        "action_id": "header",
+    }
+
+
 def _trim_actor_tail_for_midair_contact(
     state: Any,
     actor: str,
@@ -96,9 +169,8 @@ def _trim_actor_tail_for_midair_contact(
     contact_sec: float,
 ) -> float:
     """
-    Wenn ein Spieler unmittelbar vor einem Kopfball / Direktkontakt eingelaufen ist
-    (z. B. durch `resolve_pass_step`), zieht der Helfer den Absprung sauber um bis zu
-    `contact_sec` vor, sodass der Kopfball-Treffpunkt synchron zur Ballankunft liegt.
+    Zieht den Absprung eines Spielers rückwärts auf `target_t_contact - contact_sec`,
+    sodass der Ball exakt am Scheitelpunkt des Sprungs auf den Kopf trifft (0ms Lücke).
     """
     cur_end = float(state.entity_end_times.get(actor, 0.0))
     desired_start = round(max(0.0, target_t_contact - contact_sec), 3)
@@ -110,10 +182,9 @@ def _trim_actor_tail_for_midair_contact(
         last = acts[-1]
         last_dur = float(last.get("duration_sec", 0.0))
         overlap = cur_end - desired_start
-        # Nur kürzen, wenn noch mindestens 0.15s der vorigen Action stehen bleiben
-        max_trim = max(0.0, last_dur - 0.15)
+        max_trim = max(0.0, last_dur - 0.12)
         trim = min(overlap, max_trim)
-        if trim > 0.02:
+        if trim > 0.01:
             new_dur = round(last_dur - trim, 3)
             last["duration_sec"] = new_dur
             routes = last.get("routes") or []
@@ -123,6 +194,20 @@ def _trim_actor_tail_for_midair_contact(
             return state.entity_end_times[actor]
 
     return round(cur_end, 3)
+
+
+def _consume_incoming_aerial_contact(
+    state: Any,
+    t_arrival: float,
+    fallback_xy: Tuple[float, float],
+) -> Optional[Dict[str, Any]]:
+    """Liest & konsumiert einen per Lookahead vorbereiteten Luftkontakt bei `t_arrival`."""
+    inc = getattr(state, "incoming_aerial_contact", None)
+    if inc and abs(float(inc.get("t_contact", -99.0)) - t_arrival) <= 0.03:
+        state.incoming_aerial_contact = None
+        return inc
+    state.incoming_aerial_contact = None
+    return None
 
 
 def _bridge_ball_to_contact(
@@ -171,22 +256,27 @@ def _emit_parabolic_ball_arc(
     target_xy: Tuple[float, float],
     arc_height_px: float,
     with_bounce: bool = True,
+    end_landing_z: float = 0.0,
+    target_ground_y: Optional[float] = None,
 ) -> float:
     """
-    Erzeugt eine realistische Parabel-Flugkurve (optional mit sanftem Aufsetzer am Ende)
-    und hängt sie lückenlos an `state.mode_timeline` an. Gibt `t_end` zurück.
+    Erzeugt eine realistische Parabel-Flugkurve (optional mit kurzem Aufsetzer am Ende ODER
+    direkt zu einem Kopfball-Zielanker `end_landing_z > 0` ohne Boden-Drop!).
+    Hängt sie lückenlos an `state.mode_timeline` an und gibt `t_end` zurück.
     """
     dur = max(0.32, float(flight_dur))
     t_end = round(t_start + dur, 3)
     sx, sy = float(start_xy[0]), float(start_xy[1])
     tx, ty = float(target_xy[0]), float(target_xy[1])
+    end_gy = float(target_ground_y) if target_ground_y is not None else ty
     dx = tx - sx
     rot_dir = -1.0 if dx < -5.0 else 1.0
 
-    # Hauptparabel (~76% der Zeit) + sanfter Aufsetzer (~24%), falls with_bounce & arc > 45px
-    do_bounce = bool(with_bounce and arc_height_px >= 45.0 and dur >= 0.48)
-    bounce_split = 0.76 if do_bounce else 1.0
-    bounce_h = min(42.0, arc_height_px * 0.24) if do_bounce else 0.0
+    # Wenn Ziel selbst in der Luft liegt (end_landing_z > 5px): direkter Kopf-zu-Kopf-Bogen ohne Boden-Drop!
+    is_aerial_target = (float(end_landing_z) > 5.0)
+    do_bounce = bool(with_bounce and not is_aerial_target and arc_height_px >= 35.0 and dur >= 0.55)
+    bounce_split = 0.78 if do_bounce else 1.0
+    bounce_h = min(34.0, arc_height_px * 0.24) if do_bounce else 0.0
 
     n_steps = max(12, int(round(dur * 30.0)))
     pos_keys, scale_keys, rot_keys = [], [], []
@@ -194,12 +284,16 @@ def _emit_parabolic_ball_arc(
         u = i / float(n_steps)
         tk = round(t_start + dur * u, 4)
         gx = sx + (tx - sx) * u
-        gy = start_ground_y + (ty - start_ground_y) * u
+        gy = start_ground_y + (end_gy - start_ground_y) * u
 
-        if u <= bounce_split:
+        if is_aerial_target:
+            # Direkte Parabel von Start-Kopfhöhe (sy) zur Ziel-Kopfhöhe (ty = end_gy - end_landing_z)
+            base_y = sy + (ty - sy) * u
+            lift = 4.0 * arc_height_px * u * (1.0 - u)
+            yk = base_y - lift
+        elif u <= bounce_split:
             v = u / bounce_split
-            # Sanfter Start vom Kopfkontakt (start_y - start_ground_y) -> Parabelbogen -> Rasen bei v=1
-            base_y = sy + (ty - sy) * v
+            base_y = sy + (end_gy - sy) * v
             lift = 4.0 * arc_height_px * v * (1.0 - v)
             yk = base_y - lift
         else:
@@ -233,9 +327,7 @@ def _emit_parabolic_ball_arc(
 # ==============================================================================
 
 def collect_actor_team_roles(playbook: Any, steps: List[PlayStep]) -> Dict[str, str]:
-    """
-    Sammelt für jeden aktiven Akteur im Open-Play-Playbook seine Team-Rolle (`"attack"` | `"defense"`).
-    """
+    """Sammelt für jeden aktiven Akteur im Open-Play-Playbook seine Team-Rolle (`"attack"` | `"defense"`)."""
     roles: Dict[str, str] = {}
 
     tracks = getattr(playbook, "player_tracks", None) or {}
@@ -261,7 +353,6 @@ def collect_actor_team_roles(playbook: Any, steps: List[PlayStep]) -> Dict[str, 
 
         chal_id = str(getattr(st, "challenger_id", "") or "").strip()
         if chal_id:
-            # Challenger spielt immer für die gegnerische Mannschaft des Akteurs!
             actor_role = roles.get(actor_id, "attack")
             roles[chal_id] = "defense" if actor_role == "attack" else "attack"
 
@@ -286,7 +377,6 @@ def resolve_primitive_actor_club_and_kit(
 
     if role == "defense":
         eff_club = def_team or p_cfg.get("club_id") or "vfb_stuttgart"
-        # Falls der gewählte Sprite physisch nur im eigenen Club-Ordner liegt, nutze dessen Club
         act_root = project_root / "assets" / "actions"
         has_in_def = (act_root / eff_club).is_dir() and any(
             (act_root / eff_club / k / actor_id).is_dir()
@@ -319,10 +409,7 @@ def convert_primitive_track_action(
     actor_lookup: Dict[str, str],
     pitch: Any,
 ) -> Tuple[PlayStep, Optional[str], Tuple[float, float]]:
-    """
-    Wandelt eine J1-Primitive-Action aus `PlayerTrack.actions` in einen `PlayStep` um
-    und gibt `(step, next_carrier_key, new_ball_pos)` zurück.
-    """
+    """Wandelt eine J1-Primitive-Action aus `PlayerTrack.actions` in einen `PlayStep` um."""
     t_role = str(_get_val(tracks.get(cur_k), "team_role", "attack")).lower().strip()
     team_role_val = "defense" if t_role == "defense" else "attack"
 
@@ -347,7 +434,6 @@ def convert_primitive_track_action(
             start_pos=cur_pos[cur_k],
             target_pos=t_pos,
         )
-        # Falls kein expliziter Ziel-Track angegeben ist, übernimmt der nächste verbleibende Track
         return step, next_k, t_pos
 
     if a_type == "aerial_duel":
@@ -392,7 +478,6 @@ def convert_primitive_track_action(
         cur_pos[cur_k] = t_pos
         return step, cur_k, t_pos
 
-    # lob_finish
     step = PlayStep(
         step_type="lob_finish",
         actor=p_actor,
@@ -424,13 +509,12 @@ def resolve_clearance_fail_step(
 ) -> Dict[str, Any]:
     """
     Akteur (typischerweise aktiver Verteidiger) läuft zum ankommenden Ball,
-    klärt per `header` oder `pass_r/l` unkontrolliert Richtung `target_pos`
-    und übergibt den zweiten Ball nahtlos an den nächsten Step.
+    klärt per `header` (synchron auf Kopfhöhe ohne Boden-Drop!) oder `pass_r/l`
+    unkontrolliert Richtung `target_pos` (0.70-1.05s) und übergibt nahtlos.
     """
     actor = resolve_actor_fn(step.actor, ctx.playbook, "defender")
     t_arrival = float(state.current_time)
 
-    # Kontaktposition: eingehender Ball oder explizite start_pos
     incoming_ball = state.ball_pos if state.mode_timeline else None
     contact_pos = _to_screen(step.start_pos, ctx.pitch, incoming_ball or (1280.0, 820.0))
     if incoming_ball is not None and not step.start_pos:
@@ -454,17 +538,16 @@ def resolve_clearance_fail_step(
     contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, act_id, view)
     act_dur = get_action_duration(act_id, round(contact_sec + 0.65, 3))
 
-    # Synchronisiere Absprung / Ausholphase mit der Ballankunft t_arrival
+    # Vor dem Klärungsversuch rechtzeitig einrücken, sodass Absprung exakt bei t_arrival - contact_sec liegt!
     if actor not in state.entity_actions and t_arrival > contact_sec + 0.15:
-        # Verteidiger rückt vor dem Klärungsversuch aktiv aus leicht versetzter Position ein!
         dx_t = target_pos[0] - contact_pos[0]
         dy_t = target_pos[1] - contact_pos[1]
         d_t = max(1.0, math.hypot(dx_t, dy_t))
         pre_pos = (
-            round(contact_pos[0] - (dx_t / d_t) * 55.0, 1),
-            round(contact_pos[1] - (dy_t / d_t) * 35.0, 1),
+            round(contact_pos[0] - (dx_t / d_t) * 52.0, 1),
+            round(contact_pos[1] - (dy_t / d_t) * 30.0, 1),
         )
-        run_dur = min(0.55, max(0.25, t_arrival - contact_sec))
+        run_dur = min(0.50, max(0.22, t_arrival - contact_sec))
         t_run_start = round(max(0.0, t_arrival - contact_sec - run_dur), 3)
         run_view = _resolve_view_toward(pre_pos, contact_pos, ctx, fallback=view)
         state.schedule_actor_action(
@@ -478,8 +561,11 @@ def resolve_clearance_fail_step(
             loop=True,
         )
 
+    inc_aerial = _consume_incoming_aerial_contact(state, t_arrival, incoming_ball or contact_pos)
     t_act_start = _trim_actor_tail_for_midair_contact(state, actor, t_arrival, contact_sec)
-    t_contact = round(t_act_start + contact_sec, 3)
+    t_contact = round(t_arrival if inc_aerial is not None else max(t_arrival, t_act_start + contact_sec), 3)
+    if inc_aerial is not None:
+        t_act_start = round(max(0.0, t_contact - contact_sec), 3)
 
     state.schedule_actor_action(
         actor=actor,
@@ -493,25 +579,42 @@ def resolve_clearance_fail_step(
     )
 
     p_sc = get_player_scale(contact_pos[1], ctx.bg_ctx)
-    anc_x, anc_y = get_action_contact_screen_offset(act_id, view, p_sc, ctx.project_root / "config" / "actions")
-    ball_cx = round(contact_pos[0] + anc_x, 2)
-    ball_cy = round(contact_pos[1] + anc_y, 2)
+    if inc_aerial is not None:
+        ball_cx, ball_cy = inc_aerial["ball_xy"]
+    else:
+        anc_x, anc_y = get_action_contact_screen_offset(act_id, view, p_sc, ctx.project_root / "config" / "actions")
+        ball_cx = round(contact_pos[0] + anc_x, 2)
+        ball_cy = round(contact_pos[1] + anc_y, 2)
+        if t_contact > t_arrival + 0.005:
+            _bridge_ball_to_contact(
+                state,
+                ctx,
+                t_arrival,
+                t_contact,
+                incoming_ball or contact_pos,
+                (ball_cx, ball_cy),
+                contact_pos[1],
+            )
 
-    if t_contact > t_arrival + 0.005:
-        _bridge_ball_to_contact(
-            state,
-            ctx,
-            t_arrival,
-            t_contact,
-            incoming_ball or contact_pos,
-            (ball_cx, ball_cy),
-            contact_pos[1],
-        )
+    # Paket J1.5 Lookahead: Fliegt die Klärung direkt in den nächsten Kopfball (z.B. 2. Verteidiger)?
+    next_aerial = predict_aerial_contact_target(next_step, target_pos, ctx, fallback_actor="defender")
+    if next_aerial is not None:
+        ball_end_xy = next_aerial["contact_xy"]
+        end_landing_z = next_aerial["landing_z"]
+        end_ground_y = next_aerial["ground_pos"][1]
+    else:
+        ball_end_xy = target_pos
+        end_landing_z = 0.0
+        end_ground_y = target_pos[1]
 
-    dist_px = math.hypot(target_pos[0] - ball_cx, target_pos[1] - ball_cy)
-    default_arc = (130.0 if body_part == "head" else 80.0) * max(0.6, min(1.25, p_sc))
+    # Knackige gravitative Flugzeit (0.70 - 1.05 s für 4-8 m Kopfball-Klärung)
+    dist_m = _dist_meters(contact_pos, target_pos, ctx)
+    default_arc = (105.0 if body_part == "head" else 72.0) * max(0.6, min(1.2, p_sc))
     arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
-    flight_dur = float(step.flight_dur) if step.flight_dur is not None else round(max(0.55, min(1.10, dist_px / 340.0 + 0.25)), 3)
+    if step.flight_dur is not None:
+        flight_dur = float(step.flight_dur)
+    else:
+        flight_dur = round(max(0.70, min(1.05, 0.42 + dist_m / 11.5)), 3)
 
     t_land = _emit_parabolic_ball_arc(
         state=state,
@@ -520,10 +623,22 @@ def resolve_clearance_fail_step(
         flight_dur=flight_dur,
         start_xy=(ball_cx, ball_cy),
         start_ground_y=contact_pos[1],
-        target_xy=target_pos,
+        target_xy=ball_end_xy,
         arc_height_px=arc_h,
-        with_bounce=True,
+        with_bounce=(next_aerial is None),
+        end_landing_z=end_landing_z,
+        target_ground_y=end_ground_y,
     )
+
+    if next_aerial is not None:
+        state.incoming_aerial_contact = {
+            "t_contact": t_land,
+            "ball_xy": ball_end_xy,
+            "ground_y": end_ground_y,
+            "landing_z": end_landing_z,
+        }
+    else:
+        state.incoming_aerial_contact = None
 
     state.ball_pos = target_pos
     state.current_time = t_land
@@ -563,19 +678,15 @@ def _compute_duel_offset_positions(
         vx, vy = tlx - lx, tly - ly
         vlen = math.hypot(vx, vy)
         if vlen > 0.2:
-            # Senkrecht zur Zielrichtung seitlich nebeneinander staffeln (+ leicht torseitig für Verteidiger)
             px_u, py_u = -vy / vlen, vx / vlen
         else:
             px_u, py_u = 0.0, 1.0
-        # Angreifer bleibt exakt auf dem Anlauf-/Ballpunkt `duel_pos` (kein Ruckler),
-        # Herausforderer steht um volle `separation_m` (~1.25 m) eng seitlich versetzt!
         actor_l = (lx, ly)
         chal_l = (lx + px_u * separation_m, ly + py_u * separation_m)
         a_sx, a_sy = pitch.logical_to_screen(actor_l[0], actor_l[1])
         c_sx, c_sy = pitch.logical_to_screen(chal_l[0], chal_l[1])
         return (round(float(a_sx), 2), round(float(a_sy), 2)), (round(float(c_sx), 2), round(float(c_sy), 2))
     except Exception:
-        # Pixel-Fallback
         off = 48.0 if ctx.is_front else 32.0
         return (round(float(duel_pos[0]), 2), round(float(duel_pos[1]), 2)), (round(float(duel_pos[0]) + off, 2), round(float(duel_pos[1]) - 4.0, 2))
 
@@ -588,11 +699,11 @@ def resolve_aerial_duel_step(
     next_step: Optional[PlayStep] = None,
 ) -> Dict[str, Any]:
     """
-    Synchronisierter Luftzweikampf um einen hohen Ball:
-    - Beide Akteure (Angreifer & aktiver Herausforderer) laufen eng versetzt (~1.25 m) ein
-      und springen synchron zu `t_contact` mit `header` hoch.
-    - Der Gewinner köpft Richtung `target_pos`.
-    - Bei `self_follow=True` sprintet der Gewinner mit `<= 6.8 m/s` hinterher.
+    Synchronisierter Luftzweikampf um einen hohen Ball (Paket J1.5):
+    - Rückwärts-Timing: Beide `header`-Sprünge starten bei `t_contact - contact_sec`,
+      sodass der eingehende Ball direkt auf Kopfhöhe trifft (0 ms Lücke, kein Boden-Drop!).
+    - Bei `self_follow=True`: sauberer Header-Cut (`contact_sec + 0.30 s`) direkt in `fast_run`
+      mit knackiger Flugdauer (`0.80 - 1.15 s` für 3-6 m, Speed `<= 6.6 m/s`)!
     """
     actor = resolve_actor_fn(step.actor, ctx.playbook, "striker")
     challenger = resolve_actor_fn(step.challenger_id or step.secondary_actor, ctx.playbook, "defender")
@@ -623,8 +734,13 @@ def resolve_aerial_duel_step(
 
     act_contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, "header", actor_view)
     chal_contact_sec, _ = load_action_contact_timing(ctx.project_root, challenger, "header", chal_view)
-    header_dur_a = get_action_duration("header", round(act_contact_sec + 0.72, 3))
-    header_dur_c = get_action_duration("header", round(chal_contact_sec + 0.72, 3))
+    self_follow = bool(getattr(step, "self_follow", False))
+
+    # Paket J1.5: Sauberer Header-Cut für den Gewinner bei self_follow (kein 1.4s Auslauf-Warten!)
+    full_hdr_a = get_action_duration("header", round(act_contact_sec + 0.72, 3))
+    full_hdr_c = get_action_duration("header", round(chal_contact_sec + 0.72, 3))
+    header_dur_a = round(act_contact_sec + HEADER_POST_CONTACT_CUT_SEC, 3) if (self_follow and winner_id == actor) else full_hdr_a
+    header_dur_c = round(chal_contact_sec + HEADER_POST_CONTACT_CUT_SEC, 3) if (self_follow and winner_id == challenger) else full_hdr_c
 
     # Herausforderer läuft vor dem Kopfball aktiv aus leicht torseitiger Deckung ein
     if challenger not in state.entity_actions and t_arrival > chal_contact_sec + 0.15:
@@ -632,7 +748,7 @@ def resolve_aerial_duel_step(
             round(chal_duel_pos[0] + (38.0 if ctx.is_front else -36.0), 1),
             round(chal_duel_pos[1] + (24.0 if ctx.is_front else -10.0), 1),
         )
-        run_c_dur = min(0.55, max(0.25, t_arrival - chal_contact_sec))
+        run_c_dur = min(0.50, max(0.22, t_arrival - chal_contact_sec))
         t_c_run_start = round(max(0.0, t_arrival - chal_contact_sec - run_c_dur), 3)
         c_run_view = _resolve_view_toward(pre_c, chal_duel_pos, ctx, fallback=chal_view)
         state.schedule_actor_action(
@@ -646,11 +762,16 @@ def resolve_aerial_duel_step(
             loop=True,
         )
 
-    # Synchroner Absprung-Zeitpunkt für BEIDE Spieler, sodass t_contact exakt übereinstimmt!
+    inc_aerial = _consume_incoming_aerial_contact(state, t_arrival, incoming_ball or duel_pos)
     t_a_earliest = _trim_actor_tail_for_midair_contact(state, actor, t_arrival, act_contact_sec)
     t_c_earliest = _trim_actor_tail_for_midair_contact(state, challenger, t_arrival, chal_contact_sec)
 
-    t_contact = round(max(t_arrival, t_a_earliest + act_contact_sec, t_c_earliest + chal_contact_sec), 3)
+    if inc_aerial is not None:
+        # Ball kommt bereits exakt auf Kopfhöhe bei t_arrival an -> 0 ms Lücke!
+        t_contact = round(t_arrival, 3)
+    else:
+        t_contact = round(max(t_arrival, t_a_earliest + act_contact_sec, t_c_earliest + chal_contact_sec), 3)
+
     t_a_start = round(max(0.0, t_contact - act_contact_sec), 3)
     t_c_start = round(max(0.0, t_contact - chal_contact_sec), 3)
 
@@ -677,40 +798,34 @@ def resolve_aerial_duel_step(
 
     p_sc = get_player_scale(winner_pos[1], ctx.bg_ctx)
     win_view = actor_view if winner_id == actor else chal_view
-    anc_x, anc_y = get_action_contact_screen_offset("header", win_view, p_sc, ctx.project_root / "config" / "actions")
-    ball_cx = round(winner_pos[0] + anc_x, 2)
-    ball_cy = round(winner_pos[1] + anc_y, 2)
+    if inc_aerial is not None:
+        ball_cx, ball_cy = inc_aerial["ball_xy"]
+    else:
+        anc_x, anc_y = get_action_contact_screen_offset("header", win_view, p_sc, ctx.project_root / "config" / "actions")
+        ball_cx = round(winner_pos[0] + anc_x, 2)
+        ball_cy = round(winner_pos[1] + anc_y, 2)
+        if t_contact > t_arrival + 0.005:
+            _bridge_ball_to_contact(
+                state,
+                ctx,
+                t_arrival,
+                t_contact,
+                incoming_ball or duel_pos,
+                (ball_cx, ball_cy),
+                winner_pos[1],
+            )
 
-    if t_contact > t_arrival + 0.005:
-        _bridge_ball_to_contact(
-            state,
-            ctx,
-            t_arrival,
-            t_contact,
-            incoming_ball or duel_pos,
-            (ball_cx, ball_cy),
-            winner_pos[1],
-        )
-
-    # Physikalische Distanz zum Kopfball-Ziel (für Speed-Cap bei self_follow!)
-    try:
-        wlx, wly = ctx.pitch.screen_to_logical(winner_pos[0], winner_pos[1])
-        tlx, tly = ctx.pitch.screen_to_logical(target_pos[0], target_pos[1])
-        dist_m = math.hypot(tlx - wlx, tly - wly)
-    except Exception:
-        dist_m = math.hypot(target_pos[0] - winner_pos[0], target_pos[1] - winner_pos[1]) / 30.0
-
-    self_follow = bool(getattr(step, "self_follow", False))
+    dist_m = _dist_meters(winner_pos, target_pos, ctx)
     t_winner_land = round(t_a_start + header_dur_a if winner_id == actor else t_c_start + header_dur_c, 3)
 
-    dist_px = math.hypot(target_pos[0] - ball_cx, target_pos[1] - ball_cy)
-    base_flight = float(step.flight_dur) if step.flight_dur is not None else round(max(0.55, min(1.15, dist_px / 320.0 + 0.28)), 3)
-
     if self_follow:
-        # Gewinner startet direkt nach Landung im fast_run mit Speed <= 6.8 m/s (MAX_FOLLOW_SPEED_MPS = 6.6)!
-        min_run_dur = round(max(0.32, dist_m / MAX_FOLLOW_SPEED_MPS), 3)
-        t_arrive = round(t_winner_land + min_run_dur, 3)
-        flight_dur = round(max(base_flight, t_arrive - t_contact), 3)
+        # Paket J1.5: Knackige Kopfball-Vorlage (0.80 - 1.15 s für 3-6 m, 5.0 - 6.5 m/s Lauf!)
+        # Header-Cut endet ~0.30s nach t_contact -> nahtloser fast_run zum vorgelegten Ball!
+        min_run_dur = round(max(0.45, dist_m / MAX_FOLLOW_SPEED_MPS), 3)
+        target_flight = round(max(0.75, min(1.18, 0.30 + dist_m / 6.0)), 3)
+        flight_dur = round(max(target_flight, (t_winner_land + min_run_dur) - t_contact), 3)
+        layoff_arc = float(step.arc_height) if step.arc_height is not None else round(62.0 * max(0.6, min(1.15, p_sc)), 1)
+
         t_ball_end = _emit_parabolic_ball_arc(
             state=state,
             ctx=ctx,
@@ -719,7 +834,7 @@ def resolve_aerial_duel_step(
             start_xy=(ball_cx, ball_cy),
             start_ground_y=winner_pos[1],
             target_xy=target_pos,
-            arc_height_px=float(step.arc_height) if step.arc_height is not None else round(88.0 * max(0.65, p_sc), 1),
+            arc_height_px=layoff_arc,
             with_bounce=True,
         )
         run_dur_eff = round(max(min_run_dur, t_ball_end - t_winner_land), 3)
@@ -737,7 +852,14 @@ def resolve_aerial_duel_step(
         state.ball_pos = target_pos
         state.current_time = round(t_winner_land + run_dur_eff, 3)
         state.ball_carrier = winner_id
+        state.incoming_aerial_contact = None
     else:
+        next_aerial = predict_aerial_contact_target(next_step, target_pos, ctx)
+        ball_end_xy = next_aerial["contact_xy"] if next_aerial else target_pos
+        end_lz = next_aerial["landing_z"] if next_aerial else 0.0
+        end_gy = next_aerial["ground_pos"][1] if next_aerial else target_pos[1]
+        base_flight = float(step.flight_dur) if step.flight_dur is not None else round(max(0.68, min(1.08, 0.40 + dist_m / 11.0)), 3)
+
         t_ball_end = _emit_parabolic_ball_arc(
             state=state,
             ctx=ctx,
@@ -745,10 +867,21 @@ def resolve_aerial_duel_step(
             flight_dur=base_flight,
             start_xy=(ball_cx, ball_cy),
             start_ground_y=winner_pos[1],
-            target_xy=target_pos,
-            arc_height_px=float(step.arc_height) if step.arc_height is not None else round(95.0 * max(0.65, p_sc), 1),
-            with_bounce=True,
+            target_xy=ball_end_xy,
+            arc_height_px=float(step.arc_height) if step.arc_height is not None else round(82.0 * max(0.65, p_sc), 1),
+            with_bounce=(next_aerial is None),
+            end_landing_z=end_lz,
+            target_ground_y=end_gy,
         )
+        if next_aerial is not None:
+            state.incoming_aerial_contact = {
+                "t_contact": t_ball_end,
+                "ball_xy": ball_end_xy,
+                "ground_y": end_gy,
+                "landing_z": end_lz,
+            }
+        else:
+            state.incoming_aerial_contact = None
         state.ball_pos = target_pos
         state.current_time = t_ball_end
         state.ball_carrier = None
@@ -782,9 +915,8 @@ def resolve_self_layoff_step(
     next_step: Optional[PlayStep] = None,
 ) -> Dict[str, Any]:
     """
-    Akteur legt den ankommenden Ball per Kopf (`header`) oder Fuß (`pass_r/l`)
-    2–7 m in den eigenen Laufweg vor und sprintet mit realistischer, gedeckelter
-    Geschwindigkeit (`<= 6.8 m/s`) direkt zum nächsten Step (z. B. `lob_finish` / `finish`).
+    Akteur legt den ankommenden Ball per Kopf (`header` mit Header-Cut) oder Fuß (`pass_r/l`)
+    2–7 m in den eigenen Laufweg vor (knackige 0.80-1.15s, Speed-Cap `<= 6.6 m/s`).
     """
     actor = resolve_actor_fn(step.actor, ctx.playbook, "striker")
     t_arrival = float(state.current_time)
@@ -806,9 +938,18 @@ def resolve_self_layoff_step(
     )
 
     contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, act_id, view)
-    act_dur = get_action_duration(act_id, round(contact_sec + 0.62, 3))
+    # Paket J1.5: Header-Cut direkt nach Landung (~0.30s nach Kontakt) statt 1.4s Auslauf!
+    act_dur = (
+        round(contact_sec + HEADER_POST_CONTACT_CUT_SEC, 3)
+        if body_part == "head"
+        else round(contact_sec + 0.28, 3)
+    )
+
+    inc_aerial = _consume_incoming_aerial_contact(state, t_arrival, incoming_ball or start_pos)
     t_act_start = _trim_actor_tail_for_midair_contact(state, actor, t_arrival, contact_sec)
-    t_contact = round(t_act_start + contact_sec, 3)
+    t_contact = round(t_arrival if inc_aerial is not None else max(t_arrival, t_act_start + contact_sec), 3)
+    if inc_aerial is not None:
+        t_act_start = round(max(0.0, t_contact - contact_sec), 3)
 
     state.schedule_actor_action(
         actor=actor,
@@ -822,34 +963,30 @@ def resolve_self_layoff_step(
     )
 
     p_sc = get_player_scale(start_pos[1], ctx.bg_ctx)
-    anc_x, anc_y = get_action_contact_screen_offset(act_id, view, p_sc, ctx.project_root / "config" / "actions")
-    ball_cx = round(start_pos[0] + anc_x, 2)
-    ball_cy = round(start_pos[1] + anc_y, 2)
+    if inc_aerial is not None:
+        ball_cx, ball_cy = inc_aerial["ball_xy"]
+    else:
+        anc_x, anc_y = get_action_contact_screen_offset(act_id, view, p_sc, ctx.project_root / "config" / "actions")
+        ball_cx = round(start_pos[0] + anc_x, 2)
+        ball_cy = round(start_pos[1] + anc_y, 2)
+        if t_contact > t_arrival + 0.005:
+            _bridge_ball_to_contact(
+                state,
+                ctx,
+                t_arrival,
+                t_contact,
+                incoming_ball or start_pos,
+                (ball_cx, ball_cy),
+                start_pos[1],
+            )
 
-    if t_contact > t_arrival + 0.005:
-        _bridge_ball_to_contact(
-            state,
-            ctx,
-            t_arrival,
-            t_contact,
-            incoming_ball or start_pos,
-            (ball_cx, ball_cy),
-            start_pos[1],
-        )
-
-    try:
-        slx, sly = ctx.pitch.screen_to_logical(start_pos[0], start_pos[1])
-        tlx, tly = ctx.pitch.screen_to_logical(target_pos[0], target_pos[1])
-        dist_m = math.hypot(tlx - slx, tly - sly)
-    except Exception:
-        dist_m = math.hypot(target_pos[0] - start_pos[0], target_pos[1] - start_pos[1]) / 30.0
-
+    dist_m = _dist_meters(start_pos, target_pos, ctx)
     t_after_act = round(t_act_start + act_dur, 3)
-    min_run_dur = round(max(0.32, dist_m / MAX_FOLLOW_SPEED_MPS), 3)
-    t_arrive = round(t_after_act + min_run_dur, 3)
-    flight_dur = round(max(0.45, t_arrive - t_contact), 3)
+    min_run_dur = round(max(0.42, dist_m / MAX_FOLLOW_SPEED_MPS), 3)
+    target_flight = round(max(0.72, min(1.15, 0.28 + dist_m / 6.0)), 3)
+    flight_dur = round(max(target_flight, (t_after_act + min_run_dur) - t_contact), 3)
 
-    default_arc = (82.0 if body_part == "head" else 34.0) * max(0.6, min(1.2, p_sc))
+    default_arc = (60.0 if body_part == "head" else 28.0) * max(0.6, min(1.15, p_sc))
     arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
 
     t_ball_end = _emit_parabolic_ball_arc(
@@ -861,7 +998,7 @@ def resolve_self_layoff_step(
         start_ground_y=start_pos[1],
         target_xy=target_pos,
         arc_height_px=arc_h,
-        with_bounce=(body_part == "head" or arc_h >= 45.0),
+        with_bounce=(body_part == "head" or arc_h >= 40.0),
     )
 
     run_dur_eff = round(max(min_run_dur, t_ball_end - t_after_act), 3)
@@ -883,12 +1020,14 @@ def resolve_self_layoff_step(
     state.last_passer_pos = start_pos
     state.last_passer_actor = actor
     state.direct_flank_finish = None
+    state.incoming_aerial_contact = None
 
     return {
         "actor": actor,
         "action_id": act_id,
         "t_contact": t_contact,
         "t_arrive": state.current_time,
+        "flight_dur": flight_dur,
         "dist_m": round(dist_m, 2),
         "run_speed_mps": round(dist_m / max(0.01, run_dur_eff), 2),
     }
@@ -925,7 +1064,6 @@ def apply_lob_shot_context_overrides(
     Konfiguriert eine steile, hohe Lupfer-Parabel über den Keeper hinweg ins Tor
     und liefert die angepasste `flight_dur` zurück.
     """
-    # Steiler Bogen direkt nach dem Kontakt (apex_p=0.44), deutlich über GK-Reichweite!
     lob_flight = round(max(0.68, min(1.08, dist_px / 440.0 + 0.14)), 3)
     shot_context["flight_duration"] = lob_flight
     shot_context["zenith_meters"] = 3.85

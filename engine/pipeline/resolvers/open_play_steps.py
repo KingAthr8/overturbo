@@ -1366,32 +1366,41 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             landing_z = max(0.0, -rec_contact_anc_y)
 
     elif next_step is not None:
-        chosen_rv = getattr(step, "receiver_view", None)
-        if chosen_rv and chosen_rv not in ("auto", None, ""):
-            rec_arr_view = chosen_rv
-        elif receiver in state.entity_positions or getattr(step, "receiver_start_pos", None):
-            r_s = (
-                resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
-                if getattr(step, "receiver_start_pos", None)
-                else state.entity_positions[receiver]
-            )
-            rec_arr_view = determine_step_view(
-                None,
-                pass_target_pos[0] - r_s[0],
-                pass_target_pos[1] - r_s[1],
-                ctx,
-                current_view=state.entity_views.get(receiver),
-                default_front="CAM_back",
-            )
+        from pipeline.resolvers.open_play_primitives import predict_aerial_contact_target
+        aerial_pred = predict_aerial_contact_target(next_step, pass_target_pos, ctx, fallback_actor=receiver)
+        if aerial_pred is not None:
+            rec_contact_anc_x = aerial_pred["anc_x"]
+            rec_contact_anc_y = aerial_pred["anc_y"]
+            landing_z = aerial_pred["landing_z"]
+            finish_contact_sec = aerial_pred["contact_sec"]
         else:
-            rec_arr_view = state.entity_views.get(receiver, "CAM_back")
-        rec_next_ball = _predict_next_step_ball_target(receiver, pass_target_pos, rec_arr_view, next_step, state, ctx)
-        if rec_next_ball is not None:
-            rec_contact_anc_x = round(rec_next_ball[0] - pass_target_pos[0], 2)
-            rec_contact_anc_y = round(rec_next_ball[1] - pass_target_pos[1], 2)
+            chosen_rv = getattr(step, "receiver_view", None)
+            if chosen_rv and chosen_rv not in ("auto", None, ""):
+                rec_arr_view = chosen_rv
+            elif receiver in state.entity_positions or getattr(step, "receiver_start_pos", None):
+                r_s = (
+                    resolve_pos_to_screen(step.receiver_start_pos, ctx.pitch, pass_target_pos)
+                    if getattr(step, "receiver_start_pos", None)
+                    else state.entity_positions[receiver]
+                )
+                rec_arr_view = determine_step_view(
+                    None,
+                    pass_target_pos[0] - r_s[0],
+                    pass_target_pos[1] - r_s[1],
+                    ctx,
+                    current_view=state.entity_views.get(receiver),
+                    default_front="CAM_back",
+                )
+            else:
+                rec_arr_view = state.entity_views.get(receiver, "CAM_back")
+            rec_next_ball = _predict_next_step_ball_target(receiver, pass_target_pos, rec_arr_view, next_step, state, ctx)
+            if rec_next_ball is not None:
+                rec_contact_anc_x = round(rec_next_ball[0] - pass_target_pos[0], 2)
+                rec_contact_anc_y = round(rec_next_ball[1] - pass_target_pos[1], 2)
 
-    if direct_finish_step:
-        # Mindestflugdauer, damit der Schütze anlaufen, sich ggf. um 180° drehen und hochspringen kann
+    is_aerial_handoff = (not direct_finish_step) and (landing_z > 5.0) and (finish_contact_sec > 0.0)
+    if direct_finish_step or is_aerial_handoff:
+        # Mindestflugdauer, damit der Empfänger anlaufen und rechtzeitig vor t_arrive abspringen kann
         min_flight = round(finish_contact_sec + dur_turn_180 + 0.15, 3)
         flight_dur = max(flight_dur, min_flight)
 
@@ -1415,7 +1424,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 flight_dur = max(flight_dur, min(2.5, min_flight_runner))
 
     t_arrive = round(t_kick + flight_dur, 3)
-    t_finish_start = round(t_arrive - finish_contact_sec, 3) if direct_finish_step else t_arrive
+    t_finish_start = round(t_arrive - finish_contact_sec, 3) if (direct_finish_step or is_aerial_handoff) else t_arrive
     t_turn_start = round(t_finish_start - dur_turn_180, 3) if is_scissor else t_finish_start
 
     from pipeline.playbook_helpers import get_action_contact_screen_offset
@@ -1485,6 +1494,15 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         p2_rot.append({"t": t_curr, "r": round(rot_sign * p * spin_deg, 1)})
 
     state.add_ball_segment(t_kick, t_arrive, p2_pos, p2_scale, p2_rot)
+    if is_aerial_handoff:
+        state.incoming_aerial_contact = {
+            "t_contact": t_arrive,
+            "ball_xy": (ball_target_x, ball_target_y),
+            "ground_y": pass_target_pos[1],
+            "landing_z": landing_z,
+        }
+    else:
+        state.incoming_aerial_contact = None
 
     # ── Receiver: Intelligenter Laufweg und Timing-Synchronisation ────────────
     r_cfg = load_timing_config(ctx.project_root).get("receiver", {})
@@ -1493,7 +1511,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
 
     chosen_rec_view = getattr(step, "receiver_view", None)
     chosen_rec_act = getattr(step, "receiver_action", None) or "fast_run"
-    target_rec_time = t_turn_start if is_scissor else (t_finish_start if direct_finish_step else t_arrive)
+    target_rec_time = t_turn_start if is_scissor else (t_finish_start if (direct_finish_step or is_aerial_handoff) else t_arrive)
 
     if receiver in state.entity_positions:
         # Case A: Receiver existiert bereits auf dem Platz (z.B. Doppelpass-Rückkehrer)

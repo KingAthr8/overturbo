@@ -46,6 +46,7 @@ def pitch_and_bg():
 # 1. API AUDIT ENDPOINT TESTS
 # ==============================================================================
 
+@pytest.mark.slow
 @pytest.mark.anyio
 async def test_api_action_library_audit_single_player():
     """Testet GET /api/v1/action_library/audit für einen einzelnen Spieler."""
@@ -60,6 +61,7 @@ async def test_api_action_library_audit_single_player():
     assert "status" in data["summary"]
 
 
+@pytest.mark.slow
 @pytest.mark.anyio
 async def test_api_action_library_audit_club_squad():
     """Testet GET /api/v1/action_library/audit für den gesamten Kader eines Vereins."""
@@ -313,6 +315,7 @@ def test_timeline_to_composite_audio_settings_and_mute(pitch_and_bg, tmp_path):
 # 5. SQUAD AUDIT & PRERENDER ROLE SEPARATION TESTS
 # ==============================================================================
 
+@pytest.mark.slow
 @pytest.mark.anyio
 async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     """

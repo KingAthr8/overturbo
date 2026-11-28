@@ -3,6 +3,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+import pytest
 from PIL import Image
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -106,6 +107,7 @@ def test_closeup_bg_custom_slot_priority_and_bokeh_fallback_dimensions(tmp_path)
     assert Image.open(bg_slot).size == (1440, 2560)
 
 
+@pytest.mark.slow
 def test_broadcast_wipe_peak_hard_cut_and_seamless_audio(tmp_path):
     # 1. Verify Wipe peak frame 0006 is 100% opaque across all corners & center
     wipe_pat = get_or_create_broadcast_wipe_seq(

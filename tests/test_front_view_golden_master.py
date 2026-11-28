@@ -17,6 +17,9 @@ import math
 import subprocess
 import sys
 from pathlib import Path
+import pytest
+
+pytestmark = pytest.mark.slow
 
 from pipeline.core.common import normalize_view_id
 from pipeline.playbook_models import (

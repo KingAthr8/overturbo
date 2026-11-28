@@ -16,6 +16,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List
 
+import pytest
 from fastapi import BackgroundTasks
 from PIL import Image
 
@@ -992,22 +993,24 @@ def test_kit_system_procedural_patterns_and_backward_compatibility():
 # ==============================================================================
 
 
-def test_stylized_badges_generation_and_files_exist():
+@pytest.mark.slow
+def test_stylized_badges_generation_and_files_exist(tmp_path):
     """
     Validates that all clubs have valid badge_shape/badge_code in their config,
-    that all 26 stylized crest PNGs exist under assets/badges/stylized/<club_id>.png,
-    and each file is a valid 512x512 RGBA PNG.
+    that badge generation produces valid 512x512 RGBA PNGs (isolated in tmp_path for xdist safety),
+    and that all stylized crest PNGs exist under assets/badges/stylized/<club_id>.png.
     """
     from engine.scripts.generate_stylized_badges import generate_all_badges, CLUB_DEFAULTS
-    
+
     clubs_dir = REPO_ROOT / "config" / "clubs"
     stylized_dir = REPO_ROOT / "assets" / "badges" / "stylized"
-    showcase_path = REPO_ROOT / "assets" / "badges" / "badge_showcase.png"
-    
-    # Ensure badges are generated
-    generate_all_badges(out_dir=stylized_dir)
-    assert showcase_path.exists()
-    assert showcase_path.stat().st_size > 100000
+    gen_dir = tmp_path / "badges" / "stylized"
+
+    # Generate into isolated tmp_path (never overwrite live assets/ while parallel xdist workers read them!)
+    generate_all_badges(out_dir=gen_dir)
+    gen_showcase = gen_dir.parent / "badge_showcase.png"
+    assert gen_showcase.exists()
+    assert gen_showcase.stat().st_size > 100000
 
     club_files = sorted(clubs_dir.glob("*.json"))
     assert len(club_files) == 18, f"Expected 18 Bundesliga clubs, got {len(club_files)}"
@@ -1018,12 +1021,15 @@ def test_stylized_badges_generation_and_files_exist():
         assert "badge_shape" in cdata, f"{cid} missing badge_shape"
         assert "badge_code" in cdata, f"{cid} missing badge_code"
         assert cdata["badge_shape"] in ("shield", "circle", "diamond", "banner")
-        
-        badge_path = stylized_dir / f"{cid}.png"
-        assert badge_path.exists(), f"Stylized badge missing for {cid}"
-        with Image.open(badge_path) as im:
+
+        gen_badge_path = gen_dir / f"{cid}.png"
+        assert gen_badge_path.exists(), f"Generated stylized badge missing for {cid}"
+        with Image.open(gen_badge_path) as im:
             assert im.size == (512, 512)
             assert im.mode == "RGBA"
+
+        live_badge_path = stylized_dir / f"{cid}.png"
+        assert live_badge_path.exists(), f"Live stylized badge missing for {cid}"
 
 
 def test_resolve_club_logo_path_badge_mode_switch():

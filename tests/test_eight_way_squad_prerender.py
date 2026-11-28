@@ -33,6 +33,7 @@ def test_index_html_has_all_eight_cameras_in_prerender_form():
         assert f"'{cam}'" in index_html, f"Camera '{cam}' missing in index.html pre-render list"
 
 
+@pytest.mark.slow
 @pytest.mark.anyio
 async def test_api_action_library_audit_with_custom_cameras():
     """Verifies that GET /api/v1/action_library/audit accurately calculates total frames based on cameras param."""

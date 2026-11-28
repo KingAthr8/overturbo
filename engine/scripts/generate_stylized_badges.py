@@ -412,11 +412,12 @@ def generate_badge_for_club(club_id: str, out_dir: Path = OUTPUT_BADGES_DIR) -> 
     return target_path
 
 
-def generate_all_badges(out_dir: Path = OUTPUT_BADGES_DIR) -> List[Path]:
+def generate_all_badges(out_dir: Path = OUTPUT_BADGES_DIR, showcase_file: Optional[Path] = None) -> List[Path]:
     """
     Generates stylized luxury badges for all clubs found in config/clubs/*.json
     and automatically builds the showcase sheet.
     """
+    out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     generated = []
 
@@ -426,8 +427,11 @@ def generate_all_badges(out_dir: Path = OUTPUT_BADGES_DIR) -> List[Path]:
         generated.append(p)
         print(f"  [OK] Generated luxury stylized badge: {cid} -> {p.name}")
 
-    # Keep showcase sheet in sync
-    build_showcase_sheet(badges_dir=out_dir)
+    # Keep showcase sheet in sync (isolated under out_dir.parent when custom out_dir is passed)
+    target_showcase = showcase_file if showcase_file is not None else (
+        SHOWCASE_PATH if out_dir.resolve() == OUTPUT_BADGES_DIR.resolve() else out_dir.parent / "badge_showcase.png"
+    )
+    build_showcase_sheet(badges_dir=out_dir, out_file=target_showcase)
 
     return generated
 
