@@ -1,0 +1,206 @@
+{
+  "schema_version": 1,
+  "mesh_name": "Player_01",
+  "blend_file": "blender/player.blend",
+  "material_name": "HRN_Master_MASK",
+  "uv_layer": "UV-Map",
+  "canvas_size": [
+    1024,
+    1024
+  ],
+  "uv_flip_v": true,
+  "shader_uv_transform": {
+    "center_in": [
+      0.4925,
+      0.38
+    ],
+    "scale_x": 1.0,
+    "scale_y": 1.0,
+    "offset_y": 0.0,
+    "center_out": [
+      0.4925,
+      0.39
+    ]
+  },
+  "symmetry": {
+    "axis_x": 520.28,
+    "canvas_center_x": 512.0,
+    "offset_from_512_px": 8.28,
+    "raw_mesh_max_pair_x_asym_px": 4.01,
+    "raw_mesh_max_pair_y_asym_px": 10.46,
+    "calibrated_max_pair_x_asym_px": 0.0,
+    "calibrated_max_pair_y_asym_px": 0.0
+  },
+  "landmarks": {
+    "nose_bridge": [
+      520.28,
+      553.85
+    ],
+    "nose_tip": [
+      520.28,
+      630.78
+    ],
+    "nose_bottom": [
+      520.28,
+      659.65
+    ],
+    "mouth_top": [
+      520.28,
+      699.26
+    ],
+    "mouth_center": [
+      520.28,
+      723.09
+    ],
+    "mouth_bottom": [
+      520.28,
+      748.79
+    ],
+    "chin_bottom": [
+      520.28,
+      843.97
+    ],
+    "left_eye_center": [
+      443.72,
+      559.4
+    ],
+    "right_eye_center": [
+      596.85,
+      559.4
+    ],
+    "left_eye_inner": [
+      483.43,
+      562.99
+    ],
+    "right_eye_inner": [
+      557.13,
+      562.99
+    ],
+    "left_eye_outer": [
+      404.0,
+      558.81
+    ],
+    "right_eye_outer": [
+      636.56,
+      558.81
+    ],
+    "nose_wing_left": [
+      476.12,
+      646.66
+    ],
+    "nose_wing_right": [
+      564.44,
+      646.66
+    ],
+    "mouth_left": [
+      454.24,
+      721.73
+    ],
+    "mouth_right": [
+      586.32,
+      721.73
+    ],
+    "eyebrow_left_mid": [
+      439.95,
+      526.27
+    ],
+    "eyebrow_right_mid": [
+      600.61,
+      526.27
+    ],
+    "cheek_left": [
+      410.89,
+      615.46
+    ],
+    "cheek_right": [
+      629.67,
+      615.46
+    ]
+  },
+  "raw_measured_landmarks": {
+    "left_eye_center": [
+      437.32,
+      555.31
+    ],
+    "left_eye_inner": [
+      485.22,
+      559.79
+    ],
+    "left_eye_outer": [
+      403.43,
+      556.7
+    ],
+    "right_eye_center": [
+      601.3,
+      559.16
+    ],
+    "right_eye_inner": [
+      558.92,
+      566.19
+    ],
+    "right_eye_outer": [
+      635.98,
+      560.92
+    ],
+    "nose_bridge": [
+      516.34,
+      553.85
+    ],
+    "nose_tip": [
+      521.29,
+      630.78
+    ],
+    "nose_wing_left": [
+      477.1,
+      634.66
+    ],
+    "nose_wing_right": [
+      565.41,
+      641.36
+    ],
+    "nose_bottom": [
+      522.05,
+      659.65
+    ],
+    "mouth_left": [
+      450.23,
+      721.2
+    ],
+    "mouth_right": [
+      582.31,
+      722.26
+    ],
+    "mouth_top": [
+      518.03,
+      699.26
+    ],
+    "mouth_bottom": [
+      516.81,
+      748.79
+    ],
+    "mouth_center": [
+      508.63,
+      723.09
+    ],
+    "chin_bottom": [
+      513.2,
+      843.97
+    ],
+    "eyebrow_left_mid": [
+      441.42,
+      526.49
+    ],
+    "eyebrow_right_mid": [
+      602.07,
+      526.04
+    ],
+    "cheek_left": [
+      408.57,
+      610.23
+    ],
+    "cheek_right": [
+      627.35,
+      620.7
+    ]
+  }
+}

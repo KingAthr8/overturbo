@@ -1,0 +1,608 @@
+"""
+engine/blender_core/face_uv_warper.py
+
+Paket L1: Elastischer 2-Stufen-Landmark-Warp auf die exakte Blender Base-Head-UV-Map (SSOT).
+
+Architektur:
+  1. Laedt die kalibrierten 1024x1024-UV-Zielkoordinaten aus `config/engine/head_uv_landmarks.json`
+     (extrahiert direkt aus `Player_01` + `HRN_Master_MASK` in `blender/player.blend`).
+  2. Erkennt 468/478 Gesichts-Landmarks via MediaPipe (`FaceLandmarker` Tasks API in MediaPipe 1.x
+     oder `mp.solutions.face_mesh` Legacy-Fallback) mit sauberem Fallback auf MTCNN-5-Punkt.
+  3. Stufe 1 (Globale Similarity-Ausrichtung): isotrope Skalierung + Rotation + Translation
+     anhand starrer Schaedel-Anker (Augen + Nasenwurzel), damit Kopfform, Stirn & Haare
+     natuerlich proportioniert bleiben.
+  4. Stufe 2 (Lokaler Thin-Plate-Spline RBF-Warp via `scipy.interpolate.RBFInterpolator` + `cv2.remap`):
+     - Zieht Augen, Nasenruecken, Nasenspitze, Nasenfluegel, Subnasale, Mund & Kinn praezise
+       (< 1.5 px) auf die 3D-UV-Zielkoordinaten.
+     - Aeusserer Zero-Displacement-Ankerring (Canvas-Raender + aeusseres Gesichts-Oval) laesst das
+       Verschiebungsfeld ausserhalb des Gesichts glatt auf 0 abklingen (kein Haar-/Nacken-Verzug).
+     - Blitzschnelle Berechnung auf 256x256-Gitter + bikubisches Upscaling auf 1024x1024 (< 0.15 s).
+"""
+from __future__ import annotations
+
+import json
+import math
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
+
+import cv2
+import numpy as np
+from scipy.interpolate import RBFInterpolator
+
+ROOT_DIR = Path(__file__).resolve().parents[2]
+DEFAULT_LANDMARKS_JSON = ROOT_DIR / "config" / "engine" / "head_uv_landmarks.json"
+DEFAULT_MEDIAPIPE_MODEL = ROOT_DIR / "assets" / "models" / "face_landmarker.task"
+
+# Pflicht-Anker, die im SSOT JSON vorhanden sein muessen
+REQUIRED_SSOT_LANDMARKS: Tuple[str, ...] = (
+    "left_eye_center",
+    "left_eye_inner",
+    "left_eye_outer",
+    "right_eye_center",
+    "right_eye_inner",
+    "right_eye_outer",
+    "nose_bridge",
+    "nose_tip",
+    "nose_wing_left",
+    "nose_wing_right",
+    "nose_bottom",
+    "mouth_left",
+    "mouth_right",
+    "mouth_top",
+    "mouth_bottom",
+    "mouth_center",
+    "chin_bottom",
+)
+
+# 17 hochpraezise Kern-Anker fuer den lokalen TPS-Warp (1:1 anatomische Entsprechung ohne Brauen-/Wangen-Pinching)
+CORE_WARP_ANCHORS: Tuple[str, ...] = REQUIRED_SSOT_LANDMARKS
+
+# Starre Schaedel-Anker fuer Stufe 1 (globale Similarity-Ausrichtung)
+STAGE1_ANCHOR_WEIGHTS: Dict[str, float] = {
+    "left_eye_center": 2.0,
+    "right_eye_center": 2.0,
+    "left_eye_outer": 1.2,
+    "right_eye_outer": 1.2,
+    "left_eye_inner": 1.0,
+    "right_eye_inner": 1.0,
+    "nose_bridge": 1.8,
+}
+
+# Singleton-Cache fuer den MediaPipe FaceLandmarker (schneller Batch-Betrieb)
+_MEDIAPIPE_LANDMARKER_CACHE: Dict[str, Any] = {}
+
+
+# ---------------------------------------------------------------------------
+# 1. SSOT laden
+# ---------------------------------------------------------------------------
+
+def load_head_uv_landmarks(json_path: Optional[Path | str] = None) -> Dict[str, Any]:
+    """Laedt die kalibrierte Base-Head UV-Landmark-SSOT JSON."""
+    p = Path(json_path) if json_path is not None else DEFAULT_LANDMARKS_JSON
+    if not p.is_file():
+        raise FileNotFoundError(
+            f"Head-UV-Landmark-SSOT nicht gefunden: {p}. "
+            "Bitte `engine/scripts/extract_head_uv_landmarks.py` ausfuehren."
+        )
+    data = json.loads(p.read_text(encoding="utf-8"))
+    lms = data.get("landmarks") or {}
+    missing = [k for k in REQUIRED_SSOT_LANDMARKS if k not in lms]
+    if missing:
+        raise ValueError(f"Unvollstaendige Head-UV-Landmark-SSOT ({p}): fehlende Anker {missing}")
+    return data
+
+
+# ---------------------------------------------------------------------------
+# 2. Landmark-Erkennung (MediaPipe 468/478 primaer + MTCNN Fallback)
+# ---------------------------------------------------------------------------
+
+def _extract_named_landmarks_from_mp(lm_seq: Sequence[Any], img_w: int, img_h: int) -> Dict[str, Tuple[float, float]]:
+    """
+    Mappt MediaPipe 468/478-Punkte auf die kanonischen SSOT-Ankernamen (Bildkoordinaten:
+    `left_*` = Bildlinks / Subjekt-Rechts, `right_*` = Bildrechts / Subjekt-Links).
+    """
+    def _pt(idx: int) -> Tuple[float, float]:
+        p = lm_seq[idx]
+        return float(p.x) * float(img_w), float(p.y) * float(img_h)
+
+    def _mid(i1: int, i2: int) -> Tuple[float, float]:
+        x1, y1 = _pt(i1)
+        x2, y2 = _pt(i2)
+        return 0.5 * (x1 + x2), 0.5 * (y1 + y2)
+
+    le_out = _pt(33)
+    le_in = _pt(133)
+    le_lid_mid = _mid(159, 145)
+    # Blickrichtungs-unabhaengige Augenmitte (X mittig zwischen Winkeln, Y mittig zwischen Lidern)
+    le_ctr = (0.5 * (le_out[0] + le_in[0]), le_lid_mid[1])
+
+    re_in = _pt(362)
+    re_out = _pt(263)
+    re_lid_mid = _mid(386, 374)
+    re_ctr = (0.5 * (re_in[0] + re_out[0]), re_lid_mid[1])
+
+    # Nasenspitze: Pronasale (4) mit leichtem Gewicht auf untere Spitze (1) fuer exakte 3D-Peak-Deckung
+    p4 = _pt(4)
+    p1 = _pt(1)
+    nose_tip = (0.75 * p4[0] + 0.25 * p1[0], 0.75 * p4[1] + 0.25 * p1[1])
+
+    return {
+        "left_eye_outer": le_out,
+        "left_eye_inner": le_in,
+        "left_eye_center": le_ctr,
+        "right_eye_inner": re_in,
+        "right_eye_outer": re_out,
+        "right_eye_center": re_ctr,
+        "nose_bridge": _pt(168),
+        "nose_tip": nose_tip,
+        "nose_wing_left": _pt(129),
+        "nose_wing_right": _pt(358),
+        "nose_bottom": _pt(2),
+        "mouth_left": _pt(61),
+        "mouth_right": _pt(291),
+        "mouth_top": _pt(0),
+        "mouth_bottom": _pt(17),
+        "mouth_center": _mid(13, 14),
+        "chin_bottom": _pt(152),
+        "eyebrow_left_mid": _mid(105, 66),
+        "eyebrow_right_mid": _mid(334, 296),
+    }
+
+
+def _detect_with_mediapipe(
+    img_rgb: np.ndarray,
+    model_path: Optional[Path | str] = None,
+) -> Optional[Dict[str, Tuple[float, float]]]:
+    """Erkennt 468/478 Landmarks via MediaPipe Tasks API (1.x) oder Legacy FaceMesh."""
+    try:
+        import mediapipe as mp
+    except ImportError:
+        return None
+
+    img_h, img_w = img_rgb.shape[:2]
+    rgb_c = np.ascontiguousarray(img_rgb[:, :, :3], dtype=np.uint8)
+
+    # Pfad A: Moderne MediaPipe Tasks API (mediapipe >= 0.10 / 1.x)
+    if hasattr(mp, "tasks"):
+        eff_model = Path(model_path) if model_path is not None else DEFAULT_MEDIAPIPE_MODEL
+        if eff_model.is_file():
+            try:
+                from mediapipe.tasks import python as mp_python
+                from mediapipe.tasks.python import vision
+
+                cache_key = str(eff_model.resolve())
+                landmarker = _MEDIAPIPE_LANDMARKER_CACHE.get(cache_key)
+                if landmarker is None:
+                    opts = vision.FaceLandmarkerOptions(
+                        base_options=mp_python.BaseOptions(model_asset_path=cache_key),
+                        num_faces=1,
+                        min_face_detection_confidence=0.35,
+                        min_face_presence_confidence=0.35,
+                    )
+                    landmarker = vision.FaceLandmarker.create_from_options(opts)
+                    _MEDIAPIPE_LANDMARKER_CACHE[cache_key] = landmarker
+
+                mp_img = mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb_c)
+                res = landmarker.detect(mp_img)
+                if res and res.face_landmarks:
+                    return _extract_named_landmarks_from_mp(res.face_landmarks[0], img_w, img_h)
+            except Exception as e:
+                print(f"   [WARPER][WARN] MediaPipe Tasks FaceLandmarker fehlgeschlagen ({e})")
+
+    # Pfad B: Legacy mp.solutions.face_mesh (falls in aelterer Umgebung installiert)
+    if hasattr(mp, "solutions") and hasattr(mp.solutions, "face_mesh"):
+        try:
+            with mp.solutions.face_mesh.FaceMesh(
+                static_image_mode=True,
+                max_num_faces=1,
+                refine_landmarks=True,
+                min_detection_confidence=0.4,
+            ) as fm:
+                res = fm.process(rgb_c)
+                if res and res.multi_face_landmarks:
+                    return _extract_named_landmarks_from_mp(
+                        res.multi_face_landmarks[0].landmark, img_w, img_h
+                    )
+        except Exception as e:
+            print(f"   [WARPER][WARN] MediaPipe Legacy FaceMesh fehlgeschlagen ({e})")
+
+    return None
+
+
+def extract_mtcnn_fallback_landmarks(mtcnn_face_info: Optional[Dict[str, Any]]) -> Optional[Dict[str, Tuple[float, float]]]:
+    """Konvertiert MTCNN 5-Punkt-Keypoints in das kanonische Anker-Dictionary."""
+    if not mtcnn_face_info:
+        return None
+    kp = mtcnn_face_info.get("keypoints") or {}
+    if not kp:
+        return None
+
+    out: Dict[str, Tuple[float, float]] = {}
+    mapping = {
+        "left_eye": "left_eye_center",
+        "right_eye": "right_eye_center",
+        "nose": "nose_tip",
+        "mouth_left": "mouth_left",
+        "mouth_right": "mouth_right",
+    }
+    for src_k, dst_k in mapping.items():
+        pt = kp.get(src_k)
+        if pt is not None and len(pt) >= 2:
+            x, y = float(pt[0]), float(pt[1])
+            if x > 0.0 or y > 0.0:
+                out[dst_k] = (x, y)
+
+    if "left_eye_center" in out and "right_eye_center" in out:
+        lx, ly = out["left_eye_center"]
+        rx, ry = out["right_eye_center"]
+        out["nose_bridge"] = (0.5 * (lx + rx), 0.5 * (ly + ry))
+    if "mouth_left" in out and "mouth_right" in out:
+        mlx, mly = out["mouth_left"]
+        mrx, mry = out["mouth_right"]
+        out["mouth_center"] = (0.5 * (mlx + mrx), 0.5 * (mly + mry))
+
+    return out if len(out) >= 2 else None
+
+
+def detect_face_landmarks(
+    img_rgb: np.ndarray,
+    mtcnn_face_info: Optional[Dict[str, Any]] = None,
+    model_path: Optional[Path | str] = None,
+) -> Tuple[Optional[Dict[str, Tuple[float, float]]], str]:
+    """
+    Erkennt Gesichts-Landmarks mit MediaPipe (primaer) und MTCNN-5-Punkt als sauberem Fallback.
+    Gibt `(landmarks_dict, source_tag)` zurueck (`'mediapipe'`, `'mtcnn_fallback'` oder `'none'`).
+    """
+    mp_lms = _detect_with_mediapipe(img_rgb, model_path=model_path)
+    if mp_lms:
+        return mp_lms, "mediapipe"
+
+    fb_lms = extract_mtcnn_fallback_landmarks(mtcnn_face_info)
+    if fb_lms:
+        return fb_lms, "mtcnn_fallback"
+
+    return None, "none"
+
+
+# ---------------------------------------------------------------------------
+# 3. Stufe 1: Globale Similarity-Ausrichtung (Umeyama / Procrustes)
+# ---------------------------------------------------------------------------
+
+def compute_weighted_similarity_matrix(
+    src_pts: np.ndarray,
+    dst_pts: np.ndarray,
+    weights: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """
+    Berechnet die gewichtete 2D-Aehnlichkeitstransformation (Umeyama / Procrustes):
+    s * R * x + t (isotrope Skalierung, Rotation, Translation — keine Scherung).
+    """
+    src = np.asarray(src_pts, dtype=np.float64)
+    dst = np.asarray(dst_pts, dtype=np.float64)
+    if weights is None:
+        w = np.ones(len(src), dtype=np.float64)
+    else:
+        w = np.asarray(weights, dtype=np.float64)
+    w_sum = float(np.sum(w))
+    w_norm = w / max(1e-9, w_sum)
+
+    src_c = np.sum(src * w_norm[:, None], axis=0)
+    dst_c = np.sum(dst * w_norm[:, None], axis=0)
+
+    src_d = src - src_c
+    dst_d = dst - dst_c
+
+    H = (src_d * w_norm[:, None]).T @ dst_d
+    U, S, Vt = np.linalg.svd(H)
+    R = Vt.T @ U.T
+    if np.linalg.det(R) < 0.0:
+        Vt[1, :] *= -1.0
+        R = Vt.T @ U.T
+
+    var_src = float(np.sum(w_norm * np.sum(src_d ** 2, axis=1)))
+    scale = float(S[0] + S[1]) / max(1e-6, var_src)
+
+    t = dst_c - scale * (R @ src_c)
+    M = np.zeros((2, 3), dtype=np.float32)
+    M[:2, :2] = (scale * R).astype(np.float32)
+    M[:2, 2] = t.astype(np.float32)
+    return M
+
+
+def _transform_landmarks_affine(
+    landmarks: Dict[str, Tuple[float, float]],
+    M: np.ndarray,
+) -> Dict[str, Tuple[float, float]]:
+    out: Dict[str, Tuple[float, float]] = {}
+    A = M[:2, :2].astype(np.float64)
+    t = M[:2, 2].astype(np.float64)
+    for k, (x, y) in landmarks.items():
+        p = A @ np.array([float(x), float(y)], dtype=np.float64) + t
+        out[k] = (float(p[0]), float(p[1]))
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 4. Stufe 2: Lokaler Thin-Plate-Spline RBF-Warp mit Zero-Displacement-Ring
+# ---------------------------------------------------------------------------
+
+def build_outer_zero_ring(
+    canvas_w: int = 1024,
+    canvas_h: int = 1024,
+    axis_x: float = 520.0,
+    face_cy: float = 630.0,
+    oval_rx: float = 310.0,
+    oval_ry: float = 340.0,
+) -> np.ndarray:
+    """
+    Erzeugt einen aeusseren Zero-Displacement-Ankerring:
+      1. Gleichmaessig verteilte Punkte entlang aller 4 Canvas-Raender
+      2. Elliptischer Sicherheitsring deutlich ausserhalb des Gesichtsovals
+         (Haare, Ohren, Stirn-Oberkante & Nacken bleiben verzerrungsfrei!)
+    """
+    pts: List[Tuple[float, float]] = []
+
+    # 1. Canvas-Raender (alle 128 px inkl. Ecken)
+    xs = np.linspace(0.0, float(canvas_w - 1), 9)
+    ys = np.linspace(0.0, float(canvas_h - 1), 9)
+    for x in xs:
+        pts.append((float(x), 0.0))
+        pts.append((float(x), float(canvas_h - 1)))
+    for y in ys[1:-1]:
+        pts.append((0.0, float(y)))
+        pts.append((float(canvas_w - 1), float(y)))
+
+    # 2. Aeusserer Gesichts-Sicherheitsring (20 Punkte)
+    for idx in range(20):
+        ang = 2.0 * math.pi * float(idx) / 20.0
+        px = axis_x + oval_rx * math.cos(ang)
+        py = face_cy + oval_ry * math.sin(ang)
+        if 20.0 < px < (canvas_w - 20.0) and 20.0 < py < (canvas_h - 20.0):
+            pts.append((float(px), float(py)))
+
+    return np.array(pts, dtype=np.float64)
+
+
+def apply_tps_warp_from_landmarks(
+    stage1_rgb: np.ndarray,
+    src_landmarks: Dict[str, Tuple[float, float]],
+    dst_landmarks: Dict[str, Sequence[float]],
+    anchor_keys: Optional[Iterable[str]] = None,
+    axis_x: float = 520.0,
+    max_displacement_px: float = 85.0,
+    smoothing: float = 0.5,
+    grid_size: int = 256,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """
+    Wendet den lokalen Thin-Plate-Spline-Warp (`RBFInterpolator` + `cv2.remap`) auf das bereits
+    global ausgerichtete `stage1_rgb` an.
+
+    Fuer `cv2.remap` wird das inverse Verschiebungsfeld `f(dst) = src - dst` gefittet, sodass
+    Pixel von `src_landmarks[k]` exakt an `dst_landmarks[k]` im Zielbild landen.
+    """
+    t0 = time.perf_counter()
+    h, w = stage1_rgb.shape[:2]
+    keys = list(anchor_keys) if anchor_keys is not None else list(CORE_WARP_ANCHORS)
+
+    active_keys: List[str] = []
+    dst_list: List[Tuple[float, float]] = []
+    delta_list: List[Tuple[float, float]] = []
+    raw_disps: Dict[str, float] = {}
+    clamped_count = 0
+
+    for k in keys:
+        if k not in src_landmarks or k not in dst_landmarks:
+            continue
+        sx, sy = float(src_landmarks[k][0]), float(src_landmarks[k][1])
+        dx_t, dy_t = float(dst_landmarks[k][0]), float(dst_landmarks[k][1])
+        # Inverse Verschiebung fuer cv2.remap: map(dst) = dst + (src - dst) = src
+        vx = sx - dx_t
+        vy = sy - dy_t
+        mag = math.hypot(vx, vy)
+        raw_disps[k] = round(mag, 2)
+        if mag > max_displacement_px and mag > 1e-6:
+            scale = max_displacement_px / mag
+            vx *= scale
+            vy *= scale
+            clamped_count += 1
+        active_keys.append(k)
+        dst_list.append((dx_t, dy_t))
+        delta_list.append((vx, vy))
+
+    if len(active_keys) < 3:
+        return stage1_rgb.copy(), {
+            "tps_applied": False,
+            "active_anchors": len(active_keys),
+            "reason": "too_few_anchors",
+        }
+
+    # Aeusseren Zero-Displacement-Ankerring hinzufuegen (nur Punkte, die >= 75 px von allen Gesichts-Ankern entfernt sind)
+    ring_all = build_outer_zero_ring(canvas_w=w, canvas_h=h, axis_x=axis_x)
+    face_arr = np.array(dst_list, dtype=np.float64)
+    ring_filtered: List[np.ndarray] = []
+    for rp in ring_all:
+        min_d = float(np.min(np.linalg.norm(face_arr - rp[None, :], axis=1)))
+        if min_d >= 75.0:
+            ring_filtered.append(rp)
+    ring_arr = np.array(ring_filtered, dtype=np.float64) if ring_filtered else np.zeros((0, 2), dtype=np.float64)
+
+    ctrl_pts = np.vstack([face_arr, ring_arr]) if len(ring_arr) else face_arr
+    ctrl_deltas = (
+        np.vstack([np.array(delta_list, dtype=np.float64), np.zeros((len(ring_arr), 2), dtype=np.float64)])
+        if len(ring_arr)
+        else np.array(delta_list, dtype=np.float64)
+    )
+
+    # TPS-Interpolator fitten (kernel='thin_plate_spline')
+    rbf = RBFInterpolator(ctrl_pts, ctrl_deltas, kernel="thin_plate_spline", smoothing=float(smoothing))
+
+    # Gitter-Evaluation auf reduziertem Raster (256x256) + bikubisches Upscaling auf (w, h)
+    gw = max(64, min(int(grid_size), w))
+    gh = max(64, min(int(grid_size), h))
+    gx = np.linspace(0.0, float(w - 1), gw, dtype=np.float64)
+    gy = np.linspace(0.0, float(h - 1), gh, dtype=np.float64)
+    mesh_x, mesh_y = np.meshgrid(gx, gy)
+    query_pts = np.column_stack([mesh_x.ravel(), mesh_y.ravel()])
+
+    pred_deltas = rbf(query_pts)
+    dx_low = pred_deltas[:, 0].reshape(gh, gw).astype(np.float32)
+    dy_low = pred_deltas[:, 1].reshape(gh, gw).astype(np.float32)
+
+    if (gw, gh) != (w, h):
+        dx_full = cv2.resize(dx_low, (w, h), interpolation=cv2.INTER_CUBIC)
+        dy_full = cv2.resize(dy_low, (w, h), interpolation=cv2.INTER_CUBIC)
+    else:
+        dx_full = dx_low
+        dy_full = dy_low
+
+    # Sanftes Sicherheits-Clamping des gesamten Feldes gegen Ueberschwinger
+    field_cap = float(max_displacement_px) * 1.15
+    dx_full = np.clip(dx_full, -field_cap, field_cap)
+    dy_full = np.clip(dy_full, -field_cap, field_cap)
+
+    base_x, base_y = np.meshgrid(
+        np.arange(w, dtype=np.float32),
+        np.arange(h, dtype=np.float32),
+    )
+    map_x = base_x + dx_full
+    map_y = base_y + dy_full
+
+    warped_rgb = cv2.remap(
+        stage1_rgb,
+        map_x,
+        map_y,
+        interpolation=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_REPLICATE,
+    )
+
+    # Restfehler an den Gesichts-Ankern + Rand-Stabilitaet auswerten
+    eval_face = rbf(face_arr)
+    target_deltas = np.array(delta_list, dtype=np.float64)
+    anchor_residuals = np.linalg.norm(eval_face - target_deltas, axis=1)
+    border_disp_max = float(
+        max(
+            np.max(np.abs(dx_full[0, :])),
+            np.max(np.abs(dx_full[-1, :])),
+            np.max(np.abs(dy_full[:, 0])),
+            np.max(np.abs(dy_full[:, -1])),
+        )
+    )
+
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    diag = {
+        "tps_applied": True,
+        "active_anchors": len(active_keys),
+        "ring_anchors": int(len(ring_arr)),
+        "clamped_anchors": clamped_count,
+        "max_input_displacement_px": round(max(raw_disps.values()) if raw_disps else 0.0, 2),
+        "max_anchor_residual_px": round(float(np.max(anchor_residuals)), 3),
+        "mean_anchor_residual_px": round(float(np.mean(anchor_residuals)), 3),
+        "border_max_disp_px": round(border_disp_max, 3),
+        "elapsed_ms": round(elapsed_ms, 1),
+        "per_anchor_displacement_px": raw_disps,
+    }
+    return warped_rgb, diag
+
+
+# ---------------------------------------------------------------------------
+# 5. Oeffentliche 2-Stufen-Hauptfunktion fuer team_cropper.py
+# ---------------------------------------------------------------------------
+
+def align_face_elastic_to_uv(
+    img_rgb: np.ndarray,
+    mtcnn_face_info: Optional[Dict[str, Any]] = None,
+    landmarks_json_path: Optional[Path | str] = None,
+    model_path: Optional[Path | str] = None,
+    detected_landmarks: Optional[Dict[str, Tuple[float, float]]] = None,
+    max_displacement_px: float = 85.0,
+    smoothing: float = 0.5,
+) -> Tuple[np.ndarray, Dict[str, Any]]:
+    """
+    Fuehrt die vollstaendige 2-Stufen-Ausrichtung (Globale Similarity + Lokaler TPS-Warp)
+    auf die Blender Base-Head UV-Map durch.
+
+    Parameter `detected_landmarks` erlaubt Offline-Unit-Tests ohne MediaPipe/MTCNN-Aufruf.
+    Gibt `(aligned_1024_rgb, diagnostics_dict)` zurueck.
+    """
+    t_total = time.perf_counter()
+    ssot = load_head_uv_landmarks(landmarks_json_path)
+    dst_lms: Dict[str, List[float]] = ssot["landmarks"]
+    canvas_w, canvas_h = int(ssot["canvas_size"][0]), int(ssot["canvas_size"][1])
+    axis_x = float((ssot.get("symmetry") or {}).get("axis_x", 512.0))
+
+    if detected_landmarks is not None:
+        src_lms = {k: (float(v[0]), float(v[1])) for k, v in detected_landmarks.items()}
+        detector_used = "injected"
+    else:
+        src_lms, detector_used = detect_face_landmarks(
+            img_rgb,
+            mtcnn_face_info=mtcnn_face_info,
+            model_path=model_path,
+        )
+
+    if not src_lms:
+        # Letzter Fallback: mittig skalieren ohne Crash
+        resized = cv2.resize(img_rgb, (canvas_w, canvas_h), interpolation=cv2.INTER_CUBIC)
+        return resized, {
+            "mode": "elastic",
+            "detector": "none",
+            "tps_applied": False,
+            "reason": "no_face_landmarks_detected",
+        }
+
+    # --- STUFE 1: Globale Similarity-Ausrichtung anhand Augen & Nasenwurzel ---
+    s1_src: List[Tuple[float, float]] = []
+    s1_dst: List[Tuple[float, float]] = []
+    s1_w: List[float] = []
+
+    for k, w_val in STAGE1_ANCHOR_WEIGHTS.items():
+        if k in src_lms and k in dst_lms:
+            s1_src.append(src_lms[k])
+            s1_dst.append((float(dst_lms[k][0]), float(dst_lms[k][1])))
+            s1_w.append(w_val)
+
+    # Falls nur sehr wenige Stufe-1-Anker vorhanden sind (z. B. reiner 5-Punkt-Fallback), Nase dazunehmen
+    if len(s1_src) < 3 and "nose_tip" in src_lms and "nose_tip" in dst_lms:
+        s1_src.append(src_lms["nose_tip"])
+        s1_dst.append((float(dst_lms["nose_tip"][0]), float(dst_lms["nose_tip"][1])))
+        s1_w.append(1.5)
+
+    if len(s1_src) >= 2:
+        M = compute_weighted_similarity_matrix(
+            np.array(s1_src, dtype=np.float64),
+            np.array(s1_dst, dtype=np.float64),
+            np.array(s1_w, dtype=np.float64),
+        )
+    else:
+        M = np.float32([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0]])
+
+    stage1_rgb = cv2.warpAffine(
+        img_rgb,
+        M,
+        (canvas_w, canvas_h),
+        flags=cv2.INTER_CUBIC,
+        borderMode=cv2.BORDER_CONSTANT,
+        borderValue=(255, 255, 255),
+    )
+    stage1_lms = _transform_landmarks_affine(src_lms, M)
+
+    # --- STUFE 2: Lokaler Thin-Plate-Spline RBF-Warp ---
+    warped_rgb, tps_diag = apply_tps_warp_from_landmarks(
+        stage1_rgb=stage1_rgb,
+        src_landmarks=stage1_lms,
+        dst_landmarks=dst_lms,
+        anchor_keys=CORE_WARP_ANCHORS,
+        axis_x=axis_x,
+        max_displacement_px=max_displacement_px,
+        smoothing=smoothing,
+    )
+
+    diag: Dict[str, Any] = {
+        "mode": "elastic",
+        "detector": detector_used,
+        "stage1_anchors": len(s1_src),
+        "total_elapsed_ms": round((time.perf_counter() - t_total) * 1000.0, 1),
+        **tps_diag,
+    }
+    return warped_rgb, diag

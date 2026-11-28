@@ -457,6 +457,7 @@ def update_or_create_player_config(
     hair_type: str,
     hair_hex: str = "#1A1A1A",
     force_hair: bool = False,
+    preserve_existing_colors: bool = False,
     custom_height_cm: int = None,
     custom_number: int = None,
     custom_role: str = None,
@@ -552,6 +553,20 @@ def update_or_create_player_config(
         else:
             determined_body_type = "standard"
 
+    # Bestehende manuelle Farben im [SKIP-FAST]-Pfad (preserve_existing_colors=True) schuetzen!
+    existing_skin_hex = (
+        existing_cfg.get("skin", {}).get("tint_hex")
+        if isinstance(existing_cfg.get("skin"), dict)
+        else None
+    )
+    existing_hair_hex = (
+        existing_cfg.get("hair", {}).get("tint_hex")
+        if isinstance(existing_cfg.get("hair"), dict)
+        else None
+    )
+    eff_skin_hex = existing_skin_hex if (preserve_existing_colors and existing_skin_hex) else skin_hex
+    eff_hair_hex = existing_hair_hex if (preserve_existing_colors and existing_hair_hex) else hair_hex
+
     # Saubere Standard-Struktur (SSOT)
     new_cfg = {
         "player_id": existing_cfg.get("player_id", player_name),
@@ -566,17 +581,17 @@ def update_or_create_player_config(
         "strong_foot": determined_foot,
         "face_texture": face_rel_path,
         "skin": {
-            "tint_hex": skin_hex
+            "tint_hex": eff_skin_hex
         },
         "hair": {
             "type": final_hair_type,
-            "tint_hex": hair_hex
+            "tint_hex": eff_hair_hex
         },
         "gloves": existing_cfg.get("gloves", {
-            "tint_hex": "#000000" if is_gk else skin_hex
+            "tint_hex": "#000000" if is_gk else eff_skin_hex
         }),
         "hands": existing_cfg.get("hands", {
-            "tint_hex": "#000000" if is_gk else skin_hex
+            "tint_hex": "#000000" if is_gk else eff_skin_hex
         }),
         "shoes": existing_cfg.get("shoes", {
             "tint_hex": "#000000"
@@ -589,14 +604,18 @@ def update_or_create_player_config(
             new_cfg[k] = v
 
     if "skin" in existing_cfg and isinstance(existing_cfg["skin"], dict):
-        new_cfg["skin"]["tint_hex"] = skin_hex
+        if not (preserve_existing_colors and existing_skin_hex):
+            new_cfg["skin"]["tint_hex"] = eff_skin_hex
     if "gloves" in existing_cfg and isinstance(existing_cfg["gloves"], dict):
-        new_cfg["gloves"]["tint_hex"] = "#000000" if is_gk else skin_hex
+        if not (preserve_existing_colors and existing_cfg["gloves"].get("tint_hex")):
+            new_cfg["gloves"]["tint_hex"] = "#000000" if is_gk else eff_skin_hex
     if "hands" in existing_cfg and isinstance(existing_cfg["hands"], dict):
-        new_cfg["hands"]["tint_hex"] = "#000000" if is_gk else skin_hex
+        if not (preserve_existing_colors and existing_cfg["hands"].get("tint_hex")):
+            new_cfg["hands"]["tint_hex"] = "#000000" if is_gk else eff_skin_hex
     if "hair" in existing_cfg and isinstance(existing_cfg["hair"], dict):
         new_cfg["hair"]["type"] = final_hair_type
-        new_cfg["hair"]["tint_hex"] = hair_hex
+        if not (preserve_existing_colors and existing_hair_hex):
+            new_cfg["hair"]["tint_hex"] = eff_hair_hex
 
     # 1. Speichern in leagues/<league>/<club>/configs/players/ (neue Primär-Struktur)
     if os.path.isdir(os.path.join(LEAGUES_DIR, league_name, club_subdir)):
@@ -859,6 +878,7 @@ def process_portrait(
     club_name: str = "",
     league_name: str = "bundesliga",
     force: bool = False,
+    align_mode: str = "elastic",
     custom_height_cm: int = None,
     custom_number: int = None,
     custom_role: str = None,
@@ -892,24 +912,27 @@ def process_portrait(
             if not os.path.exists(cfg_path):
                 cfg_path = os.path.join(PLAYERS_CONFIG_DIR, club_name, f"{player_name}.json")
             
-            # Hautfarbe direkt aus der UV-Kopftextur (Stirn/Nase) ermitteln
+            # Hautfarbe & Haarfarbe: bestehende manuelle Werte aus der Config im [SKIP-FAST]-Pfad bewahren!
             skin_hex = extract_skin_from_aligned_texture(aligned_rgb)
-            existing_hair_type = None
+            hair_hex = extract_hair_color(aligned_rgb, skin_hex=skin_hex)
             if os.path.exists(cfg_path):
                 with open(cfg_path, "r", encoding="utf-8") as f:
                     cfg_data = json.load(f)
-                    existing_hair_type = cfg_data.get("hair", {}).get("type")
+                    if isinstance(cfg_data.get("skin"), dict) and cfg_data["skin"].get("tint_hex"):
+                        skin_hex = cfg_data["skin"]["tint_hex"]
+                    if isinstance(cfg_data.get("hair"), dict) and cfg_data["hair"].get("tint_hex"):
+                        hair_hex = cfg_data["hair"]["tint_hex"]
 
             predicted_hair, stats = predict_hair_archetype(aligned_rgb, skin_hex=skin_hex)
-            hair_hex = extract_hair_color(aligned_rgb, skin_hex=skin_hex)
             
-            # Config aktualisieren (migriert Legacy-IDs & synchronisiert Größe)
+            # Config aktualisieren (migriert Legacy-IDs & synchronisiert Größe, bewahrt manuelle Farben!)
             final_hair, final_height = update_or_create_player_config(
                 player_name,
                 club_name,
                 skin_hex,
                 predicted_hair,
                 hair_hex=hair_hex,
+                preserve_existing_colors=True,
                 custom_height_cm=custom_height_cm,
                 custom_number=custom_number,
                 custom_role=custom_role,
@@ -943,23 +966,44 @@ def process_portrait(
         print(f"[ERROR] Konnte Bilddatei nicht laden ({img_path}): {e}")
         return None
         
-    detector = get_detector()
-    faces = detector.detect_faces(img_rgb)
-    
-    if not faces:
-        print(f"[WARN] Kein Gesicht gefunden bei: {player_name}")
-        return None
-        
-    main_face = max(faces, key=lambda f: f['box'][2] * f['box'][3])
-    
-    # 1. Hautfarbe erkennen
-    skin_hex = extract_skin_color(img_rgb, main_face)
-    print(f"   [SKIN] Erkannte Hautfarbe fuer {player_name}: {skin_hex}")
+    eff_align_mode = str(align_mode or "elastic").strip().lower()
+    if eff_align_mode not in ("elastic", "rigid"):
+        eff_align_mode = "elastic"
 
-    # 2. Exakte UV-Map Landmark-Ausrichtung
-    print(f"   [ALIGN] Richte Gesichts-Landmarks exakt auf Blender UV-Map aus...")
-    aligned_rgb = align_face_to_uv(img_rgb, main_face)
-    
+    main_face = None
+    if eff_align_mode == "elastic":
+        from engine.blender_core.face_uv_warper import align_face_elastic_to_uv
+
+        print(f"   [ALIGN-ELASTIC] 2-Stufen-TPS-Ausrichtung auf Blender Base-Head UV-SSOT...")
+        aligned_rgb, warp_diag = align_face_elastic_to_uv(img_rgb)
+        if warp_diag.get("detector") == "none":
+            # Sauberer Fallback auf MTCNN-5-Punkt, falls MediaPipe kein Gesicht erkennt
+            detector = get_detector()
+            faces = detector.detect_faces(img_rgb)
+            if not faces:
+                print(f"[WARN] Kein Gesicht gefunden bei: {player_name}")
+                return None
+            main_face = max(faces, key=lambda f: f['box'][2] * f['box'][3])
+            aligned_rgb, warp_diag = align_face_elastic_to_uv(img_rgb, mtcnn_face_info=main_face)
+        print(
+            f"   [ALIGN-ELASTIC] OK ({warp_diag.get('detector')}, "
+            f"anchors={warp_diag.get('active_anchors', 0)}, "
+            f"max_disp={warp_diag.get('max_input_displacement_px', 0)}px, "
+            f"res={warp_diag.get('max_anchor_residual_px', 0)}px, "
+            f"{warp_diag.get('total_elapsed_ms', 0)}ms)"
+        )
+    else:
+        detector = get_detector()
+        faces = detector.detect_faces(img_rgb)
+        if not faces:
+            print(f"[WARN] Kein Gesicht gefunden bei: {player_name}")
+            return None
+        main_face = max(faces, key=lambda f: f['box'][2] * f['box'][3])
+        skin_hex_raw = extract_skin_color(img_rgb, main_face)
+        print(f"   [SKIN] Erkannte Hautfarbe fuer {player_name}: {skin_hex_raw}")
+        print(f"   [ALIGN-RIGID] Richte Gesichts-Landmarks starr (Legacy 5-Punkt) auf UV-Map aus...")
+        aligned_rgb = align_face_to_uv(img_rgb, main_face)
+
     # 2b. Hautfarbe direkt aus UV-ausgerichteter Kopftextur verfeinern (Stirn/Nase ohne Bart & Trikot)
     skin_hex = extract_skin_from_aligned_texture(aligned_rgb)
     print(f"   [SKIN-UV] Kalibrierte Hautfarbe fuer {player_name}: {skin_hex}")
@@ -1076,7 +1120,8 @@ def run_cropper(
     target_player: str = None,
     auto_done: bool = False,
     force: bool = False,
-    use_ligainsider: bool = False
+    use_ligainsider: bool = False,
+    align_mode: str = "elastic",
 ):
     """
     Hauptverarbeitungsroutine fuer Gesichter und Spielerkonfigurationen.
@@ -1192,7 +1237,8 @@ def run_cropper(
                         player_name=player_name,
                         club_name=club_name,
                         league_name=league,
-                        force=force
+                        force=force,
+                        align_mode=align_mode,
                     )
                     if res:
                         squad_items.append(res)
@@ -1246,7 +1292,8 @@ def run_cropper(
                         player_name=player_name,
                         club_name=club_name,
                         league_name=eff_league,
-                        force=force
+                        force=force,
+                        align_mode=align_mode,
                     )
                     if res:
                         squad_items.append(res)
@@ -1312,6 +1359,12 @@ if __name__ == "__main__":
         action="store_true",
         help="Laedt vor dem Croppen fehlende/aktuelle Bilder & Metadaten live von ligainsider.de herunter",
     )
+    parser.add_argument(
+        "--align-mode",
+        choices=["elastic", "rigid"],
+        default="elastic",
+        help="Gesichts-Alignment: 'elastic' (2-Stufen MediaPipe+TPS SSOT, Default) oder 'rigid' (Legacy 5-Punkt)",
+    )
     args = parser.parse_args()
     target_club = args.club_opt or args.club_pos
     run_cropper(
@@ -1320,5 +1373,6 @@ if __name__ == "__main__":
         target_player=args.player,
         auto_done=args.auto_done,
         force=args.force,
-        use_ligainsider=args.ligainsider
+        use_ligainsider=args.ligainsider,
+        align_mode=args.align_mode,
     )
