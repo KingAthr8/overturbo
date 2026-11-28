@@ -191,10 +191,11 @@ def test_i2_front_view_9_16_wide_shooter_stays_inside_frame():
     cam_track = tl.get("camera_track") or tl.get("camera") or []
     assert len(cam_track) >= 2
 
-    # Finde den gepinnten Kick-Keyframe im Camera-Track
-    pinned_kfs = [kf for kf in cam_track if kf.get("pin_camera") is True]
+    # Finde den gepinnten Kick-Keyframe im Camera-Track (am Schusszeitpunkt t_shot)
+    t_shot_ref = float((tl.get("goal_event") or {}).get("t_shot") or 0.0)
+    pinned_kfs = [kf for kf in cam_track if kf.get("pin_camera") is True and float(kf.get("t", 0.0)) > 0.05]
     assert len(pinned_kfs) >= 1, "Weiter Außen-Schuss in front_view muss am Schusskontakt gepinnt sein!"
-    kick_kf = pinned_kfs[0]
+    kick_kf = min(pinned_kfs, key=lambda k: abs(float(k.get("t", 0.0)) - t_shot_ref)) if t_shot_ref > 0 else pinned_kfs[-1]
     cam_x = float(kick_kf["x"])
     zoom = float(kick_kf.get("zoom", 1.25))
     half_vis_w = ((1440.0 * (9.0 / 16.0)) / zoom) / 2.0
@@ -219,9 +220,10 @@ def test_i2_front_view_9_16_wide_shooter_stays_inside_frame():
     pb_left = convert_sportmonks_goal_to_playbook(g_left, project_root=ROOT)
     tl_left = generate_timeline_from_playbook(pb_left)
     cam_left = tl_left.get("camera_track") or tl_left.get("camera") or []
-    pinned_left = [kf for kf in cam_left if kf.get("pin_camera") is True]
+    t_shot_left = float((tl_left.get("goal_event") or {}).get("t_shot") or 0.0)
+    pinned_left = [kf for kf in cam_left if kf.get("pin_camera") is True and float(kf.get("t", 0.0)) > 0.05]
     assert len(pinned_left) >= 1
-    lkf = pinned_left[0]
+    lkf = min(pinned_left, key=lambda k: abs(float(k.get("t", 0.0)) - t_shot_left)) if t_shot_left > 0 else pinned_left[-1]
     l_cam_x = float(lkf["x"])
     l_half_w = ((1440.0 * (9.0 / 16.0)) / float(lkf.get("zoom", 1.25))) / 2.0
     assert l_cam_x < 1240.0, f"Alter harter 1240-Clamp darf links nicht greifen! cam_x={l_cam_x}"
@@ -337,3 +339,196 @@ def test_i2_penalty_manual_gk_dive_left_override():
     # Display-Overrides bleiben sauber erhalten
     assert pb["player_display_overrides"][pb["cast"]["shooter"]]["name"] == "Kevin Diks"
     assert pb["player_display_overrides"][pb["cast"]["gk"]]["name"] == "Karl Hein"
+
+
+def _sample_cam_key(keys: list[dict], t_sec: float, field: str) -> float:
+    """Lineare Interpolation eines Kamera-Tracks (pos oder zoom) zum Zeitpunkt `t_sec`."""
+    assert keys, f"Leerer Kamera-Track für {field}"
+    ordered = sorted(keys, key=lambda k: float(k["t"]))
+    if t_sec <= float(ordered[0]["t"]):
+        return float(ordered[0][field])
+    if t_sec >= float(ordered[-1]["t"]):
+        return float(ordered[-1][field])
+    for i in range(len(ordered) - 1):
+        t0, t1 = float(ordered[i]["t"]), float(ordered[i + 1]["t"])
+        if t0 <= t_sec <= t1:
+            span = max(1e-6, t1 - t0)
+            u = (t_sec - t0) / span
+            return float(ordered[i][field]) * (1.0 - u) + float(ordered[i + 1][field]) * u
+    return float(ordered[-1][field])
+
+
+def test_i2_5_side_view_9_16_ball_first_camera_and_arthur_layer():
+    """
+    Paket I2.5:
+    OpenPlayPlaybook in side_view (9:16) mit Füllkrug als Tab 1 (p1) am Strafraum
+    und nachträglich ergänztem Arthur als Tab 2 (p2) bei (1581, 935) mit hoher Flanke (`flank`/`cross`):
+      1. Arthur existiert als aktiver Layer ab t=0.0.
+      2. 9:16-Kamera startet Ball-First auf Arthur (mit moderatem Start-Zoom <= 1.08),
+         sodass Arthur bei t=0.0 und beim Flanken-Abspiel mit Randpuffer komplett im Bild steht.
+      3. Spätestens ab Torschuss / Einschlag bleibt das Tor vollständig im 9:16-Bild (H2-Garantie!).
+    """
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "is_away_goal": False,
+        "aspect_ratio": "9:16",
+        "camera_mode": "dynamic",
+        "zoom_strength": 1.80,  # Default-UI-Slider-Wert darf Flankengeber NICHT wegzoomen!
+        "use_eight_way": True,
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen",
+        "defending_team": "vfb_stuttgart",
+        "home_kit": "home",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "ambient_crowd": "full",
+        "is_goal": True,
+        "match_minute": "90+2'",
+        "score": "2:3",
+        "match_context": {
+            "home_team": "werder_bremen",
+            "away_team": "vfb_stuttgart",
+            "home_score": 2,
+            "away_score": 3,
+            "time_str": "90+2'",
+        },
+        "player_display_overrides": {
+            "fullkrug": {"name": "Niclas Füllkrug", "number": 10},
+            "arthur": {"name": "Arthur", "number": 22},
+        },
+        "cast": {
+            "passer": "arthur",
+            "striker": "fullkrug",
+            "defender": "chabot",
+            "gk": "bredlow",
+        },
+        "player_tracks": {
+            # Tab 1: Füllkrug (ursprünglich aus Sportmonks 90+2' Prefill -> carry + tap_in finish)
+            "p1": {
+                "player_id": "fullkrug",
+                "label": "Niclas Füllkrug (#10)",
+                "color": "#00e5ff",
+                "spawn_pos": {"x": 1080, "y": 890},
+                "actions": [
+                    {"action_type": "carry", "speed": 6.5, "target_pos": {"x": 850, "y": 865}},
+                    {
+                        "action_type": "finish",
+                        "finish_type": "tap_in",
+                        "finish_foot": "right",
+                        "finish_target": "goal_right_down",
+                        "outcome": "goal",
+                        "secondary_actor": "gk",
+                    },
+                ],
+            },
+            # Tab 2: Arthur als nachträglich ergänzter Flankengeber rechts außen bei (1581, 935)
+            "p2": {
+                "player_id": "arthur",
+                "label": "Arthur (#22)",
+                "color": "#00e676",
+                "spawn_pos": {"x": 1581, "y": 935},
+                "actions": [
+                    {
+                        "action_type": "flank",
+                        "target_actor": "p1",
+                        "pass_style": "cross",
+                        "flank_type": "high_cross",
+                        "flight_dur": 1.25,
+                        "apex_height": 210,
+                        "target_pos": {"x": 850, "y": 865},
+                        "target_sync": "receiver_run",
+                    }
+                ],
+            },
+        },
+    }
+
+    tl = generate_timeline_from_playbook(pb)
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp_job = generate_composite_job(tl, paths_cfg)
+
+    # 1. Arthur existiert als aktiver Layer ab t=0.0
+    arthur_layers = [
+        L for L in comp_job.get("layers", [])
+        if "arthur" in str(L.get("entity_id", "")).lower() or "arthur" in str(L.get("id", "")).lower()
+    ]
+    assert arthur_layers, "Arthur muss im Composite-Layers-Array vorhanden sein!"
+    min_arthur_t = min(float(L.get("t_start", 99.0)) for L in arthur_layers)
+    assert min_arthur_t <= 0.05, f"Arthur muss ab t=0.0 aktiv sein, startete erst bei t={min_arthur_t}"
+
+    # Ermittle Flanken-Abspielzeitpunkt (Beginn des ersten ball_flight-Segments)
+    ball_prop = next(p for p in tl["props"] if "ball" in str(p.get("prop_id", "")).lower())
+    first_flight = next(
+        (seg for seg in ball_prop["mode_timeline"] if seg.get("prop_mode_id") == "ball_flight"),
+        None,
+    )
+    assert first_flight is not None
+    t_cross_kick = float(first_flight["t_start"])
+    t_goal = float((tl.get("goal_event") or {}).get("t_goal") or 3.0)
+
+    cam_pos = comp_job["camera"]["anim"]["pos"]
+    cam_zoom = comp_job["camera"]["anim"]["zoom"]
+
+    # 2. Bei t=0.0 UND beim Flanken-Abspiel steht Arthur (x=1581) komplett im 9:16-Fenster + moderater Start-Zoom
+    for label, t_check in [("start t=0.0", 0.0), ("cross release", t_cross_kick)]:
+        cx = _sample_cam_key(cam_pos, t_check, "x")
+        cz = _sample_cam_key(cam_zoom, t_check, "zoom")
+        half_w = ((1440.0 * (9.0 / 16.0)) / max(0.5, cz)) / 2.0
+        assert cz <= 1.08, f"Start-Zoom bei langer Flanke ({label}) zu eng: zoom={cz}"
+        assert (cx - half_w + 80.0) <= 1581.0 <= (cx + half_w - 80.0), (
+            f"Arthur (x=1581) bei {label} abgeschnitten! viewport=[{cx - half_w:.1f}, {cx + half_w:.1f}] (cx={cx:.1f}, z={cz:.2f})"
+        )
+
+    # 3. H2-Garantie: Beim Einschlag (t_goal) liegt das Heim-Tor (x~413px) sauber komplett im 9:16-Bild!
+    cx_g = _sample_cam_key(cam_pos, t_goal, "x")
+    cz_g = _sample_cam_key(cam_zoom, t_goal, "zoom")
+    half_w_g = ((1440.0 * (9.0 / 16.0)) / max(0.5, cz_g)) / 2.0
+    assert (cx_g - half_w_g) <= 370.0 and 460.0 <= (cx_g + half_w_g), (
+        f"H2-Tor-Framing bei t_goal gebrochen! viewport=[{cx_g - half_w_g:.1f}, {cx_g + half_w_g:.1f}]"
+    )
+
+    # Bonus-Check: Füllkrugs auf ~13-14m verschobener tap_in ohne Rebound darf NICHT 'ABSTAUBER' heißen!
+    ge = tl.get("goal_event") or {}
+    assert float(ge.get("distance_m", 0.0)) > 7.5
+    assert str(ge.get("finish_label", "")).upper() != "ABSTAUBER"
+
+
+def test_i2_5_closeup_finish_label_not_abstauber_for_non_rebound_distance():
+    """
+    Paket I2.5:
+    Wenn distance_m > 7.5 und kein Rebound vorliegt, darf `calculate_goal_distance_and_finish_label`
+    (und damit die Close-Up-Torkarte) niemals ein veraltetes 'ABSTAUBER'-Label anzeigen.
+    """
+    from engine.pipeline.resolvers.ui_resolver import calculate_goal_distance_and_finish_label
+
+    # Fall 1: 13.7m ohne Rebound (z. B. nach manuellem Verschieben aus Sportmonks-Prefill) -> kein ABSTAUBER!
+    d1, lbl1 = calculate_goal_distance_and_finish_label({
+        "goal_event": {"distance_m": 13.7, "finish_label": "ABSTAUBER", "is_rebound": False}
+    })
+    assert d1 == 13.7
+    assert lbl1 != "ABSTAUBER"
+    assert lbl1 == "TOR"
+
+    # Fall 2: 24.0m ohne Rebound -> DISTANZSCHUSS
+    d2, lbl2 = calculate_goal_distance_and_finish_label({
+        "goal_event": {"distance_m": 24.0, "finish_label": "ABSTAUBER", "is_rebound": False}
+    })
+    assert d2 == 24.0
+    assert lbl2 == "DISTANZSCHUSS"
+
+    # Fall 3: Echter Abpraller (is_rebound=True) oder echte Nahdistanz (<= 7.5m) bleibt ABSTAUBER
+    d3, lbl3 = calculate_goal_distance_and_finish_label({
+        "goal_event": {"distance_m": 11.2, "finish_label": "ABSTAUBER", "is_rebound": True}
+    })
+    assert (d3, lbl3) == (11.2, "ABSTAUBER")
+
+    d4, lbl4 = calculate_goal_distance_and_finish_label({
+        "goal_event": {"distance_m": 4.8, "finish_label": "ABSTAUBER", "is_rebound": False}
+    })
+    assert (d4, lbl4) == (4.8, "ABSTAUBER")

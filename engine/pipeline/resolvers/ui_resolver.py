@@ -238,6 +238,10 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
             d_val = float(dist)
             if d_val > 0.0:
                 f_val = str(finish or "").strip().upper()
+                is_reb = bool(goal_event.get("is_rebound"))
+                # Paket I2.5: Kein veraltetes "ABSTAUBER"-Label nach manueller Distanz-Änderung > 7.5m ohne Rebound
+                if f_val == "ABSTAUBER" and d_val > 7.5 and not is_reb:
+                    f_val = "DISTANZSCHUSS" if d_val >= 22.0 else "TOR"
                 return round(d_val, 1), f_val
         except (ValueError, TypeError):
             pass

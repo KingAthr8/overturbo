@@ -7882,14 +7882,48 @@ function drawMarker(rawX, rawY) {
                 }
             });
 
-            // 2. Identify initial ball carrier
+            // 2. Identify initial ball carrier (Paket I2.5: Pass-/Flankengeber-Wurzel hat Vorrang vor Tab-Reihenfolge)
+            const passTargetKeys = new Set();
+            const passSenderKeys = new Set();
+            for (const k of trackKeys) {
+                const tActs = actionsMap[k] || [];
+                for (let j = cursors[k]; j < tActs.length; j++) {
+                    const actJ = tActs[j];
+                    if (actJ.action_type === 'pass' || actJ.action_type === 'flank') {
+                        passSenderKeys.add(k);
+                        const rawT = actJ.target_actor;
+                        let rk = rawT ? (actorLookup[String(rawT).toLowerCase()] || actorLookup[rawT]) : null;
+                        if (!rk) rk = trackKeys.find(cand => cand !== k) || null;
+                        if (rk && rk !== k) passTargetKeys.add(rk);
+                    }
+                }
+            }
+
             let initialCarrier = null;
             for (const k of trackKeys) {
                 const tActs = actionsMap[k];
                 const idx = cursors[k];
-                if (idx < tActs.length && withBallTypes.has(tActs[idx].action_type)) {
+                if (!passTargetKeys.has(k) && idx < tActs.length && withBallTypes.has(tActs[idx].action_type)) {
                     initialCarrier = k;
                     break;
+                }
+            }
+            if (!initialCarrier) {
+                for (const k of trackKeys) {
+                    if (passSenderKeys.has(k) && !passTargetKeys.has(k)) {
+                        initialCarrier = k;
+                        break;
+                    }
+                }
+            }
+            if (!initialCarrier) {
+                for (const k of trackKeys) {
+                    const tActs = actionsMap[k];
+                    const idx = cursors[k];
+                    if (idx < tActs.length && withBallTypes.has(tActs[idx].action_type)) {
+                        initialCarrier = k;
+                        break;
+                    }
                 }
             }
             if (!initialCarrier) {

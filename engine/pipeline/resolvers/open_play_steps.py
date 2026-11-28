@@ -3051,14 +3051,44 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             else:
                 break
 
-    # 2. Ermittle den initialen Ballbesitzer
+    # 2. Ermittle den initialen Ballbesitzer (Paket I2.5: Pass-/Flankengeber-Wurzel hat Vorrang vor Tab-Reihenfolge!)
+    pass_target_keys = set()
+    pass_sender_keys = set()
+    for k in track_keys:
+        for act in actions_map[k][cursors[k]:]:
+            if get_val(act, "action_type") in ("pass", "flank"):
+                pass_sender_keys.add(k)
+                raw_t = get_val(act, "target_actor")
+                rk = (actor_lookup.get(str(raw_t).lower()) or actor_lookup.get(raw_t)) if raw_t else None
+                if not rk:
+                    rk = next((cand for cand in track_keys if cand != k), None)
+                if rk and rk != k:
+                    pass_target_keys.add(rk)
+
     initial_carrier = None
+    # Priorität A: Echte Ballbesitz-Wurzel (startet mit Ball-Action und ist NICHT selbst Ziel eines Passes/einer Flanke)
     for k in track_keys:
         t_acts = actions_map[k]
         idx = cursors[k]
-        if idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
+        if k not in pass_target_keys and idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
             initial_carrier = k
             break
+
+    # Priorität B: Pass-/Flankengeber ohne vorgeschalteten Zulieferer (z.B. Run -> Flanke als Tab 2)
+    if not initial_carrier:
+        for k in track_keys:
+            if k in pass_sender_keys and k not in pass_target_keys:
+                initial_carrier = k
+                break
+
+    # Priorität C: Klassischer Fallback (erster Track mit Ball-Action, dann Rolle, dann Tab 1)
+    if not initial_carrier:
+        for k in track_keys:
+            t_acts = actions_map[k]
+            idx = cursors[k]
+            if idx < len(t_acts) and get_val(t_acts[idx], "action_type") in WITH_BALL_TYPES:
+                initial_carrier = k
+                break
 
     if not initial_carrier:
         for k in track_keys:
@@ -3845,7 +3875,10 @@ def execute_play_sequence(
                 finish_lbl = "LUPFER"
             elif "volley" in f_action:
                 finish_lbl = "DIREKTABNAHME"
-            elif "tap" in f_action or "square" in str(getattr(playbook, "passer_setup", "")).lower() or getattr(step, "finish_type", "") in ("tap_in", "tapin"):
+            elif (
+                ("tap" in f_action or "square" in str(getattr(playbook, "passer_setup", "")).lower() or getattr(step, "finish_type", "") in ("tap_in", "tapin"))
+                and dist_m <= 7.5
+            ):
                 finish_lbl = "ABSTAUBER"
             elif dist_m >= 22.0:
                 finish_lbl = "DISTANZSCHUSS"
@@ -3990,92 +4023,234 @@ def execute_play_sequence(
         )
 
         kick_bx_ref = float(finish_result.get("ball_sx", 1280.0)) if finish_result else 1280.0
+        kick_by_ref = float(finish_result.get("ball_sy", 770.0)) if finish_result else 770.0
+        is_portrait_cam = "9:16" in str(aspect_ratio_val)
 
-        passer_actor = getattr(playbook.cast, "passer", None) if hasattr(playbook, "cast") else None
-        passer_spawn_x = None
-        for e in tl.get("entities", []):
-            if passer_actor and passer_actor in e.get("entity_id", ""):
-                sp = e.get("spawn_offset")
-                if sp and "x" in sp:
-                    passer_spawn_x = float(sp["x"])
-                    break
+        # Paket I2.5: Ersten echten Ballbesitzer / Pass- bzw. Flankenursprung aus dem frühesten
+        # Ball-Event (mode_timeline) bzw. frühesten Pass/Flank-Step ermitteln — NICHT blind tracks[0]!
+        pass_origin_x: Optional[float] = None
+        pass_origin_y: Optional[float] = None
+        first_flight_t: Optional[float] = None
+        max_pre_shot_seg_dist = 0.0
 
-        pass_origin_x = None
-        for seg in state.mode_timeline:
-            anim_pos = seg.get("anim", {}).get("pos", [])
-            if anim_pos:
-                pass_origin_x = float(anim_pos[0]["x"])
-                break
-
+        pre_shot_segs = []
         for seg in state.mode_timeline:
             t_s = float(seg.get("t_start", 0.0))
             if t_k_val is not None and t_s >= t_k_val - 0.02:
                 continue
             anim_pos = seg.get("anim", {}).get("pos", [])
-            if anim_pos:
-                first_k = anim_pos[0]
-                bx, by = float(first_k["x"]), float(first_k["y"])
-                if is_side_view:
-                    smart_cx, smart_cy = calculate_smart_camera_framing(
-                        ball_x=bx,
-                        ball_y=by,
-                        target_x=goal_x_side,
-                        target_y=goal_y_side,
-                        shooter_spawn_x=bx,
-                        shooter_spawn_y=by,
-                        zoom=user_zoom,
-                        bg_ctx=bg_ctx,
-                        cam_cfg=_open_play_cam,
-                        aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
-                        is_side_view=True
-                    )
-                    # Dämpfe das horizontale Kamera-Panning während des Querpasses für ruhigen Haupttribünen-Look
-                    steady_cx = round(smart_cx * 0.75 + goal_x_side * 0.25, 1)
-                    cam_track.append({
-                        "t": round(t_s, 3),
-                        "x": steady_cx,
-                        "y": round(smart_cy, 1),
-                        "zoom": round(user_zoom, 2),
-                        "ease": "linear",
-                        "continuous_follow": True
-                    })
+            if not anim_pos:
+                continue
+            pre_shot_segs.append(seg)
+            if pass_origin_x is None:
+                pass_origin_x = float(anim_pos[0]["x"])
+                pass_origin_y = float(anim_pos[0]["y"])
+            if len(anim_pos) >= 2:
+                seg_d = math.hypot(
+                    float(anim_pos[-1]["x"]) - float(anim_pos[0]["x"]),
+                    float(anim_pos[-1]["y"]) - float(anim_pos[0]["y"]),
+                )
+                if seg_d > max_pre_shot_seg_dist:
+                    max_pre_shot_seg_dist = seg_d
+                if first_flight_t is None and str(seg.get("prop_mode_id", "")) == "ball_flight" and seg_d > 60.0:
+                    first_flight_t = t_s
+
+        # Fallback, falls erster Passgeber direkt aus dem frühesten Pass/Flank-Step stammt
+        first_pass_step = next((s for s in steps if s.step_type in ("pass", "flank")), None)
+        passer_spawn_x: Optional[float] = None
+        if first_pass_step is not None and first_pass_step.start_pos is not None:
+            p_sx, _ = resolve_pos_to_screen(first_pass_step.start_pos, pitch, (pass_origin_x or 1280.0, 900.0))
+            passer_spawn_x = float(p_sx)
+        else:
+            passer_actor = getattr(playbook.cast, "passer", None) if hasattr(playbook, "cast") else None
+            for e in tl.get("entities", []):
+                if passer_actor and passer_actor in e.get("entity_id", ""):
+                    sp = e.get("spawn_offset")
+                    if sp and "x" in sp:
+                        passer_spawn_x = float(sp["x"])
+                        break
+
+        pre_shot_span_px = (
+            math.hypot(kick_bx_ref - pass_origin_x, kick_by_ref - (pass_origin_y or kick_by_ref))
+            if pass_origin_x is not None
+            else 0.0
+        )
+        is_long_buildup = (max_pre_shot_seg_dist > 320.0) or (pre_shot_span_px > 320.0)
+
+        # Paket I2.5: Offenerer Start-Zoom (1.00-1.08) bei langen Pässen/Flanken in side_view 9:16,
+        # damit Passgeber, Ausholbewegung und Flugbahn sauber im Bild bleiben.
+        if is_side_view and is_portrait_cam and is_long_buildup:
+            buildup_zoom = round(max(1.0, min(user_zoom, 1.04)), 2)
+        elif is_side_view and is_portrait_cam and first_pass_step is not None and user_zoom > 1.20:
+            buildup_zoom = round(min(user_zoom, 1.12), 2)
+        else:
+            buildup_zoom = round(user_zoom, 2)
+
+        def _compute_side_ball_first_cam(
+            bx_v: float,
+            by_v: float,
+            z_v: float,
+            look_x: float,
+            look_y: float,
+            margin_px: float = 125.0,
+        ) -> Tuple[float, float]:
+            r_half_s = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
+            smart_cx, smart_cy = calculate_smart_camera_framing(
+                ball_x=bx_v,
+                ball_y=by_v,
+                target_x=look_x,
+                target_y=look_y,
+                shooter_spawn_x=bx_v,
+                shooter_spawn_y=by_v,
+                zoom=z_v,
+                bg_ctx=bg_ctx,
+                cam_cfg=_open_play_cam,
+                aspect_ratio=aspect_ratio_val,
+                is_side_view=True,
+            )
+            # Ball/Passgeber MUSS mit Randpuffer im 9:16-Viewport bleiben — niemals Richtung Tor abschneiden!
+            eff_margin = min(margin_px, max(45.0, r_half_s * 0.35))
+            cam_x_v = float(smart_cx)
+            if bx_v > cam_x_v + r_half_s - eff_margin:
+                cam_x_v = bx_v + eff_margin - r_half_s
+            elif bx_v < cam_x_v - r_half_s + eff_margin:
+                cam_x_v = bx_v - eff_margin + r_half_s
+            return clamp_camera_center_to_canvas(
+                cam_x_v, smart_cy, z_v, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+            )
+
+        def _compute_front_ball_first_cam(
+            bx_v: float,
+            z_v: float,
+            margin_px: float = 125.0,
+        ) -> Tuple[float, float]:
+            half_vis_w = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
+            offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
+            front_mid_x = bx_v * (1.0 - offset_ratio) + goal_center_x * offset_ratio
+            front_cam_x = front_mid_x
+            if bx_v > front_cam_x + half_vis_w - margin_px:
+                front_cam_x = bx_v + margin_px - half_vis_w
+            elif bx_v < front_cam_x - half_vis_w + margin_px:
+                front_cam_x = bx_v - margin_px + half_vis_w
+            ref_passer_x = pass_origin_x if pass_origin_x is not None else passer_spawn_x
+            if ref_passer_x is not None and abs(bx_v - ref_passer_x) <= max(0.0, 2.0 * half_vis_w - 2.0 * margin_px):
+                if ref_passer_x > goal_center_x:
+                    front_cam_x = max(ref_passer_x + 100.0 - half_vis_w, front_cam_x)
                 else:
-                    # front_view (Paket I2): echte 9:16-Sichtbreite statt canvas_h/2 verwenden,
-                    # damit weite Außen-Schützen (z. B. end_y=64) nie am rechten/linken Rand abgeschnitten werden.
-                    is_portrait_front = "9:16" in str(aspect_ratio_val)
-                    half_vis_w = (
-                        ((canvas_h * (9.0 / 16.0)) if is_portrait_front else canvas_w) / max(0.5, user_zoom)
-                    ) / 2.0
-                    offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
-                    front_mid_x = bx * (1.0 - offset_ratio) + goal_center_x * offset_ratio
+                    front_cam_x = min(ref_passer_x - 100.0 + half_vis_w, front_cam_x)
+            front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
+            front_cam_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+            return round(front_cam_x, 1), round(front_cam_y, 1)
 
-                    margin_px = 125.0
-                    front_cam_x = front_mid_x
-                    if bx > front_cam_x + half_vis_w - margin_px:
-                        front_cam_x = bx + margin_px - half_vis_w
-                    elif bx < front_cam_x - half_vis_w + margin_px:
-                        front_cam_x = bx - margin_px + half_vis_w
-
-                    ref_passer_x = passer_spawn_x if passer_spawn_x is not None else pass_origin_x
-                    if ref_passer_x is not None and abs(bx - ref_passer_x) <= max(0.0, 2.0 * half_vis_w - 2.0 * margin_px):
-                        # Vorlagengeber zusätzlich im Bild halten, sofern Ball/Schütze dadurch nicht herausrutscht
-                        if ref_passer_x > goal_center_x:
-                            min_cam_x = ref_passer_x + 100.0 - half_vis_w
-                            front_cam_x = max(min_cam_x, front_cam_x)
-                        else:
-                            max_cam_x = ref_passer_x - 100.0 + half_vis_w
-                            front_cam_x = min(max_cam_x, front_cam_x)
-
-                    front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
-                    front_cam_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+        # 1. Ball-First-Start bei t=0.0 (und bis zum ersten Abspiel) fixieren
+        if pass_origin_x is not None and pass_origin_y is not None:
+            if is_side_view:
+                sx0, sy0 = _compute_side_ball_first_cam(
+                    pass_origin_x,
+                    pass_origin_y,
+                    buildup_zoom,
+                    look_x=kick_bx_ref if is_long_buildup else goal_x_side,
+                    look_y=kick_by_ref if is_long_buildup else goal_y_side,
+                    margin_px=130.0,
+                )
+                cam_track.append({
+                    "t": 0.0,
+                    "x": sx0,
+                    "y": sy0,
+                    "zoom": buildup_zoom,
+                    "ease": "linear",
+                    "pin_camera": True,
+                })
+                if first_flight_t is not None and 0.05 < first_flight_t < ((t_k_val - 0.05) if t_k_val is not None else 999.0):
                     cam_track.append({
-                        "t": round(t_s, 3),
-                        "x": round(front_cam_x, 1),
-                        "y": round(front_cam_y, 1),
-                        "zoom": round(user_zoom, 2),
+                        "t": round(first_flight_t, 3),
+                        "x": sx0,
+                        "y": sy0,
+                        "zoom": buildup_zoom,
                         "ease": "linear",
-                        "continuous_follow": True
+                        "pin_camera": True,
                     })
+            else:
+                fx0, fy0 = _compute_front_ball_first_cam(pass_origin_x, buildup_zoom, margin_px=130.0)
+                cam_track.append({
+                    "t": 0.0,
+                    "x": fx0,
+                    "y": fy0,
+                    "zoom": buildup_zoom,
+                    "ease": "linear",
+                    "pin_camera": True,
+                })
+
+        # 2. Sanfter Schwenk entlang der Aufbau-/Flugparabel-Segmente bis zum Schusskontakt
+        for seg in pre_shot_segs:
+            t_s = float(seg.get("t_start", 0.0))
+            t_e = float(seg.get("t_end", t_s))
+            anim_pos = seg.get("anim", {}).get("pos", [])
+            if not anim_pos:
+                continue
+            seg_dist = (
+                math.hypot(float(anim_pos[-1]["x"]) - float(anim_pos[0]["x"]), float(anim_pos[-1]["y"]) - float(anim_pos[0]["y"]))
+                if len(anim_pos) >= 2
+                else 0.0
+            )
+
+            # Bei langen Pässen/Flanken mehrere Punkte auf der Flugkurve sampeln für weiches Mitführen
+            if str(seg.get("prop_mode_id", "")) == "ball_flight" and len(anim_pos) >= 3 and seg_dist > 100.0:
+                sample_fracs = (0.33, 0.67, 1.0) if seg_dist > 260.0 else (0.5, 1.0)
+                for frac in sample_fracs:
+                    k_idx = min(len(anim_pos) - 1, max(1, int(round(frac * (len(anim_pos) - 1)))))
+                    kf_p = anim_pos[k_idx]
+                    t_kf = round(t_s + float(kf_p.get("t", frac * max(0.0, t_e - t_s))), 3)
+                    if t_k_val is not None and t_kf >= t_k_val - 0.04:
+                        continue
+                    bx, by = float(kf_p["x"]), float(kf_p["y"])
+                    z_interp = round(buildup_zoom + (user_zoom - buildup_zoom) * (frac * 0.55), 2)
+                    if is_side_view:
+                        cx_f, cy_f = _compute_side_ball_first_cam(bx, by, z_interp, goal_x_side, goal_y_side, margin_px=115.0)
+                        cam_track.append({
+                            "t": t_kf,
+                            "x": cx_f,
+                            "y": cy_f,
+                            "zoom": z_interp,
+                            "ease": "linear",
+                            "continuous_follow": True,
+                        })
+                    else:
+                        cx_f, cy_f = _compute_front_ball_first_cam(bx, z_interp, margin_px=125.0)
+                        cam_track.append({
+                            "t": t_kf,
+                            "x": cx_f,
+                            "y": cy_f,
+                            "zoom": z_interp,
+                            "ease": "linear",
+                            "continuous_follow": True,
+                        })
+                continue
+
+            if t_s <= 0.02 and cam_track:
+                continue
+            first_k = anim_pos[0]
+            bx, by = float(first_k["x"]), float(first_k["y"])
+            if is_side_view:
+                cx_s, cy_s = _compute_side_ball_first_cam(bx, by, buildup_zoom, goal_x_side, goal_y_side, margin_px=120.0)
+                cam_track.append({
+                    "t": round(t_s, 3),
+                    "x": cx_s,
+                    "y": cy_s,
+                    "zoom": buildup_zoom,
+                    "ease": "linear",
+                    "continuous_follow": True,
+                })
+            else:
+                cx_s, cy_s = _compute_front_ball_first_cam(bx, buildup_zoom, margin_px=125.0)
+                cam_track.append({
+                    "t": round(t_s, 3),
+                    "x": cx_s,
+                    "y": cy_s,
+                    "zoom": buildup_zoom,
+                    "ease": "linear",
+                    "continuous_follow": True,
+                })
 
         if finish_result:
             t_k = float(finish_result.get("t_kick", 0.0))
