@@ -3367,6 +3367,18 @@ window.onerror = function(msg, url, line, col, error) {
                             <span class="icon">🛡️</span>
                             <span>Tackle</span>
                         </button>
+                        <button type="button" class="btn-add-step" onclick="addTrackAction('aerial_duel')" title="Luftzweikampf: Synchrones Kopfball-Duell mit optionalem Nachsetzen" style="border-color:rgba(255,171,0,0.5);">
+                            <span class="icon">💥</span>
+                            <span style="color:#ffab00; font-weight:700;">Luftzweikampf</span>
+                        </button>
+                        <button type="button" class="btn-add-step" onclick="addTrackAction('self_layoff')" title="Mitnahme / Selbst vorlegen (Kopf oder Fuß) in den eigenen Lauf" style="border-color:rgba(255,213,79,0.45);">
+                            <span class="icon">🗣️</span>
+                            <span>Selbst vorlegen</span>
+                        </button>
+                        <button type="button" class="btn-add-step" onclick="addTrackAction('clearance_fail')" title="Klärungsversuch / Querschläger (2. Ball, ideal für aktive Verteidiger)" style="border-color:rgba(255,82,82,0.5);">
+                            <span class="icon">🧱</span>
+                            <span style="color:#ff8a80; font-weight:700;">Klärung / 2. Ball</span>
+                        </button>
                     </div>
                 </div>
 
@@ -7184,6 +7196,8 @@ function drawMarker(rawX, rawY) {
                     view_override: 'auto',
                     target_pos: { x: curPos.x + 35, y: Math.max(750, curPos.y - 70) }
                 };
+            } else if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.PRIMITIVE_TYPES.has(actionType)) {
+                newAction = window.OpenPlayPrimitivesUI.createDefaultPrimitiveAction(actionType, activePlayerTrackId, curPos, playerTracks);
             } else if (actionType === 'finish') {
                 newAction = {
                     action_type: 'finish',
@@ -7221,7 +7235,7 @@ function drawMarker(rawX, rawY) {
             const actions = rec.actions || [];
             const spawn = rec.spawn_pos || { x: 1200, y: 950 };
             const windows = [];
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
 
             let curStartIdx = 0;
             let curStartPos = spawn;
@@ -7291,7 +7305,7 @@ function drawMarker(rawX, rawY) {
             if (!playerTracks) return 0;
 
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
             const cursors = {};
             const actionsMap = {};
             trackKeys.forEach(k => {
@@ -7825,7 +7839,7 @@ function drawMarker(rawX, rawY) {
                 return;
             }
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
 
             const curPos = {};
             const actionsMap = {};
@@ -8093,6 +8107,31 @@ function drawMarker(rawX, rawY) {
                     cursors[curK]++;
                     curPos[recK] = passTarget;
                     currentCarrierKey = recK;
+                } else if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.PRIMITIVE_TYPES.has(aType)) {
+                    const pRes = window.OpenPlayPrimitivesUI.syncPrimitiveActionToStep(
+                        aType, act, curK, pActor, curPos, playerTracks, trackKeys, actorIdMap, actorLookup
+                    );
+                    if (pRes && pRes.step) {
+                        steps.push(pRes.step);
+                        cursors[curK]++;
+                        if (pRes.moveSelf && pRes.newPos) {
+                            curPos[curK] = pRes.newPos;
+                        }
+                        if (pRes.nextCarrier && curPos[pRes.nextCarrier]) {
+                            if (pRes.nextCarrier !== curK && pRes.newPos) {
+                                curPos[pRes.nextCarrier] = pRes.newPos;
+                            }
+                            currentCarrierKey = pRes.nextCarrier;
+                        } else {
+                            const rem = trackKeys.filter(k => k !== curK && cursors[k] < actionsMap[k].length);
+                            if (rem.length > 0) {
+                                if (pRes.newPos) curPos[rem[0]] = pRes.newPos;
+                                currentCarrierKey = rem[0];
+                            }
+                        }
+                    } else {
+                        cursors[curK]++;
+                    }
                 } else if (aType === 'finish') {
                     steps.push({
                         step_type: 'finish',
@@ -8348,11 +8387,12 @@ function drawMarker(rawX, rawY) {
                 const isAct = (tId === activePlayerTrackId);
                 const numActions = (tr.actions || []).length;
                 const pName = tr.label || formatPlayerLabel(tr.player_id) || tId;
+                const rolePrefix = (tr.team_role === 'defense') ? '🛡️' : '👤';
                 tabsHtml += `
                     <button type="button" class="btn-player-tab ${isAct ? 'active' : ''}" onclick="switchPlayerTab('${tId}')"
-                        style="${isAct ? `border-color:${tr.color}; box-shadow:0 0 10px ${tr.color}44; background:${tr.color}18; color:#fff;` : ''}">
+                        style="${isAct ? `border-color:${tr.color}; box-shadow:0 0 10px ${tr.color}44; background:${tr.color}18; color:#fff;` : (tr.team_role === 'defense' ? 'border-color:rgba(255,82,82,0.45);' : '')}">
                         <span style="display:inline-block;width:9px;height:9px;border-radius:50%;background:${tr.color};"></span>
-                        <span>👤 ${pName}</span>
+                        <span>${rolePrefix} ${pName}</span>
                         <span style="opacity:0.8;font-size:10px;background:rgba(255,255,255,0.12);padding:1px 6px;border-radius:10px;font-weight:700;">${numActions}</span>
                     </button>
                 `;
@@ -8384,10 +8424,11 @@ function drawMarker(rawX, rawY) {
                         ` : ''}
                     </div>
                     <div class="form-row" style="margin-bottom:8px">
+                        ${window.OpenPlayPrimitivesUI ? window.OpenPlayPrimitivesUI.buildTeamRoleSelectorHTML(activePlayerTrackId, curTrack) : ''}
                         <div class="form-group" style="flex:2;">
                             <label>👤 Spieler auswählen (Name & Kader)</label>
                             <select onchange="onSequencerPlayerNameSelect('${activePlayerTrackId}', this.value, this.options[this.selectedIndex].text)" style="width:100%;">
-                                ${buildSequencerPlayerSelectorHTML(curTrack.player_id)}
+                                ${window.OpenPlayPrimitivesUI ? window.OpenPlayPrimitivesUI.buildRoleAwarePlayerOptionsHTML(curTrack.player_id, curTrack.team_role || 'attack') : buildSequencerPlayerSelectorHTML(curTrack.player_id)}
                             </select>
                         </div>
                         <div class="form-group" style="flex:1;">
@@ -8430,7 +8471,8 @@ function drawMarker(rawX, rawY) {
                 pass:   { badge: 'seq-badge-pass',   icon: '👟', title: 'Pass / Zuspiel' },
                 flank:  { badge: 'seq-badge-flank',  icon: '🚀', title: 'Flanke (Hohe Flugparabel in den Strafraum)' },
                 skill:  { badge: 'seq-badge-skill',  icon: '💫', title: 'Skill Move (Trick / Täuschung)' },
-                finish: { badge: 'seq-badge-finish', icon: '🎯', title: 'Abschluss / Torschuss' }
+                finish: { badge: 'seq-badge-finish', icon: '🎯', title: 'Abschluss / Torschuss' },
+                ...(window.OpenPlayPrimitivesUI ? window.OpenPlayPrimitivesUI.PRIMITIVE_BADGES : {})
             };
 
             const actions = curTrack?.actions || [];
@@ -8853,6 +8895,8 @@ function drawMarker(rawX, rawY) {
                             </div>
                         </div>
                     `;
+                } else if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.PRIMITIVE_TYPES.has(act.action_type)) {
+                    specificFields = window.OpenPlayPrimitivesUI.renderPrimitiveActionFieldsHTML(activePlayerTrackId, idx, act, playerTracks, trackKeys);
                 } else if (act.action_type === 'finish') {
                     specificFields = `
                         <div class="form-row" style="margin-bottom:8px">
@@ -8864,6 +8908,7 @@ function drawMarker(rawX, rawY) {
                                     <option value="volley" ${act.finish_type === 'volley' ? 'selected' : ''}>👟 Volley (Direkt)</option>
                                     <option value="header" ${act.finish_type === 'header' ? 'selected' : ''}>🗣️ Kopfball (Header)</option>
                                     <option value="chip" ${act.finish_type === 'chip' ? 'selected' : ''}>🪶 Heber (Chip)</option>
+                                    <option value="lob" ${(act.finish_type === 'lob' || act.finish_type === 'lob_finish') ? 'selected' : ''}>🪶 Lupfer / Spitzeln (Lob)</option>
                                     <option value="scissor_kick" ${act.finish_type === 'scissor_kick' ? 'selected' : ''}>🤸 Fallrückzieher</option>
                                 </select>
                             </div>
@@ -9059,6 +9104,13 @@ function drawMarker(rawX, rawY) {
                     } else if (act.target_pos && curPos) {
                         const sPos = imgToCanvas(curPos.x, curPos.y, mapping);
                         const tPos = imgToCanvas(act.target_pos.x, act.target_pos.y, mapping);
+
+                        if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.drawPrimitiveActionOnCanvas(ctx, track, act, sPos, tPos, lineWidth, isTrackActive)) {
+                            if (act.action_type === 'self_layoff' || (act.action_type === 'aerial_duel' && act.self_follow)) {
+                                curPos = { ...act.target_pos };
+                            }
+                            return;
+                        }
 
                         ctx.save();
                         ctx.globalAlpha = alpha;
@@ -12818,6 +12870,7 @@ async function refreshActionLibraryAudit() {
         </div>
     </div>
 
+    <script src="/static/open_play_primitives_ui.js"></script>
     <script src="/static/sportmonks_prefill.js"></script>
 </body>
 </html>

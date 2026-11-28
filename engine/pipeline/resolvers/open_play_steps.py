@@ -446,7 +446,7 @@ def _predict_next_step_ball_target(
         f_foot = getattr(next_step, "finish_foot", None) or "right"
         if getattr(next_step, "action_override", None):
             f_action = next_step.action_override
-        elif f_type in ("tap_in", "tapin", "square_finish"):
+        elif f_type in ("tap_in", "tapin", "square_finish", "lob", "lob_finish"):
             f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
         elif f_type == "chip":
             f_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
@@ -1330,7 +1330,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 finish_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
             elif f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
                 finish_action = "scissor_kick_l" if f_foot in ("left", "l") else "scissor_kick_r"
-            elif f_type in ("tap_in", "tapin", "square_finish"):
+            elif f_type in ("tap_in", "tapin", "square_finish", "lob", "lob_finish"):
                 finish_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
             elif f_type == "chip":
                 finish_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
@@ -1981,6 +1981,9 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     f_foot = getattr(step, "finish_foot", None) or "right"
     if direct_flank and direct_flank.get("finish_action"):
         f_action = direct_flank["finish_action"]
+    elif f_type in ("lob", "lob_finish") or str(getattr(step, "step_type", "")).lower() == "lob_finish" or str(getattr(step, "finish_trajectory", "")).lower() == "lob":
+        from pipeline.resolvers.open_play_primitives import resolve_lob_finish_action
+        f_action = resolve_lob_finish_action(f_foot)
     elif f_type in ("tap_in", "tapin", "square_finish"):
         f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
     elif f_type in ("power", "powershot", "volley"):
@@ -2249,6 +2252,13 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
         "target": target_str,
     }
+
+    # Paket J1: Lupfer / Spitzeln (`lob_finish` / trajectory="lob") -> steile Bogen-Parabel über den Keeper
+    from pipeline.resolvers.open_play_primitives import apply_lob_shot_context_overrides, is_lob_finish_step
+    if is_lob_finish_step(step, ctx.playbook):
+        flight_dur = apply_lob_shot_context_overrides(shot_context, dist_px, t_kick)
+        t_goal = t_kick + flight_dur
+        shot_context["total_duration"] = t_goal + 4.0
 
     # Abgefälschter Schuss (Deflection)
     shot_mod = getattr(step, "shot_modifier", None) or getattr(ctx.playbook, "shot_modifier", None)
@@ -2997,7 +3007,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         return default
 
     track_keys = list(tracks.keys())
-    WITH_BALL_TYPES = {"carry", "skill", "finish", "pass", "flank"}
+    WITH_BALL_TYPES = {"carry", "skill", "finish", "pass", "flank", "lob_finish", "self_layoff", "aerial_duel", "clearance_fail"}
 
     # Track-Zustände initialisieren
     cur_pos = {}
@@ -3327,6 +3337,35 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             cur_pos[cur_k] = t_pos
             cursors[cur_k] += 1
 
+        elif a_type in ("clearance_fail", "aerial_duel", "self_layoff", "lob_finish"):
+            from pipeline.resolvers.open_play_primitives import convert_primitive_track_action
+            p_step, next_k, new_bpos = convert_primitive_track_action(
+                a_type=a_type,
+                act=act,
+                cur_k=cur_k,
+                p_actor=p_actor,
+                cur_pos=cur_pos,
+                tracks=tracks,
+                track_keys=track_keys,
+                actor_id_map=actor_id_map,
+                actor_lookup=actor_lookup,
+                pitch=pitch,
+            )
+            steps.append(p_step)
+            cursors[cur_k] += 1
+            if a_type == "lob_finish":
+                break
+            if next_k and next_k in cur_pos:
+                if next_k != cur_k:
+                    cur_pos[next_k] = new_bpos
+                current_carrier_key = next_k
+            else:
+                remaining_keys = [k for k in track_keys if k != cur_k and cursors[k] < len(actions_map[k])]
+                if remaining_keys:
+                    nxt = remaining_keys[0]
+                    cur_pos[nxt] = new_bpos
+                    current_carrier_key = nxt
+
         elif a_type == "idle":
             steps.append(PlayStep(
                 step_type="idle",
@@ -3464,7 +3503,16 @@ def execute_play_sequence(
             resolve_run_step(step, state, ctx, next_step=next_actor_step)
         elif step.step_type == "idle":
             resolve_idle_step(step, state, ctx)
-        elif step.step_type == "finish":
+        elif step.step_type == "clearance_fail":
+            from pipeline.resolvers.open_play_primitives import resolve_clearance_fail_step
+            resolve_clearance_fail_step(step, state, ctx, resolve_actor_id, next_step=imm_next)
+        elif step.step_type == "aerial_duel":
+            from pipeline.resolvers.open_play_primitives import resolve_aerial_duel_step
+            resolve_aerial_duel_step(step, state, ctx, resolve_actor_id, next_step=imm_next)
+        elif step.step_type == "self_layoff":
+            from pipeline.resolvers.open_play_primitives import resolve_self_layoff_step
+            resolve_self_layoff_step(step, state, ctx, resolve_actor_id, next_step=imm_next)
+        elif step.step_type in ("finish", "lob_finish"):
             has_subsequent_finish = any(s.step_type == "finish" for s in steps[i + 1:])
             step_is_rebound_initial = (has_subsequent_finish and step.outcome in ("gk_block", "miss_post", "rebound"))
             if step_is_rebound_initial:
@@ -3799,9 +3847,19 @@ def execute_play_sequence(
                     ]
                 })
 
-        p_cfg = load_player_config(actor_id, project_root)
-        eff_club = p_cfg.get("club_id") or getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-        eff_kit = _resolve_actor_kit(project_root, eff_club, actor_id, p_cfg, playbook)
+        from pipeline.resolvers.open_play_primitives import (
+            collect_actor_team_roles,
+            resolve_primitive_actor_club_and_kit,
+        )
+        if not hasattr(state, "_actor_team_roles"):
+            state._actor_team_roles = collect_actor_team_roles(playbook, steps)
+        eff_club, eff_kit, p_cfg = resolve_primitive_actor_club_and_kit(
+            actor_id=actor_id,
+            team_roles=state._actor_team_roles,
+            playbook=playbook,
+            project_root=project_root,
+            default_kit_resolver=_resolve_actor_kit,
+        )
         scale_mul = get_player_scale(spawn_pos[1], bg_ctx, player_cfg=p_cfg)
 
         initial_view = actions[0]["view"] if actions else "CAM_back"
@@ -3871,7 +3929,7 @@ def execute_play_sequence(
                 finish_lbl = "KOPFBALL"
             elif "scissor" in f_action:
                 finish_lbl = "SEITFALLZIEHER"
-            elif "chip" in f_action or "lob" in f_action:
+            elif "chip" in f_action or "lob" in f_action or str(finish_result.get("shot_modifier", "")).lower() == "lob" or str(getattr(step, "finish_type", "")).lower() in ("lob", "lob_finish") or str(getattr(step, "finish_trajectory", "")).lower() == "lob":
                 finish_lbl = "LUPFER"
             elif "volley" in f_action:
                 finish_lbl = "DIREKTABNAHME"

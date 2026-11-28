@@ -605,7 +605,7 @@ def inject_ambient_actors(
     if not slots:
         return timeline
 
-    # 1. Bereits verwendete Spieler (Hero-Akteure, Mauer, GK)
+    # 1. Bereits verwendete Spieler (Hero-Akteure, Mauer, GK, aktive Verteidiger & Luftzweikampf-Challenger)
     used_player_ids: Set[str] = set()
     for ent in timeline.get("entities", []):
         pid = ent.get("player_id")
@@ -614,7 +614,7 @@ def inject_ambient_actors(
 
     cast = getattr(playbook, "cast", None)
     if cast:
-        for attr in ("shooter", "gk", "passer", "striker", "kicker"):
+        for attr in ("shooter", "gk", "passer", "striker", "kicker", "defender", "attacker"):
             p_val = getattr(cast, attr, None)
             if p_val:
                 used_player_ids.add(str(p_val))
@@ -624,6 +624,29 @@ def inject_ambient_actors(
                 for p_id in arr_val:
                     if p_id:
                         used_player_ids.add(str(p_id))
+
+    # Paket J1: Aktive Tracks (insb. team_role="defense") & Steps (challenger_id / actor / secondary_actor)
+    # strikt vom Ambient-Pool ausschließen, damit kein Spieler doppelt auf dem Platz steht!
+    p_tracks = getattr(playbook, "player_tracks", None)
+    if isinstance(p_tracks, dict):
+        for tr in p_tracks.values():
+            tr_pid = getattr(tr, "player_id", None) if not isinstance(tr, dict) else tr.get("player_id")
+            if tr_pid:
+                used_player_ids.add(str(tr_pid))
+            tr_acts = getattr(tr, "actions", None) if not isinstance(tr, dict) else tr.get("actions")
+            for act in tr_acts or []:
+                for fld in ("challenger_id", "secondary_actor"):
+                    v = getattr(act, fld, None) if not isinstance(act, dict) else act.get(fld)
+                    if v:
+                        used_player_ids.add(str(v))
+
+    pb_steps = getattr(playbook, "steps", None)
+    if isinstance(pb_steps, list):
+        for st in pb_steps:
+            for fld in ("actor", "secondary_actor", "challenger_id"):
+                v = getattr(st, fld, None) if not isinstance(st, dict) else st.get(fld)
+                if v:
+                    used_player_ids.add(str(v))
 
     # 2. Kader-Pools
     atk_club = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "") or "werder_bremen"

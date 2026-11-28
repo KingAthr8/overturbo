@@ -640,10 +640,18 @@ class StepType(str, Enum):
     TURN = "turn"
     RUN = "run"
     IDLE = "idle"
+    CLEARANCE_FAIL = "clearance_fail"
+    AERIAL_DUEL = "aerial_duel"
+    SELF_LAYOFF = "self_layoff"
+    LOB_FINISH = "lob_finish"
 
 class PlayStep(BaseModel):
-    step_type: Literal["tackle", "carry", "skill", "pass", "flank", "finish", "turn", "run", "idle"]
+    step_type: Literal[
+        "tackle", "carry", "skill", "pass", "flank", "finish", "turn", "run", "idle",
+        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish"
+    ]
     actor: str = ""                         # player_id (z.B. "kane", "musiala", "striker", "passer")
+    team_role: Optional[Literal["attack", "defense"]] = None
     secondary_actor: Optional[str] = None  # z.B. Gegenspieler (Tackle) oder Passempfänger (Pass / Flanke)
     action_override: Optional[str] = None  # explizite Action z.B. "powershot_l", "turn_to_run_l", "fast_run"
     view_override: Optional[str] = "auto"  # 'auto', 'CAM_front', 'CAM_front_left', 'CAM_side_left', 'CAM_back_left', 'CAM_back', 'CAM_back_right', 'CAM_side_right', 'CAM_front_right'
@@ -678,12 +686,21 @@ class PlayStep(BaseModel):
     shot_modifier: Optional[str] = None
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     rebound_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    # Paket J1 Primitives:
+    body_part: Optional[Literal["head", "foot"]] = "head"
+    arc_height: Optional[float] = None
+    challenger_id: Optional[str] = None
+    winner: Optional[Literal["actor", "challenger"]] = "actor"
+    self_follow: bool = False
 
 
 # ── Option A: Multi-Player Track System ───────────────────────────────────────
 
 class PlayerAction(BaseModel):
-    action_type: Literal["run", "carry", "turn", "pass", "flank", "finish", "tackle", "skill", "idle"]
+    action_type: Literal[
+        "run", "carry", "turn", "pass", "flank", "finish", "tackle", "skill", "idle",
+        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish"
+    ]
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"
     turn_transition: Optional[Union[str, bool]] = "auto"
@@ -714,11 +731,18 @@ class PlayerAction(BaseModel):
     block_direction: Optional[str] = "ins_feld"
     # Skill:
     skill_type: Optional[str] = "finesse_spin"
+    # Paket J1 Primitives:
+    body_part: Optional[Literal["head", "foot"]] = "head"
+    arc_height: Optional[float] = None
+    challenger_id: Optional[str] = None
+    winner: Optional[Literal["actor", "challenger"]] = "actor"
+    self_follow: bool = False
 
 
 class PlayerTrack(BaseModel):
     player_id: str
     role: str = "striker"
+    team_role: Literal["attack", "defense"] = "attack"
     label: Optional[str] = ""
     color: Optional[str] = "#00e676"
     spawn_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
@@ -778,7 +802,7 @@ class OpenPlayPlaybook(BaseModel):
     shot_modifier: Optional[str] = "none"
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     striker_run: Literal["cut_inside", "run_into_box", "finesse_spin", "header_run", "stand_hold"] = "run_into_box"
-    finish_type: Literal["finesse", "power", "volley", "header", "chip", "receive", "flying_header", "scissor_kick", "tap_in"] = "finesse"
+    finish_type: Literal["finesse", "power", "volley", "header", "chip", "lob", "lob_finish", "receive", "flying_header", "scissor_kick", "tap_in"] = "finesse"
     shooting_foot: Literal["auto", "right", "left"] = "auto"
     defender_behavior: Literal["none", "miss", "clean_tackle", "foul", "defender_block"] = "none"
     outcome: Literal["goal", "gk_catch", "gk_block", "defender_block", "miss_post", "miss_wide"] = "goal"

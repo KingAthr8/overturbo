@@ -1,0 +1,380 @@
+/**
+ * Paket J1: UI-Helfer für atomare Open-Play-Bausteine im Director-UI Sequencer.
+ *
+ * Kapselt:
+ *  - Angreifer/Verteidiger-Umschaltung (`team_role`: "attack" | "defense") inkl. Gegner-Kaderliste
+ *  - Default-Aktionen & Formularfelder für `aerial_duel`, `self_layoff`, `clearance_fail`
+ *  - Synchronisation in `sequencerSteps` (1:1 zum Backend `open_play_primitives.py`)
+ *  - Canvas-Visualisierung (farbliche Abgrenzung für Verteidiger + Duel/Vorlage/Querschläger)
+ */
+(function () {
+    'use strict';
+
+    const PRIMITIVE_TYPES = new Set(['clearance_fail', 'aerial_duel', 'self_layoff', 'lob_finish']);
+
+    const PRIMITIVE_BADGES = {
+        aerial_duel:    { badge: 'seq-badge-skill',  icon: '💥', title: 'Luftzweikampf (Kopfball-Duell)' },
+        self_layoff:    { badge: 'seq-badge-pass',   icon: '🗣️', title: 'Selbst vorlegen (Kopf / Fuß)' },
+        clearance_fail: { badge: 'seq-badge-tackle', icon: '🛡️', title: 'Klärungsversuch / Querschläger (2. Ball)' },
+        lob_finish:     { badge: 'seq-badge-finish', icon: '🪶', title: 'Lupfer / Spitzeln (Lob)' },
+    };
+
+    function getClubIdForRole(teamRole) {
+        const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
+        const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
+        return (teamRole === 'defense') ? awayId : homeId;
+    }
+
+    function getDefaultPlayerForRole(teamRole, usedSet) {
+        const clubId = getClubIdForRole(teamRole);
+        const roster = (typeof getClubRosterData === 'function') ? getClubRosterData(clubId) : { all: [], defenders: [] };
+        const pool = (teamRole === 'defense' && roster.defenders && roster.defenders.length > 0)
+            ? roster.defenders.concat(roster.all || [])
+            : (roster.all || []);
+        const pick = pool.find(pid => !usedSet || !usedSet.has(pid));
+        return pick || pool[0] || (teamRole === 'defense' ? 'chabot' : 'fullkrug');
+    }
+
+    function buildRoleAwarePlayerOptionsHTML(selectedPlayerId, teamRole) {
+        const primaryClubId = getClubIdForRole(teamRole);
+        const otherClubId = getClubIdForRole(teamRole === 'defense' ? 'attack' : 'defense');
+        const primaryClub = (typeof CLUBS !== 'undefined' && CLUBS[primaryClubId]) ? CLUBS[primaryClubId] : { label: primaryClubId };
+        const otherClub = (typeof CLUBS !== 'undefined' && CLUBS[otherClubId]) ? CLUBS[otherClubId] : { label: otherClubId };
+        const primaryRoster = (typeof getClubRosterData === 'function') ? getClubRosterData(primaryClubId) : { all: [] };
+        const otherRoster = (typeof getClubRosterData === 'function') ? getClubRosterData(otherClubId) : { all: [] };
+        const fmt = (pid) => (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(pid) : pid;
+
+        const roleLabel = (teamRole === 'defense') ? '🛡️ Gegner-Kader (Verteidigung)' : '⚔️ Angreifer-Kader';
+        const otherLabel = (teamRole === 'defense') ? '⚔️ Heim-/Angriffs-Kader' : '🛡️ Gegner-Kader';
+
+        let html = `<optgroup label="${roleLabel}: ${primaryClub.label || primaryClubId}">`;
+        (primaryRoster.all || []).forEach(pid => {
+            html += `<option value="${pid}" ${pid === selectedPlayerId ? 'selected' : ''}>${fmt(pid)}</option>`;
+        });
+        html += `</optgroup>`;
+
+        if (otherClubId !== primaryClubId && (otherRoster.all || []).length > 0) {
+            html += `<optgroup label="${otherLabel}: ${otherClub.label || otherClubId}">`;
+            otherRoster.all.forEach(pid => {
+                html += `<option value="${pid}" ${pid === selectedPlayerId ? 'selected' : ''}>${fmt(pid)}</option>`;
+            });
+            html += `</optgroup>`;
+        }
+
+        const allKnown = new Set([...(primaryRoster.all || []), ...(otherRoster.all || [])]);
+        if (selectedPlayerId && !allKnown.has(selectedPlayerId)) {
+            html = `<option value="${selectedPlayerId}" selected>${fmt(selectedPlayerId)}</option>` + html;
+        }
+        return html;
+    }
+
+    function buildTeamRoleSelectorHTML(trackId, track) {
+        const role = (track && track.team_role === 'defense') ? 'defense' : 'attack';
+        return `
+            <div class="form-group" style="flex:1.1;">
+                <label>⚔️ / 🛡️ Team-Rolle</label>
+                <select onchange="window.OpenPlayPrimitivesUI.onTrackTeamRoleChange('${trackId}', this.value)" style="width:100%;">
+                    <option value="attack" ${role === 'attack' ? 'selected' : ''}>⚔️ Angreifer (Offense)</option>
+                    <option value="defense" ${role === 'defense' ? 'selected' : ''}>🛡️ Verteidiger (Gegner)</option>
+                </select>
+            </div>
+        `;
+    }
+
+    function onTrackTeamRoleChange(trackId, newRole) {
+        if (typeof playerTracks === 'undefined' || !playerTracks[trackId]) return;
+        const tr = playerTracks[trackId];
+        const role = (newRole === 'defense') ? 'defense' : 'attack';
+        tr.team_role = role;
+        tr.role = (role === 'defense') ? 'defender' : 'striker';
+        tr.color = (role === 'defense') ? '#ff5252' : '#00e676';
+
+        // Automatisch passenden Spieler aus dem Team-Kader vorschlagen
+        const used = new Set(Object.entries(playerTracks).filter(([k]) => k !== trackId).map(([, v]) => v.player_id));
+        const nextPid = getDefaultPlayerForRole(role, used);
+        if (nextPid) {
+            tr.player_id = nextPid;
+            tr.label = (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(nextPid) : nextPid;
+        }
+
+        if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
+        if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+        if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+    }
+
+    function createDefaultPrimitiveAction(actionType, activeTrackId, curPos, tracks) {
+        const px = curPos ? curPos.x : 1200;
+        const py = curPos ? curPos.y : 880;
+        const trackKeys = Object.keys(tracks || {});
+        const otherKeys = trackKeys.filter(k => k !== activeTrackId);
+
+        if (actionType === 'aerial_duel') {
+            const curRole = tracks?.[activeTrackId]?.team_role === 'defense' ? 'defense' : 'attack';
+            const oppRole = curRole === 'defense' ? 'attack' : 'defense';
+            const defTrackKey = otherKeys.find(k => (tracks[k]?.team_role || 'attack') === oppRole);
+            const challengerId = defTrackKey ? tracks[defTrackKey].player_id : getDefaultPlayerForRole(oppRole);
+            return {
+                action_type: 'aerial_duel',
+                challenger_id: challengerId,
+                winner: 'actor',
+                self_follow: true,
+                arc_height: 90,
+                view_override: 'auto',
+                target_pos: { x: Math.max(480, px - 130), y: Math.max(740, py - 35) },
+            };
+        }
+
+        if (actionType === 'self_layoff') {
+            return {
+                action_type: 'self_layoff',
+                body_part: 'head',
+                arc_height: 85,
+                view_override: 'auto',
+                target_pos: { x: Math.max(480, px - 120), y: Math.max(740, py - 30) },
+            };
+        }
+
+        if (actionType === 'clearance_fail') {
+            const nextKey = otherKeys[0] || '';
+            const nextPos = nextKey && tracks[nextKey]?.spawn_pos ? tracks[nextKey].spawn_pos : null;
+            return {
+                action_type: 'clearance_fail',
+                body_part: 'head',
+                target_actor: nextKey,
+                arc_height: 130,
+                view_override: 'auto',
+                target_pos: nextPos ? { x: nextPos.x, y: nextPos.y } : { x: Math.min(2000, px + 140), y: Math.max(740, py + 25) },
+            };
+        }
+
+        return null;
+    }
+
+    function renderPrimitiveActionFieldsHTML(trackId, idx, act, tracks, trackKeys) {
+        const aType = act.action_type;
+        const otherKeys = (trackKeys || []).filter(k => k !== trackId);
+        const fmt = (pid) => (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(pid) : pid;
+
+        if (aType === 'aerial_duel') {
+            const curRole = tracks?.[trackId]?.team_role === 'defense' ? 'defense' : 'attack';
+            const oppRole = curRole === 'defense' ? 'attack' : 'defense';
+            return `
+                <div class="form-row" style="margin-bottom:8px">
+                    <div class="form-group">
+                        <label>🥊 Gegenspieler (Luftzweikampf)</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'challenger_id', this.value)">
+                            ${buildRoleAwarePlayerOptionsHTML(act.challenger_id || '', oppRole)}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>🏆 Duell-Gewinner</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'winner', this.value)">
+                            <option value="actor" ${(!act.winner || act.winner === 'actor') ? 'selected' : ''}>✅ Aktiver Spieler gewinnt</option>
+                            <option value="challenger" ${act.winner === 'challenger' ? 'selected' : ''}>🛡️ Gegenspieler gewinnt</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row" style="margin-bottom:8px; align-items:center;">
+                    <div class="form-group checkbox-group" style="margin-bottom:0; flex:1.6;">
+                        <input type="checkbox" id="op_self_follow_${trackId}_${idx}" ${act.self_follow ? 'checked' : ''}
+                            onchange="updateTrackActionField('${trackId}', ${idx}, 'self_follow', this.checked)">
+                        <label for="op_self_follow_${trackId}_${idx}">🏃 In eigenen Lauf vorlegen (Nachsetzen)</label>
+                    </div>
+                    <div class="form-group" style="flex:1;">
+                        <label>Bogenhöhe (px)</label>
+                        <input type="number" value="${act.arc_height || 90}" min="30" max="240" step="10"
+                            onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 90)">
+                    </div>
+                </div>
+            `;
+        }
+
+        if (aType === 'self_layoff') {
+            return `
+                <div class="form-row" style="margin-bottom:8px">
+                    <div class="form-group">
+                        <label>Mitnahme-Körperteil</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'body_part', this.value)">
+                            <option value="head" ${(!act.body_part || act.body_part === 'head') ? 'selected' : ''}>🗣️ Kopf (Header-Mitnahme)</option>
+                            <option value="foot" ${act.body_part === 'foot' ? 'selected' : ''}>🦶 Fuß (Vorlegen im Lauf)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Bogenhöhe (px)</label>
+                        <input type="number" value="${act.arc_height || 85}" min="15" max="200" step="10"
+                            onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 85)">
+                    </div>
+                </div>
+            `;
+        }
+
+        if (aType === 'clearance_fail') {
+            return `
+                <div class="form-row" style="margin-bottom:8px">
+                    <div class="form-group">
+                        <label>Klärungs-Körperteil</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'body_part', this.value)">
+                            <option value="head" ${(!act.body_part || act.body_part === 'head') ? 'selected' : ''}>🗣️ Kopf (Querschläger)</option>
+                            <option value="foot" ${act.body_part === 'foot' ? 'selected' : ''}>🦶 Fuß (Fehlklärung)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>2. Ball / Nächster Akteur</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'target_actor', this.value)">
+                            <option value="" ${!act.target_actor ? 'selected' : ''}>📍 Freier Raum (Auto)</option>
+                            ${otherKeys.map(k => {
+                                const tr = tracks[k];
+                                const roleIco = tr.team_role === 'defense' ? '🛡️' : '⚔️';
+                                const pLabel = tr.label || fmt(tr.player_id) || k;
+                                return `<option value="${k}" ${act.target_actor === k ? 'selected' : ''}>${roleIco} ${pLabel}</option>`;
+                            }).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Bogenhöhe (px)</label>
+                        <input type="number" value="${act.arc_height || 130}" min="30" max="260" step="10"
+                            onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 130)">
+                    </div>
+                </div>
+            `;
+        }
+
+        return '';
+    }
+
+    function syncPrimitiveActionToStep(aType, act, curK, pActor, curPos, tracks, trackKeys, actorIdMap, actorLookup) {
+        const teamRole = (tracks[curK] && tracks[curK].team_role === 'defense') ? 'defense' : 'attack';
+        const rawTarget = act.target_actor;
+        const nextK = rawTarget ? (actorLookup[String(rawTarget).toLowerCase()] || actorLookup[rawTarget] || null) : null;
+        const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : { x: curPos[curK].x, y: curPos[curK].y };
+
+        if (aType === 'clearance_fail') {
+            return {
+                step: {
+                    step_type: 'clearance_fail',
+                    actor: pActor,
+                    team_role: teamRole,
+                    secondary_actor: nextK ? actorIdMap[nextK] : undefined,
+                    body_part: act.body_part || 'head',
+                    arc_height: act.arc_height || 130,
+                    view_override: act.view_override || 'auto',
+                    start_pos: { x: curPos[curK].x, y: curPos[curK].y },
+                    target_pos: tPos,
+                },
+                nextCarrier: nextK,
+                newPos: tPos,
+            };
+        }
+
+        if (aType === 'aerial_duel') {
+            const chalRaw = act.challenger_id || act.secondary_actor || '';
+            const chalK = chalRaw ? (actorLookup[String(chalRaw).toLowerCase()] || actorLookup[chalRaw]) : null;
+            const chalActor = chalK ? actorIdMap[chalK] : chalRaw;
+            const selfFollow = Boolean(act.self_follow);
+            return {
+                step: {
+                    step_type: 'aerial_duel',
+                    actor: pActor,
+                    team_role: teamRole,
+                    challenger_id: chalActor || undefined,
+                    secondary_actor: nextK ? actorIdMap[nextK] : (chalActor || undefined),
+                    winner: act.winner || 'actor',
+                    self_follow: selfFollow,
+                    arc_height: act.arc_height || 90,
+                    view_override: act.view_override || 'auto',
+                    start_pos: { x: curPos[curK].x, y: curPos[curK].y },
+                    target_pos: tPos,
+                },
+                nextCarrier: selfFollow ? curK : nextK,
+                newPos: tPos,
+                moveSelf: selfFollow,
+            };
+        }
+
+        if (aType === 'self_layoff') {
+            return {
+                step: {
+                    step_type: 'self_layoff',
+                    actor: pActor,
+                    team_role: teamRole,
+                    body_part: act.body_part || 'head',
+                    arc_height: act.arc_height || 85,
+                    view_override: act.view_override || 'auto',
+                    start_pos: { x: curPos[curK].x, y: curPos[curK].y },
+                    target_pos: tPos,
+                },
+                nextCarrier: curK,
+                newPos: tPos,
+                moveSelf: true,
+            };
+        }
+
+        return null;
+    }
+
+    function drawPrimitiveActionOnCanvas(ctx, track, act, sPos, tPos, lineWidth, isTrackActive) {
+        const aType = act.action_type;
+        if (!PRIMITIVE_TYPES.has(aType)) return false;
+
+        const isDef = (track && track.team_role === 'defense');
+        let strokeCol = '#ffb300';
+        let label = '';
+        if (aType === 'aerial_duel') {
+            strokeCol = '#ffab00';
+            label = act.self_follow ? '💥 Luftduell + Nachsetzen' : '💥 Luftzweikampf';
+            // Dual-Ring am Kopfball-Duellpunkt
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(sPos.x, sPos.y, 14, 0, 2 * Math.PI);
+            ctx.strokeStyle = '#ffab00';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([4, 3]);
+            ctx.stroke();
+            ctx.restore();
+        } else if (aType === 'self_layoff') {
+            strokeCol = '#ffd54f';
+            label = (act.body_part === 'foot') ? '👟 Selbst-Vorlage' : '🗣️ Kopfball-Mitnahme';
+        } else if (aType === 'clearance_fail') {
+            strokeCol = isDef ? '#ff5252' : '#ff7043';
+            label = (act.body_part === 'foot') ? '🛡️ Fehlklärung (Fuß)' : '🛡️ Querschläger (Kopf)';
+        }
+
+        ctx.save();
+        ctx.setLineDash([7, 4]);
+        ctx.strokeStyle = strokeCol;
+        ctx.lineWidth = lineWidth + 0.6;
+        if (isTrackActive) {
+            ctx.shadowColor = strokeCol;
+            ctx.shadowBlur = 6;
+        }
+        ctx.beginPath();
+        ctx.moveTo(sPos.x, sPos.y);
+        // Leichte Parabelkrümmung auf dem Canvas für klare visuelle Trennung
+        const midX = (sPos.x + tPos.x) / 2;
+        const midY = (sPos.y + tPos.y) / 2 - 22;
+        ctx.quadraticCurveTo(midX, midY, tPos.x, tPos.y);
+        ctx.stroke();
+        if (typeof drawArrowHead === 'function') {
+            drawArrowHead(ctx, midX, midY, tPos.x, tPos.y, strokeCol, 12);
+        }
+        ctx.font = 'bold 10px sans-serif';
+        ctx.fillStyle = '#fff';
+        ctx.textAlign = 'center';
+        ctx.fillText(label, midX, midY - 6);
+        ctx.restore();
+        return true;
+    }
+
+    window.OpenPlayPrimitivesUI = {
+        PRIMITIVE_TYPES,
+        PRIMITIVE_BADGES,
+        buildTeamRoleSelectorHTML,
+        buildRoleAwarePlayerOptionsHTML,
+        onTrackTeamRoleChange,
+        createDefaultPrimitiveAction,
+        renderPrimitiveActionFieldsHTML,
+        syncPrimitiveActionToStep,
+        drawPrimitiveActionOnCanvas,
+    };
+})();
