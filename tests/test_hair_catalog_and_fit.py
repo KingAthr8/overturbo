@@ -30,6 +30,8 @@ from engine.blender_core.hair_catalog import (
 )
 from engine.blender_core.hair_polish import (
     VALID_FADE_PROFILES,
+    compute_buzzcut_hairline_z_np,
+    compute_buzzcut_thickness_and_edge_np,
     compute_scalp_fade_weights_np,
     get_effective_shader_params,
     get_hair_fit_entry,
@@ -90,15 +92,16 @@ def test_l2_hair_mesh_fit_ssot_covers_entire_catalog_with_valid_bounds_and_matte
         assert eff_sh["coat_weight"] <= 0.01, f"Clearcoat-Plastikglanz bei {hid}: {eff_sh['coat_weight']}"
         assert eff_sh["bump_strength"] >= 0.18, f"Strahnen-Bump zu schwach bei {hid}: {eff_sh['bump_strength']}"
 
-    # Konkrete Fix-Verifikationen aus dem Audit (L2 + L2.5)
+    # Konkrete Fix-Verifikationen aus dem Audit (L2 + L2.5 + L2.6)
     assert hairs_cfg["dreads_2"].get("fix_negative_scale") is True
     assert "override_location" in hairs_cfg["mid_5"] and "override_scale" in hairs_cfg["mid_5"]
     assert "override_location" in hairs_cfg["quiff_6"] and "override_scale" in hairs_cfg["quiff_6"]
     assert float(hairs_cfg["quiff_6"]["override_location"][2]) >= 1.85, "quiff_6 darf nicht im Schaedel versinken!"
     assert float(hairs_cfg["quiff_3"]["location_offset"][2]) >= 0.015, "quiff_3 muss sauber ueber die Krone gehoben werden!"
-    assert hairs_cfg["short_1"].get("bvh_buzzcut_hug") is True
-    assert float(hairs_cfg["short_1"].get("buzz_top_mm", 99.0)) <= 8.0
-    assert float(hairs_cfg["short_1"].get("buzz_rim_mm", 99.0)) <= 3.0
+    assert hairs_cfg["short_1"].get("procedural_buzzcut_shell") is True
+    assert not hairs_cfg["short_1"].get("bvh_buzzcut_hug", False), "BVH-Crush darf auf short_1 nicht mehr aktiv sein!"
+    assert 4.0 <= float(hairs_cfg["short_1"].get("buzz_top_mm", 0.0)) <= 6.5
+    assert 0.8 <= float(hairs_cfg["short_1"].get("buzz_side_mm", 99.0)) <= 2.2
     assert hairs_cfg["mid_1"]["helmet_breakup"] is False  # Zagadou-Referenzmesh nicht verformen!
     assert len(set(catalog_ids)) == len(HAIR_CATALOG)
 
@@ -232,3 +235,47 @@ def test_l2_hair_catalog_resolution_and_archetype_classifier_no_collapse():
     assert preds["bald"] == "bald"
     assert preds["buzz"].startswith("short_")
     assert len(set(preds.values())) >= 5, f"Katalog-Kollaps erkannt! Vorhersagen: {preds}"
+
+
+def test_l2_6_procedural_buzzcut_hairline_symmetry_smoothness_and_taper():
+    """
+    Prueft Paket L2.6 (100 % offline):
+      - `compute_buzzcut_hairline_z_np` liefert eine 100 % symmetrische, glatte (kein Zickzack!)
+        anatomische Haarlinie ueber Stirn, Schlaefen, Ohrenbogen und Nacken.
+      - `compute_buzzcut_thickness_and_edge_np` verjuengt glatt von ~5.2 mm am Oberkopf auf
+        ~1.6 mm seitlich und rundet die Kante buendig ab (`edge_weight -> 0.0` am Rand).
+    """
+    cfg = load_hair_mesh_fit_config()
+    short1 = get_hair_fit_entry("short_1", fit_cfg=cfg)
+
+    az = np.linspace(-np.pi, np.pi, 181, dtype=np.float64)
+    z_line = compute_buzzcut_hairline_z_np(az, fit_entry=short1)
+    assert z_line.shape == az.shape
+    # 1. Strikte Links-Rechts-Symmetrie (Maschinengenauigkeit!)
+    assert float(np.max(np.abs(z_line - z_line[::-1]))) < 1e-12, "Buzzcut-Haarlinie muss 100 % symmetrisch sein!"
+    # 2. Glatte C1-Kurve ohne Zickzack-Spruenge (stetige Steigung & kleine 2. Ableitung)
+    max_step_mm = float(np.max(np.abs(np.diff(z_line))) * 1000.0)
+    max_curv_mm = float(np.max(np.abs(np.diff(z_line, n=2))) * 1000.0)
+    assert max_step_mm < 12.0, f"Haarlinie zu sprunghaft ({max_step_mm:.2f} mm/2deg)!"
+    assert max_curv_mm < 5.0, f"Haarlinie hat harte Knicke ({max_curv_mm:.2f} mm)!"
+
+    # 3. Anatomische Hoehen an Schluesselpunkten (Stirn, Ohrenbogen, Nacken)
+    z_front = float(compute_buzzcut_hairline_z_np(np.array([0.0]), fit_entry=short1)[0])
+    z_ear = float(compute_buzzcut_hairline_z_np(np.array([np.pi * 0.5]), fit_entry=short1)[0])
+    z_nape = float(compute_buzzcut_hairline_z_np(np.array([np.pi]), fit_entry=short1)[0])
+    assert 1.895 <= z_front <= 1.930, f"Stirnhaarlinie unplausibel: {z_front:.4f}"
+    assert z_ear >= 1.858, f"Ohrenbogen zu tief (Ohr-Clip-Gefahr): {z_ear:.4f}"
+    assert 1.815 <= z_nape <= 1.845, f"Nackenlinie unplausibel: {z_nape:.4f}"
+    assert z_front > z_ear > z_nape
+
+    # 4. Glatter Dicken-Taper & Rand-Ueberblendung (Oberkopf -> Seiten/Stirn -> buendiger Rand)
+    r_samples = np.array([0.0, 0.45, 0.85, 0.95, 1.0], dtype=np.float64)
+    thick_front, edge_front = compute_buzzcut_thickness_and_edge_np(r_samples, np.zeros_like(r_samples), fit_entry=short1)
+    thick_side, edge_side = compute_buzzcut_thickness_and_edge_np(r_samples, np.full_like(r_samples, np.pi * 0.5), fit_entry=short1)
+
+    assert thick_front[0] > thick_front[2] > thick_front[-1]
+    assert thick_side[0] > thick_side[2] > thick_side[-1]
+    assert 0.0045 <= thick_side[0] <= 0.0060
+    assert thick_side[-1] <= 0.0005
+    assert edge_front[0] == 1.0 and edge_front[3] >= 0.99 and edge_front[-1] == 0.0
+    assert edge_side[0] == 1.0 and edge_side[2] < 0.85 and edge_side[3] < 0.25 and edge_side[-1] == 0.0

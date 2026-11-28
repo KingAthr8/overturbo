@@ -80,22 +80,30 @@
   "hairs": {
     "short_1": {
       "blender_object": "fade_buzzcut_clean",
-      "classification": "bvh_buzzcut_hug_and_fade",
-      "location_offset": [-0.002, -0.004, -0.004],
+      "classification": "procedural_buzzcut_shell_and_fade",
+      "location_offset": [0.0, 0.0, 0.0],
       "scale_mul": [1.0, 1.0, 1.0],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "buzz",
       "helmet_breakup": false,
-      "bvh_buzzcut_hug": true,
-      "buzz_top_mm": 6.5,
-      "buzz_rim_mm": 2.4,
-      "strand_displace_mm": 1.6,
+      "procedural_buzzcut_shell": true,
+      "buzz_top_mm": 5.2,
+      "buzz_side_mm": 1.6,
+      "buzz_forehead_mm": 3.0,
+      "buzz_forehead_z": 1.912,
+      "buzz_temple_z": 1.856,
+      "buzz_ear_arch_z": 1.866,
+      "buzz_nape_z": 1.826,
       "shader_overrides": {
-        "roughness_base": 0.89,
-        "specular_ior_level": 0.12,
-        "bump_strength": 0.50,
-        "strand_scale": 92.0,
-        "strand_anisotropy_z": 0.78
+        "roughness_base": 0.90,
+        "specular_ior_level": 0.11,
+        "bump_strength": 0.54,
+        "bump_distance": 0.0020,
+        "strand_scale": 165.0,
+        "strand_anisotropy_z": 0.92,
+        "micro_noise_scale": 290.0,
+        "color_variation_strength": 0.14,
+        "root_ao_darken": 0.20
       }
     },
     "short_2": {

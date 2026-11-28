@@ -353,8 +353,9 @@ def _run_blender_audit(mode: str, report_json: Path, renders_dir: Path, hair_hex
         if obj is not None:
             obj.hide_viewport = False
             obj.hide_render = False
+            audited_obj = obj
             if hair_polish_mod is not None:
-                hair_polish_mod.apply_hair_polish(
+                res = hair_polish_mod.apply_hair_polish(
                     hair_id=hid,
                     hair_obj=obj,
                     player_mesh=p01,
@@ -362,8 +363,10 @@ def _run_blender_audit(mode: str, report_json: Path, renders_dir: Path, hair_hex
                     skin_hex="#D8B094",
                     debug=False,
                 )
+                if isinstance(res, dict) and res.get("active_hair_obj") is not None:
+                    audited_obj = res["active_hair_obj"]
             bpy.context.view_layer.update()
-            rec = _audit_single_hair_mesh(obj, skull, entry)
+            rec = _audit_single_hair_mesh(audited_obj, skull, entry)
         else:
             if hair_polish_mod is not None:
                 hair_polish_mod.apply_hair_polish(

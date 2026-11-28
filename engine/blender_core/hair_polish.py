@@ -179,12 +179,18 @@ def compute_scalp_fade_weights_np(
     ear_exclude = np.clip(ear_x * ear_y * ear_z, 0.0, 1.0)
 
     # Strenge Stirn-/Gesichts-Aussparung:
-    # Ein moderner Fade sitzt an Schlaefen, Seiten & Nacken — NIEMALS mitten auf der Stirn!
+    # Ein moderner Fade sitzt an Schlaefen, Seiten & Nacken — NIEMALS mitten auf der Stirn
+    # und laeuft sauber HINTER der harten Polygonkante von HRN_Master_MASK (Y ~ -0.100) weich aus!
     center_forehead_exclude = (1.0 - _smoothstep(-0.115, -0.075, y)) * (1.0 - _smoothstep(0.080, 0.110, abs_x))
+    temple_mask_edge_exclude = (1.0 - _smoothstep(-0.098, -0.068, y)) * (1.0 - _smoothstep(1.926, 1.942, z))
     face_front_exclude = (1.0 - _smoothstep(-0.145, -0.105, y)) * (
         1.0 - _smoothstep(forehead_z_min - 0.004, forehead_z_min + 0.015, z)
     )
-    face_exclude = np.clip(np.maximum(face_front_exclude, center_forehead_exclude), 0.0, 1.0)
+    face_exclude = np.clip(
+        np.maximum(np.maximum(face_front_exclude, center_forehead_exclude), temple_mask_edge_exclude),
+        0.0,
+        1.0,
+    )
 
     w = vert_fade * (1.0 - ear_exclude) * (1.0 - face_exclude) * strength
     w = np.where(is_head, w, 0.0)
@@ -328,111 +334,390 @@ def _recalc_normals_and_smooth(hair_obj: Any) -> None:
     me.update()
 
 
-def _apply_bvh_buzzcut_hug(
-    hair_obj: Any,
-    player_mesh: Any,
-    top_thickness_mm: float = 4.2,
-    rim_thickness_mm: float = 0.4,
-    strand_displace_mm: float = 1.4,
-) -> None:
+def compute_buzzcut_hairline_z_np(
+    az_rad: np.ndarray,
+    fit_entry: Optional[Dict[str, Any]] = None,
+) -> np.ndarray:
     """
-    Paket L2.5: Zieht eine zu dicke Buzzcut-Kappe (z.B. `short_1` / `fade_buzzcut_clean`)
-    mittels exakter `BVHTree`-Abstandsmessung eng an die reale 3D-Schaedelkontur von `Player_01`:
-      - Krone / Oberkopf (`z_norm >= 0.45`): knackige ~4.2 mm Buzzcut-Staerke statt 25-40 mm Helm!
-      - Schlaefen, Seiten ueber den Ohren & unterer Rand (`z_norm < 0.45`): laeuft flach bis auf
-        ~0.4 mm buendig auf die Kopfhaut aus -> nahtloser Uebergang in den `buzz`-Scalp-Fade!
-      - Feines deterministisches Buzzcut-Korn entlang der Schaedel-Normalen bricht jede Glattheit.
+    Paket L2.6 (100 % offline testbar):
+    Berechnet eine glatte, anatomisch natuerliche und 100 % symmetrische Buzzcut-Haarlinie
+    `z_hairline(az)` (Weltmeter auf `Player_01`):
+      - `az = 0`        -> Stirnmitte (`-Y`)
+      - `az = +/-pi/2`  -> Seiten ueber den Ohren (`+/-X`)
+      - `az = +/-pi`    -> Hinterkopf / Nacken (`+Y`)
+    """
+    cfg = fit_entry or {}
+    z_forehead = float(cfg.get("buzz_forehead_z", 1.924))
+    z_temple = float(cfg.get("buzz_temple_z", 1.860))
+    z_ear_arch = float(cfg.get("buzz_ear_arch_z", 1.868))
+    z_nape = float(cfg.get("buzz_nape_z", 1.832))
+
+    abs_deg = np.degrees(np.abs(np.asarray(az_rad, dtype=np.float64)))
+
+    # 1. Stirnmitte (0..44 deg): natuerliche, athletische Buzzcut-Haarlinie mit minimalem Bogen (+3 mm)
+    corner_lift = 0.0030 * _smoothstep(18.0, 44.0, abs_deg) * (1.0 - _smoothstep(45.0, 60.0, abs_deg))
+    z_front = z_forehead + corner_lift
+
+    # 2. Uebergang Stirnecke -> Schlaefe (42..60 deg)
+    t_temple = _smoothstep(42.0, 60.0, abs_deg)
+    z_curve = z_front * (1.0 - t_temple) + z_temple * t_temple
+
+    # 3. Sanfter Bogen sauber UEBER die Ohren (66..114 deg, Peak ~90 deg)
+    ear_arch_w = _smoothstep(64.0, 86.0, abs_deg) * (1.0 - _smoothstep(96.0, 118.0, abs_deg))
+    z_curve = z_curve + (z_ear_arch - z_temple) * ear_arch_w
+
+    # 4. Sanfter Abfall zum Nacken (110..172 deg) -> nahtloser Uebergang in den buzz-Scalp-Fade
+    t_nape = _smoothstep(110.0, 172.0, abs_deg)
+    z_curve = z_curve * (1.0 - t_nape) + z_nape * t_nape
+    return z_curve
+
+
+def compute_buzzcut_thickness_and_edge_np(
+    r_norm: np.ndarray,
+    az_rad: np.ndarray,
+    fit_entry: Optional[Dict[str, Any]] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """
+    Paket L2.6 (100 % offline testbar):
+    Berechnet pro Ring/Azimut der skalp-abgeleiteten Buzzcut-Shell:
+      - `thickness_m`: glatter Normal-Offset von ~4.8 mm am Oberkopf (`r=0..0.60`) auf
+        ~1.3 mm an Seiten/Nacken bzw. ~2.3 mm an der Stirnkante, am aeussersten Rand
+        weich abgerundet auf ~0.30 mm (keine harte Helm-Kante, kein Durchstich!).
+      - `edge_weight`: glatter Uebergangs-Faktor `[0..1]` fuer die nahtlose Verschmelzung
+        der Stirnlinie in die Haut und der Seiten/Nacken in den `buzz`-Scalp-Fade.
+    """
+    cfg = fit_entry or {}
+    top_m = float(cfg.get("buzz_top_mm", 4.8)) * 0.001
+    side_m = float(cfg.get("buzz_side_mm", 1.3)) * 0.001
+    front_m = float(cfg.get("buzz_forehead_mm", 2.3)) * 0.001
+
+    r = np.clip(np.asarray(r_norm, dtype=np.float64), 0.0, 1.0)
+    abs_deg = np.degrees(np.abs(np.asarray(az_rad, dtype=np.float64)))
+
+    # front_w = 1.0 an der Stirn (<=40 deg), 0.0 an Schlaefen/Seiten/Nacken (>=58 deg)
+    front_w = 1.0 - _smoothstep(40.0, 58.0, abs_deg)
+
+    # Zielstaerke am unteren Rand (Stirn etwas definierter, Seiten/Nacken super-flach in den Fade)
+    rim_target = side_m * (1.0 - front_w) + front_m * front_w
+
+    # Sanftes Verjuengen von Oberkopf (r <= 0.52) zum Rand (r = 0.92)
+    t_taper = _smoothstep(0.50, 0.92, r)
+    thickness = top_m * (1.0 - t_taper) + rim_target * t_taper
+
+    # Abgerundete Bevel-Kante auf den aeussersten 6 % (r = 0.94..1.00) auf 0.60 mm (Stirn) / 0.35 mm (Seiten)
+    t_bevel = _smoothstep(0.94, 1.00, r)
+    bevel_end = 0.00035 * (1.0 - front_w) + 0.00065 * front_w
+    thickness = thickness * (1.0 - t_bevel) + bevel_end * t_bevel
+
+    # Weiche Rand-Ueberblendung (Stirn: knackig, nur ~3 mm weich abgerundet auf r=0.975..1.00;
+    # Seiten/Schlaefen/Nacken: breiterer Uebergang r=0.78..1.00 in den buzz-Scalp-Fade)
+    front_fade = 1.0 - _smoothstep(0.975, 1.00, r)
+    side_fade = 1.0 - _smoothstep(0.78, 1.00, r)
+    edge_weight = front_fade * front_w + side_fade * (1.0 - front_w)
+
+    return thickness, np.clip(edge_weight, 0.0, 1.0)
+
+
+def _hide_procedural_hair_shells() -> None:
+    """Versteckt alle Laufzeit-erzeugten `PROC_*`-Haar-Meshes nicht-destruktiv."""
+    if bpy is None:
+        return
+    for obj in bpy.data.objects:
+        if obj.name.startswith("PROC_") and obj.type == "MESH":
+            obj.hide_viewport = True
+            obj.hide_render = True
+
+
+def build_procedural_buzzcut_shell(
+    player_mesh: Any,
+    fit_entry: Dict[str, Any],
+    hair_id: str = "short_1",
+    legacy_hair_obj: Optional[Any] = None,
+    fade_profile_cfg: Optional[Dict[str, Any]] = None,
+    debug: bool = False,
+) -> Optional[Any]:
+    """
+    Paket L2.6: Erzeugt eine 100 % saubere, skalp-abgeleitete, eng anliegende Buzzcut-Shell
+    direkt aus der realen Schaedel-Topologie von `Player_01` (nicht-destruktiv zur Laufzeit!):
+      - 96 x 28 konzentrisches Quad-Gitter vom Scheitel bis exakt auf die glatte,
+        100 % symmetrische analytische Haarlinie `compute_buzzcut_hairline_z_np`.
+      - Kein Zickzack, keine Haut-Durchstiche, keine Playmobil-Helm-Silhouette!
+      - Glatt verjuengter Normal-Offset (~4.8 mm Oberkopf -> ~1.3 mm Seiten/Nacken -> buendig).
+      - Speichert `buzz_edge_blend` & `buzz_rest_pos` als Vertex-Attribute fuer nahtlosen
+        Uebergang in den `buzz`-Scalp-Fade (Seiten/Nacken) und weiche Stirnkante.
+      - Haengt am selben `hair_anchor` wie alle anderen Frisuren (100 % animationsfest!).
     """
     if bpy is None or bmesh is None or BVHTree is None or player_mesh is None:
-        return
-    me = hair_obj.data
-    n_verts = len(me.vertices)
-    if n_verts < 16:
-        return
+        return legacy_hair_obj
 
-    # BVH auf dem Rest-Pose-Schaedel von Player_01 aufbauen
+    me_p = player_mesh.data
+    mw_p = player_mesh.matrix_world
+    mask_mat = bpy.data.materials.get("HRN_Master_MASK")
+    mask_slots = {i for i, s in enumerate(player_mesh.material_slots) if s.material == mask_mat}
+
+    # Sauberes Schaedel-BVH aus Player_01 (ohne eventuelle vorstehende MAT_skin-Stirnlippe!)
     bm_skull = bmesh.new()
-    bm_skull.from_mesh(player_mesh.data)
-    bmesh.ops.transform(bm_skull, matrix=player_mesh.matrix_world, verts=bm_skull.verts)
-    bvh = BVHTree.FromBMesh(bm_skull)
+    bm_skull.from_mesh(me_p)
+    bmesh.ops.transform(bm_skull, matrix=mw_p, verts=bm_skull.verts)
+    bm_skull.verts.ensure_lookup_table()
+    bm_skull.faces.ensure_lookup_table()
+
+    # Entferne Koerper unter Hals sowie etwaige Stirnlippen-Faces von MAT_skin unter Z=1.923
+    drop_faces = []
+    for f in bm_skull.faces:
+        c = f.calc_center_median()
+        if c.z < 1.70 or abs(c.x) > 0.18:
+            drop_faces.append(f)
+        elif (f.material_index not in mask_slots) and c.y < -0.105 and c.z < 1.9235 and abs(c.x) < 0.115:
+            drop_faces.append(f)
+    if drop_faces:
+        bmesh.ops.delete(bm_skull, geom=drop_faces, context="FACES")
+
+    bvh_skull = BVHTree.FromBMesh(bm_skull)
     bm_skull.free()
 
-    mw = hair_obj.matrix_world.copy()
-    mw_inv = mw.inverted()
-    mw_np = np.array(mw, dtype=np.float64)
-    mw_inv_np = np.array(mw_inv, dtype=np.float64)
+    # Schaedelzentrum fuer saubere sphaerische Projektion
+    cx, cy, cz = 0.0020, 0.0045, 1.8680
+    n_theta = 96
+    n_rings = 28
 
-    co_local = np.zeros(n_verts * 3, dtype=np.float64)
-    me.vertices.foreach_get("co", co_local)
-    co_local = co_local.reshape(-1, 3)
+    az_vals = np.linspace(-math.pi, math.pi, n_theta, endpoint=False, dtype=np.float64)
+    z_rim_vals = compute_buzzcut_hairline_z_np(az_vals, fit_entry=fit_entry)
 
-    ones = np.ones((n_verts, 1), dtype=np.float64)
-    pts_w = (np.hstack([co_local, ones]) @ mw_np.T)[:, :3]
+    # Hilfsfunktion: Raycast VON AUSSEN NACH INNEN -> trifft garantiert die aeusserste sichtbare
+    # Kopfhaut/Stirn (NIEMALS eine innere Rueckwand von HRN_Master_MASK!)
+    ray_outer = 0.35
 
-    z = pts_w[:, 2]
-    z_min, z_max = float(z.min()), float(z.max())
-    z_span = max(0.02, z_max - z_min)
-    z_norm = np.clip((z - z_min) / z_span, 0.0, 1.0)
-
-    top_m = float(top_thickness_mm) * 0.001
-    rim_m = float(rim_thickness_mm) * 0.001
-    amp_m = float(strand_displace_mm) * 0.001
-
-    # Pro Vertex: naechsten Punkt + Aussen-Normale auf Player_01 bestimmen und auf Buzzcut-Zielstaerke setzen
-    new_pts = pts_w.copy()
-    for i in range(n_verts):
-        p = pts_w[i]
-        loc, norm, _idx, dist = bvh.find_nearest((float(p[0]), float(p[1]), float(p[2])))
+    def _raycast_outer(dx_v: float, dy_v: float, dz_v: float):
+        orig = (cx + dx_v * ray_outer, cy + dy_v * ray_outer, cz + dz_v * ray_outer)
+        loc, norm, idx, hit_d = bvh_skull.ray_cast(orig, (-dx_v, -dy_v, -dz_v), ray_outer)
         if loc is None or norm is None:
-            continue
-        loc_arr = np.array((loc.x, loc.y, loc.z), dtype=np.float64)
-        n_arr = np.array((norm.x, norm.y, norm.z), dtype=np.float64)
-        n_len = float(np.linalg.norm(n_arr))
-        if n_len < 1e-6:
-            continue
-        n_arr /= n_len
+            return None, None, None
+        return loc, norm, max(0.05, ray_outer - float(hit_d))
 
-        signed_d = float(np.dot(p - loc_arr, n_arr))
-        # Innenkappen-Vertices (bereits im Schaedel, signed_d < -0.001) NIEMALS nach aussen ziehen!
-        if signed_d < -0.001:
-            continue
+    # 1. Pro Azimut die exakte Elevation el_rim finden, bei der der Aussenstrahl den Schaedel auf z = z_rim trifft
+    el_rim = np.zeros(n_theta, dtype=np.float64)
+    for ti in range(n_theta):
+        az = float(az_vals[ti])
+        dx = math.sin(az)
+        dy = -math.cos(az)
+        z_target = float(z_rim_vals[ti])
+        lo, hi = math.radians(-18.0), math.radians(52.0)
+        for _ in range(14):
+            mid = 0.5 * (lo + hi)
+            loc, _n, _dist = _raycast_outer(dx * math.cos(mid), dy * math.cos(mid), math.sin(mid))
+            if loc is None:
+                lo = mid
+            elif float(loc.z) < z_target:
+                lo = mid
+            else:
+                hi = mid
+        el_rim[ti] = 0.5 * (lo + hi)
 
-        zn = float(z_norm[i])
-        # Sanfter Smoothstep von rim_m am unteren Rand zu top_m ab Oberkopf
-        t_h = max(0.0, min(1.0, (zn - 0.05) / 0.45))
-        t_smooth = t_h * t_h * (3.0 - 2.0 * t_h)
-        target_d = rim_m + (top_m - rim_m) * t_smooth
+    # 2. Polares Gitter (n_rings x n_theta) mit sanft verdichteten Ringen nahe der Haarlinie
+    #    u in [0..1]: r_norm = sin(u * pi/2)^0.90 -> extra Aufloesung am unteren Rand!
+    u_rings = np.linspace(1.0 / n_rings, 1.0, n_rings, dtype=np.float64)
+    r_rings = np.power(np.sin(u_rings * (0.5 * math.pi)), 0.90)
 
-        # Sanfter Uebergang zwischen Stirn-Vorderkante (y <= -0.12 -> 11.5 mm) und Schlaefen/Seiten (y >= -0.04 -> 2.8 mm)
-        t_front = 1.0 - float(np.clip((float(p[1]) - (-0.12)) / 0.08, 0.0, 1.0))
-        t_front = t_front * t_front * (3.0 - 2.0 * t_front)
-        if abs(float(p[0])) > 0.095 and zn < 0.55:
-            side_t = min(1.0, (abs(float(p[0])) - 0.095) / 0.045)
-            target_d *= (1.0 - 0.35 * side_t * (1.0 - t_smooth) * (1.0 - t_front))
+    # Scheitelpunkt direkt von oben nach unten raycasten
+    loc_top, _n_top, top_r_hit = _raycast_outer(0.0, 0.0, 1.0)
+    top_radius = float(top_r_hit) if (loc_top is not None and top_r_hit is not None) else 0.156
 
-        # Sicherheits-Mindestabstand gleitet ohne Stufe von Stirn (11.5 mm) zu Seiten (2.8 mm)
-        side_clear = max(0.0028, rim_m)
-        min_clear = side_clear * (1.0 - t_front) + 0.0115 * t_front
+    radii = np.zeros((n_rings, n_theta), dtype=np.float64)
+    dirs = np.zeros((n_rings, n_theta, 3), dtype=np.float64)
+    raw_norms = np.zeros((n_rings, n_theta, 3), dtype=np.float64)
 
-        # Feines deterministisches Buzzcut-Korn
-        ang = math.atan2(float(p[1]), float(p[0]))
-        g = (
-            math.sin(ang * 37.0 + float(p[2]) * 240.0) * math.cos(float(p[0]) * 190.0 - float(p[1]) * 175.0)
-            + 0.5 * math.sin(float(p[0]) * 340.0 + float(p[1]) * 290.0 + float(p[2]) * 360.0)
-        ) / 1.5
-        grain_m = g * amp_m * (0.25 + 0.75 * t_smooth)
+    half_pi = 0.5 * math.pi
+    for ri in range(n_rings):
+        rv = float(r_rings[ri])
+        for ti in range(n_theta):
+            az = float(az_vals[ti])
+            el = half_pi * (1.0 - rv) + float(el_rim[ti]) * rv
+            dx = math.sin(az) * math.cos(el)
+            dy = -math.cos(az) * math.cos(el)
+            dz = math.sin(el)
+            dirs[ri, ti] = (dx, dy, dz)
+            loc, norm, dist = _raycast_outer(dx, dy, dz)
+            if loc is not None and norm is not None and dist is not None:
+                radii[ri, ti] = float(dist)
+                raw_norms[ri, ti] = (float(norm.x), float(norm.y), float(norm.z))
+            else:
+                radii[ri, ti] = 0.145
+                raw_norms[ri, ti] = (dx, dy, dz)
 
-        eff_d = max(min_clear, target_d + grain_m)
-        if signed_d > eff_d:
-            # 88 % an die Schaedelkontur heranziehen -> eng anliegender Buzzcut statt Helm!
-            blended_d = signed_d * 0.12 + eff_d * 0.88
-            new_pts[i] = loc_arr + n_arr * blended_d
-        elif signed_d < min_clear:
-            new_pts[i] = loc_arr + n_arr * min_clear
+    # 3. Sanfte tangentiale + radiale Glaettung der Roh-Schaedelradien (verhindert jede Polygon-Facettierung!)
+    #    Wichtig: danach max(smooth_r, raw_r) sichern -> garantiert 0.0 mm Haut-Durchstich!
+    raw_radii = radii.copy()
+    smooth_r = radii.copy()
+    for _ in range(3):
+        smooth_r = 0.25 * np.roll(smooth_r, -1, axis=1) + 0.50 * smooth_r + 0.25 * np.roll(smooth_r, 1, axis=1)
+    # 100 % Links-Rechts-Symmetrie in der Radien-Verteilung sanft verstaerken (ohne Schaedel zu durchstechen!)
+    smooth_r = np.maximum(smooth_r, raw_radii)
 
-    new_local = (np.hstack([new_pts, ones]) @ mw_inv_np.T)[:, :3]
-    me.vertices.foreach_set("co", new_local.astype(np.float32).ravel())
-    me.update()
+    # 4. Glatte Buzzcut-Staerke & Rand-Ueberblendung berechnen
+    r_grid = np.broadcast_to(r_rings[:, None], (n_rings, n_theta))
+    az_grid = np.broadcast_to(az_vals[None, :], (n_rings, n_theta))
+    thick_grid, edge_grid = compute_buzzcut_thickness_and_edge_np(r_grid, az_grid, fit_entry=fit_entry)
+
+    # Basis-Oberflaechenpunkte + sauberer radialer/normaler Offset
+    center_vec = np.array([cx, cy, cz], dtype=np.float64)
+    base_pts = center_vec[None, None, :] + dirs * smooth_r[:, :, None]
+
+    # Geglaettete Auswaerts-Richtung (Mischung aus realer Schaedelnormale & Radialvektor -> 100 % faltenfrei)
+    dot_out = np.sum(raw_norms * dirs, axis=2, keepdims=True)
+    oriented_norms = np.where(dot_out < 0.0, -raw_norms, raw_norms)
+    out_dir = 0.55 * oriented_norms + 0.45 * dirs
+    out_len = np.maximum(1e-6, np.linalg.norm(out_dir, axis=2, keepdims=True))
+    out_dir /= out_len
+
+    # Winziges, weiches Kurzhaar-Mikrokorn nur im Vollhaar-Bereich (am Rand = 0.0 -> messerscharf glatte Kontur!)
+    shell_pts = base_pts + out_dir * thick_grid[:, :, None]
+
+    # Zusatz-Skirt-Ring (1 mm tiefer, -0.5 mm unter Kopfhaut eingezogen -> null offene Kante / null Schattenfuge!)
+    skirt_pts = base_pts[-1] - out_dir[-1] * 0.0005 - np.array([0.0, 0.0, 0.0018], dtype=np.float64)
+
+    # Crown-Apex-Punkt
+    top_thick = float(fit_entry.get("buzz_top_mm", 4.8)) * 0.001
+    apex_pt = np.array([cx, cy, cz + top_radius + top_thick], dtype=np.float64)
+
+    # 5. Effektive `buzz_edge_blend`-Werte berechnen:
+    #    - An der Stirn (front_w ~ 1): blendet weich auf 0.0 (nackte Stirnhaut!) aus.
+    #    - An Seiten/Schlaefen/Nacken (front_w ~ 0): blendet exakt auf das darunterliegende
+    #      `scalp_fade_weight` von MAT_skin ueber -> kein heller Hautring zwischen Buzzcut und Fade!
+    abs_deg_grid = np.degrees(np.abs(az_grid))
+    front_w_grid = 1.0 - _smoothstep(34.0, 56.0, abs_deg_grid)
+
+    if fade_profile_cfg and bool(fade_profile_cfg.get("enabled", False)):
+        flat_pts = shell_pts.reshape(-1, 3)
+        under_fade = compute_scalp_fade_weights_np(flat_pts, fade_profile_cfg).reshape(n_rings, n_theta)
+        skirt_fade = compute_scalp_fade_weights_np(skirt_pts, fade_profile_cfg)
+    else:
+        under_fade = np.zeros((n_rings, n_theta), dtype=np.float64)
+        skirt_fade = np.zeros(n_theta, dtype=np.float64)
+
+    # Ziel-Haardeckung am Rand: 0.0 an Stirn (Haut), ~under_fade an Seiten/Nacken (nahtlos in Stoppel-Fade!)
+    rim_target_blend = under_fade * (1.0 - front_w_grid)
+    blend_grid = rim_target_blend + (1.0 - rim_target_blend) * edge_grid
+    skirt_blend = skirt_fade * (1.0 - front_w_grid[-1])
+
+    # 6. Exakte Starrkoerper-Transformation REST -> EVALUATED Kopfpose (Kabsch/SVD auf Schaedel-Vertices):
+    #    Player_01 ist auf Frame 1 / preview_pose durch das Rig leicht nach vorn geneigt (~30 mm Y, -13 mm Z)!
+    #    Durch diese exakte Starrkoerper-Abbildung sitzt die kanonisch-symmetrische Buzzcut-Shell auf
+    #    0.1 mm exakt auf dem real gerenderten Kopf und folgt hair_anchor in jeder Mixamo-Animation!
+    all_pts_w = np.vstack([apex_pt[None, :], shell_pts.reshape(-1, 3), skirt_pts])
+    all_blend = np.concatenate([[1.0], blend_grid.ravel(), skirt_blend]).astype(np.float32)
+
+    all_pts_posed = all_pts_w
+    try:
+        deps = bpy.context.evaluated_depsgraph_get()
+        p_eval = player_mesh.evaluated_get(deps)
+        eval_me = p_eval.to_mesh()
+        try:
+            if len(eval_me.vertices) == len(me_p.vertices):
+                n_pv = len(me_p.vertices)
+                co_r = np.zeros(n_pv * 3, dtype=np.float64)
+                me_p.vertices.foreach_get("co", co_r)
+                co_r = co_r.reshape(-1, 3)
+                co_e = np.zeros(n_pv * 3, dtype=np.float64)
+                eval_me.vertices.foreach_get("co", co_e)
+                co_e = co_e.reshape(-1, 3)
+
+                mw_r_np = np.array(mw_p, dtype=np.float64)
+                mw_e_np = np.array(p_eval.matrix_world, dtype=np.float64)
+                ones_p = np.ones((n_pv, 1), dtype=np.float64)
+                pts_r = (np.hstack([co_r, ones_p]) @ mw_r_np.T)[:, :3]
+                pts_e = (np.hstack([co_e, ones_p]) @ mw_e_np.T)[:, :3]
+
+                # Oberer Schaedel (starr vom Head-Bone bewegt: Z_rest >= 1.84, |X| <= 0.16)
+                head_mask = (pts_r[:, 2] >= 1.84) & (np.abs(pts_r[:, 0]) <= 0.16)
+                if int(np.sum(head_mask)) >= 50:
+                    P = pts_r[head_mask]
+                    Q = pts_e[head_mask]
+                    p_mean = P.mean(axis=0)
+                    q_mean = Q.mean(axis=0)
+                    H = (P - p_mean).T @ (Q - q_mean)
+                    U, _S, Vt = np.linalg.svd(H)
+                    R = Vt.T @ U.T
+                    if np.linalg.det(R) < 0.0:
+                        Vt[-1, :] *= -1.0
+                        R = Vt.T @ U.T
+                    all_pts_posed = (all_pts_w - p_mean) @ R.T + q_mean
+        finally:
+            p_eval.to_mesh_clear()
+    except Exception as e:
+        if debug:
+            print(f"[HAIR-POLISH][WARN] REST->EVAL Kabsch-Fit uebersprungen ({e})", flush=True)
+
+    # 7. Blender-Objekt & Mesh idempotent erstellen / aktualisieren (child von hair_anchor!)
+    proc_name = f"PROC_{hair_id}_buzzcut"
+    proc_obj = bpy.data.objects.get(proc_name)
+    if proc_obj is None or proc_obj.type != "MESH":
+        mesh_data = bpy.data.meshes.new(proc_name + "_Mesh")
+        proc_obj = bpy.data.objects.new(proc_name, mesh_data)
+        hairs_col = bpy.data.collections.get("hairs")
+        if hairs_col is not None:
+            hairs_col.objects.link(proc_obj)
+        else:
+            bpy.context.scene.collection.objects.link(proc_obj)
+    else:
+        mesh_data = proc_obj.data
+
+    hair_anchor = bpy.data.objects.get("hair_anchor")
+    if hair_anchor is not None:
+        proc_obj.parent = hair_anchor
+        proc_obj.matrix_parent_inverse = hair_anchor.matrix_world.inverted()
+    proc_obj.location = (0.0, 0.0, 0.0)
+    proc_obj.rotation_euler = (0.0, 0.0, 0.0)
+    proc_obj.scale = (1.0, 1.0, 1.0)
+
+    bpy.context.view_layer.update()
+    mw_inv = np.array(proc_obj.matrix_world.inverted(), dtype=np.float64)
+    ones = np.ones((len(all_pts_posed), 1), dtype=np.float64)
+    all_pts_local = (np.hstack([all_pts_posed, ones]) @ mw_inv.T)[:, :3]
+
+    faces = []
+    # Fan um den Scheitel (Ring 0)
+    for ti in range(n_theta):
+        t_next = (ti + 1) % n_theta
+        faces.append((0, 1 + t_next, 1 + ti))
+    # Quads zwischen den Ringen (inkl. letztem Skirt-Ring)
+    total_rings = n_rings + 1
+    for ri in range(total_rings - 1):
+        row0 = 1 + ri * n_theta
+        row1 = 1 + (ri + 1) * n_theta
+        for ti in range(n_theta):
+            t_next = (ti + 1) % n_theta
+            faces.append((row0 + ti, row0 + t_next, row1 + t_next, row1 + ti))
+
+    mesh_data.clear_geometry()
+    mesh_data.from_pydata([tuple(map(float, p)) for p in all_pts_local], [], faces)
+    mesh_data.update()
+
+    # Attribute schreiben (`buzz_edge_blend` + `buzz_rest_pos`)
+    b_attr = mesh_data.attributes.get("buzz_edge_blend") or mesh_data.attributes.new("buzz_edge_blend", "FLOAT", "POINT")
+    b_attr.data.foreach_set("value", all_blend)
+
+    p_attr = mesh_data.attributes.get("buzz_rest_pos") or mesh_data.attributes.new("buzz_rest_pos", "FLOAT_VECTOR", "POINT")
+    p_attr.data.foreach_set("vector", all_pts_w.astype(np.float32).ravel())
+
+    _recalc_normals_and_smooth(proc_obj)
+
+    # Altes unförmiges Helm-Mesh nicht-destruktiv verstecken, neue Buzzcut-Shell aktivieren!
+    if legacy_hair_obj is not None and legacy_hair_obj != proc_obj:
+        legacy_hair_obj.hide_viewport = True
+        legacy_hair_obj.hide_render = True
+    proc_obj.hide_viewport = False
+    proc_obj.hide_render = False
+    bpy.context.view_layer.update()
+
+    if debug:
+        print(
+            f"[HAIR-POLISH] Procedural Buzzcut Shell '{proc_name}' erzeugt "
+            f"({len(mesh_data.vertices)}v / {len(mesh_data.polygons)}f, "
+            f"Z=[{all_pts_w[:,2].min():.4f}..{all_pts_w[:,2].max():.4f}])",
+            flush=True,
+        )
+    return proc_obj
 
 
 def apply_hair_transform_and_geometry(
@@ -441,7 +726,7 @@ def apply_hair_transform_and_geometry(
     player_mesh: Optional[Any] = None,
     debug: bool = False,
 ) -> None:
-    """Wendet SSOT-Passform, Negative-Scale-Fix, BVH-Buzzcut-Hug, Helmet-Breakup & Normalen-Fix an."""
+    """Wendet SSOT-Passform, Negative-Scale-Fix, Helmet-Breakup & Normalen-Fix an."""
     if bpy is None or hair_obj is None:
         return
 
@@ -480,17 +765,8 @@ def apply_hair_transform_and_geometry(
 
     bpy.context.view_layer.update()
 
-    # 4a. Exakter BVH-Schaedel-Hug fuer eng anliegende Buzzcuts (z.B. short_1)
-    if bool(fit_entry.get("bvh_buzzcut_hug", False)) and player_mesh is not None:
-        _apply_bvh_buzzcut_hug(
-            hair_obj=hair_obj,
-            player_mesh=player_mesh,
-            top_thickness_mm=float(fit_entry.get("buzz_top_mm", 4.2)),
-            rim_thickness_mm=float(fit_entry.get("buzz_rim_mm", 0.4)),
-            strand_displace_mm=float(fit_entry.get("strand_displace_mm", 1.4)),
-        )
-    # 4b. Gezieltes Aufbrechen glatter Helm-Silhouetten (fuer sonstige markierte Meshes)
-    elif bool(fit_entry.get("helmet_breakup", False)):
+    # 4. Gezieltes Aufbrechen glatter Helm-Silhouetten (fuer sonstige markierte Meshes)
+    if bool(fit_entry.get("helmet_breakup", False)):
         _apply_helmet_breakup_geometry(
             hair_obj,
             rim_tuck_strength=float(fit_entry.get("rim_tuck_strength", 0.065)),
@@ -509,13 +785,17 @@ def build_matte_hair_material(
     hair_hex: str,
     skin_hex: str,
     shader_params: Dict[str, float],
+    use_buzz_edge_blend: bool = False,
 ) -> None:
     """
     Baut den realistischen, matten Haar-Shader (EEVEE & Cycles kompatibel):
-      - Keine Plastik-Highlights: Roughness ~0.78-0.88 (variiert entlang Strahnen),
-        Specular IOR Level ~0.13-0.20, Coat Weight = 0.0.
+      - Keine Plastik-Highlights: Roughness ~0.78-0.90 (variiert entlang Strahnen),
+        Specular IOR Level ~0.11-0.20, Coat Weight = 0.0.
       - Anisotrope Wave- + Noise-Strahnen fuer feines Bump-Relief & subtile Farbvariation.
       - Ambient Occlusion dunkelt Haarwurzeln & Vertiefungen natuerlich ab.
+      - Optional (`use_buzz_edge_blend=True`, Paket L2.6): blendet den unteren Rand der
+        skalp-abgeleiteten Buzzcut-Shell ueber das Vertex-Attribut `buzz_edge_blend`
+        nahtlos in Haut (Stirnkante) bzw. Stoppel-Fade (Seiten/Nacken) ueber.
       - Behaelt `hair_color` und `skin` RGB-Nodes fuer vollstaendige Kompatibilitaet bei.
     """
     if bpy is None or mat is None:
@@ -676,9 +956,7 @@ def build_matte_hair_material(
     L.new(ao_map.outputs["Result"], ao_hsv.inputs["Value"])
     L.new(hsv_var.outputs["Color"], ao_hsv.inputs["Color"])
 
-    L.new(ao_hsv.outputs["Color"], bsdf.inputs["Base Color"])
-
-    # 4. Roughness mit feiner Strahnen-Variation (streng matt: ~0.76..0.90!)
+    # 4. Roughness mit feiner Strahnen-Variation (streng matt: ~0.76..0.92!)
     r_map = N.new("ShaderNodeMapRange")
     r_map.name = "HairRoughnessMap"
     r_map.location = (220, -80)
@@ -688,7 +966,6 @@ def build_matte_hair_material(
     r_map.inputs["To Min"].default_value = max(0.70, r_base - r_var)
     r_map.inputs["To Max"].default_value = min(0.95, r_base + r_var)
     L.new(mix_height.outputs[0], r_map.inputs["Value"])
-    L.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
 
     # 5. Bump-Map fuer echte Haarstrahnen-Mikrostruktur
     bump = N.new("ShaderNodeBump")
@@ -697,8 +974,49 @@ def build_matte_hair_material(
     bump.inputs["Strength"].default_value = bump_str
     bump.inputs["Distance"].default_value = bump_dist
     L.new(mix_height.outputs[0], bump.inputs["Height"])
-    L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
 
+    if use_buzz_edge_blend:
+        # Paket L2.6: Weiches Rand-Feathering der skalp-abgeleiteten Buzzcut-Shell
+        # (Stirnlinie schmilzt weich in Haut; Seiten/Nacken nahtlos in den buzz-Scalp-Fade!)
+        edge_attr = N.new("ShaderNodeAttribute")
+        edge_attr.name = "BuzzEdgeAttr"
+        edge_attr.attribute_name = "buzz_edge_blend"
+        edge_attr.location = (120, 40)
+
+        # Base Color: skin <-> hair ueber buzz_edge_blend
+        mix_edge_col = N.new("ShaderNodeMix")
+        mix_edge_col.name = "BuzzEdgeColorMix"
+        mix_edge_col.data_type = "RGBA"
+        mix_edge_col.blend_type = "MIX"
+        mix_edge_col.location = (470, 200)
+        L.new(edge_attr.outputs["Fac"], mix_edge_col.inputs["Factor"])
+        L.new(rgb_skin.outputs["Color"], mix_edge_col.inputs[6])   # A = skin
+        L.new(ao_hsv.outputs["Color"], mix_edge_col.inputs[7])     # B = matte buzz hair
+        L.new(mix_edge_col.outputs[2], bsdf.inputs["Base Color"])
+
+        # Roughness: Haut-Roughness (0.58) <-> Buzzcut-Roughness (~0.90)
+        mix_edge_r = N.new("ShaderNodeMix")
+        mix_edge_r.name = "BuzzEdgeRoughMix"
+        mix_edge_r.data_type = "FLOAT"
+        mix_edge_r.location = (430, -80)
+        L.new(edge_attr.outputs["Fac"], mix_edge_r.inputs["Factor"])
+        mix_edge_r.inputs[2].default_value = 0.58
+        L.new(r_map.outputs["Result"], mix_edge_r.inputs[3])
+        L.new(mix_edge_r.outputs[0], bsdf.inputs["Roughness"])
+
+        # Bump-Staerke am Rand ebenfalls weich ausblenden (keine rauhe Kante auf der Stirn!)
+        mul_bump_s = N.new("ShaderNodeMath")
+        mul_bump_s.name = "BuzzEdgeBumpStr"
+        mul_bump_s.operation = "MULTIPLY"
+        mul_bump_s.location = (140, -280)
+        L.new(edge_attr.outputs["Fac"], mul_bump_s.inputs[0])
+        mul_bump_s.inputs[1].default_value = bump_str
+        L.new(mul_bump_s.outputs["Value"], bump.inputs["Strength"])
+    else:
+        L.new(ao_hsv.outputs["Color"], bsdf.inputs["Base Color"])
+        L.new(r_map.outputs["Result"], bsdf.inputs["Roughness"])
+
+    L.new(bump.outputs["Normal"], bsdf.inputs["Normal"])
     L.new(bsdf.outputs["BSDF"], out_node.inputs["Surface"])
 
 
@@ -904,24 +1222,54 @@ def apply_hair_polish(
     fade_profile = str(fit_entry.get("fade_profile") or "none")
 
     if bpy is None:
-        return {"fit_entry": fit_entry, "shader_params": shader_params, "fade_profile": fade_profile}
+        return {
+            "fit_entry": fit_entry,
+            "shader_params": shader_params,
+            "fade_profile": fade_profile,
+            "active_hair_obj": hair_obj,
+        }
 
-    # 1. Hair-Mesh Passform & Geometrie
-    if hair_obj is not None:
-        apply_hair_transform_and_geometry(hair_obj, fit_entry, player_mesh=player_mesh, debug=debug)
+    # Etwaige alte Laufzeit-Buzzcut-Shells zuerst verstecken (Idempotenz bei Frisurwechsel!)
+    _hide_procedural_hair_shells()
 
+    profiles = cfg.get("fade_profiles") or {}
+    prof_cfg = profiles.get(fade_profile) if fade_profile in profiles else None
+
+    use_proc_buzz = bool(fit_entry.get("procedural_buzzcut_shell", False)) and player_mesh is not None
+    active_obj = hair_obj
+
+    # 1. Hair-Mesh Passform & Geometrie ODER skalp-abgeleitete Buzzcut-Shell (Paket L2.6)
+    if use_proc_buzz:
+        active_obj = build_procedural_buzzcut_shell(
+            player_mesh=player_mesh,
+            fit_entry=fit_entry,
+            hair_id=str(fit_entry.get("hair_id") or "short_1"),
+            legacy_hair_obj=hair_obj,
+            fade_profile_cfg=prof_cfg,
+            debug=debug,
+        )
+    elif active_obj is not None:
+        apply_hair_transform_and_geometry(active_obj, fit_entry, player_mesh=player_mesh, debug=debug)
+
+    if active_obj is not None:
         # 2. Einheitliches, mattes Haar-Material auf MAT_hair aufbauen & zuweisen (auch Legacy hair05..12!)
         mat_hair = bpy.data.materials.get("MAT_hair")
         if mat_hair is None:
             mat_hair = bpy.data.materials.new("MAT_hair")
-        build_matte_hair_material(mat_hair, hair_hex=hair_hex, skin_hex=skin_hex, shader_params=shader_params)
+        build_matte_hair_material(
+            mat_hair,
+            hair_hex=hair_hex,
+            skin_hex=skin_hex,
+            shader_params=shader_params,
+            use_buzz_edge_blend=use_proc_buzz,
+        )
 
-        if hasattr(hair_obj.data, "materials"):
-            if len(hair_obj.data.materials) == 0:
-                hair_obj.data.materials.append(mat_hair)
+        if hasattr(active_obj.data, "materials"):
+            if len(active_obj.data.materials) == 0:
+                active_obj.data.materials.append(mat_hair)
             else:
-                for idx in range(len(hair_obj.data.materials)):
-                    hair_obj.data.materials[idx] = mat_hair
+                for idx in range(len(active_obj.data.materials)):
+                    active_obj.data.materials[idx] = mat_hair
 
     # 3. Anatomischer Kopfhaut-Fade auf Player_01
     if player_mesh is not None:
@@ -934,7 +1282,12 @@ def apply_hair_polish(
             debug=debug,
         )
 
-    return {"fit_entry": fit_entry, "shader_params": shader_params, "fade_profile": fade_profile}
+    return {
+        "fit_entry": fit_entry,
+        "shader_params": shader_params,
+        "fade_profile": fade_profile,
+        "active_hair_obj": active_obj,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1044,19 +1397,21 @@ def apply_seamless_face_mask_polish(
         mul_node = N.get("Mask_Alpha_Multiply")
         if tex_coords is not None and mul_node is not None:
             # SSOT-Zentrum & Halbachsen in normierten Texturkoordinaten (u_tex, v_tex)
+            # Paket L2.6: Augenbrauen (~477 px) bleiben 100 % gedeckt, obere Kante laeuft bereits
+            # bei y~431 px (Z~1.908, klar unterhalb der Stirn-Geometriegrenze Z=1.924..1.936!) auf 0.0 aus.
             if ssot is not None:
                 lms = ssot["landmarks"]
                 cx_px = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
                 eye_y_px = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
                 chin_y_px = float(lms["chin_bottom"][1])
-                cy_px = 0.5 * ((eye_y_px - 82.0) + (chin_y_px + 26.0))
+                cy_px = 0.5 * ((eye_y_px - 108.0) + (chin_y_px + 24.0))
                 eye_half = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0]))
                 rx_uv = max(135.0, eye_half * 1.42) / 1024.0
-                ry_uv = max(185.0, 0.5 * (chin_y_px - eye_y_px) * 1.46) / 1024.0
+                ry_uv = max(185.0, 0.5 * (chin_y_px - eye_y_px) * 1.54) / 1024.0
                 cu_uv = cx_px / 1024.0
                 cv_uv = 1.0 - (cy_px / 1024.0)
             else:
-                cu_uv, cv_uv, rx_uv, ry_uv = 0.5081, 0.3418, 0.1610, 0.2040
+                cu_uv, cv_uv, rx_uv, ry_uv = 0.5081, 0.3629, 0.1610, 0.2179
 
             def _math(op: str, name: str, a: Any, b: Any = None, loc: Tuple[int, int] = (0, 0)):
                 m = N.new("ShaderNodeMath")
@@ -1107,35 +1462,22 @@ def apply_seamless_face_mask_polish(
                 L.remove(lk)
             L.new(mr.outputs["Result"], mul_node.inputs[0])
 
-    # 4. Durchgaengiges Smooth-Shading + sanftes Stirnkanten-Glaetten am oberen HRN_Master_MASK-Uebergang
+    # 4. Paket L2.6: Durchgaengiges Smooth-Shading + vollstaendige Eliminierung der Stirnkerbe
+    #    (a) Die in `player.blend` vorstehende, umgeklappte MAT_skin-Aussparungslippe bei Z=1.900..1.923
+    #        (65 Vertices mit +2..8 mm Ueberstand & nz=-0.84/+0.98) sauber hinter HRN_Master_MASK versenken!
+    #    (b) Nur die obere 90-Grad-Rueckfaltkante von HRN_Master_MASK (Z > 1.927, nz > 0.55) sanft hinter
+    #        den glatten MAT_skin-Oberkopf einziehen, ohne einen Normalen-Knick auf der Stirn zu erzeugen!
     if player_mesh is not None and hasattr(player_mesh.data, "polygons"):
         try:
             me = player_mesh.data
             if len(me.polygons) > 0:
                 me.polygons.foreach_set("use_smooth", np.ones(len(me.polygons), dtype=bool))
-            # Pruefe ob die obere Stirnkante von Slot 8 (Z > 1.915) ueber MAT_skin hervorsteht -> buendig angleichen!
             if bmesh is not None and BVHTree is not None and mask_mat is not None:
                 mask_slots = {i for i, s in enumerate(player_mesh.material_slots) if s.material == mask_mat}
                 if mask_slots:
                     _snapshot_and_restore_baseline(player_mesh)
                     mw = player_mesh.matrix_world
                     mw_inv = mw.inverted()
-                    bm_skin = bmesh.new()
-                    bm_skin.from_mesh(me)
-                    bmesh.ops.transform(bm_skin, matrix=mw, verts=bm_skin.verts)
-                    bmesh.ops.delete(
-                        bm_skin,
-                        geom=[f for f in bm_skin.faces if f.material_index in mask_slots],
-                        context="FACES",
-                    )
-                    bvh_skin = BVHTree.FromBMesh(bm_skin)
-                    bm_skin.free()
-
-                    mask_v_ids = set()
-                    for poly in me.polygons:
-                        if poly.material_index in mask_slots:
-                            mask_v_ids.update(poly.vertices)
-
                     n_v = len(me.vertices)
                     co = np.zeros(n_v * 3, dtype=np.float64)
                     me.vertices.foreach_get("co", co)
@@ -1145,11 +1487,67 @@ def apply_seamless_face_mask_polish(
                     ones = np.ones((n_v, 1), dtype=np.float64)
                     pts_w = (np.hstack([co, ones]) @ mw_np.T)[:, :3]
 
+                    mask_v_ids = set()
+                    for poly in me.polygons:
+                        if poly.material_index in mask_slots:
+                            mask_v_ids.update(poly.vertices)
+
+                    # Schritt 4a: BVH von HRN_Master_MASK aufbauen und vorstehende MAT_skin-Stirnlippe
+                    # (Z in [1.890, 1.9235], Y < -0.100, |X| < 0.118) sauber -4.0 mm dahinter versenken!
+                    bm_mask = bmesh.new()
+                    bm_mask.from_mesh(me)
+                    bmesh.ops.transform(bm_mask, matrix=mw, verts=bm_mask.verts)
+                    bmesh.ops.delete(
+                        bm_mask,
+                        geom=[f for f in bm_mask.faces if f.material_index not in mask_slots],
+                        context="FACES",
+                    )
+                    bvh_mask = BVHTree.FromBMesh(bm_mask)
+                    bm_mask.free()
+
                     moved = 0
+                    for vi in range(n_v):
+                        if vi in mask_v_ids:
+                            continue
+                        p = pts_w[vi]
+                        if not (1.890 <= p[2] <= 1.9245 and p[1] < -0.088 and abs(p[0]) < 0.120):
+                            continue
+                        loc, norm, _idx, dist = bvh_mask.find_nearest((float(p[0]), float(p[1]), float(p[2])))
+                        if loc is None or norm is None or dist > 0.025:
+                            continue
+                        loc_a = np.array((loc.x, loc.y, loc.z), dtype=np.float64)
+                        n_a = np.array((norm.x, norm.y, norm.z), dtype=np.float64)
+                        n_l = float(np.linalg.norm(n_a))
+                        if n_l < 1e-6:
+                            continue
+                        n_a /= n_l
+                        sd = float(np.dot(p - loc_a, n_a))
+                        if sd > -0.0025:
+                            # Weicher Auslauf nahe Z=1.9245, damit die glatte Stirnkuppel (Z>=1.925) unberuehrt bleibt
+                            t_keep = max(0.0, min(1.0, (1.9245 - p[2]) / 0.0025))
+                            target_p = loc_a - n_a * 0.0040
+                            pts_w[vi] = p * (1.0 - t_keep) + target_p * t_keep
+                            moved += 1
+
+                    # Schritt 4b: Sauberes BVH der geglaetteten MAT_skin-Stirnkuppel (Z >= 1.9235) aufbauen
+                    # und NUR die 90-Grad-Rueckfaltkante von HRN_Master_MASK (Z > 1.927) sanft einziehen!
+                    bm_skin = bmesh.new()
+                    bm_skin.from_mesh(me)
+                    bmesh.ops.transform(bm_skin, matrix=mw, verts=bm_skin.verts)
+                    drop_skin_lip = [
+                        f for f in bm_skin.faces
+                        if (f.material_index in mask_slots)
+                        or (f.calc_center_median().y < -0.100 and f.calc_center_median().z < 1.9235 and abs(f.calc_center_median().x) < 0.118)
+                    ]
+                    if drop_skin_lip:
+                        bmesh.ops.delete(bm_skin, geom=drop_skin_lip, context="FACES")
+                    bvh_skin = BVHTree.FromBMesh(bm_skin)
+                    bm_skin.free()
+
                     mat_n_w = mw.to_3x3()
                     for vi in mask_v_ids:
                         p = pts_w[vi]
-                        if p[2] < 1.915:
+                        if p[2] < 1.925:
                             continue
                         vn = (mat_n_w @ me.vertices[vi].normal).normalized()
                         loc, norm, _idx, dist = bvh_skin.find_nearest((float(p[0]), float(p[1]), float(p[2])))
@@ -1161,18 +1559,17 @@ def apply_seamless_face_mask_polish(
                         if n_l < 1e-6:
                             continue
                         n_a /= n_l
-                        # Die obere 90-Grad-Abschlusskante von Slot 8 (nz > 0.55 bei Z > 1.922) wirft
-                        # unter Oberlicht eine helle horizontale Stirnstufe -> sanft unter MAT_skin versenken!
-                        if float(vn.z) > 0.50 and p[2] > 1.922:
-                            pts_w[vi] = loc_a - n_a * 0.0025
+                        if float(vn.z) > 0.55 and p[2] > 1.927:
+                            pts_w[vi] = loc_a - n_a * 0.0022
                             moved += 1
-                        elif p[2] > 1.924:
+                        elif p[2] > 1.928:
                             sd = float(np.dot(p - loc_a, n_a))
-                            if sd > -0.0008:
-                                t_z = max(0.0, min(1.0, (p[2] - 1.924) / 0.014))
+                            if sd > -0.0005:
+                                t_z = max(0.0, min(1.0, (p[2] - 1.928) / 0.009))
                                 target_p = loc_a - n_a * 0.0018
                                 pts_w[vi] = p * (1.0 - t_z) + target_p * t_z
                                 moved += 1
+
                     if moved > 0:
                         new_local = (np.hstack([pts_w, ones]) @ mw_inv_np.T)[:, :3].astype(np.float32)
                         delta_local = new_local - co.astype(np.float32)

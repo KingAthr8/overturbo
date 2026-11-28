@@ -367,14 +367,16 @@ def test_l2_5_anatomical_face_alpha_mask_and_perimeter_color_match():
     assert mask.dtype == np.float32
     assert 0.0 <= float(mask.min()) <= float(mask.max()) <= 1.0
 
-    # Kerngesicht: volle Deckkraft (~1.0)
+    # Kerngesicht inkl. Augenbrauen (y~477 px): volle Deckkraft (~1.0)
     for core_k in ("left_eye_center", "right_eye_center", "left_eye_outer", "right_eye_outer", "nose_tip", "mouth_center"):
         x, y = int(round(lms[core_k][0])), int(round(lms[core_k][1]))
         assert float(mask[y, x]) >= 0.90, f"Kerngesichts-Anker {core_k} zu transparent: {mask[y, x]:.3f}"
 
-    # Randzonen (obere Stirn-Haarlinie, Ohr-Uebergang links/rechts, tiefer Hals) -> 0.0!
     cx = int(round(ssot["symmetry"]["axis_x"]))
-    assert float(mask[430, cx]) <= 0.02, f"Obere Stirn (2D-Haarlinie) nicht ausgeblendet: {mask[430, cx]:.3f}"
+    assert float(mask[477, cx]) >= 0.90, f"Augenbrauen-Zone zu transparent: {mask[477, cx]:.3f}"
+
+    # Randzonen (obere Stirn klar unterhalb der Z=1.924-Kante, Ohr-Uebergang links/rechts, tiefer Hals) -> 0.0!
+    assert float(mask[428, cx]) <= 0.02, f"Obere Stirn (unterhalb Geometrie-Naht) nicht ausgeblendet: {mask[428, cx]:.3f}"
     assert float(mask[640, cx - 180]) <= 0.02, f"Linke Ohrkante nicht ausgeblendet: {mask[640, cx - 180]:.3f}"
     assert float(mask[640, cx + 180]) <= 0.02, f"Rechte Ohrkante nicht ausgeblendet: {mask[640, cx + 180]:.3f}"
     assert float(mask[920, cx]) <= 0.02, f"Halsbereich nicht ausgeblendet: {mask[920, cx]:.3f}"

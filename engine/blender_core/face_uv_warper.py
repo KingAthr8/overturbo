@@ -659,13 +659,14 @@ def build_anatomical_face_alpha_mask(
     cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
     eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
     chin_y = float(lms["chin_bottom"][1])
-    # Oval-Zentrum mittig zwischen Stirn-Uebergang (~470) und Kinn (~865)
-    cy = 0.5 * ((eye_y - 82.0) + (chin_y + 26.0))  # ~674 px
+    # Oval-Zentrum so justiert, dass Augenbrauen (~477 px) bei alpha=1.0 bleiben und die obere Kante
+    # bereits bei y~431 px (Z~1.908, klar unterhalb der Stirn-Geometriegrenze Z=1.924..1.936!) auf 0.0 auslaeuft.
+    cy = 0.5 * ((eye_y - 108.0) + (chin_y + 24.0))  # ~652 px
 
     # Halbachsen exakt auf Augenbreite + Kinnlaenge skaliert (Super-Ellipse p=2.8 -> schuetzt aeusseren Augenwinkel!)
     eye_half_span = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0]))  # ~116 px
     rx = max(135.0, eye_half_span * 1.42)  # ~165 px (fade_end 0.99 -> x in [357, 684], klar vor Ohren!)
-    ry = max(185.0, 0.5 * (chin_y - eye_y) * 1.46)  # ~209 px (fade_end 0.99 -> y in [467, 881], loescht 2D-Stirnhaare!)
+    ry = max(185.0, 0.5 * (chin_y - eye_y) * 1.54)  # ~223 px (fade_end 0.99 -> top y~431 px, bottom y~873 px)
 
     ys, xs = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
     nx = np.abs(xs - cx) / float(rx)
