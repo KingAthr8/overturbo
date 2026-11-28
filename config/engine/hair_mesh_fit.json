@@ -80,21 +80,22 @@
   "hairs": {
     "short_1": {
       "blender_object": "fade_buzzcut_clean",
-      "classification": "helmet_breakup_and_fade",
-      "location_offset": [-0.002, 0.001, -0.005],
+      "classification": "bvh_buzzcut_hug_and_fade",
+      "location_offset": [-0.002, -0.004, -0.004],
       "scale_mul": [1.0, 1.0, 1.0],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "buzz",
-      "helmet_breakup": true,
-      "cap_hug_strength": 0.025,
-      "rim_tuck_strength": 0.065,
-      "strand_displace_mm": 2.8,
+      "helmet_breakup": false,
+      "bvh_buzzcut_hug": true,
+      "buzz_top_mm": 6.5,
+      "buzz_rim_mm": 2.4,
+      "strand_displace_mm": 1.6,
       "shader_overrides": {
-        "roughness_base": 0.88,
+        "roughness_base": 0.89,
         "specular_ior_level": 0.12,
-        "bump_strength": 0.48,
-        "strand_scale": 82.0,
-        "strand_anisotropy_z": 0.72
+        "bump_strength": 0.50,
+        "strand_scale": 92.0,
+        "strand_anisotropy_z": 0.78
       }
     },
     "short_2": {
@@ -132,8 +133,8 @@
     "short_4": {
       "blender_object": "fade_receding_veteran",
       "classification": "shader_and_taper",
-      "location_offset": [-0.002, 0.0, 0.0],
-      "scale_mul": [1.0, 1.0, 1.0],
+      "location_offset": [-0.002, 0.0, 0.002],
+      "scale_mul": [0.99, 0.99, 0.99],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "taper",
       "helmet_breakup": false
@@ -242,8 +243,8 @@
     "quiff_3": {
       "blender_object": "quiff_textured_crest",
       "classification": "toupet_fit_and_fade",
-      "location_offset": [0.010, -0.002, -0.012],
-      "scale_mul": [1.02, 1.01, 1.0],
+      "location_offset": [0.010, -0.005, 0.022],
+      "scale_mul": [1.06, 1.04, 1.10],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "high_fade",
       "helmet_breakup": false
@@ -269,8 +270,8 @@
     "quiff_6": {
       "blender_object": "quiff_sport_taper",
       "classification": "corrupted_transform_fixed",
-      "override_location": [0.088, -0.312, 1.818],
-      "override_scale": [0.460, 0.435, 0.495],
+      "override_location": [0.088, -0.312, 1.872],
+      "override_scale": [0.460, 0.440, 0.540],
       "location_offset": [0.0, 0.0, 0.0],
       "scale_mul": [1.0, 1.0, 1.0],
       "rotation_deg": [0.0, 0.0, 0.0],

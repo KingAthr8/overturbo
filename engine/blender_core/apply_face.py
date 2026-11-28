@@ -182,9 +182,11 @@ def apply_modular_head(
     if not mask_mats:
         print("[FACE][WARN] Material 'HRN_Master_MASK' not found in Blender scene!", flush=True)
 
+    loaded_face_img = None
     if resolved_face_path:
         try:
             img = bpy.data.images.load(resolved_face_path, check_existing=True)
+            loaded_face_img = img
             target_labels = ("face_png", "Image Texture", "face_texture", "Bildtextur", "Bildtexturen")
             for mat in mask_mats:
                 if not mat.use_nodes or not mat.node_tree:
@@ -505,6 +507,19 @@ def apply_modular_head(
         active_hair_obj = None
         print("[FACE][WARN] Object 'hair_anchor' not found in scene!", flush=True)
 
+    # Paket L2.5: Nahtlose Face-Mask-Integration (Super-Ellipsen-Feathering, BSDF-Paritaet & Perimeter Color Match)
+    effective_skin_hex = skin_hex or "#D8B094"
+    try:
+        from engine.blender_core.hair_polish import apply_seamless_face_mask_polish
+        effective_skin_hex = apply_seamless_face_mask_polish(
+            player_mesh=player_mesh,
+            face_image=loaded_face_img,
+            skin_hex=effective_skin_hex,
+            debug=debug,
+        )
+    except Exception as e:
+        print(f"[FACE][WARN] Face-Mask-Seam-Polish uebersprungen ({e})", flush=True)
+
     # Paket L2: Nicht-destruktiver Hair-Fit, Matte-Strand-Shader & Kopfhaut-Fade
     try:
         from engine.blender_core.hair_polish import apply_hair_polish
@@ -513,7 +528,7 @@ def apply_modular_head(
             hair_obj=active_hair_obj,
             player_mesh=player_mesh,
             hair_hex=hair_hex or "#1A1A1A",
-            skin_hex=skin_hex or "#D8B094",
+            skin_hex=effective_skin_hex,
             debug=debug,
         )
     except Exception as e:

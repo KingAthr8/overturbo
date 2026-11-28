@@ -329,3 +329,64 @@ def test_l1_team_cropper_align_mode_and_skip_fast_preserves_manual_colors(tmp_pa
     updated = json.loads(cfg_file.read_text(encoding="utf-8"))
     assert updated["skin"]["tint_hex"] == "#E5B99A"
     assert updated["hair"]["tint_hex"] == "#181818"
+
+    # 3. Paket L2.5 `--preserve-hair`: Schuetzt manuell gesetzte hair.type & hair.tint_hex auch bei `--force`!
+    assert inspect.signature(team_cropper.run_cropper).parameters["preserve_hair"].default is False
+    team_cropper.update_or_create_player_config(
+        player_name="tester",
+        club_name="test_fc",
+        skin_hex="#D29E7C",
+        hair_type="afro_1",
+        hair_hex="#998877",
+        preserve_existing_colors=False,
+        preserve_hair=True,
+        league_name="bundesliga",
+    )
+    preserved_h = json.loads(cfg_file.read_text(encoding="utf-8"))
+    assert preserved_h["skin"]["tint_hex"] == "#D29E7C"  # Skin wurde sauber aktualisiert
+    assert preserved_h["hair"]["type"] == "quiff_1"      # Hair-Type geschuetzt!
+    assert preserved_h["hair"]["tint_hex"] == "#181818"  # Hair-Color geschuetzt!
+
+
+def test_l2_5_anatomical_face_alpha_mask_and_perimeter_color_match():
+    """
+    Prueft Paket L2.5 Teil B (100 % offline):
+      - `build_anatomical_face_alpha_mask` haelt Augen, Brauen, Nase, Mund & Kinn bei voller Deckkraft
+        und fadet obere Stirn, aeussere Wangen (vor Ohren) sowie unteren Hals sauber auf 0.0 aus.
+      - `compute_face_perimeter_skin_hex` trifft den Wangen-/Stirn-Randton exakt und ignoriert Bart/Hintergrund.
+    """
+    from engine.blender_core.face_uv_warper import (
+        build_anatomical_face_alpha_mask,
+        compute_face_perimeter_skin_hex,
+    )
+
+    ssot = load_head_uv_landmarks()
+    lms = ssot["landmarks"]
+    mask = build_anatomical_face_alpha_mask((1024, 1024), ssot_data=ssot)
+    assert mask.shape == (1024, 1024)
+    assert mask.dtype == np.float32
+    assert 0.0 <= float(mask.min()) <= float(mask.max()) <= 1.0
+
+    # Kerngesicht: volle Deckkraft (~1.0)
+    for core_k in ("left_eye_center", "right_eye_center", "left_eye_outer", "right_eye_outer", "nose_tip", "mouth_center"):
+        x, y = int(round(lms[core_k][0])), int(round(lms[core_k][1]))
+        assert float(mask[y, x]) >= 0.90, f"Kerngesichts-Anker {core_k} zu transparent: {mask[y, x]:.3f}"
+
+    # Randzonen (obere Stirn-Haarlinie, Ohr-Uebergang links/rechts, tiefer Hals) -> 0.0!
+    cx = int(round(ssot["symmetry"]["axis_x"]))
+    assert float(mask[430, cx]) <= 0.02, f"Obere Stirn (2D-Haarlinie) nicht ausgeblendet: {mask[430, cx]:.3f}"
+    assert float(mask[640, cx - 180]) <= 0.02, f"Linke Ohrkante nicht ausgeblendet: {mask[640, cx - 180]:.3f}"
+    assert float(mask[640, cx + 180]) <= 0.02, f"Rechte Ohrkante nicht ausgeblendet: {mask[640, cx + 180]:.3f}"
+    assert float(mask[920, cx]) <= 0.02, f"Halsbereich nicht ausgeblendet: {mask[920, cx]:.3f}"
+
+    # Perimeter Color Match: synthetisches Gesicht mit gebraeuntem Rand (190, 140, 110), dunklem Bart & weissem Rand
+    face = np.full((1024, 1024, 3), 255, dtype=np.uint8)
+    face[450:860, 360:680] = (190, 140, 110)  # Rand-Hautton #BE8C6E
+    face[700:860, 420:620] = (20, 18, 16)     # Dunkler Vollbart (muss ignoriert werden!)
+    matched = compute_face_perimeter_skin_hex(face, ssot_data=ssot, fallback_hex="#F0D0B8", blend_with_fallback=1.0)
+    assert matched == "#BE8C6E", f"Erwartet #BE8C6E aus Wangen-/Stirnrand, bekam {matched}"
+
+    # Harmonisierung (72% Perimeter + 28% Fallback) liegt sauber dazwischen
+    blended = compute_face_perimeter_skin_hex(face, ssot_data=ssot, fallback_hex="#F0D0B8", blend_with_fallback=0.72)
+    br = int(blended[1:3], 16)
+    assert 190 < br < 240, f"Harmonisiertes R ausserhalb Zwischenbereich: {blended}"

@@ -90,11 +90,15 @@ def test_l2_hair_mesh_fit_ssot_covers_entire_catalog_with_valid_bounds_and_matte
         assert eff_sh["coat_weight"] <= 0.01, f"Clearcoat-Plastikglanz bei {hid}: {eff_sh['coat_weight']}"
         assert eff_sh["bump_strength"] >= 0.18, f"Strahnen-Bump zu schwach bei {hid}: {eff_sh['bump_strength']}"
 
-    # Konkrete Fix-Verifikationen aus dem Audit
+    # Konkrete Fix-Verifikationen aus dem Audit (L2 + L2.5)
     assert hairs_cfg["dreads_2"].get("fix_negative_scale") is True
     assert "override_location" in hairs_cfg["mid_5"] and "override_scale" in hairs_cfg["mid_5"]
     assert "override_location" in hairs_cfg["quiff_6"] and "override_scale" in hairs_cfg["quiff_6"]
-    assert hairs_cfg["short_1"]["helmet_breakup"] is True
+    assert float(hairs_cfg["quiff_6"]["override_location"][2]) >= 1.85, "quiff_6 darf nicht im Schaedel versinken!"
+    assert float(hairs_cfg["quiff_3"]["location_offset"][2]) >= 0.015, "quiff_3 muss sauber ueber die Krone gehoben werden!"
+    assert hairs_cfg["short_1"].get("bvh_buzzcut_hug") is True
+    assert float(hairs_cfg["short_1"].get("buzz_top_mm", 99.0)) <= 8.0
+    assert float(hairs_cfg["short_1"].get("buzz_rim_mm", 99.0)) <= 3.0
     assert hairs_cfg["mid_1"]["helmet_breakup"] is False  # Zagadou-Referenzmesh nicht verformen!
     assert len(set(catalog_ids)) == len(HAIR_CATALOG)
 
@@ -121,6 +125,7 @@ def test_l2_scalp_fade_geometry_protects_face_ears_body_and_fades_temples_and_na
             [0.00, 0.16, 1.74],    # 9: Tiefer Nacken -> ~0.0
             [0.00, 0.16, 1.82],    # 10: Mittlerer Hinterkopf -> mittel
             [0.00, 0.16, 1.90],    # 11: Oberer Hinterkopf -> hoch (> 0.75)
+            [0.00, -0.16, 1.925],  # 12: Stirn-Mitte ueber Brauen -> 0.0 (Fade sitzt nie auf der Stirn!)
         ],
         dtype=np.float64,
     )
@@ -136,6 +141,7 @@ def test_l2_scalp_fade_geometry_protects_face_ears_body_and_fades_temples_and_na
         assert w[1] == 0.0 and w[2] == 0.0, f"{prof_name}: Gesicht/Brauen duerfen nie gefaded werden!"
         assert w[3] < 0.05 and w[4] < 0.05, f"{prof_name}: Ohren duerfen nie gefaded werden! ({w[3]}, {w[4]})"
         assert w[5] == 0.0, f"{prof_name}: HRN_Master_MASK Vertex unter Stirnlinie muss 0.0 sein!"
+        assert w[12] == 0.0, f"{prof_name}: Stirn-Mitte darf keinen Scalp-Fade erhalten! ({w[12]})"
 
         # Schlaefen-Fade monoton steigend
         assert w[6] < w[7] < w[8], f"{prof_name}: Schlaefen-Fade nicht monoton: {w[6]:.3f}, {w[7]:.3f}, {w[8]:.3f}"

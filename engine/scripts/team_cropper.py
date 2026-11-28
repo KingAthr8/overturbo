@@ -475,6 +475,7 @@ def update_or_create_player_config(
     hair_hex: str = "#1A1A1A",
     force_hair: bool = False,
     preserve_existing_colors: bool = False,
+    preserve_hair: bool = False,
     custom_height_cm: int = None,
     custom_number: int = None,
     custom_role: str = None,
@@ -516,11 +517,13 @@ def update_or_create_player_config(
 
     face_rel_path = f"assets/heads/{club_name}/{player_name}.png" if club_name else f"assets/heads/{player_name}.png"
 
-    # Haartyp bestimmen: Falls bereits manuell gesetzt und kein Legacy-Wert, beibehalten
+    # Haartyp bestimmen: Falls bereits manuell gesetzt (oder --preserve-hair), beibehalten
     existing_hair = existing_cfg.get("hair", {})
     current_type = existing_hair.get("type", "").strip().lower()
     
-    if force_hair or not current_type or current_type in LEGACY_HAIR_IDS:
+    if preserve_hair and current_type:
+        final_hair_type = resolve_to_short_id(existing_hair.get("type"))
+    elif force_hair or not current_type or current_type in LEGACY_HAIR_IDS:
         final_hair_type = resolve_to_short_id(hair_type)
     else:
         final_hair_type = resolve_to_short_id(existing_hair.get("type"))
@@ -582,7 +585,8 @@ def update_or_create_player_config(
         else None
     )
     eff_skin_hex = existing_skin_hex if (preserve_existing_colors and existing_skin_hex) else skin_hex
-    eff_hair_hex = existing_hair_hex if (preserve_existing_colors and existing_hair_hex) else hair_hex
+    keep_hair_hex = (preserve_existing_colors or preserve_hair) and bool(existing_hair_hex)
+    eff_hair_hex = existing_hair_hex if keep_hair_hex else hair_hex
 
     # Saubere Standard-Struktur (SSOT)
     new_cfg = {
@@ -631,7 +635,7 @@ def update_or_create_player_config(
             new_cfg["hands"]["tint_hex"] = "#000000" if is_gk else eff_skin_hex
     if "hair" in existing_cfg and isinstance(existing_cfg["hair"], dict):
         new_cfg["hair"]["type"] = final_hair_type
-        if not (preserve_existing_colors and existing_hair_hex):
+        if not keep_hair_hex:
             new_cfg["hair"]["tint_hex"] = eff_hair_hex
 
     # 1. Speichern in leagues/<league>/<club>/configs/players/ (neue Primär-Struktur)
@@ -896,6 +900,7 @@ def process_portrait(
     league_name: str = "bundesliga",
     force: bool = False,
     align_mode: str = "elastic",
+    preserve_hair: bool = False,
     custom_height_cm: int = None,
     custom_number: int = None,
     custom_role: str = None,
@@ -1079,10 +1084,17 @@ def process_portrait(
         blurred_alpha = cv2.GaussianBlur(alpha_arr, (9, 9), 2.5)
         final_alpha = np.maximum(alpha_arr, (blurred_alpha * 0.85).astype(np.uint8))
 
-        # Sanfter Nacken-Fade (Y=860..1024) für nahtlosen Übergang in den 3D-Körper
+        # Sanfter Nacken-Fade (Y=860..1024) + anatomisches Oval-Feathering (bei elastic-Mode)
         neck_fade = np.ones(alpha_arr.shape, dtype=np.float32)
         for y_row in range(860, min(1024, alpha_arr.shape[0])):
             neck_fade[y_row, :] = max(0.0, 1.0 - (y_row - 860) / float(1024 - 860))
+        if eff_align_mode == "elastic":
+            try:
+                from engine.blender_core.face_uv_warper import build_anatomical_face_alpha_mask
+                oval_alpha = build_anatomical_face_alpha_mask(canvas_size=(alpha_arr.shape[1], alpha_arr.shape[0]))
+                neck_fade = neck_fade * oval_alpha
+            except Exception:
+                pass
         final_alpha = (final_alpha.astype(np.float32) * neck_fade).astype(np.uint8)
 
         # Skin-Bleed Canvas: Hintergrund mit skin_rgb füllen, damit transparente Kanten perfekt überblenden
@@ -1111,6 +1123,7 @@ def process_portrait(
         skin_hex,
         predicted_hair,
         hair_hex=hair_hex,
+        preserve_hair=preserve_hair,
         custom_height_cm=custom_height_cm,
         custom_number=custom_number,
         custom_role=custom_role,
@@ -1139,6 +1152,7 @@ def run_cropper(
     force: bool = False,
     use_ligainsider: bool = False,
     align_mode: str = "elastic",
+    preserve_hair: bool = False,
 ):
     """
     Hauptverarbeitungsroutine fuer Gesichter und Spielerkonfigurationen.
@@ -1256,6 +1270,7 @@ def run_cropper(
                         league_name=league,
                         force=force,
                         align_mode=align_mode,
+                        preserve_hair=preserve_hair,
                     )
                     if res:
                         squad_items.append(res)
@@ -1311,6 +1326,7 @@ def run_cropper(
                         league_name=eff_league,
                         force=force,
                         align_mode=align_mode,
+                        preserve_hair=preserve_hair,
                     )
                     if res:
                         squad_items.append(res)
@@ -1382,6 +1398,11 @@ if __name__ == "__main__":
         default="elastic",
         help="Gesichts-Alignment: 'elastic' (2-Stufen MediaPipe+TPS SSOT, Default) oder 'rigid' (Legacy 5-Punkt)",
     )
+    parser.add_argument(
+        "--preserve-hair",
+        action="store_true",
+        help="Schuetzt bereits gesetzte hair.type & hair.tint_hex auch bei --force (ideal fuer Liga-Re-Crop nach Hair-Picker)",
+    )
     args = parser.parse_args()
     target_club = args.club_opt or args.club_pos
     run_cropper(
@@ -1392,4 +1413,5 @@ if __name__ == "__main__":
         force=args.force,
         use_ligainsider=args.ligainsider,
         align_mode=args.align_mode,
+        preserve_hair=args.preserve_hair,
     )

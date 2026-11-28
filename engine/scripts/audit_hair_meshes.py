@@ -133,8 +133,10 @@ def _audit_single_hair_mesh(obj: Any, skull: Dict[str, Any], entry: Dict[str, An
     z_min, z_max = float(verts_w[:, 2].min()), float(verts_w[:, 2].max())
 
     # Stirn-Front-Anteil (|X| <= 0.05, Y < -0.10): tiefste Z-Kante (Stirnansatz!) & Front-Ueberstand
+    # Bei stark zurueckweichendem Haaransatz (z.B. short_4 / fade_receding_veteran) liegen vorn
+    # keine Vertices vor Y=-0.11 -> darf nicht faelschlich als Nacken-Brow-Clip gewertet werden!
     front_v = verts_w[(np.abs(verts_w[:, 0]) <= 0.06) & (verts_w[:, 1] <= -0.11)]
-    forehead_z_min = float(front_v[:, 2].min()) if len(front_v) else z_min
+    forehead_z_min = float(front_v[:, 2].min()) if len(front_v) else None
     forehead_y_min = float(front_v[:, 1].min()) if len(front_v) else y_min
 
     # Kronen-Abstand (|X| <= 0.05, |Y| <= 0.05, oberste Z-Lage vs. Schaedelkrone)
@@ -183,9 +185,9 @@ def _audit_single_hair_mesh(obj: Any, skull: Dict[str, Any], entry: Dict[str, An
         flags.append("CLEARCOAT_PLASTIC")
     if not has_bump:
         flags.append("NO_STRAND_BUMP")
-    if forehead_z_min < skull["brow_z"] - 0.012:
+    if forehead_z_min is not None and forehead_z_min < skull["brow_z"] - 0.012:
         flags.append("LOW_FOREHEAD_OR_BROW_CLIP")
-    if forehead_z_min > 1.945:
+    if forehead_z_min is not None and forehead_z_min > 1.945:
         flags.append("HIGH_TOUPET_GAP")
     if crown_gap_mm > 8.0:
         flags.append("CROWN_HOVER")
@@ -218,7 +220,7 @@ def _audit_single_hair_mesh(obj: Any, skull: Dict[str, Any], entry: Dict[str, An
             "z_min": round(z_min, 4),
             "z_max": round(z_max, 4),
         },
-        "forehead_z_min": round(forehead_z_min, 4),
+        "forehead_z_min": round(forehead_z_min, 4) if forehead_z_min is not None else None,
         "forehead_y_min": round(forehead_y_min, 4),
         "crown_z_top": round(crown_z_top, 4),
         "crown_gap_mm": round(crown_gap_mm, 1),

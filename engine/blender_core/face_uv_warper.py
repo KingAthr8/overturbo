@@ -26,9 +26,15 @@ import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
-import cv2
+try:
+    import cv2
+except ImportError:  # pragma: no cover - Blender bundled Python may not include cv2
+    cv2 = None  # type: ignore[assignment]
 import numpy as np
-from scipy.interpolate import RBFInterpolator
+try:
+    from scipy.interpolate import RBFInterpolator
+except ImportError:  # pragma: no cover - Blender bundled Python may not include scipy
+    RBFInterpolator = None  # type: ignore[assignment]
 
 ROOT_DIR = Path(__file__).resolve().parents[2]
 DEFAULT_LANDMARKS_JSON = ROOT_DIR / "config" / "engine" / "head_uv_landmarks.json"
@@ -606,3 +612,135 @@ def align_face_elastic_to_uv(
         **tps_diag,
     }
     return warped_rgb, diag
+
+
+# ---------------------------------------------------------------------------
+# 6. Paket L2.5: Anatomische Oval-Alpha-Maske & Perimeter-Farbabgleich
+# ---------------------------------------------------------------------------
+
+def _hex_to_rgb_tuple(hex_str: str, fallback: Tuple[int, int, int] = (216, 178, 156)) -> Tuple[int, int, int]:
+    h = str(hex_str or "").strip().lstrip("#")
+    if len(h) == 6:
+        try:
+            return int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+        except ValueError:
+            pass
+    return fallback
+
+
+def blend_hex_colors(hex_a: str, hex_b: str, weight_a: float = 0.70) -> str:
+    """Mischt zwei sRGB-Hex-Farben sanft (`weight_a` fuer `hex_a`, `1 - weight_a` fuer `hex_b`)."""
+    wa = float(np.clip(weight_a, 0.0, 1.0))
+    ra, ga, ba = _hex_to_rgb_tuple(hex_a)
+    rb, gb, bb = _hex_to_rgb_tuple(hex_b)
+    r = int(round(ra * wa + rb * (1.0 - wa)))
+    g = int(round(ga * wa + gb * (1.0 - wa)))
+    b = int(round(ba * wa + bb * (1.0 - wa)))
+    return f"#{max(0, min(255, r)):02X}{max(0, min(255, g)):02X}{max(0, min(255, b)):02X}"
+
+
+def build_anatomical_face_alpha_mask(
+    canvas_size: Tuple[int, int] = (1024, 1024),
+    ssot_data: Optional[Dict[str, Any]] = None,
+    fade_start: float = 0.80,
+    fade_end: float = 0.99,
+) -> np.ndarray:
+    """
+    Erzeugt eine saubere anatomische Super-Ellipsen-Alpha-Maske (`float32` in `[0.0 .. 1.0]`)
+    basierend auf den SSOT-UV-Ankern aus `config/engine/head_uv_landmarks.json`:
+      - `alpha = 1.0` ueber Augen, Brauen, Nase, Mund, Innenwangen & Kinn/Bart.
+      - Sanfter Smoothstep-Uebergang nach `alpha = 0.0` an oberer Stirn (unterhalb 2D-Haarlinie),
+        Schlaefen, aeusseren Wangen (deutlich vor den Ohren) und unterhalb des Kinns.
+    """
+    ssot = ssot_data if ssot_data is not None else load_head_uv_landmarks()
+    lms = ssot["landmarks"]
+    w, h = int(canvas_size[0]), int(canvas_size[1])
+
+    cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
+    eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
+    chin_y = float(lms["chin_bottom"][1])
+    # Oval-Zentrum mittig zwischen Stirn-Uebergang (~470) und Kinn (~865)
+    cy = 0.5 * ((eye_y - 82.0) + (chin_y + 26.0))  # ~674 px
+
+    # Halbachsen exakt auf Augenbreite + Kinnlaenge skaliert (Super-Ellipse p=2.8 -> schuetzt aeusseren Augenwinkel!)
+    eye_half_span = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0]))  # ~116 px
+    rx = max(135.0, eye_half_span * 1.42)  # ~165 px (fade_end 0.99 -> x in [357, 684], klar vor Ohren!)
+    ry = max(185.0, 0.5 * (chin_y - eye_y) * 1.46)  # ~209 px (fade_end 0.99 -> y in [467, 881], loescht 2D-Stirnhaare!)
+
+    ys, xs = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
+    nx = np.abs(xs - cx) / float(rx)
+    ny = np.abs(ys - cy) / float(ry)
+    p = 2.8
+    r = np.power(np.power(nx, p) + np.power(ny, p), 1.0 / p)
+
+    span = max(1e-5, float(fade_end) - float(fade_start))
+    t = np.clip((r - float(fade_start)) / span, 0.0, 1.0)
+    alpha = 1.0 - (t * t * (3.0 - 2.0 * t))
+    return np.clip(alpha, 0.0, 1.0).astype(np.float32)
+
+
+def compute_face_perimeter_skin_hex(
+    face_rgb: np.ndarray,
+    ssot_data: Optional[Dict[str, Any]] = None,
+    fallback_hex: str = "#D8B094",
+    blend_with_fallback: float = 0.72,
+) -> str:
+    """
+    Misst den natuerlichen Rand-Hautton direkt aus der bart- und haarfreien Uebergangszone
+    (aeussere Wangen/Jochbein & untere Stirn-Mitte) der UV-ausgerichteten 1024x1024-Gesichtstextur.
+    Funktioniert 100 % mit reinem NumPy (auch direkt innerhalb von Blender ohne cv2!).
+    """
+    if face_rgb is None or face_rgb.ndim != 3 or face_rgb.shape[2] < 3:
+        return fallback_hex
+
+    h, w = face_rgb.shape[:2]
+    ssot = ssot_data if ssot_data is not None else load_head_uv_landmarks()
+    cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
+    lms = ssot["landmarks"]
+    eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
+    nose_y = float(lms["nose_tip"][1])
+
+    sx_scale = float(w) / 1024.0
+    sy_scale = float(h) / 1024.0
+
+    def _crop_patch(x0_1k: float, x1_1k: float, y0_1k: float, y1_1k: float) -> np.ndarray:
+        ix0 = max(0, min(w - 1, int(round(x0_1k * sx_scale))))
+        ix1 = max(ix0 + 1, min(w, int(round(x1_1k * sx_scale))))
+        iy0 = max(0, min(h - 1, int(round(y0_1k * sy_scale))))
+        iy1 = max(iy0 + 1, min(h, int(round(y1_1k * sy_scale))))
+        patch = face_rgb[iy0:iy1, ix0:ix1]
+        if patch.shape[2] >= 4:
+            # Nur sichtbare Pixel mit Alpha > 128 beruecksichtigen
+            vis = patch[:, :, 3] > 128
+            return patch[vis][:, :3].reshape(-1, 3)
+        return patch[:, :, :3].reshape(-1, 3)
+
+    # 3 bart-/haarfreie Uebergangszonen genau am Rand der Face-Maske:
+    # 1. Linke obere Wange / Jochbein (zwischen Auge und Nasenhoehe, aussen)
+    p_cheek_l = _crop_patch(cx - 140.0, cx - 88.0, eye_y + 28.0, nose_y + 22.0)
+    # 2. Rechte obere Wange / Jochbein
+    p_cheek_r = _crop_patch(cx + 88.0, cx + 140.0, eye_y + 28.0, nose_y + 22.0)
+    # 3. Untere Stirn-Uebergangszone (ueber Brauen, unter Haaransatz)
+    p_forehead = _crop_patch(cx - 75.0, cx + 75.0, eye_y - 88.0, eye_y - 44.0)
+
+    chunks = [c for c in (p_cheek_l, p_cheek_r, p_forehead) if len(c) > 0]
+    if not chunks:
+        return fallback_hex
+
+    px = np.vstack(chunks).astype(np.float64)
+    r, g, b = px[:, 0], px[:, 1], px[:, 2]
+    br = (r + g + b) / 3.0
+
+    # Filter: keine weissen Hintergrundpixel (>242), keine tiefen Haare/Schatten (<45), menschliche Haut-Ratio
+    skin_mask = (br >= 45.0) & (br <= 242.0) & (r >= g * 0.92) & (g >= b * 0.78)
+    valid = px[skin_mask]
+    if len(valid) < 25:
+        valid = px[(br >= 40.0) & (br <= 242.0)]
+    if len(valid) < 10:
+        return fallback_hex
+
+    med = np.median(valid, axis=0)
+    perim_hex = f"#{int(round(med[0])):02X}{int(round(med[1])):02X}{int(round(med[2])):02X}"
+
+    # Sanfte Harmonisierung mit dem konfigurierten skin.tint_hex (bewahrt Grundton, eliminiert Stufen!)
+    return blend_hex_colors(perim_hex, fallback_hex, weight_a=blend_with_fallback)
