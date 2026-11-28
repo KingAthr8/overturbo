@@ -799,7 +799,39 @@ def inject_ambient_actors(
         build_unified_ambient_world_plan,
         enforce_world_anti_clumping,
         is_counter_play_pattern,
+        is_in_shooter_sightline,
     )
+
+    # Ermittle die exakte Weltposition des finalen Torschützen (wichtig für J2 Sichtlinien-Korridor)
+    final_shooter_world: Optional[Tuple[float, float]] = None
+    _goal_ev = timeline.get("goal_event") or {}
+    _scorer_pid = str(_goal_ev.get("scoring_player") or "").strip().lower()
+    for _ent in timeline.get("entities", []):
+        if _ent.get("is_ambient"):
+            continue
+        _pid_l = str(_ent.get("player_id") or "").strip().lower()
+        _eid_l = str(_ent.get("entity_id") or "").strip().lower()
+        if (_scorer_pid and (_pid_l == _scorer_pid or _eid_l == f"player_{_scorer_pid}")) or (
+            not _scorer_pid and any(k in _eid_l for k in ("shooter", "striker", "scorer"))
+        ):
+            _sp = _ent.get("spawn_offset") or {}
+            _sx, _sy = float(_sp.get("x", 0.0)), float(_sp.get("y", 0.0))
+            _shot_xy = (_sx, _sy)
+            for _a in _ent.get("actions", []):
+                _aid_l = str(_a.get("action_id", "")).lower()
+                if any(k in _aid_l for k in ("powershot", "finesse", "volley", "header", "scissor", "pass", "chip")):
+                    _shot_xy = (_sx, _sy)
+                _rs = _a.get("routes") or []
+                if _rs:
+                    _sx += float(_rs[-1].get("x", 0.0))
+                    _sy += float(_rs[-1].get("y", 0.0))
+            try:
+                _slx, _sly = pitch.screen_to_logical(_shot_xy[0], _shot_xy[1])
+                final_shooter_world = (round(float(_slx), 2), round(float(_sly), 2))
+            except Exception:
+                pass
+            if _scorer_pid:
+                break
 
     is_counter_scene = (playbook_type == "open_play") and is_counter_play_pattern(playbook)
     use_unified_world_plan = playbook_type in ("open_play", "corner")
@@ -814,6 +846,8 @@ def inject_ambient_actors(
             ball_l_fallback=ball_l,
             corner_side=corner_side,
             is_deflected=is_deflected_scene,
+            pitch=pitch,
+            shooter_world_override=final_shooter_world,
         )
         slots = unified_plan["slots"]
 
@@ -1298,6 +1332,12 @@ def inject_ambient_actors(
             # Zielpunkt darf nicht in Deflection-Zone liegen oder bei freiem Schuss in den Schusskorridor laufen
             if block_exclusion_zones and any(math.hypot(tx_s - bx_z, ty_s - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
                 return False
+            if is_front and playbook_type == "open_play" and final_shooter_world is not None:
+                if is_in_shooter_sightline(tgt_l_c[0], tgt_l_c[1], final_shooter_world, direction, half_width_m=0.95, depth_m=3.5):
+                    # Seitlich aus dem Sichtlinien-Korridor herauslenken, statt vor den Schützen zu laufen
+                    lat_sign = 1.0 if (tgt_l_c[1] >= final_shooter_world[1]) else -1.0
+                    tgt_l_c = (tgt_l_c[0], round(final_shooter_world[1] + lat_sign * 1.25, 2))
+                    tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
             if use_unified_world_plan and unified_plan is not None:
                 # Paket H2.5: Korridorprüfung in kanonischen Welt-Metern statt 2D-Screen-Pixeln!
                 # Verhindert, dass perspektivische Y-Stauchung in side_view Läufe blockiert,

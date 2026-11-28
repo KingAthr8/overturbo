@@ -32,7 +32,7 @@ from pipeline.resolvers.open_play_resolver import load_action_contact_timing
 
 MAX_FOLLOW_SPEED_MPS = 6.6  # Streng unter 6.8 m/s Limit (H2.6 / J1 Physik-Garantie)
 HEADER_POST_CONTACT_CUT_SEC = 0.30  # Sauberer Header-Cut nach Landung direkt in fast_run (J1.5)
-PRIMITIVE_ACTION_TYPES = {"clearance_fail", "aerial_duel", "self_layoff", "lob_finish"}
+PRIMITIVE_ACTION_TYPES = {"clearance_fail", "aerial_duel", "self_layoff", "lob_finish", "gk_parry", "gk_parry_step"}
 
 
 def _get_val(obj: Any, key: str, default: Any = None) -> Any:
@@ -477,6 +477,22 @@ def convert_primitive_track_action(
         )
         cur_pos[cur_k] = t_pos
         return step, cur_k, t_pos
+
+    if a_type in ("gk_parry", "gk_parry_step"):
+        default_tgt = cur_pos[next_k] if (next_k and next_k in cur_pos) else (1200.0, 810.0)
+        t_pos = _to_screen(_get_val(act, "target_pos"), pitch, default_tgt)
+        step = PlayStep(
+            step_type="gk_parry",
+            actor=_get_val(act, "actor", "gk") or "gk",
+            team_role="defense",
+            secondary_actor=actor_id_map.get(next_k) if next_k else None,
+            parry_height=_get_val(act, "parry_height", "auto"),
+            dive_side=_get_val(act, "dive_side", "auto"),
+            arc_height=_get_val(act, "arc_height", None),
+            recovery_mode=_get_val(act, "recovery_mode", "stay_down"),
+            target_pos=t_pos,
+        )
+        return step, next_k, t_pos
 
     step = PlayStep(
         step_type="lob_finish",
@@ -1074,3 +1090,455 @@ def apply_lob_shot_context_overrides(
     if not shot_context.get("gk_behavior") or shot_context.get("gk_behavior") == "stay_on_line":
         shot_context["gk_behavior"] = "rush_out"
     return lob_flight
+
+
+# ==============================================================================
+# 7. Paket J2 Primitive E: `gk_parry` / `gk_parry_step` (Torwart-Parade als freier Step)
+# ==============================================================================
+
+def _pick_parry_shot_action(step: PlayStep, shot_pos: Tuple[float, float], ctx: Any) -> str:
+    if step.action_override:
+        return str(step.action_override)
+    f_type = str(getattr(step, "finish_type", None) or "power").lower()
+    f_foot = str(getattr(step, "finish_foot", None) or "auto").lower()
+    is_left = f_foot in ("left", "l") or (f_foot == "auto" and ctx.is_front and shot_pos[0] > 1300.0)
+    if f_type in ("header", "flying_header"):
+        return "header"
+    if f_type in ("volley",):
+        return "volley_l" if is_left else "volley_r"
+    if f_type in ("finesse",):
+        return "finesse_shot_l" if is_left else "finesse_shot_r"
+    if f_type in ("lob", "lob_finish", "chip", "tap_in", "tapin"):
+        return "pass_l" if is_left else "pass_r"
+    return "powershot_l" if is_left else "powershot_r"
+
+
+def _compute_gk_parry_impact_point(
+    target_str: str,
+    dive_side: str,
+    parry_height: str,
+    ctx: Any,
+) -> Dict[str, Any]:
+    """
+    Ermittelt den präzisen Torwart-Parade-Einschlagpunkt (`ball_tx`, `ball_ty`, `target_side`, `is_high`)
+    konsistent für `front_view` UND `side_view` (mit sicherem Pfosten-Abstand, damit der Ball
+    sichtbar auf den Handschuhen statt am Pfosten einschlägt).
+    """
+    from pipeline.resolvers.shot_helpers import resolve_ball_target
+
+    gt = getattr(ctx.pitch, "goal_targets", {}) or {}
+    lp = gt.get("left_post_goalline", {}) if isinstance(gt, dict) else {}
+    rp = gt.get("right_post_goalline", {}) if isinstance(gt, dict) else {}
+    lp_x = float(lp.get("x", 1090.5)) if isinstance(lp, dict) else 1090.5
+    rp_x = float(rp.get("x", 1468.0)) if isinstance(rp, dict) else 1468.0
+    goal_mid_x = (lp_x + rp_x) / 2.0
+
+    eff_target = str(target_str or "goal_right_down").lower()
+    ds = str(dive_side or "auto").lower()
+    ph = str(parry_height or "auto").lower()
+
+    if ds in ("left", "right"):
+        if ph == "high":
+            eff_target = f"goal_{ds}_corner"
+        elif ph == "low":
+            eff_target = f"goal_{ds}_down"
+        else:
+            eff_target = f"goal_{ds}_down"
+
+    bt = resolve_ball_target(
+        target_lower=eff_target,
+        is_away_goal=ctx.is_away_goal,
+        goal_targets=gt,
+        gk_behavior="block",
+        is_goal=False,
+        fallback_tx=1280.0 if ctx.is_front else (2145.0 if ctx.is_away_goal else 414.0),
+        fallback_ty=650.0 if ctx.is_front else 830.0,
+        gk_base_x=goal_mid_x,
+    )
+
+    ball_tx = float(bt.get("ball_tx", goal_mid_x))
+    ball_ty = float(bt.get("ball_ty", 650.0 if ctx.is_front else 830.0))
+    target_side = str(bt.get("target_side", "right"))
+    is_high = bool(bt.get("is_high", False))
+
+    if ctx.is_front:
+        post_margin = 62.0
+        if ds == "left":
+            ball_tx = min(goal_mid_x - 55.0, max(lp_x + post_margin, ball_tx))
+            target_side = "left"
+        elif ds == "right":
+            ball_tx = max(goal_mid_x + 55.0, min(rp_x - post_margin, ball_tx))
+            target_side = "right"
+        else:
+            ball_tx = max(lp_x + post_margin, min(rp_x - post_margin, ball_tx))
+
+        if ph == "high":
+            ball_ty = 592.0
+            is_high = True
+        elif ph == "mid":
+            ball_ty = 638.0
+            is_high = False
+        elif ph == "low":
+            ball_ty = 680.0
+            is_high = False
+        else:
+            ball_ty = max(588.0, min(690.0, ball_ty))
+    else:
+        # side_view: X liegt an der Torlinie (~413.5 home / ~2145.5 away), Y bestimmt Höhe im Tor
+        if ph == "high":
+            ball_ty = min(ball_ty, 745.0)
+            is_high = True
+        elif ph == "mid":
+            ball_ty = 795.0
+            is_high = False
+        elif ph == "low":
+            ball_ty = max(ball_ty, 845.0)
+            is_high = False
+        if ds in ("left", "right"):
+            target_side = ds
+
+    return {
+        "ball_tx": round(ball_tx, 1),
+        "ball_ty": round(ball_ty, 1),
+        "target_side": target_side,
+        "is_high": is_high,
+        "target_str": eff_target,
+    }
+
+
+def resolve_parry_coupled_shot(
+    step: PlayStep,
+    state: Any,
+    ctx: Any,
+    resolve_actor_fn: Callable[[Optional[str], Any, str], str],
+    parry_step: Optional[PlayStep] = None,
+) -> Dict[str, Any]:
+    """
+    Parade-gekoppelter Vor-Abschluss (Kopfball / Schuss) unmittelbar vor einem `gk_parry`:
+    - Löst KEIN `t_goal`, KEIN `goal_flash`, KEIN Scoreboard-Flip und KEIN `net_wobble` aus!
+    - Übergibt bei eingehender Flanke/Pass sauber den Kopf-Kontaktanker ohne Lücke (J1.5 Lookahead).
+    - Fliegt mit realistischer Schussgeschwindigkeit direkt auf den GK-Parade-Punkt und
+      hinterlegt `state.pending_gk_parry` für den unmittelbar folgenden `gk_parry`-Step.
+    """
+    shooter = resolve_actor_fn(step.actor or state.ball_carrier, ctx.playbook, "striker")
+    t_arrival = float(state.current_time)
+
+    incoming_ball = state.ball_pos if state.mode_timeline else None
+    shooter_cur = state.entity_positions.get(shooter)
+    shot_pos = _to_screen(step.start_pos, ctx.pitch, shooter_cur or incoming_ball or (1280.0, 820.0))
+
+    f_action = _pick_parry_shot_action(step, shot_pos, ctx)
+    is_header_shot = ("header" in f_action)
+
+    dive_side = str(getattr(parry_step, "dive_side", None) or "auto").lower() if parry_step else "auto"
+    parry_height = str(getattr(parry_step, "parry_height", None) or "auto").lower() if parry_step else "auto"
+    target_str = str(getattr(step, "finish_target", None) or "goal_right_down")
+    impact = _compute_gk_parry_impact_point(target_str, dive_side, parry_height, ctx)
+
+    # Blickrichtung zum Tor
+    goal_ref = (impact["ball_tx"], impact["ball_ty"])
+    v_ov = getattr(step, "view_override", None)
+    if v_ov and v_ov not in ("auto", None, ""):
+        shooter_view = str(v_ov)
+    else:
+        shooter_view = _resolve_view_toward(
+            shot_pos,
+            goal_ref,
+            ctx,
+            fallback="CAM_back" if ctx.is_front else ("CAM_side_right" if ctx.is_away_goal else "CAM_side_left"),
+        )
+
+    contact_sec, _ = load_action_contact_timing(ctx.project_root, shooter, f_action, shooter_view)
+    shot_act_dur = get_action_duration(f_action, round(contact_sec + 0.65, 3))
+
+    # Falls resolve_pass_step bereits `state.current_time` auf `t_arrive - contact_sec`
+    # vorgezogen hat (Direct-Flank-Header-Lookahead), liegt die echte Ballankunft bei
+    # `incoming_aerial_contact["t_contact"]` bzw. `mode_timeline[-1]["t_end"]`!
+    raw_inc = getattr(state, "incoming_aerial_contact", None)
+    last_ball_end = float(state.mode_timeline[-1].get("t_end", t_arrival)) if state.mode_timeline else t_arrival
+    if is_header_shot and raw_inc is not None:
+        t_ball_arrive = float(raw_inc.get("t_contact", last_ball_end))
+        inc_aerial = _consume_incoming_aerial_contact(state, t_ball_arrive, incoming_ball or shot_pos)
+    else:
+        t_ball_arrive = max(t_arrival, last_ball_end)
+        inc_aerial = None
+        state.incoming_aerial_contact = None
+
+    if is_header_shot:
+        t_act_start = _trim_actor_tail_for_midair_contact(state, shooter, t_ball_arrive, contact_sec)
+        t_kick = round(t_ball_arrive if inc_aerial is not None else max(t_ball_arrive, t_act_start + contact_sec), 3)
+        if inc_aerial is not None:
+            t_act_start = round(max(0.0, t_kick - contact_sec), 3)
+    else:
+        t_act_start = round(t_ball_arrive, 3)
+        t_kick = round(t_act_start + contact_sec, 3)
+
+    state.schedule_actor_action(
+        actor=shooter,
+        action_id=f_action,
+        t_start=t_act_start,
+        dur=shot_act_dur,
+        start_pos=shot_pos,
+        target_pos=shot_pos,
+        view=shooter_view,
+        loop=False,
+    )
+
+    p_sc = get_player_scale(shot_pos[1], ctx.bg_ctx)
+    if inc_aerial is not None:
+        ball_sx, ball_sy = inc_aerial["ball_xy"]
+    else:
+        anc_x, anc_y = get_action_contact_screen_offset(f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions")
+        ball_sx = round(shot_pos[0] + anc_x, 2)
+        ball_sy = round(shot_pos[1] + anc_y, 2)
+        if t_kick > t_ball_arrive + 0.005:
+            _bridge_ball_to_contact(
+                state,
+                ctx,
+                t_ball_arrive,
+                t_kick,
+                incoming_ball or shot_pos,
+                (ball_sx, ball_sy),
+                shot_pos[1],
+            )
+
+    # Realistische Schussgeschwindigkeit bis zum Torwart-Kontaktpunkt
+    dist_m = _dist_meters(shot_pos, goal_ref, ctx)
+    dist_px = math.hypot(impact["ball_tx"] - ball_sx, impact["ball_ty"] - ball_sy)
+    if step.flight_dur is not None:
+        flight_dur = max(0.24, float(step.flight_dur))
+    else:
+        # ~18-24 m/s Schuss / ~14-18 m/s Kopfball -> knackig und realistisch!
+        speed_mps = 15.5 if is_header_shot else 21.0
+        flight_dur = round(max(0.32, min(0.75, max(dist_m / speed_mps, dist_px / 760.0))), 3)
+    t_parry = round(t_kick + flight_dur, 3)
+
+    # Leicht gewölbter Schussflug bis exakt zum GK-Handschuh-Punkt
+    n_steps = max(10, int(round(flight_dur * 30.0)))
+    shot_arc = 14.0 if is_header_shot else 10.0
+    pos_keys, scale_keys, rot_keys = [], [], []
+    tx, ty = impact["ball_tx"], impact["ball_ty"]
+    end_gy = 706.5 if ctx.is_front else max(ty, 845.0)
+    for i in range(n_steps + 1):
+        u = i / float(n_steps)
+        tk = round(t_kick + flight_dur * u, 4)
+        xk = round(ball_sx + (tx - ball_sx) * u, 2)
+        yk = round(ball_sy + (ty - ball_sy) * u - 4.0 * shot_arc * u * (1.0 - u), 2)
+        gy = round(shot_pos[1] + (end_gy - shot_pos[1]) * u, 2)
+        pos_keys.append({"t": tk, "x": xk, "y": yk, "ground_y": gy})
+        scale_keys.append({"t": tk, "s": 1.0})
+        rot_keys.append({"t": tk, "r": round(u * 680.0, 1)})
+
+    state.add_ball_segment(
+        t_kick,
+        t_parry,
+        pos_keys,
+        scale_keys,
+        rot_keys,
+        z_index=_ball_z(ctx),
+        prop_mode_id="ball_flight",
+    )
+
+    state.pending_gk_parry = {
+        "shooter": shooter,
+        "t_kick": t_kick,
+        "t_parry": t_parry,
+        "flight_dur": flight_dur,
+        "ball_sx": ball_sx,
+        "ball_sy": ball_sy,
+        "parry_x": tx,
+        "parry_y": ty,
+        "target_side": impact["target_side"],
+        "is_high": impact["is_high"],
+        "target_str": impact["target_str"],
+    }
+    state.ball_pos = (tx, ty)
+    state.current_time = t_parry
+    state.ball_carrier = None
+    state.last_passer_pos = shot_pos
+    state.last_passer_actor = shooter
+    state.direct_flank_finish = None
+
+    return dict(state.pending_gk_parry)
+
+
+def resolve_gk_parry_step(
+    step: PlayStep,
+    state: Any,
+    ctx: Any,
+    resolve_actor_fn: Callable[[Optional[str], Any, str], str],
+    next_step: Optional[PlayStep] = None,
+) -> Dict[str, Any]:
+    """
+    Paket J2: 5. atomares Open-Play-Primitive (`gk_parry` / `gk_parry_step`).
+    Steuert den echten `player_gk` (`gk_idle` -> synchroner `gk_jump_l`/`gk_jump_r` ->
+    Abprall-Parabel vom Handschuh direkt zu `target_pos` inkl. Kopfball-Lookahead ->
+    `roll_to_sit_left/right`), ohne Doppel-GK-Layer und ohne Rück-Teleport!
+    """
+    from pipeline.playbook_helpers import rotate_cam_view
+    from pipeline.playbook_models import OpenPlayPlaybook
+    from pipeline.resolvers.gk_resolver import resolve_goalkeeper
+
+    gk_actor = resolve_actor_fn(
+        step.actor if (step.actor and step.actor not in ("gk", "goalkeeper")) else None,
+        ctx.playbook,
+        "gk",
+    )
+    pending = getattr(state, "pending_gk_parry", None)
+    state.pending_gk_parry = None
+
+    dive_side = str(getattr(step, "dive_side", None) or "auto").lower()
+    parry_height = str(getattr(step, "parry_height", None) or "auto").lower()
+    recovery_mode = str(getattr(step, "recovery_mode", None) or "stay_down").lower()
+
+    if pending is not None:
+        t_kick = float(pending["t_kick"])
+        t_parry = float(pending["t_parry"])
+        flight_dur = float(pending["flight_dur"])
+        ball_sx = float(pending["ball_sx"])
+        ball_sy = float(pending["ball_sy"])
+        parry_x = float(pending["parry_x"])
+        parry_y = float(pending["parry_y"])
+        target_side = str(pending["target_side"])
+        target_str = str(pending["target_str"])
+        shooter_ref = str(pending.get("shooter") or "striker")
+    else:
+        # Direkter `gk_parry` ohne vorangehenden Finish-Step (z. B. nach Flanke/Pass)
+        t_parry = float(state.current_time)
+        flight_dur = 0.45
+        t_kick = round(max(0.0, t_parry - flight_dur), 3)
+        impact = _compute_gk_parry_impact_point(
+            str(getattr(step, "finish_target", None) or "goal_right_down"),
+            dive_side,
+            parry_height,
+            ctx,
+        )
+        parry_x, parry_y = impact["ball_tx"], impact["ball_ty"]
+        prev_ball = state.ball_pos or (parry_x, parry_y + 120.0)
+        ball_sx, ball_sy = float(prev_ball[0]), float(prev_ball[1])
+        target_side = impact["target_side"]
+        target_str = impact["target_str"]
+        shooter_ref = str(state.last_passer_actor or "striker")
+        if math.hypot(parry_x - ball_sx, parry_y - ball_sy) > 8.0 and t_parry > 0.05:
+            _bridge_ball_to_contact(state, ctx, max(0.0, t_parry - 0.12), t_parry, (ball_sx, ball_sy), (parry_x, parry_y), parry_y)
+
+    # Echten `player_gk` über SSOT `resolve_goalkeeper` steuern (front_view & side_view identisch!)
+    is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
+    gk_view = (
+        ("CAM_side_left" if is_away_for_gk else "CAM_side_right")
+        if not ctx.is_front
+        else rotate_cam_view("CAM_front", ctx.view_id_str)
+    )
+    gk_dive_val = dive_side if dive_side in ("left", "right") else "correct"
+
+    shot_context = {
+        "t_kick": t_kick,
+        "flight_duration": flight_dur,
+        "ball_tx": parry_x,
+        "ball_ty": parry_y,
+        "ball_sx": ball_sx,
+        "ball_sy": ball_sy,
+        "target_side": target_side,
+        "is_goal": False,
+        "is_away": is_away_for_gk,
+        "gk_view": gk_view,
+        "total_duration": round(t_parry + 6.5, 3),
+        "gk_behavior": "block",
+        "gk_dive": gk_dive_val,
+        "block_direction": "ins_feld",
+        "target": target_str,
+    }
+
+    gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter_ref, "gk": gk_actor})
+    if hasattr(gk_pb, "cast") and gk_pb.cast:
+        if hasattr(gk_pb.cast, "gk"):
+            gk_pb.cast.gk = gk_actor
+        elif isinstance(gk_pb.cast, dict):
+            gk_pb.cast["gk"] = gk_actor
+
+    gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+    if gk_entity:
+        gk_cfg = load_player_config(gk_actor, ctx.project_root)
+        if not gk_entity.get("club_id"):
+            gk_entity["club_id"] = gk_cfg.get("club_id") or getattr(ctx.playbook, "defending_team", "") or getattr(ctx.playbook, "away_team", "vfb_stuttgart")
+        if not gk_entity.get("kit_id"):
+            gk_entity["kit_id"] = gk_cfg.get("kit_id") or getattr(ctx.playbook, "gk_kit", "gk_away")
+
+    glove_x = float((ball_impact or {}).get("ball_tx", parry_x))
+    glove_y = float((ball_impact or {}).get("ball_ty", parry_y))
+    glove_ground_y = 706.5 if ctx.is_front else max(glove_y, 845.0)
+
+    # Abprall-Zielpunkt im Strafraum (Default ~8 m vor dem Tor)
+    default_reb_l = (44.0 if is_away_for_gk else -44.0, 2.5)
+    try:
+        def_reb_screen = tuple(float(v) for v in ctx.pitch.logical_to_screen(default_reb_l[0], default_reb_l[1]))
+    except Exception:
+        def_reb_screen = (1180.0, 795.0) if ctx.is_front else (620.0, 860.0)
+    rebound_target = _to_screen(getattr(step, "target_pos", None) or getattr(step, "rebound_pos", None), ctx.pitch, def_reb_screen)
+
+    # Paket J1.5/J2 Lookahead: Fliegt der Abpraller direkt auf Kopfhöhe für clearance_fail(head)/aerial_duel?
+    next_aerial = predict_aerial_contact_target(next_step, rebound_target, ctx, fallback_actor="defender")
+    if next_aerial is not None:
+        ball_end_xy = next_aerial["contact_xy"]
+        end_landing_z = next_aerial["landing_z"]
+        end_ground_y = next_aerial["ground_pos"][1]
+    else:
+        ball_end_xy = rebound_target
+        end_landing_z = 0.0
+        end_ground_y = rebound_target[1]
+
+    dist_m = _dist_meters((glove_x, glove_ground_y), rebound_target, ctx)
+    p_sc_reb = get_player_scale(rebound_target[1], ctx.bg_ctx)
+    default_arc = (92.0 if next_aerial is not None else 58.0) * max(0.55, min(1.2, p_sc_reb))
+    arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
+    if step.flight_dur is not None:
+        reb_dur = max(0.35, float(step.flight_dur))
+    else:
+        reb_dur = round(max(0.52, min(0.95, 0.34 + dist_m / 13.0)), 3)
+
+    t_rebound = _emit_parabolic_ball_arc(
+        state=state,
+        ctx=ctx,
+        t_start=t_parry,
+        flight_dur=reb_dur,
+        start_xy=(glove_x, glove_y),
+        start_ground_y=glove_ground_y,
+        target_xy=ball_end_xy,
+        arc_height_px=arc_h,
+        with_bounce=(next_aerial is None),
+        end_landing_z=end_landing_z,
+        target_ground_y=end_ground_y,
+    )
+
+    if next_aerial is not None:
+        state.incoming_aerial_contact = {
+            "t_contact": t_rebound,
+            "ball_xy": ball_end_xy,
+            "ground_y": end_ground_y,
+            "landing_z": end_landing_z,
+        }
+    else:
+        state.incoming_aerial_contact = None
+
+    state.first_gk_entity = gk_entity
+    state.is_rebound_sequence = True
+    state.gk_parry_meta = {
+        "t_parry": round(t_parry, 3),
+        "t_rebound": round(t_rebound, 3),
+        "recovery_mode": recovery_mode,
+        "dive_side": target_side,
+        "glove_xy": (round(glove_x, 2), round(glove_y, 2)),
+        "rebound_target": rebound_target,
+    }
+    state.ball_pos = rebound_target
+    state.current_time = t_rebound
+    state.ball_carrier = None
+    state.direct_flank_finish = None
+
+    return {
+        "gk_entity": gk_entity,
+        "t_parry": round(t_parry, 3),
+        "t_rebound": round(t_rebound, 3),
+        "rebound_target": rebound_target,
+        "recovery_mode": recovery_mode,
+    }

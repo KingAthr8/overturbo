@@ -305,6 +305,7 @@ class MatchEventPayload(BaseModel):
     minute: Optional[str] = None
     creator_brand_tag: Optional[str] = None
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
 
     # Paket E1: Broadcast Wipe & Frontal Celebration Close-Up
     celebration_closeup: bool = False
@@ -637,6 +638,8 @@ def convert_match_event_to_playbook(
         extra_meta["creator_brand_tag"] = event.creator_brand_tag
     if event.player_display_overrides:
         extra_meta["player_display_overrides"] = event.player_display_overrides
+    if event.team_display_overrides:
+        extra_meta["team_display_overrides"] = dict(event.team_display_overrides)
     if event.play_pattern:
         extra_meta["play_pattern"] = str(event.play_pattern)
     extra_meta["celebration_closeup"] = bool(event.celebration_closeup)

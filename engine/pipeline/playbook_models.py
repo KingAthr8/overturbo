@@ -123,6 +123,7 @@ class LineupPlaybook(BaseModel):
     tts_intro_text: str = ""      # Front-View: z.B. "Portugal heute klassisch in der 4-3-3..."
     tts_side_text: str = ""       # Side-View: z.B. "Heute stehen sich Portugal und Deutschland gegenüber..."
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
 
 class FinesseCast(BaseModel):
     shooter: str
@@ -194,6 +195,7 @@ class FinessePlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
 
 class FreekickCast(BaseModel):
@@ -313,6 +315,7 @@ class FreekickPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
 
 
@@ -417,6 +420,7 @@ class PenaltyPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
 
 class GoalCelebrationCast(BaseModel):
@@ -620,6 +624,7 @@ class CornerPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
 
 class OpenPlayCast(BaseModel):
@@ -644,11 +649,14 @@ class StepType(str, Enum):
     AERIAL_DUEL = "aerial_duel"
     SELF_LAYOFF = "self_layoff"
     LOB_FINISH = "lob_finish"
+    GK_PARRY = "gk_parry"
+    GK_PARRY_STEP = "gk_parry_step"
 
 class PlayStep(BaseModel):
     step_type: Literal[
         "tackle", "carry", "skill", "pass", "flank", "finish", "turn", "run", "idle",
-        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish"
+        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
+        "gk_parry", "gk_parry_step"
     ]
     actor: str = ""                         # player_id (z.B. "kane", "musiala", "striker", "passer")
     team_role: Optional[Literal["attack", "defense"]] = None
@@ -692,6 +700,10 @@ class PlayStep(BaseModel):
     challenger_id: Optional[str] = None
     winner: Optional[Literal["actor", "challenger"]] = "actor"
     self_follow: bool = False
+    # Paket J2 Primitive (`gk_parry` / `gk_parry_step`):
+    parry_height: Optional[Literal["auto", "low", "mid", "high"]] = "auto"
+    dive_side: Optional[Literal["auto", "left", "right"]] = "auto"
+    recovery_mode: Optional[Literal["stay_down", "scramble"]] = "stay_down"
 
 
 # ── Option A: Multi-Player Track System ───────────────────────────────────────
@@ -699,7 +711,8 @@ class PlayStep(BaseModel):
 class PlayerAction(BaseModel):
     action_type: Literal[
         "run", "carry", "turn", "pass", "flank", "finish", "tackle", "skill", "idle",
-        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish"
+        "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
+        "gk_parry", "gk_parry_step"
     ]
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"
@@ -737,6 +750,10 @@ class PlayerAction(BaseModel):
     challenger_id: Optional[str] = None
     winner: Optional[Literal["actor", "challenger"]] = "actor"
     self_follow: bool = False
+    # Paket J2 Primitive (`gk_parry` / `gk_parry_step`):
+    parry_height: Optional[Literal["auto", "low", "mid", "high"]] = "auto"
+    dive_side: Optional[Literal["auto", "left", "right"]] = "auto"
+    recovery_mode: Optional[Literal["stay_down", "scramble"]] = "stay_down"
 
 
 class PlayerTrack(BaseModel):
@@ -875,6 +892,7 @@ class OpenPlayPlaybook(BaseModel):
     celebration_closeup: bool = False
     celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
+    team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
 
 

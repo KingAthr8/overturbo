@@ -638,6 +638,25 @@ def get_or_create_broadcast_wipe_seq(
     return pattern
 
 
+def resolve_team_display_name(
+    club_id: str,
+    team_display_overrides: Optional[Dict[str, str]] = None,
+    fallback: Optional[str] = None,
+) -> Optional[str]:
+    """Löst einen optionalen Proxy-Vereinsnamen (`team_display_overrides`) case-insensitiv auf."""
+    if not team_display_overrides or not isinstance(team_display_overrides, dict):
+        return fallback
+    raw_key = str(club_id or "").strip()
+    norm_key = re.sub(r"[^a-z0-9]+", "", raw_key.lower())
+    for k, v in team_display_overrides.items():
+        if not v or not str(v).strip():
+            continue
+        ks = str(k).strip()
+        if ks.lower() == raw_key.lower() or re.sub(r"[^a-z0-9]+", "", ks.lower()) == norm_key:
+            return str(v).strip()
+    return fallback
+
+
 def render_closeup_scorer_card(
     assets_root: Path,
     project_root: Path,
@@ -652,6 +671,7 @@ def render_closeup_scorer_card(
     aspect_ratio: str = "9:16",
     badge_mode: str = "stylized",
     out_path: Optional[Path] = None,
+    club_display_name: Optional[str] = None,
 ) -> Tuple[Path, int, int]:
     """
     Renders a modern dark-glass TV Broadcast Scorer Card PNG positioned cleanly inside
@@ -673,13 +693,14 @@ def render_closeup_scorer_card(
         pos_x = (out_w - card_w) // 2
         pos_y = out_h - card_h - 110
 
+    eff_club_display = str(club_display_name or palette["display_name"]).strip()
     if out_path is None:
         cards_dir = project_root / "cache" / "closeup_cards"
         cards_dir.mkdir(parents=True, exist_ok=True)
         slug = re.sub(
             r"[^a-zA-Z0-9_-]",
             "_",
-            f"card_{club_id}_{scorer_name}_{number}_{score_display}_{minute_str}_{int(distance_m*10)}_{aspect_ratio}",
+            f"card_{club_id}_{eff_club_display}_{scorer_name}_{number}_{score_display}_{minute_str}_{int(distance_m*10)}_{aspect_ratio}",
         )
         out_path = cards_dir / f"{slug}.png"
     else:
@@ -805,7 +826,7 @@ def render_closeup_scorer_card(
         fit_sz -= int(4 * scale)
 
     draw.text((cursor_x, main_cy - int(14 * scale)), clean_scorer, font=f_name, fill=(255, 255, 255, 255), anchor="lm")
-    draw.text((cursor_x, main_cy + int(34 * scale)), palette["display_name"].upper(), font=f_club, fill=(175, 190, 210, 235), anchor="lm")
+    draw.text((cursor_x, main_cy + int(34 * scale)), eff_club_display.upper(), font=f_club, fill=(175, 190, 210, 235), anchor="lm")
 
     final_card = img.resize((card_w, card_h), Image.Resampling.LANCZOS)
     final_card.save(out_path, "PNG", compress_level=2)
@@ -915,6 +936,18 @@ def build_celebration_closeup_job_config(
     brand_tag = str(overlay_cfg.get("creator_brand_tag") or render.get("creator_brand_tag") or "@OVERTURBO")
     aspect_ratio = "9:16" if out_h > out_w else "16:9"
 
+    team_display_overrides = (
+        render.get("team_display_overrides")
+        or (timeline.get("playbook") or {}).get("team_display_overrides")
+    )
+    club_display_override = resolve_team_display_name(
+        team_for_scorer,
+        team_display_overrides=team_display_overrides,
+        fallback=None,
+    )
+    if not club_display_override:
+        club_display_override = resolve_club_palette(team_for_scorer, base_dir)["display_name"]
+
     return {
         "enabled": True,
         "transition": transition,
@@ -926,6 +959,7 @@ def build_celebration_closeup_job_config(
         "scorer_name": scorer_full_name,
         "number": jersey_num,
         "club_id": team_for_scorer,
+        "club_display_name": club_display_override,
         "kit_id": kit_id,
         "score_display": score_display,
         "minute_str": minute_str,
@@ -999,6 +1033,7 @@ def apply_celebration_closeup_postpass(
         scorer_name=str(cc_cfg.get("scorer_name") or scorer_id),
         number=cc_cfg.get("number"),
         club_id=club_id,
+        club_display_name=cc_cfg.get("club_display_name"),
         score_display=str(cc_cfg.get("score_display") or "1 : 0"),
         minute_str=str(cc_cfg.get("minute_str") or "46'"),
         distance_m=float(cc_cfg.get("distance_m") or 0.0),

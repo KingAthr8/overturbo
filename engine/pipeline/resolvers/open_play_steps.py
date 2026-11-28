@@ -3307,7 +3307,28 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 start_pos=cur_pos[cur_k]
             ))
             cursors[cur_k] += 1
-            if f_outcome in ("gk_block", "miss_post", "rebound") or f_reb_pos is not None:
+            next_act_same_track = actions_map[cur_k][cursors[cur_k]] if cursors[cur_k] < len(actions_map[cur_k]) else None
+            next_is_parry = (
+                next_act_same_track is not None
+                and str(get_val(next_act_same_track, "action_type", "")).lower() in ("gk_parry", "gk_parry_step")
+            )
+            any_other_parry = any(
+                cursors[ok] < len(actions_map[ok])
+                and str(get_val(actions_map[ok][cursors[ok]], "action_type", "")).lower() in ("gk_parry", "gk_parry_step")
+                for ok in track_keys
+                if ok != cur_k
+            )
+            if next_is_parry:
+                # Bleibe auf demselben Track, damit der direkt folgende `gk_parry` sofort verarbeitet wird
+                pass
+            elif any_other_parry:
+                parry_k = next(
+                    ok for ok in track_keys
+                    if ok != cur_k and cursors[ok] < len(actions_map[ok])
+                    and str(get_val(actions_map[ok][cursors[ok]], "action_type", "")).lower() in ("gk_parry", "gk_parry_step")
+                )
+                current_carrier_key = parry_k
+            elif f_outcome in ("gk_block", "miss_post", "rebound") or f_reb_pos is not None:
                 if f_reb_pos:
                     cur_pos[cur_k] = resolve_pos_to_screen(f_reb_pos, pitch, cur_pos[cur_k])
                 current_carrier_key = None
@@ -3355,7 +3376,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             cur_pos[cur_k] = t_pos
             cursors[cur_k] += 1
 
-        elif a_type in ("clearance_fail", "aerial_duel", "self_layoff", "lob_finish"):
+        elif a_type in ("clearance_fail", "aerial_duel", "self_layoff", "lob_finish", "gk_parry", "gk_parry_step"):
             from pipeline.resolvers.open_play_primitives import convert_primitive_track_action
             p_step, next_k, new_bpos = convert_primitive_track_action(
                 a_type=a_type,
@@ -3530,10 +3551,20 @@ def execute_play_sequence(
         elif step.step_type == "self_layoff":
             from pipeline.resolvers.open_play_primitives import resolve_self_layoff_step
             resolve_self_layoff_step(step, state, ctx, resolve_actor_id, next_step=imm_next)
+        elif step.step_type in ("gk_parry", "gk_parry_step"):
+            from pipeline.resolvers.open_play_primitives import resolve_gk_parry_step
+            resolve_gk_parry_step(step, state, ctx, resolve_actor_id, next_step=imm_next)
         elif step.step_type in ("finish", "lob_finish"):
-            has_subsequent_finish = any(s.step_type == "finish" for s in steps[i + 1:])
+            next_is_gk_parry = (
+                imm_next is not None
+                and str(getattr(imm_next, "step_type", "") or "").lower() in ("gk_parry", "gk_parry_step")
+            )
+            has_subsequent_finish = any(s.step_type in ("finish", "lob_finish") for s in steps[i + 1:])
             step_is_rebound_initial = (has_subsequent_finish and step.outcome in ("gk_block", "miss_post", "rebound"))
-            if step_is_rebound_initial:
+            if next_is_gk_parry:
+                from pipeline.resolvers.open_play_primitives import resolve_parry_coupled_shot
+                resolve_parry_coupled_shot(step, state, ctx, resolve_actor_id, parry_step=imm_next)
+            elif step_is_rebound_initial:
                 res = resolve_initial_rebound_shot(step, state, ctx)
                 state.first_gk_entity = res.get("gk_entity")
                 state.is_rebound_sequence = True
@@ -3903,9 +3934,24 @@ def execute_play_sequence(
             "actions": actions
         })
 
-    # Torwart hinzufügen
-    if finish_result and "gk_entity" in finish_result and finish_result["gk_entity"]:
-        tl["entities"].append(finish_result["gk_entity"])
+    # Torwart hinzufügen (Paket J2: garantierte Monotonie, kein Rück-Teleport & exakt 1 player_gk!)
+    gk_ent_final = finish_result.get("gk_entity") if (finish_result and finish_result.get("gk_entity")) else getattr(state, "first_gk_entity", None)
+    if gk_ent_final:
+        gk_parry_meta = getattr(state, "gk_parry_meta", None)
+        if gk_parry_meta is not None:
+            from pipeline.resolvers.gk_resolver import sanitize_gk_entity_timeline
+            gk_ent_final = sanitize_gk_entity_timeline(
+                gk_ent_final,
+                total_duration=total_duration,
+                recovery_mode=str(gk_parry_meta.get("recovery_mode", "stay_down")),
+                t_parry=gk_parry_meta.get("t_parry"),
+                t_next_shot=finish_result.get("t_kick") if finish_result else None,
+            )
+            if "metadata" not in tl:
+                tl["metadata"] = {}
+            tl["metadata"]["t_parry"] = gk_parry_meta.get("t_parry")
+        if not any(e.get("entity_id") == "player_gk" for e in tl["entities"]):
+            tl["entities"].append(gk_ent_final)
 
     # Ball-Prop hinzufügen (kombiniert die Dribble/Pass-Keys der Kette mit dem Torschuss)
     if finish_result and "ball_props" in finish_result and finish_result["ball_props"]:

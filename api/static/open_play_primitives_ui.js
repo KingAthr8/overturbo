@@ -10,13 +10,15 @@
 (function () {
     'use strict';
 
-    const PRIMITIVE_TYPES = new Set(['clearance_fail', 'aerial_duel', 'self_layoff', 'lob_finish']);
+    const PRIMITIVE_TYPES = new Set(['clearance_fail', 'aerial_duel', 'self_layoff', 'lob_finish', 'gk_parry', 'gk_parry_step']);
 
     const PRIMITIVE_BADGES = {
         aerial_duel:    { badge: 'seq-badge-skill',  icon: '💥', title: 'Luftzweikampf (Kopfball-Duell)' },
         self_layoff:    { badge: 'seq-badge-pass',   icon: '🗣️', title: 'Selbst vorlegen (Kopf / Fuß)' },
         clearance_fail: { badge: 'seq-badge-tackle', icon: '🛡️', title: 'Klärungsversuch / Querschläger (2. Ball)' },
         lob_finish:     { badge: 'seq-badge-finish', icon: '🪶', title: 'Lupfer / Spitzeln (Lob)' },
+        gk_parry:       { badge: 'seq-badge-tackle', icon: '🧤', title: 'TW-Parade (Abpraller)' },
+        gk_parry_step:  { badge: 'seq-badge-tackle', icon: '🧤', title: 'TW-Parade (Abpraller)' },
     };
 
     function getClubIdForRole(teamRole) {
@@ -148,6 +150,20 @@
             };
         }
 
+        if (actionType === 'gk_parry' || actionType === 'gk_parry_step') {
+            const nextKey = otherKeys[0] || '';
+            const nextPos = nextKey && tracks[nextKey]?.spawn_pos ? tracks[nextKey].spawn_pos : null;
+            return {
+                action_type: 'gk_parry',
+                dive_side: 'auto',
+                parry_height: 'auto',
+                recovery_mode: 'stay_down',
+                target_actor: nextKey,
+                arc_height: 95,
+                target_pos: nextPos ? { x: nextPos.x, y: nextPos.y } : { x: 1180, y: 810 },
+            };
+        }
+
         return null;
     }
 
@@ -240,6 +256,56 @@
             `;
         }
 
+        if (aType === 'gk_parry' || aType === 'gk_parry_step') {
+            return `
+                <div class="form-row" style="margin-bottom:8px">
+                    <div class="form-group">
+                        <label>🧤 Hecht-Seite</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'dive_side', this.value)">
+                            <option value="auto" ${(!act.dive_side || act.dive_side === 'auto') ? 'selected' : ''}>⚡ Auto (nach Schussziel)</option>
+                            <option value="left" ${act.dive_side === 'left' ? 'selected' : ''}>⬅️ Links</option>
+                            <option value="right" ${act.dive_side === 'right' ? 'selected' : ''}>➡️ Rechts</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Parade-Höhe</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'parry_height', this.value)">
+                            <option value="auto" ${(!act.parry_height || act.parry_height === 'auto') ? 'selected' : ''}>⚡ Auto</option>
+                            <option value="low" ${act.parry_height === 'low' ? 'selected' : ''}>⬇️ Flach</option>
+                            <option value="mid" ${act.parry_height === 'mid' ? 'selected' : ''}>↔️ Halbhoch</option>
+                            <option value="high" ${act.parry_height === 'high' ? 'selected' : ''}>⬆️ Hoch</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>TW danach</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'recovery_mode', this.value)">
+                            <option value="stay_down" ${(!act.recovery_mode || act.recovery_mode === 'stay_down') ? 'selected' : ''}>🛌 Bleibt liegen (geschlagen)</option>
+                            <option value="scramble" ${act.recovery_mode === 'scramble' ? 'selected' : ''}>🏃 Nachsetzen (&gt;1.6s)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row" style="margin-bottom:8px">
+                    <div class="form-group">
+                        <label>Abpraller -> Nächster Akteur</label>
+                        <select onchange="updateTrackActionField('${trackId}', ${idx}, 'target_actor', this.value)">
+                            <option value="" ${!act.target_actor ? 'selected' : ''}>📍 Freier Abprallpunkt (zieh-bar)</option>
+                            ${otherKeys.map(k => {
+                                const tr = tracks[k];
+                                const roleIco = tr.team_role === 'defense' ? '🛡️' : '⚔️';
+                                const pLabel = tr.label || fmt(tr.player_id) || k;
+                                return `<option value="${k}" ${act.target_actor === k ? 'selected' : ''}>${roleIco} ${pLabel}</option>`;
+                            }).join('')}
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label>Abprall-Bogenhöhe (px)</label>
+                        <input type="number" value="${act.arc_height || 95}" min="25" max="240" step="10"
+                            onchange="updateTrackActionField('${trackId}', ${idx}, 'arc_height', parseFloat(this.value) || 95)">
+                    </div>
+                </div>
+            `;
+        }
+
         return '';
     }
 
@@ -310,6 +376,24 @@
             };
         }
 
+        if (aType === 'gk_parry' || aType === 'gk_parry_step') {
+            return {
+                step: {
+                    step_type: 'gk_parry',
+                    actor: act.actor || 'gk',
+                    team_role: 'defense',
+                    secondary_actor: nextK ? actorIdMap[nextK] : undefined,
+                    dive_side: act.dive_side || 'auto',
+                    parry_height: act.parry_height || 'auto',
+                    recovery_mode: act.recovery_mode || 'stay_down',
+                    arc_height: act.arc_height || 95,
+                    target_pos: tPos,
+                },
+                nextCarrier: nextK,
+                newPos: tPos,
+            };
+        }
+
         return null;
     }
 
@@ -338,6 +422,9 @@
         } else if (aType === 'clearance_fail') {
             strokeCol = isDef ? '#ff5252' : '#ff7043';
             label = (act.body_part === 'foot') ? '🛡️ Fehlklärung (Fuß)' : '🛡️ Querschläger (Kopf)';
+        } else if (aType === 'gk_parry' || aType === 'gk_parry_step') {
+            strokeCol = '#00e5ff';
+            label = '🧤 TW-Parade (Abpraller)';
         }
 
         ctx.save();

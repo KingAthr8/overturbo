@@ -155,12 +155,15 @@
         "through_ball_save": "Herrlicher Steilpass in die Tiefe auf {shooter}... Abschluss! Doch {goalkeeper} verkürzt geschickt den Winkel und klärt zur Ecke!",
         "tackle": "Was für eine blitzsaubere Grätsche! {passer} trennt den Angreifer mit vollem Einsatz fair vom Ball!",
         "chip_goal": "{passer} bedient {shooter}... und der hebt den Ball elegant über den herausstürmenden Keeper! Genial gelöst!",
+        "solo_chip_goal": "{shooter} hebt den Ball elegant über den Keeper hinweg ins Netz! Genial gelöst!",
         "goal": "{passer} sieht {shooter}... Direkter Abschluss und TOR! Ein überragend vorgetragener Angriff!",
+        "solo_goal": "{shooter} kommt im Strafraum zum Abschluss... und TOR! Eiskalt verwandelt!",
         "save": "{shooter} zieht ab... aber {goalkeeper} reagiert weltklasse!",
         "chip_rush_goal": "{shooter} eilt alleine auf das Tor zu! {goalkeeper} stürmt mutig heraus, aber {shooter} hebt die Kugel mit feinstem Gefühl über den Keeper hinweg ins Netz! Ein Lehrbuch-Lupfer!",
         "square_pass_goal": "{passer} stürmt auf den herauslaufenden {goalkeeper} zu, legt uneigennützig quer auf {shooter}... und der schiebt seelenruhig ins verwaiste Tor ein! Ein echtes Sweaty Goal, perfekt ausgespielt!",
         "cutback_goal": "{passer} tankt sich bis an die Grundlinie durch, überlegter Rückpass in den Rückraum auf {shooter}... Direktabnahme und TOR! Ein klassischer Grundlinien-Cutback wie aus dem Lehrbuch!",
         "rebound_goal": "Schuss von {passer}! {goalkeeper} kann den Ball nur nach vorne abprallen lassen... und da ist {shooter}! Eiskalt abgestaubt! Der Rebound sitzt!",
+        "solo_rebound_goal": "{goalkeeper} kann den Ball nur nach vorne abprallen lassen... und da ist {shooter}! Eiskalt abgestaubt! Der Rebound sitzt!",
         "deflected_goal": "{shooter} zieht ab... noch abgefälscht vom Verteidiger! Eine unberechenbare Bogenlampe! {goalkeeper} ist auf dem falschen Fuß erwischt und chancenlos! Was für ein krummes Ding!"
       }
     }

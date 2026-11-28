@@ -575,6 +575,61 @@ def generate_commentary_script(
             if cast.get("gk"):
                 gk_id = _fmt_commentary_player(str(cast["gk"]))
 
+    # Paket J2: Strenger Solo-/Unassisted-Guard — niemals einen erfundenen Passer einsetzen!
+    def _norm_pid(val: Any) -> str:
+        s = str(val or "").strip().lower()
+        return s[len("player_"):] if s.startswith("player_") else s
+
+    steps_list = timeline.get("steps") or (playbook_data.get("steps") if isinstance(playbook_data, dict) else []) or []
+    shooter_raw_pid = _norm_pid(
+        (timeline.get("goal_event") or {}).get("scoring_player")
+        or (timeline.get("goal_event") or {}).get("scorer_id")
+        or ((playbook_data.get("cast") or {}).get("striker") if isinstance(playbook_data, dict) else None)
+        or ((playbook_data.get("cast") or {}).get("shooter") if isinstance(playbook_data, dict) else None)
+    )
+    has_real_passer = False
+    if pb_type in ("open_play", "finesse_shot"):
+        if steps_list:
+            # Suche echten Pass-/Flanken-Schritt eines ANDEREN Spielers
+            real_pass_actor = None
+            for st in steps_list:
+                if not isinstance(st, dict):
+                    continue
+                st_type = str(st.get("step_type", "")).lower()
+                st_act = _norm_pid(st.get("actor"))
+                st_role = str(st.get("team_role") or "attack").lower()
+                if st_type in ("pass", "flank", "cross") and st_act and st_act != shooter_raw_pid and st_role != "defense":
+                    real_pass_actor = st_act
+                elif st_type in ("finish", "lob_finish") and st.get("outcome") in ("gk_block", "miss_post", "rebound") and st_act and st_act != shooter_raw_pid:
+                    real_pass_actor = st_act
+            if real_pass_actor:
+                passer_id = _fmt_commentary_player(real_pass_actor)
+                has_real_passer = True
+            else:
+                has_real_passer = False
+        else:
+            p_setup = str((playbook_data or {}).get("passer_setup", "")).lower() if isinstance(playbook_data, dict) else ""
+            raw_cast_passer = _norm_pid((playbook_data.get("cast") or {}).get("passer")) if isinstance(playbook_data, dict) else ""
+            has_pass_entity = any(
+                not e.get("is_ambient")
+                and _norm_pid(e.get("player_id")) not in ("", "none", shooter_raw_pid)
+                and any(any(k in str(a.get("action_id", "")).lower() for k in ("pass", "chip", "cross")) for a in e.get("actions", []))
+                for e in entities
+            )
+            if p_setup in ("solo_dribble", "none"):
+                has_real_passer = False
+            elif has_pass_entity:
+                has_real_passer = True
+            elif raw_cast_passer and raw_cast_passer != shooter_raw_pid and p_setup not in ("", "solo_dribble", "none"):
+                has_real_passer = True
+            else:
+                has_real_passer = False
+    else:
+        has_real_passer = bool(passer_id and passer_id not in ("Mitspieler", "None", shooter_id))
+
+    if not passer_id or passer_id in ("Mitspieler", "None") or passer_id == shooter_id:
+        has_real_passer = False
+
     # Detect Outcome
     goal_event = timeline.get("goal_event", {})
     is_goal = bool(goal_event.get("is_goal", False))
@@ -724,22 +779,25 @@ def generate_commentary_script(
         if is_deflected and is_goal:
             chosen_key = "deflected_goal"
         elif is_rebound and is_goal:
-            chosen_key = "rebound_goal"
+            chosen_key = "rebound_goal" if has_real_passer else "solo_rebound_goal"
         elif is_tackle and not is_goal:
             chosen_key = "tackle"
         elif is_chip_rush:
             chosen_key = "chip_rush_goal" if is_goal else "save"
-        elif is_square_pass:
+        elif is_square_pass and has_real_passer:
             chosen_key = "square_pass_goal" if is_goal else "save"
-        elif is_cutback:
+        elif is_cutback and has_real_passer:
             chosen_key = "cutback_goal" if is_goal else "save"
-        elif is_through_ball:
+        elif is_through_ball and has_real_passer:
             chosen_key = "through_ball_goal" if is_goal else "through_ball_save"
         elif is_goal:
-            chosen_key = "goal"
+            chosen_key = "goal" if has_real_passer else "solo_goal"
         else:
-            chosen_key = "save" 
-    template_str = type_templates.get(chosen_key) or type_templates.get("goal" if is_goal else "save") or "{shooter} zieht ab!"
+            chosen_key = "save"
+
+    template_str = type_templates.get(chosen_key) or type_templates.get("solo_goal" if (is_goal and not has_real_passer) else ("goal" if is_goal else "save")) or "{shooter} zieht ab!"
+    if is_goal and not has_real_passer and "{passer}" in template_str:
+        template_str = type_templates.get("solo_goal") or "{shooter} kommt im Strafraum zum Abschluss... und TOR!"
     script_text = template_str.format(shooter=shooter_id, passer=passer_id, goalkeeper=gk_id)
 
     # Duration and timing
@@ -939,7 +997,11 @@ def extract_audio_cues_from_timeline(
         t_whistle = max(0.0, t_whistle_ref + whistle_offset)
         raw_events.append((round(t_whistle, 3), "referee_whistle", "referee whistle"))
 
-    # 4. Wall Impact / Deflection (t_wall / t_deflect)
+    # 4. Wall Impact / Deflection (t_wall / t_deflect) & GK Parry (t_parry)
+    t_parry_ev = (timeline.get("metadata") or {}).get("t_parry")
+    if t_parry_ev is not None:
+        raw_events.append((round(float(t_parry_ev), 3), "gk_deflect", "gk parry deflect"))
+
     wall_impact_t = (
         timeline.get("metadata", {}).get("t_wall")
         or timeline.get("metadata", {}).get("t_deflect")

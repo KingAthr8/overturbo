@@ -3379,6 +3379,10 @@ window.onerror = function(msg, url, line, col, error) {
                             <span class="icon">🧱</span>
                             <span style="color:#ff8a80; font-weight:700;">Klärung / 2. Ball</span>
                         </button>
+                        <button type="button" class="btn-add-step" onclick="addTrackAction('gk_parry')" title="TW-Parade (Abpraller): Torwart wehrt den vorherigen Abschluss zu einem ziehbaren Abprallpunkt ab" style="border-color:rgba(0,229,255,0.55);">
+                            <span class="icon">🧤</span>
+                            <span style="color:#00e5ff; font-weight:700;">TW-Parade</span>
+                        </button>
                     </div>
                 </div>
 
@@ -7235,7 +7239,7 @@ function drawMarker(rawX, rawY) {
             const actions = rec.actions || [];
             const spawn = rec.spawn_pos || { x: 1200, y: 950 };
             const windows = [];
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
 
             let curStartIdx = 0;
             let curStartPos = spawn;
@@ -7305,7 +7309,7 @@ function drawMarker(rawX, rawY) {
             if (!playerTracks) return 0;
 
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
             const cursors = {};
             const actionsMap = {};
             trackKeys.forEach(k => {
@@ -7839,7 +7843,7 @@ function drawMarker(rawX, rawY) {
                 return;
             }
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
 
             const curPos = {};
             const actionsMap = {};
@@ -8147,7 +8151,16 @@ function drawMarker(rawX, rawY) {
                         target_pos: null
                     });
                     cursors[curK]++;
-                    break;
+                    const nextActSameTrack = (cursors[curK] < actionsMap[curK].length) ? actionsMap[curK][cursors[curK]] : null;
+                    const nextIsParry = nextActSameTrack && (nextActSameTrack.action_type === 'gk_parry' || nextActSameTrack.action_type === 'gk_parry_step');
+                    const otherParryKey = trackKeys.find(k => k !== curK && cursors[k] < actionsMap[k].length && (actionsMap[k][cursors[k]].action_type === 'gk_parry' || actionsMap[k][cursors[k]].action_type === 'gk_parry_step'));
+                    if (nextIsParry) {
+                        // Direkt folgender TW-Parade-Step auf demselben Track -> nicht abbrechen
+                    } else if (otherParryKey) {
+                        currentCarrierKey = otherParryKey;
+                    } else {
+                        break;
+                    }
                 } else if (aType === 'tackle') {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
                     const rawSec = act.secondary_actor || 'striker';

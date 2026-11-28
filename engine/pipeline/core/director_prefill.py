@@ -432,6 +432,10 @@ def build_director_hydration_payload(
             home_name: home_club_id,
             away_name: away_club_id,
         },
+        "team_display_overrides": {
+            home_club_id: home_name,
+            away_club_id: away_name,
+        },
         "goals": goals_out,
         "lineups": lineups_out,
     }

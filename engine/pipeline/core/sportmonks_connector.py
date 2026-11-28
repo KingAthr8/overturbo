@@ -1033,6 +1033,12 @@ def sportmonks_fixture_to_goal_records(
             if not shot_modifier:
                 shot_modifier = "through_ball" if is_counter else "pass"
 
+        team_disp_ov: Dict[str, str] = {}
+        if home_club_id and home_name:
+            team_disp_ov[home_club_id] = home_name
+        if away_club_id and away_name:
+            team_disp_ov[away_club_id] = away_name
+
         payload = MatchEventPayload(
             event_id=f"sm_{fixture_id}_goal_{idx_g}_{ev.get('id')}",
             event_type=event_type,
@@ -1047,7 +1053,7 @@ def sportmonks_fixture_to_goal_records(
             target=target_slot,
             outcome="goal",
             shooter_id=shooter_sprite,
-            passer_id=passer_sprite,
+            passer_id=passer_sprite if (passer_sm_id or passer_name or event_type != "open_play" or shot_modifier in ("through_ball", "cross")) else None,
             goalkeeper_id=gk_sprite,
             defender_id=def_sprite,
             body_part=body_part,
@@ -1074,6 +1080,7 @@ def sportmonks_fixture_to_goal_records(
             score_away=score_a,
             minute=minute_str,
             player_display_overrides=overrides,
+            team_display_overrides=team_disp_ov or None,
             celebration_closeup=celebration_closeup,
         )
         records.append({
@@ -1240,6 +1247,12 @@ def sportmonks_fixture_to_lineup_playbooks(
     merged_ov.update(away_ov)
     merged_ov.update(home_ov)
 
+    team_disp_ov_lu: Dict[str, str] = {}
+    if home_club_id and home_name:
+        team_disp_ov_lu[home_club_id] = home_name
+    if away_club_id and away_name:
+        team_disp_ov_lu[away_club_id] = away_name
+
     pb_home = LineupPlaybook(
         playbook_type="lineup",
         view=view,
@@ -1261,6 +1274,7 @@ def sportmonks_fixture_to_lineup_playbooks(
         ),
         cast=LineupCast(home_team=home_tl, away_team=away_tl),
         player_display_overrides=merged_ov,
+        team_display_overrides=team_disp_ov_lu or None,
     )
 
     merged_ov_away: Dict[str, Dict[str, Any]] = {}
@@ -1288,6 +1302,7 @@ def sportmonks_fixture_to_lineup_playbooks(
         ),
         cast=LineupCast(home_team=away_tl, away_team=home_tl),
         player_display_overrides=merged_ov_away,
+        team_display_overrides=team_disp_ov_lu or None,
     )
 
     return {"home": pb_home, "away": pb_away}

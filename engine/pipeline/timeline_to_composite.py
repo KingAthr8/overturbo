@@ -546,28 +546,9 @@ def _build_goal_and_net_layers(
         zone_dir = wobble_root / zone
     has_wobble_seq = zone_dir.exists() and (zone_dir / "0000.png").exists()
 
-    # Soft finishes (Lupfer / Chip / Panenka) do not violently distort the net
-    is_soft_finish = False
-    finish_label = str(goal_event.get("finish_label", "")).lower() if goal_event else ""
-    finish_type = str(goal_event.get("finish_type", "") if goal_event else "").lower() or str(timeline.get("finish_type", "")).lower() or str(render_cfg.get("finish_type", "")).lower()
-    shot_mod = str(goal_event.get("shot_modifier", "") if goal_event else "").lower() or str(timeline.get("shot_modifier", "")).lower() or str(render_cfg.get("shot_modifier", "")).lower()
-
-    if any(k in finish_label for k in ("lupfer", "chip", "heber", "panenka", "tap", "abstauber")):
-        is_soft_finish = True
-    elif any(k in finish_type for k in ("chip", "lob", "panenka", "tap_in", "tapin")):
-        is_soft_finish = True
-    elif any(k in shot_mod for k in ("chip", "lob", "panenka", "tap_in", "tapin")):
-        is_soft_finish = True
-    else:
-        for ent in timeline.get("entities", []):
-            for act in ent.get("actions", []):
-                if act.get("action_id") in ("chip_r", "chip_l"):
-                    is_soft_finish = True
-                    break
-            if is_soft_finish:
-                break
-
-    if render_cfg.get("disable_net_wobble") or timeline.get("disable_net_wobble") or is_soft_finish:
+    # Paket J2: Garantiertes Net-Wobble bei ALLEN echten Toren (auch Kurzdistanz / Abstauber / Lupfer).
+    # Nur ein explizites `disable_net_wobble`-Flag schaltet die Netz-Animation ab.
+    if render_cfg.get("disable_net_wobble") or timeline.get("disable_net_wobble"):
         has_wobble_seq = False
 
     if is_goal and has_wobble_seq:

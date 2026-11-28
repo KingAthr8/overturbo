@@ -3007,3 +3007,87 @@ def resolve_goalkeeper(
         "ball_ty": ball_ty
     }
     return gk_entity, ball_impact
+
+
+def sanitize_gk_entity_timeline(
+    gk_entity: Dict[str, Any],
+    total_duration: float,
+    recovery_mode: str = "stay_down",
+    t_parry: float | None = None,
+    t_next_shot: float | None = None,
+) -> Dict[str, Any]:
+    """
+    Paket J2 Guard (keine Doppel-Layer, keine Zeit-Überlappungen, kein Rück-Teleport):
+    Normalisiert alle sequentiellen Actions des echten `player_gk` nach einer Parade
+    auf exakt `total_duration`, ohne den Keeper je zurück in die Tormitte zu teleportieren.
+    """
+    if not gk_entity or not isinstance(gk_entity, dict):
+        return gk_entity
+    actions = gk_entity.get("actions") or []
+    if not actions:
+        return gk_entity
+
+    cleaned = []
+    t_cursor = 0.0
+    for act in actions:
+        dur = max(0.0, float(act.get("duration_sec", 0.0)))
+        if dur <= 1e-4:
+            continue
+        act_copy = dict(act)
+        act_copy["duration_sec"] = round(dur, 3)
+        # Entferne ggf. explizite t_start/t_end-Stempel, die mit sequentieller Summe kollidieren könnten
+        act_copy.pop("t_start", None)
+        act_copy.pop("t_end", None)
+        cleaned.append(act_copy)
+        t_cursor = round(t_cursor + dur, 3)
+
+    target_dur = round(max(0.5, float(total_duration)), 3)
+    if cleaned and t_cursor < target_dur - 0.02:
+        rem = round(target_dur - t_cursor, 3)
+        last = cleaned[-1]
+        last_aid = str(last.get("action_id", "")).lower()
+        last_view = last.get("view") or gk_entity.get("view") or "CAM_front"
+        can_scramble = (
+            str(recovery_mode or "stay_down").lower() == "scramble"
+            and t_parry is not None
+            and t_next_shot is not None
+            and (float(t_next_shot) - float(t_parry)) > 1.6
+        )
+        if can_scramble and "roll_to_sit" in last_aid:
+            cleaned.append({
+                "action_id": "gk_idle",
+                "view": last_view,
+                "duration_sec": rem,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem, "x": 0.0, "y": 0.0}],
+            })
+        else:
+            # Stay-Down: Keeper bleibt exakt an seiner Landeposition liegen (dx=0, dy=0 -> kein Teleport!)
+            last_routes = last.get("routes") or []
+            if len(last_routes) >= 2 and abs(float(last_routes[-1].get("x", 0.0))) < 1e-3 and abs(float(last_routes[-1].get("y", 0.0))) < 1e-3:
+                new_d = round(float(last["duration_sec"]) + rem, 3)
+                last["duration_sec"] = new_d
+                last["routes"][-1]["t"] = new_d
+            else:
+                # Letzten Standbild-Frame der Landung halten, ohne zusätzliche Verschiebung
+                hold_aid = last.get("action_id") or "roll_to_sit_right"
+                cleaned.append({
+                    "action_id": hold_aid,
+                    "view": last_view,
+                    "duration_sec": rem,
+                    "loop_allowed": False,
+                    "start_frame": int(last.get("end_frame") or 80) if "roll_to_sit" in last_aid else 1,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem, "x": 0.0, "y": 0.0}],
+                })
+    elif cleaned and t_cursor > target_dur + 0.05:
+        overflow = round(t_cursor - target_dur, 3)
+        last = cleaned[-1]
+        if float(last["duration_sec"]) > overflow + 0.20:
+            new_d = round(float(last["duration_sec"]) - overflow, 3)
+            last["duration_sec"] = new_d
+            routes = last.get("routes") or []
+            if len(routes) >= 2:
+                routes[-1]["t"] = new_d
+
+    gk_entity["actions"] = cleaned
+    return gk_entity

@@ -1,0 +1,455 @@
+"""
+Paket J2 Offline-Testsuite:
+  1. 5. atomares Open-Play-Primitive `gk_parry` / `gk_parry_step` (`front_view` & `side_view`)
+     - Komplette Chaos-Kette: Flanke -> 1. Abschluss -> `gk_parry` -> `clearance_fail(head)` -> Nachschuss-Tor
+     - Exakt 1 `player_gk` ohne zeitliche Überlappung & ohne Rück-Teleport
+     - Lückenlose Ball-`mode_timeline`, Scoreboard-Flip & `bg_net_wobble` erst beim echten End-Tor
+     - `gk_deflect` SFX-Cue bei `t_parry` + `player_tracks`-Konvertierung
+  2. `team_display_overrides` für Sportmonks-Proxy-Gegner (`fixture_id=19735100`, `27'` Diks & `78'` Honorat)
+  3. Garantiertes `bg_net_wobble` bei kurzen Open-Play-Toren (`3.5 m` / `tap_in` / `lob_finish`)
+  4. Solo-/Unassisted-TTS-Guard: Kein halluzinierter Passer im Kommentar
+  5. `front_view` Sichtlinien-Korridor vor dem finalen Torschützen (`ambient_actors.py` / `tactical_ambient.py`)
+"""
+from __future__ import annotations
+
+import json
+import math
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "engine") not in sys.path:
+    sys.path.insert(0, str(ROOT / "engine"))
+
+from config.path_resolver import load_paths_config
+from engine.pipeline.core.audio_sfx import extract_audio_cues_from_timeline, generate_commentary_script
+from engine.pipeline.core.celebration_closeup import (
+    build_celebration_closeup_job_config,
+    render_closeup_scorer_card,
+)
+from engine.pipeline.core.director_prefill import build_director_hydration_payload
+from engine.pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+from engine.pipeline.core.pitch import get_pitch_for_view
+from engine.pipeline.core.sportmonks_connector import (
+    convert_sportmonks_goal_to_playbook,
+    sportmonks_fixture_to_goal_records,
+)
+from engine.pipeline.core.tactical_ambient import is_in_shooter_sightline
+from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+from engine.pipeline.timeline_to_composite import generate_composite_job
+
+
+def _paths_cfg() -> dict:
+    return load_paths_config(ROOT / "config" / "paths_config.json")
+
+
+def _build_chaos_chain_playbook(view_id: str) -> dict:
+    pitch = get_pitch_for_view(view_id, "home")
+    flanker_pos = list(pitch.logical_to_screen(-38.0, 13.0))
+    first_shot_pos = list(pitch.logical_to_screen(-43.0, 2.2))
+    parry_target_pos = list(pitch.logical_to_screen(-44.0, -1.8))
+    friedl_pos = list(pitch.logical_to_screen(-43.2, 1.0))
+
+    return {
+        "playbook_type": "open_play",
+        "view": view_id,
+        "goal_side": "home",
+        "is_away_goal": False,
+        "aspect_ratio": "9:16",
+        "camera_mode": "dynamic",
+        "use_eight_way": True,
+        "ambient_crowd": "full",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen",
+        "defending_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "is_goal": True,
+        "celebration_closeup": True,
+        "match_minute": "53'",
+        "score": "0:0",
+        "match_context": {
+            "home_team": "werder_bremen",
+            "away_team": "vfb_stuttgart",
+            "home_score": 0,
+            "away_score": 0,
+            "time_str": "53'",
+        },
+        "cast": {
+            "passer": "arthur",
+            "striker": "friedl",
+            "defender": "chabot",
+            "gk": "bredlow",
+        },
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "arthur",
+                "secondary_actor": "fullkrug",
+                "pass_style": "cross",
+                "flight_dur": 0.95,
+                "apex_height": 180.0,
+                "start_pos": flanker_pos,
+                "target_pos": first_shot_pos,
+                "receiver_start_pos": list(pitch.logical_to_screen(-40.5, 4.0)),
+            },
+            {
+                "step_type": "finish",
+                "actor": "fullkrug",
+                "secondary_actor": "bredlow",
+                "finish_type": "header",
+                "finish_target": "goal_right_down",
+                "outcome": "gk_block",
+                "start_pos": first_shot_pos,
+            },
+            {
+                "step_type": "gk_parry",
+                "actor": "bredlow",
+                "secondary_actor": "chabot",
+                "dive_side": "right",
+                "parry_height": "mid",
+                "recovery_mode": "stay_down",
+                "target_pos": parry_target_pos,
+            },
+            {
+                "step_type": "clearance_fail",
+                "actor": "chabot",
+                "team_role": "defense",
+                "secondary_actor": "friedl",
+                "body_part": "head",
+                "start_pos": parry_target_pos,
+                "target_pos": friedl_pos,
+            },
+            {
+                "step_type": "finish",
+                "actor": "friedl",
+                "secondary_actor": "bredlow",
+                "finish_type": "power",
+                "finish_foot": "left",
+                "finish_target": "goal_left_down",
+                "outcome": "goal",
+                "start_pos": friedl_pos,
+            },
+        ],
+    }
+
+
+@pytest.mark.parametrize("view_id", ["front_view", "side_view"])
+def test_j2_gk_parry_chaos_chain_single_gk_no_overlap_no_teleport_and_late_goal(view_id: str):
+    """
+    Prüft die komplette Chaos-Kette (`flank -> finish -> gk_parry -> clearance_fail(head) -> finish(goal)`)
+    in `front_view` UND `side_view`:
+      - Exakt 1 `player_gk` ohne zeitliche Layer-Überlappungen und ohne Rück-Teleport zur Tormitte.
+      - Lückenlose Ball-`mode_timeline` inkl. GK-Handschuh -> Kopfhöhe-Abpraller -> Nachschuss -> Tor.
+      - Scoreboard-Flip & `bg_net_wobble` passieren erst beim echten End-Tor (nicht bei `t_parry`).
+      - `gk_deflect`-SFX liegt bei `t_parry`.
+    """
+    pb = _build_chaos_chain_playbook(view_id)
+    tl = generate_timeline_from_playbook(pb)
+    comp = generate_composite_job(tl, _paths_cfg())
+
+    # 1. Exakt 1 player_gk Entity
+    gk_entities = [e for e in tl["entities"] if e.get("entity_id") == "player_gk"]
+    assert len(gk_entities) == 1, f"Erwartet exakt 1 player_gk, gefunden: {len(gk_entities)}"
+    gk_ent = gk_entities[0]
+    gk_acts = gk_ent.get("actions") or []
+    assert any("gk_jump" in str(a.get("action_id", "")) or "gk_block" in str(a.get("action_id", "")) for a in gk_acts)
+
+    # Keine zeitlichen Layer-Überlappungen und kein Rück-Teleport auf player_gk im Comp-JSON
+    gk_layers = [l for l in comp["layers"] if l.get("entity_id") == "player_gk"]
+    assert len(gk_layers) >= 2
+    gk_layers.sort(key=lambda l: (float(l["t_start"]), float(l["t_end"])))
+    for prev_l, cur_l in zip(gk_layers, gk_layers[1:]):
+        assert float(cur_l["t_start"]) >= float(prev_l["t_end"]) - 0.015, (
+            f"GK-Layer überlappen in {view_id}: {prev_l['name']} [{prev_l['t_start']}..{prev_l['t_end']}] vs "
+            f"{cur_l['name']} [{cur_l['t_start']}..{cur_l['t_end']}]"
+        )
+        p_end = prev_l["anim"]["pos"][-1]
+        c_start = cur_l["anim"]["pos"][0]
+        jump_dist = math.hypot(float(c_start["x"]) - float(p_end["x"]), float(c_start["y"]) - float(p_end["y"]))
+        assert jump_dist <= 35.0, (
+            f"GK-Teleport erkannt in {view_id} zwischen {prev_l['name']} und {cur_l['name']}: {jump_dist:.1f}px"
+        )
+
+    # 2. Lückenlose Ball-mode_timeline
+    ball_props = [p for p in tl["props"] if p.get("prop_entity_id") == "ball"]
+    assert len(ball_props) == 1
+    modes = ball_props[0]["mode_timeline"]
+    assert len(modes) >= 5, f"Erwartet >= 5 Ball-Segmente (Flanke, Schuss, Parade, Klärung, Nachschuss), got {len(modes)}"
+    for m_prev, m_cur in zip(modes, modes[1:]):
+        gap = abs(float(m_cur["t_start"]) - float(m_prev["t_end"]))
+        assert gap <= 0.025, f"Ball-Timeline-Lücke in {view_id}: {m_prev['t_end']} -> {m_cur['t_start']} ({gap:.3f}s)"
+
+    # 3. Parade-Zeitpunkt < Tor-Zeitpunkt; Net-Wobble & Scoreboard-Flip erst beim End-Tor
+    t_parry = float((tl.get("metadata") or {}).get("t_parry", 0.0))
+    t_goal = float((tl.get("goal_event") or {}).get("t_goal", 0.0))
+    assert t_parry > 0.5, f"t_parry muss > 0.5s sein, got {t_parry}"
+    assert t_goal > t_parry + 1.0, f"t_goal ({t_goal}) muss deutlich nach t_parry ({t_parry}) liegen!"
+    assert tl["goal_event"]["scoring_player"] == "friedl"
+
+    wobble_layers = [l for l in comp["layers"] if "bg_net_wobble" in str(l.get("name", ""))]
+    assert wobble_layers, f"Kein bg_net_wobble in {view_id} gefunden!"
+    assert abs(float(wobble_layers[0]["t_start"]) - t_goal) <= 0.05, (
+        f"bg_net_wobble darf erst bei t_goal ({t_goal}) starten, nicht bei {wobble_layers[0]['t_start']}"
+    )
+
+    # 4. Audio-SFX enthält gk_deflect bei t_parry
+    cues = extract_audio_cues_from_timeline(tl, project_root=ROOT)
+    assert any(
+        c.get("cue_id") == "gk_deflect" and abs(float(c.get("t_sec", c.get("t_start", -99.0))) - t_parry) <= 0.25
+        for c in cues
+    ), f"Kein gk_deflect SFX-Cue bei t_parry={t_parry} gefunden: {[ (c.get('cue_id'), c.get('t_sec', c.get('t_start'))) for c in cues ]}"
+
+
+def test_j2_gk_parry_player_tracks_roundtrip():
+    """Prüft `gk_parry` im Director-UI `player_tracks`-Format (Multi-Track Sequencer)."""
+    pitch = get_pitch_for_view("front_view", "home")
+    p_shot = pitch.logical_to_screen(-42.0, 2.0)
+    p_reb = pitch.logical_to_screen(-43.5, -1.5)
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen",
+        "defending_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "is_goal": True,
+        "cast": {"passer": "arthur", "striker": "friedl", "gk": "bredlow"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "fullkrug",
+                "team_role": "attack",
+                "spawn_pos": {"x": p_shot[0], "y": p_shot[1]},
+                "actions": [
+                    {"action_type": "finish", "finish_type": "power", "finish_target": "goal_right_down", "outcome": "gk_block"},
+                    {"action_type": "gk_parry", "dive_side": "right", "recovery_mode": "stay_down", "target_actor": "p2", "target_pos": {"x": p_reb[0], "y": p_reb[1]}},
+                ],
+            },
+            "p2": {
+                "player_id": "friedl",
+                "team_role": "attack",
+                "spawn_pos": {"x": p_reb[0], "y": p_reb[1]},
+                "actions": [
+                    {"action_type": "finish", "finish_type": "power", "finish_foot": "left", "finish_target": "goal_left_down", "outcome": "goal"},
+                ],
+            },
+        },
+    }
+    tl = generate_timeline_from_playbook(pb)
+    assert tl["goal_event"]["is_goal"] is True
+    assert tl["goal_event"]["scoring_player"] == "friedl"
+    assert (tl.get("metadata") or {}).get("t_parry") is not None
+    assert len([e for e in tl["entities"] if e.get("entity_id") == "player_gk"]) == 1
+
+
+def test_j2_team_display_overrides_sportmonks_proxy_gladbach_card(tmp_path: Path):
+    """
+    Prüft Quick-Win 1: Bei Sportmonks-Proxy-Gegnern (`fixture_id=19735100`, `27'` Kevin Diks)
+    erscheint `BORUSSIA M'GLADBACH` (statt `VFB STUTTGART`) auf der Close-Up-Torkarte,
+    und `director_prefill` + UI reichen `team_display_overrides` durch.
+    """
+    sample_path = ROOT / "scratch" / "sportmonks_sample_fixture.json"
+    assert sample_path.is_file(), f"Sample fixture fehlt: {sample_path}"
+    fx_data = json.loads(sample_path.read_text(encoding="utf-8"))
+
+    records = sportmonks_fixture_to_goal_records(fx_data, view="front_view", aspect_ratio="9:16", project_root=ROOT)
+    diks_rec = next(r for r in records if "diks" in r["scorer_name"].lower())
+    ev = diks_rec["event_payload"]
+    assert ev.team_display_overrides is not None
+    assert "gladbach" in str(ev.team_display_overrides.get("vfb_stuttgart", "")).lower()
+
+    pb_dict = convert_sportmonks_goal_to_playbook(ev, project_root=ROOT)
+    assert "gladbach" in str((pb_dict.get("team_display_overrides") or {}).get("vfb_stuttgart", "")).lower()
+
+    tl = generate_timeline_from_playbook(pb_dict)
+    assert "gladbach" in str((tl.get("render", {}).get("team_display_overrides") or {}).get("vfb_stuttgart", "")).lower()
+
+    cc_cfg = build_celebration_closeup_job_config(
+        timeline=tl,
+        render=tl["render"],
+        paths_cfg=_paths_cfg(),
+        assets_root=ROOT / "assets",
+        out_w=1440,
+        out_h=2560,
+    )
+    assert cc_cfg is not None
+    assert "gladbach" in str(cc_cfg.get("club_display_name", "")).lower(), f"Got: {cc_cfg.get('club_display_name')}"
+    assert "stuttgart" not in str(cc_cfg.get("club_display_name", "")).lower()
+
+    # Torkarte rendern in tmp_path
+    out_card = tmp_path / "diks_gladbach_card.png"
+    card_path, cx, cy = render_closeup_scorer_card(
+        assets_root=ROOT / "assets",
+        project_root=ROOT,
+        scorer_name=cc_cfg["scorer_name"],
+        number=cc_cfg["number"],
+        club_id=cc_cfg["club_id"],
+        club_display_name=cc_cfg["club_display_name"],
+        score_display=cc_cfg["score_display"],
+        minute_str=cc_cfg["minute_str"],
+        distance_m=cc_cfg["distance_m"],
+        finish_label=cc_cfg["finish_label"],
+        brand_tag="@OVERTURBO",
+        aspect_ratio="9:16",
+        out_path=out_card,
+    )
+    assert card_path.is_file() and card_path.stat().st_size > 15_000
+
+    # Director-Prefill Payload prüft Durchreichen
+    hyd = build_director_hydration_payload(fx_data, source_used="sample", project_root=ROOT)
+    assert "gladbach" in str((hyd.get("team_display_overrides") or {}).get("vfb_stuttgart", "")).lower()
+
+
+def test_j2_short_unassisted_open_play_goal_has_net_wobble_and_no_hallucinated_passer():
+    """
+    Prüft Quick-Wins 2 & 3:
+      - Kurzes unassisted Open-Play-Tor (`3.5 m`, `tap_in`) UND `lob_finish` haben IMMER `bg_net_wobble_*`!
+      - Der generierte TTS-Kommentar nennt KEINEN erfundenen Passer (kein 'Arthur', 'Weiser', 'sieht').
+    """
+    ev = MatchEventPayload(
+        event_id="j2_short_unassisted_3_5m",
+        event_type="open_play",
+        play_pattern="regular_play",
+        coord_system="normalized_100",
+        start_x=96.5,
+        start_y=50.0,
+        end_x=96.5,
+        end_y=50.0,
+        goal_mouth_y=52.5,
+        goal_mouth_z=0.55,
+        target="goal_right_down",
+        outcome="goal",
+        shooter_id="fullkrug",
+        passer_id=None,
+        goalkeeper_id="bredlow",
+        defender_id="chabot",
+        body_part="right_foot",
+        finish_type="tap_in",
+        home_team="werder_bremen",
+        away_team="vfb_stuttgart",
+        attacking_team="werder_bremen",
+        defending_team="vfb_stuttgart",
+        home_kit="away",
+        away_kit="away",
+        view="front_view",
+        target_goal_side="home",
+        aspect_ratio="9:16",
+        ambient_crowd="full",
+        score_home=2,
+        score_away=3,
+        minute="90+2'",
+        player_display_overrides={
+            "fullkrug": {"name": "Niclas Füllkrug", "number": 10},
+            "arthur": {"name": "Arthur", "number": 22},
+        },
+        celebration_closeup=True,
+    )
+    pb_dict = convert_match_event_to_playbook(ev, project_root=ROOT)
+    tl = generate_timeline_from_playbook(pb_dict)
+    comp = generate_composite_job(tl, _paths_cfg())
+
+    # 1. Garantiertes bg_net_wobble_* statt bg_net_static_*
+    net_names = [str(l.get("name", "")) for l in comp["layers"] if "bg_net" in str(l.get("name", ""))]
+    assert any("bg_net_wobble" in n for n in net_names), f"Kein bg_net_wobble bei 3.5m-Tor gefunden: {net_names}"
+    assert not any("bg_net_static" in n for n in net_names), f"Darf nicht auf bg_net_static zurückfallen: {net_names}"
+
+    # 2. Kein halluzinierter Passer im TTS-Kommentar
+    com = generate_commentary_script(tl, playbook_data=pb_dict, project_root=ROOT)
+    txt = str(com.get("text", ""))
+    assert "Niclas Füllkrug" in txt, f"Torschütze fehlt im Kommentar: {txt}"
+    for forbidden in ("Arthur", "Weiser", "sieht", "Mitspieler"):
+        assert forbidden.lower() not in txt.lower(), f"Halluzinierter Passer '{forbidden}' im Solo-Kommentar: {txt}"
+
+    # 3. Auch bei `lob_finish` ist `bg_net_wobble_*` garantiert vorhanden
+    pitch = get_pitch_for_view("front_view", "home")
+    lob_pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "gk_kit": "gk_away",
+        "is_goal": True,
+        "cast": {"striker": "fullkrug", "gk": "bredlow"},
+        "steps": [
+            {
+                "step_type": "lob_finish",
+                "actor": "fullkrug",
+                "secondary_actor": "bredlow",
+                "finish_type": "lob",
+                "finish_trajectory": "lob",
+                "finish_target": "goal_right_down",
+                "outcome": "goal",
+                "start_pos": list(pitch.logical_to_screen(-44.0, 1.0)),
+            }
+        ],
+    }
+    tl_lob = generate_timeline_from_playbook(lob_pb)
+    comp_lob = generate_composite_job(tl_lob, _paths_cfg())
+    lob_nets = [str(l.get("name", "")) for l in comp_lob["layers"] if "bg_net" in str(l.get("name", ""))]
+    assert any("bg_net_wobble" in n for n in lob_nets), f"Kein bg_net_wobble bei lob_finish: {lob_nets}"
+
+
+def test_j2_front_view_shooter_sightline_corridor_clear():
+    """
+    Prüft Quick-Win 4: In `front_view` steht kein Ambient-Spieler im schmalen frontalen
+    Sichtlinien-Korridor (`±0.95 m` seitlich, bis `3.5 m` in Kamera-Richtung vor dem finalen Schützen).
+    """
+    pb = _build_chaos_chain_playbook("front_view")
+    tl = generate_timeline_from_playbook(pb)
+    pitch = get_pitch_for_view("front_view", "home")
+
+    # Exakte Schussposition des finalen Torschützen (`friedl`)
+    friedl_ent = next(e for e in tl["entities"] if e.get("player_id") == "friedl" and not e.get("is_ambient"))
+    sp = friedl_ent["spawn_offset"]
+    shot_l = tuple(float(v) for v in pitch.screen_to_logical(float(sp["x"]), float(sp["y"])))
+    direction = -1.0  # Home-Tor bei x = -52.5
+
+    amb_ents = [e for e in tl["entities"] if e.get("is_ambient")]
+    assert len(amb_ents) >= 4
+    for ent in amb_ents:
+        asp = ent["spawn_offset"]
+        sx, sy = float(asp["x"]), float(asp["y"])
+        lx, ly = pitch.screen_to_logical(sx, sy)
+        assert not is_in_shooter_sightline(lx, ly, shot_l, direction, half_width_m=0.90, depth_m=3.5), (
+            f"Ambient {ent['entity_id']} blockiert beim Spawn die Sichtlinie vor Friedl: "
+            f"amb=({lx:.2f},{ly:.2f}) vs shot=({shot_l[0]:.2f},{shot_l[1]:.2f})"
+        )
+        # Auch nach Phase-B-Shift darf kein Ambient direkt in die Sichtlinie laufen
+        cur_x, cur_y = sx, sy
+        for act in ent.get("actions", []):
+            rs = act.get("routes") or []
+            if rs:
+                cur_x += float(rs[-1].get("x", 0.0))
+                cur_y += float(rs[-1].get("y", 0.0))
+            alx, aly = pitch.screen_to_logical(cur_x, cur_y)
+            assert not is_in_shooter_sightline(alx, aly, shot_l, direction, half_width_m=0.90, depth_m=3.5), (
+                f"Ambient {ent['entity_id']} läuft in die Sichtlinie vor Friedl ({act.get('action_id')}): "
+                f"amb=({alx:.2f},{aly:.2f}) vs shot=({shot_l[0]:.2f},{shot_l[1]:.2f})"
+            )
+
+
+def test_j2_director_ui_assets_contain_gk_parry_and_team_overrides():
+    """Prüft, dass die ausgelagerten UI-Dateien `gk_parry` und `team_display_overrides` sauber bereitstellen."""
+    prim_js = (ROOT / "api" / "static" / "open_play_primitives_ui.js").read_text(encoding="utf-8")
+    prefill_js = (ROOT / "api" / "static" / "sportmonks_prefill.js").read_text(encoding="utf-8")
+    index_html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+
+    assert "gk_parry" in prim_js
+    assert "TW-Parade" in prim_js
+    assert "addTrackAction('gk_parry')" in index_html
+    assert "team_display_overrides" in prefill_js

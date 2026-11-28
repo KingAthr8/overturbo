@@ -393,6 +393,7 @@
             score: pb.score || goal.score_before,
             out_name: `sm_${fx.fixture_id}_g${goal.index}_${slugify(goal.scorer_name)}`,
             player_display_overrides: deepClone(pb.player_display_overrides || {}),
+            team_display_overrides: deepClone(pb.team_display_overrides || fx.team_display_overrides || {}),
         };
 
         hydrateCommonTeamsAndContext(pb);
@@ -543,6 +544,7 @@
             gk_kit: pb.gk_kit,
             out_name: `sm_${fx.fixture_id}_lineup_${side}_${slugify(entry.team_name)}`,
             player_display_overrides: deepClone(pb.player_display_overrides || {}),
+            team_display_overrides: deepClone(pb.team_display_overrides || fx.team_display_overrides || {}),
         };
 
         hydrateCommonTeamsAndContext(pb);
@@ -600,6 +602,9 @@
         if (meta.out_name) payload.out_name = meta.out_name;
         if (meta.player_display_overrides && Object.keys(meta.player_display_overrides).length > 0) {
             payload.player_display_overrides = deepClone(meta.player_display_overrides);
+        }
+        if (meta.team_display_overrides && Object.keys(meta.team_display_overrides).length > 0) {
+            payload.team_display_overrides = deepClone(meta.team_display_overrides);
         }
         return payload;
     }

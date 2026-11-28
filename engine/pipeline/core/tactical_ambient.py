@@ -69,11 +69,36 @@ def _clamp_logical_outside_5m_box(
     return round(lx_c, 2), round(ly_c, 2)
 
 
+def is_in_shooter_sightline(
+    lx: float,
+    ly: float,
+    shot_l: Optional[Tuple[float, float]],
+    direction: float,
+    half_width_m: float = 0.95,
+    depth_m: float = 3.5,
+) -> bool:
+    """
+    Paket J2 Sichtlinien-Korridor vor dem finalen Schützen:
+    Prüft, ob ein Ambient-Spieler im schmalen frontalen Sichtkorridor
+    (`±half_width_m` seitlich und bis `depth_m` Meter in Kamera-/Mittelfeld-Richtung
+    vor dem finalen Schützen) steht und dessen Schusskontakt verdecken würde.
+    """
+    if shot_l is None:
+        return False
+    # `direction` zeigt zum Tor (-1 für Home-Tor bei x=-52.5, +1 für Away-Tor bei x=+52.5).
+    # Richtung Kamera / Vordergrund ist also `-direction`!
+    dx_toward_cam = (float(lx) - float(shot_l[0])) * (-float(direction))
+    dy_lat = abs(float(ly) - float(shot_l[1]))
+    return (-0.25 <= dx_toward_cam <= float(depth_m)) and (dy_lat <= float(half_width_m))
+
+
 def _extract_canonical_playbook_reference(
     playbook: Any,
     ball_l_fallback: Tuple[float, float],
     goal_x: float,
     direction: float,
+    pitch: Any = None,
+    shooter_world_override: Optional[Tuple[float, float]] = None,
 ) -> Tuple[Tuple[float, float], Tuple[float, float], List[Tuple[float, float, float, float]], List[Tuple[float, float]]]:
     """
     Ermittelt kanonische, kamera-unabhängige Weltkoordinaten (in Metern) für:
@@ -89,14 +114,22 @@ def _extract_canonical_playbook_reference(
     first_ball_l: Optional[Tuple[float, float]] = None
 
     def _to_logical_pt(pos: Any) -> Optional[Tuple[float, float]]:
+        x: Optional[float] = None
+        y: Optional[float] = None
         if isinstance(pos, (list, tuple)) and len(pos) >= 2:
             x, y = float(pos[0]), float(pos[1])
-            if abs(x) <= 60.0 and abs(y) <= 40.0:
-                return (round(x, 2), round(y, 2))
         elif isinstance(pos, dict) and "x" in pos and "y" in pos:
             x, y = float(pos["x"]), float(pos["y"])
-            if abs(x) <= 60.0 and abs(y) <= 40.0:
-                return (round(x, 2), round(y, 2))
+        if x is None or y is None:
+            return None
+        if abs(x) <= 60.0 and abs(y) <= 40.0:
+            return (round(x, 2), round(y, 2))
+        if pitch is not None:
+            try:
+                lx_p, ly_p = pitch.screen_to_logical(x, y)
+                return (round(float(lx_p), 2), round(float(ly_p), 2))
+            except Exception:
+                return None
         return None
 
     pb_type = str(getattr(playbook, "playbook_type", "") or "").lower()
@@ -119,7 +152,7 @@ def _extract_canonical_playbook_reference(
                 hero_pts.append(rsp)
             if sp and tp and math.hypot(tp[0] - sp[0], tp[1] - sp[1]) > 0.5:
                 world_corridors.append((sp[0], sp[1], tp[0], tp[1]))
-            if stype == "finish" and sp:
+            if stype in ("finish", "lob_finish") and sp:
                 shot_l = sp
                 world_corridors.append((sp[0], sp[1], goal_x, 0.0))
                 if rp:
@@ -147,6 +180,11 @@ def _extract_canonical_playbook_reference(
             hero_pts.append(reb)
             world_corridors.append((goal_x, 0.0, reb[0], reb[1]))
             world_corridors.append((reb[0], reb[1], goal_x, 0.0))
+
+    if shooter_world_override is not None and shot_l is None:
+        shot_l = (round(float(shooter_world_override[0]), 2), round(float(shooter_world_override[1]), 2))
+        hero_pts.append(shot_l)
+        world_corridors.append((shot_l[0], shot_l[1], goal_x, 0.0))
 
     ref_ball = shot_l or first_ball_l or (round(float(ball_l_fallback[0]), 2), round(float(ball_l_fallback[1]), 2))
     eff_shot = shot_l or ref_ball
@@ -301,6 +339,8 @@ def build_unified_ambient_world_plan(
     ball_l_fallback: Tuple[float, float],
     corner_side: str = "left",
     is_deflected: bool = False,
+    pitch: Any = None,
+    shooter_world_override: Optional[Tuple[float, float]] = None,
 ) -> Dict[str, Any]:
     """
     Erzeugt den kamera-unabhängigen taktischen Bauplan (Spawn-Weltkoordinaten +
@@ -310,7 +350,7 @@ def build_unified_ambient_world_plan(
     Meter-Positionen `(lx, ly)` -> 100 % räumliche Parität!
     """
     ref_ball_l, shot_l, world_corridors, hero_pts = _extract_canonical_playbook_reference(
-        playbook, ball_l_fallback, goal_x, direction
+        playbook, ball_l_fallback, goal_x, direction, pitch=pitch, shooter_world_override=shooter_world_override
     )
     is_counter = (playbook_type == "open_play") and is_counter_play_pattern(playbook)
     ball_dist = abs(goal_x - float(shot_l[0]))
@@ -495,6 +535,11 @@ def build_unified_ambient_world_plan(
     occupied_world: List[Tuple[float, float]] = list(hero_pts)
     resolved_slots: List[Dict[str, Any]] = []
 
+    def _sightline_ok(px: float, py: float) -> bool:
+        if playbook_type != "open_play":
+            return True
+        return not is_in_shooter_sightline(px, py, shot_l, direction, half_width_m=0.95, depth_m=3.5)
+
     for sl in raw_slots:
         is_challenger = bool(sl.get("is_aerial_challenger", False))
         slot_p_sep = 1.32 if is_challenger else min_player_sep
@@ -509,6 +554,7 @@ def build_unified_ambient_world_plan(
             direction=direction,
             min_player_dist_m=slot_p_sep,
             min_corridor_dist_m=slot_c_sep,
+            extra_validator=_sightline_ok if playbook_type == "open_play" else None,
             min_goal_dist_m=slot_min_gd,
         )
         occupied_world.append((safe_lx, safe_ly))
@@ -540,6 +586,7 @@ def build_unified_ambient_world_plan(
                     direction=direction,
                     min_player_dist_m=min_player_sep,
                     min_corridor_dist_m=min_corr_sep,
+                    extra_validator=_sightline_ok,
                 )
 
     return {

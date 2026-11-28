@@ -158,6 +158,12 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     if _display_ov:
         tl["render"]["player_display_overrides"] = _display_ov
 
+    _team_disp_ov = getattr(pb, "team_display_overrides", None)
+    if _team_disp_ov is None and isinstance(playbook_data, dict):
+        _team_disp_ov = playbook_data.get("team_display_overrides")
+    if _team_disp_ov:
+        tl["render"]["team_display_overrides"] = dict(_team_disp_ov)
+
     # Resolve UI elements here so it is part of the final timeline
     assets_root = Path(paths_cfg["assets_root"])
     ui_elements = build_ui_elements(tl["render"], paths_cfg, assets_root, bg_ctx)
