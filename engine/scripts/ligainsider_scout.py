@@ -1,34 +1,37 @@
 # -*- coding: utf-8 -*-
 """
-OverTurbo LigaInsider Scout & Studio Cutout Crawler
-===================================================
+OverTurbo LigaInsider Scout & Studio Cutout Crawler (Paket L2.10 - SSOT Edition)
+================================================================================
 Automatisierter Crawler und Portraet-Extraktor fuer die 18 Bundesliga-Klubs (Saison 26/27).
 Extrahiert hochaufloesende DFL/Getty-Studio-Freisteller auf reinweissem Hintergrund
 (https://cdn.ligainsider.de/images/player/team/large/...), Trikotnummern, Koerpergroessen
 und Positionen direkt aus den Spielerprofilen auf ligainsider.de.
 
-Pipeline-Schritte:
-1. Squad Scraping: Laedt Kader-Uebersicht des Vereins (/sv-werder-bremen/2/kader/)
-2. Profil-Parsing: Extrahiert Metadaten (Name, Groesse, Nummer, Rolle, Bild-URL)
-3. Fallback-Suche: Sucht fehlende Kaderspieler via LigaInsider POST-Suche (/search/)
-4. Asset Download: Speichert Rohbilder in assets/clubs/<club_id>/<player_id>.jpg
-5. Head Baking: Richtet via MTCNN die UV-Landmarks aus, ermittelt Haut-/Haarfarbe,
-   bereinigt Alpha mit rembg und exportiert 1024x1024 Head-PNGs in assets/heads/<club_id>/
-6. Squad Overview: Generiert _squad_overview.png als visuellen Qualitaetsnachweis.
+Strikte SSOT-Pfade (keine Legacy-Mirrors):
+  - Rohbilder:    leagues/<league>/<club>/assets/raw/<player_id>.jpg
+  - Koepfe:       leagues/<league>/<club>/assets/heads/<player_id>.png (+ _squad_overview.png)
+  - Spieler-JSON: leagues/<league>/<club>/configs/players/<player_id>.json
+  - Club-JSON:    leagues/<league>/<club>/configs/club.json
 """
 
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
+import socket
 import sys
-import unicodedata
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
+
+import numpy as np
+from PIL import Image
 
 if sys.stdout and hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -89,59 +92,236 @@ HTTP_HEADERS = {
     "Accept-Language": "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
 }
 
+RETRY_BACKOFF_SECONDS: Tuple[float, ...] = (1.0, 2.0, 4.0)
+PROFILE_REQUEST_DELAY_S: float = 0.25
 
-def fetch_url(url: str, timeout: int = 15) -> str:
-    """Laedt eine URL mit Standard-Browser-Headern herunter."""
-    req = urllib.request.Request(url, headers=HTTP_HEADERS)
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="ignore")
+PLACEHOLDER_URL_KEYWORDS: Tuple[str, ...] = (
+    "dummy",
+    "placeholder",
+    "default",
+    "silhouette",
+    "no_image",
+    "no-image",
+    "noimage",
+    "avatar_default",
+    "missing",
+    "blank",
+)
+
+RAW_IMAGE_EXTS: Tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
 
 
-def download_binary(url: str, dest_path: Path, timeout: int = 15) -> bool:
-    """Laedt eine Binaerdatei herunter und speichert sie atomar ab."""
-    dest_path.parent.mkdir(parents=True, exist_ok=True)
+# ---------------------------------------------------------------------------
+# SSOT Path Helpers (einzige erlaubte Pfade unter leagues/<league>/<club>/)
+# ---------------------------------------------------------------------------
+
+def _club_root(club_id: str, league: str = "bundesliga") -> Path:
+    return REPO_ROOT / "leagues" / league / club_id
+
+
+def _raw_dir(club_id: str, league: str = "bundesliga") -> Path:
+    return _club_root(club_id, league) / "assets" / "raw"
+
+
+def _heads_dir(club_id: str, league: str = "bundesliga") -> Path:
+    return _club_root(club_id, league) / "assets" / "heads"
+
+
+def _players_cfg_dir(club_id: str, league: str = "bundesliga") -> Path:
+    return _club_root(club_id, league) / "configs" / "players"
+
+
+def _club_cfg_path(club_id: str, league: str = "bundesliga") -> Path:
+    return _club_root(club_id, league) / "configs" / "club.json"
+
+
+def _find_existing_raw_file(raw_dir: Path, player_id: str) -> Optional[Path]:
+    """Findet eine bestehende Rohbild-Datei fuer `player_id` (.jpg/.jpeg/.png/.webp)."""
+    if not raw_dir.is_dir():
+        return None
+    for ext in RAW_IMAGE_EXTS:
+        cand = raw_dir / f"{player_id}{ext}"
+        if cand.is_file():
+            return cand
+    return None
+
+
+# ---------------------------------------------------------------------------
+# HTTP Retry & Placeholder-Filter
+# ---------------------------------------------------------------------------
+
+def _normalize_url(url: str) -> str:
+    url = str(url or "").strip()
+    if not url:
+        return ""
+    if url.startswith("//"):
+        return "https:" + url
     if not url.startswith("http"):
-        if url.startswith("//"):
-            url = "https:" + url
-        else:
-            url = "https://www.ligainsider.de" + url
+        return "https://www.ligainsider.de" + (url if url.startswith("/") else "/" + url)
+    return url
 
-    req = urllib.request.Request(url, headers=HTTP_HEADERS)
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            data = resp.read()
-        if len(data) < 1000:
-            print(f"   [WARN] Datei zu klein ({len(data)} bytes): {url}")
-            return False
-        dest_path.write_bytes(data)
+
+def _is_retryable_error(exc: Exception) -> bool:
+    if isinstance(exc, urllib.error.HTTPError):
+        return exc.code == 429 or 500 <= int(exc.code) < 600
+    if isinstance(exc, (urllib.error.URLError, TimeoutError, socket.timeout, OSError)):
         return True
-    except Exception as e:
-        print(f"   [ERROR] Download fehlgeschlagen fuer {url}: {e}")
-        return False
+    return False
 
 
-def parse_player_profile(player_url: str) -> Dict[str, Any]:
+def _urlopen_with_retry(
+    req: urllib.request.Request,
+    timeout: int = 15,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> bytes:
+    """Fuehrt `urllib.request.urlopen` mit Retry & exponentiellem Backoff (1s/2s/4s) aus."""
+    delays = tuple(backoff_seconds) if backoff_seconds is not None else RETRY_BACKOFF_SECONDS
+    max_attempts = max(1, int(retries))
+    last_exc: Optional[Exception] = None
+
+    for attempt in range(1, max_attempts + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except Exception as exc:
+            last_exc = exc
+            if attempt >= max_attempts or not _is_retryable_error(exc):
+                raise
+            wait_s = delays[min(attempt - 1, len(delays) - 1)] if delays else 0.0
+            print(
+                f"   [RETRY] Versuch {attempt}/{max_attempts} fehlgeschlagen ({exc}) "
+                f"-> warte {wait_s:.1f}s..."
+            )
+            if wait_s > 0.0:
+                time.sleep(wait_s)
+
+    assert last_exc is not None
+    raise last_exc
+
+
+def fetch_url(
+    url: str,
+    timeout: int = 15,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> str:
+    """Laedt eine URL mit Standard-Browser-Headern & Retry/Backoff herunter."""
+    req = urllib.request.Request(_normalize_url(url), headers=HTTP_HEADERS)
+    raw = _urlopen_with_retry(req, timeout=timeout, retries=retries, backoff_seconds=backoff_seconds)
+    return raw.decode("utf-8", errors="ignore")
+
+
+def is_placeholder_image_url(url: str) -> bool:
+    """Erkennt bekannte Platzhalter-Muster in Bild-URLs (dummy, placeholder, default, silhouette, no_image)."""
+    if not url:
+        return True
+    parsed = urllib.parse.urlparse(url)
+    target = (parsed.path + "?" + parsed.query).lower()
+    return any(kw in target for kw in PLACEHOLDER_URL_KEYWORDS)
+
+
+def is_placeholder_image_bytes(data: bytes) -> Tuple[bool, str]:
+    """
+    Prueft Bilddaten auf Groesse, gueltiges Format und graue Platzhalter-Silhouetten
+    (extrem geringe Farbsaettigung auf Vordergrundpixeln).
+    Gibt `(is_placeholder, reason)` zurueck.
+    """
+    if not data or len(data) < 1000:
+        return True, f"too_small ({len(data) if data else 0} bytes)"
+
+    try:
+        with Image.open(io.BytesIO(data)) as im:
+            rgb = im.convert("RGB")
+            w, h = rgb.size
+            if w < 64 or h < 64:
+                return True, f"resolution_too_small ({w}x{h})"
+            arr = np.asarray(rgb, dtype=np.int16)
+    except Exception as exc:
+        return True, f"invalid_image ({exc})"
+
+    # Chroma = max(R,G,B) - min(R,G,B); bei rein weissem Hintergrund nur Vordergrundpixel betrachten
+    mx = arr.max(axis=2)
+    mn = arr.min(axis=2)
+    chroma = mx - mn
+    fg_mask = (mn < 240) | (chroma > 8)
+
+    fg_count = int(np.sum(fg_mask))
+    if fg_count < 64:
+        return True, "blank_white_image"
+
+    fg_chroma = chroma[fg_mask]
+    mean_chroma = float(np.mean(fg_chroma))
+    p95_chroma = float(np.percentile(fg_chroma, 95))
+
+    # Graue Dummy-Silhouetten haben praktisch 0 Farbsaettigung (R ~= G ~= B);
+    # echte Spieler-Portraets haben durch Hauttoene stets deutlich hoehere Chroma (p95 >> 35)
+    if mean_chroma <= 5.0 and p95_chroma <= 12.0:
+        return True, f"monochrome_silhouette (mean_chroma={mean_chroma:.1f}, p95={p95_chroma:.1f})"
+
+    return False, "ok"
+
+
+def download_binary(
+    url: str,
+    dest_path: Path,
+    timeout: int = 15,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> Tuple[bool, str]:
+    """
+    Laedt eine Binaerdatei mit Retry/Backoff herunter, filtert Platzhalter-URLs & graue Silhouetten
+    und speichert valide Bilder atomar ab.
+    Gibt `(ok, status_reason)` zurueck:
+      - `(True, "ok")`
+      - `(False, "placeholder_url: ...")` / `(False, "placeholder_content: ...")`
+      - `(False, "download_error: ...")`
+    """
+    norm_url = _normalize_url(url)
+    if is_placeholder_image_url(norm_url):
+        print(f"   [PLACEHOLDER] URL-Muster abgelehnt: {norm_url}")
+        return False, f"placeholder_url: {norm_url}"
+
+    req = urllib.request.Request(norm_url, headers=HTTP_HEADERS)
+    try:
+        data = _urlopen_with_retry(req, timeout=timeout, retries=retries, backoff_seconds=backoff_seconds)
+    except Exception as exc:
+        print(f"   [ERROR] Download fehlgeschlagen fuer {norm_url}: {exc}")
+        return False, f"download_error: {exc}"
+
+    is_ph, ph_reason = is_placeholder_image_bytes(data)
+    if is_ph:
+        print(f"   [PLACEHOLDER] Bildinhalt abgelehnt ({ph_reason}): {norm_url}")
+        return False, f"placeholder_content: {ph_reason}"
+
+    dest_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = dest_path.with_suffix(dest_path.suffix + ".tmp")
+    tmp_path.write_bytes(data)
+    tmp_path.replace(dest_path)
+    return True, "ok"
+
+
+# ---------------------------------------------------------------------------
+# LigaInsider HTML Parsing
+# ---------------------------------------------------------------------------
+
+def parse_player_profile(
+    player_url: str,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> Dict[str, Any]:
     """
     Parst eine LigaInsider-Spielerprofilseite:
-    - full_name
-    - number
-    - height_cm
-    - role ("gk" oder "outfield")
-    - position_str
-    - img_url
+    - full_name, number, height_cm, role ("gk" oder "outfield"), position, preferred_foot, img_url
     """
-    html = fetch_url(player_url)
+    html = fetch_url(player_url, retries=retries, backoff_seconds=backoff_seconds)
 
     # 1. Bild-URL aus .player_photo_holder
     img_match = re.search(
         r'<div class="player_photo_holder"[^>]*>\s*<img[^>]+src=[\"\']([^\"\']+)[\"\']',
         html,
     )
-    img_url = img_match.group(1).strip() if img_match else None
-    if img_url and img_url.startswith("//"):
-        img_url = "https:" + img_url
-    elif img_url and not img_url.startswith("http"):
-        img_url = "https://www.ligainsider.de" + img_url
+    img_url = _normalize_url(img_match.group(1).strip()) if img_match else None
 
     # 2. Name aus <title>
     title_match = re.search(r'<title>([^:]+):', html)
@@ -164,7 +344,7 @@ def parse_player_profile(player_url: str) -> Dict[str, Any]:
     is_gk = "torh" in pos_str.lower() or "torwart" in pos_str.lower() or "keeper" in pos_str.lower()
     role = "gk" if is_gk else "outfield"
 
-    # 6. Starker Fuß
+    # 6. Starker Fuss
     foot_match = re.search(r'Starker Fu[^\<]*:\s*</strong>\s*<small>([^<]+)</small>', html, re.I)
     raw_foot = foot_match.group(1).strip().lower() if foot_match else ""
     if "links" in raw_foot:
@@ -185,9 +365,13 @@ def parse_player_profile(player_url: str) -> Dict[str, Any]:
     }
 
 
-def search_ligainsider_player(query: str) -> Optional[Tuple[str, str]]:
+def search_ligainsider_player(
+    query: str,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> Optional[Tuple[str, str]]:
     """
-    Fuehrt eine LigaInsider POST-Suche fuer einen Spielernamen durch.
+    Fuehrt eine LigaInsider POST-Suche fuer einen Spielernamen durch (inkl. Retry).
     Gibt (profile_url, player_display_name) zurueck oder None.
     """
     search_params = urllib.parse.urlencode({
@@ -199,8 +383,12 @@ def search_ligainsider_player(query: str) -> Optional[Tuple[str, str]]:
     headers = {**HTTP_HEADERS, "X-Requested-With": "XMLHttpRequest"}
     req = urllib.request.Request(search_url, data=b"", headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=10) as resp:
-            html = resp.read().decode("utf-8", errors="ignore")
+        html = _urlopen_with_retry(
+            req,
+            timeout=10,
+            retries=retries,
+            backoff_seconds=backoff_seconds,
+        ).decode("utf-8", errors="ignore")
         matches = re.findall(r'href=[\"\'](/[^/\"\'_]+_[0-9]+/)[\"\'][^>]*>(.*?)</a>', html, re.S)
         if matches:
             clean_name = re.sub(r'<[^>]+>', '', matches[0][1]).strip()
@@ -210,68 +398,219 @@ def search_ligainsider_player(query: str) -> Optional[Tuple[str, str]]:
     return None
 
 
-def resolve_player_id(raw_slug: str, club_id: str, league: str = "bundesliga") -> str:
+# ---------------------------------------------------------------------------
+# Kanonische player_id-Aufloesung (SSOT-only + Mehrwort-Nachnamen + Kollision)
+# ---------------------------------------------------------------------------
+
+def resolve_player_id(
+    raw_slug: str,
+    club_id: str,
+    league: str = "bundesliga",
+    seen_ids: Optional[Set[str]] = None,
+) -> str:
     """
-    Bestimmt die kanonische OverTurbo player_id fuer einen LigaInsider Slug:
-    1. Prueft Alias-Tabelle (z.B. marco-gruell -> grull)
-    2. Prueft ob Nachname bereits in leagues/<league>/<club_id>/configs/players/ oder config/players/<club_id>/ existiert
-    3. Prueft ob Nachname in club.json Roster existiert
-    4. Faellt zurueck auf normalisierten Nachnamen oder Einzelslug
+    Bestimmt die kanonische OverTurbo player_id fuer einen LigaInsider Slug (strikt SSOT):
+      1. Prueft Alias-Tabelle (z.B. marco-gruell -> grull)
+      2. Prueft Mehrwort-Suffix (`tokens[-2:]`, z.B. danny-da-costa -> da_costa),
+         `last_token` und `full_us` in:
+           - `leagues/<league>/<club>/configs/players/*.json`
+           - `leagues/<league>/<club>/assets/raw/*.{jpg,jpeg,png,webp}`
+           - `leagues/<league>/<club>/configs/club.json` Roster
+      3. Normalisiert Umlaute & Sonderzeichen ueber `clean_player_name` (z.B. koenigsdoerffer)
+      4. Loest `seen_ids`-Kollisionen (zwei identische Nachnamen) sauber ueber `vorname_nachname`
+         auf und loggt eine `[WARN]`-Meldung (niemals stilles Ueberspringen!).
     """
     slug = raw_slug.lower().strip()
+    tokens = [t for t in re.split(r"[-_\s]+", slug) if t]
+    clean_tokens = [clean_player_name(t) for t in tokens if clean_player_name(t)]
+
+    last_raw = tokens[-1] if tokens else slug
+    last_clean = clean_player_name(last_raw)
+    two_suffix = "_".join(clean_tokens[-2:]) if len(clean_tokens) >= 2 else ""
+    full_us = "_".join(clean_tokens) if clean_tokens else last_clean
+
+    # 1. Explizite Aliase
+    base_id: Optional[str] = None
     if slug in KNOWN_NAME_ALIASES:
-        return KNOWN_NAME_ALIASES[slug]
+        base_id = KNOWN_NAME_ALIASES[slug]
+    elif last_raw in KNOWN_NAME_ALIASES:
+        base_id = KNOWN_NAME_ALIASES[last_raw]
+    elif last_clean in KNOWN_NAME_ALIASES:
+        base_id = KNOWN_NAME_ALIASES[last_clean]
 
-    tokens = [t for t in slug.split("-") if t]
-    last_token = tokens[-1] if tokens else slug
+    # 2. Kandidaten-Check gegen existierende SSOT-Dateien (configs/players & assets/raw)
+    if base_id is None:
+        pdir = _players_cfg_dir(club_id, league)
+        rdir = _raw_dir(club_id, league)
 
-    if last_token in KNOWN_NAME_ALIASES:
-        return KNOWN_NAME_ALIASES[last_token]
+        # Reihenfolge: 2-Token-Suffix (da_costa) vor last_clean (costa) vor full_us (danny_da_costa)!
+        candidates: List[str] = []
+        for cand in (two_suffix, last_clean, last_raw, full_us):
+            if cand and cand not in candidates:
+                candidates.append(cand)
 
-    # Pruefe existierende Player-Configs des Vereins in leagues/ und config/
-    leagues_players_dir = REPO_ROOT / "leagues" / league / club_id / "configs" / "players"
-    club_players_dir = REPO_ROOT / "config" / "players" / club_id
-    for pdir in (leagues_players_dir, club_players_dir):
-        if pdir.is_dir():
-            if (pdir / f"{last_token}.json").exists():
-                return last_token
-            full_us = "_".join(tokens)
-            if (pdir / f"{full_us}.json").exists():
-                return full_us
+        for cand in candidates:
+            if pdir.is_dir() and (pdir / f"{cand}.json").is_file():
+                base_id = cand
+                break
+            if _find_existing_raw_file(rdir, cand) is not None:
+                base_id = cand
+                break
 
-    # Pruefe Club-Config Roster
-    leagues_club_cfg = REPO_ROOT / "leagues" / league / club_id / "configs" / "club.json"
-    club_cfg_file = REPO_ROOT / "config" / "clubs" / f"{club_id}.json"
-    for cfile in (leagues_club_cfg, club_cfg_file):
+    # 3. SSOT club.json Roster pruefen
+    if base_id is None:
+        cfile = _club_cfg_path(club_id, league)
         if cfile.is_file():
             try:
                 cfg = json.loads(cfile.read_text(encoding="utf-8"))
-                roster = cfg.get("roster", {})
-                field_players = roster.get("field_players", [])
-                gks = roster.get("goalkeepers", [])
-                all_roster = set(field_players + gks)
-                if last_token in all_roster:
-                    return last_token
+                roster = cfg.get("roster", {}) or {}
+                squad = cfg.get("squad", {}) or {}
+                all_roster: Set[str] = set()
+                for key in ("field_players", "goalkeepers", "match_squad_gk", "defenders", "midfielders", "attackers"):
+                    vals = roster.get(key)
+                    if isinstance(vals, list):
+                        all_roster.update(str(v) for v in vals if v)
+                for key in ("defense", "midfield", "attack"):
+                    vals = squad.get(key)
+                    if isinstance(vals, list):
+                        all_roster.update(str(v) for v in vals if v)
+                if squad.get("gk"):
+                    all_roster.add(str(squad["gk"]))
+
+                for cand in (two_suffix, last_clean, full_us):
+                    if cand and cand in all_roster:
+                        base_id = cand
+                        break
             except Exception:
                 pass
 
-    # Normalisierter Default
-    return clean_player_name(last_token)
+    # 4. Normalisierter Default
+    if base_id is None:
+        base_id = last_clean or full_us
+
+    # 5. Namenskollision innerhalb desselben Kaders sauber aufloesen
+    if seen_ids is not None and base_id in seen_ids:
+        alt_id = full_us if (full_us and full_us not in seen_ids) else ""
+        if not alt_id:
+            suffix_num = 2
+            while f"{base_id}_{suffix_num}" in seen_ids:
+                suffix_num += 1
+            alt_id = f"{base_id}_{suffix_num}"
+        print(
+            f"   [WARN] Namenskollision fuer '{base_id}' (Slug '{raw_slug}' in {club_id}) "
+            f"-> weiche aus auf '{alt_id}'"
+        )
+        return alt_id
+
+    return base_id
 
 
-def fetch_and_update_club_lineup(club_id: str, league: str = "bundesliga") -> Optional[Dict[str, Any]]:
+# ---------------------------------------------------------------------------
+# SSOT Metadaten-Sync (ohne Verlust manueller Picker-Werte!)
+# ---------------------------------------------------------------------------
+
+def sync_missing_player_metadata_ssot(
+    club_id: str,
+    player_id: str,
+    meta: Optional[Dict[str, Any]],
+    league: str = "bundesliga",
+) -> bool:
     """
-    Parst die voraussichtliche Startaufstellung (Taktik-Reihen) direkt von der LigaInsider-Vereinsseite
-    (z. B. https://www.ligainsider.de/sv-werder-bremen/2/) und aktualisiert 'squad' sowie 'roster'
-    in leagues/<league>/<club_id>/configs/club.json und config/clubs/<club_id>.json auf den aktuellen Stand der Saison 26/27.
+    Aktualisiert fehlende/leere Basis-Metadaten (`number`, `height_cm`, `role`, `preferred_foot`)
+    in `leagues/<league>/<club>/configs/players/<player_id>.json`, OHNE manuelle Picker-Werte
+    (`hair`, `body_type`, `render_tier`, `skin`, `face_texture`) jemals anzutasten!
+    """
+    if not meta:
+        return False
+    pfile = _players_cfg_dir(club_id, league) / f"{player_id}.json"
+    if not pfile.is_file():
+        return False
+
+    try:
+        cfg = json.loads(pfile.read_text(encoding="utf-8"))
+    except Exception:
+        return False
+
+    changed = False
+
+    cur_num = cfg.get("number")
+    new_num = meta.get("number")
+    if (cur_num is None or cur_num in (0, "", "-")) and isinstance(new_num, int) and new_num > 0:
+        cfg["number"] = new_num
+        changed = True
+
+    cur_h = cfg.get("height_cm")
+    new_h = meta.get("height_cm")
+    if (cur_h is None or cur_h <= 0) and isinstance(new_h, int) and 140 <= new_h <= 225:
+        cfg["height_cm"] = new_h
+        changed = True
+
+    cur_role = str(cfg.get("role") or "").strip().lower()
+    new_role = str(meta.get("role") or "").strip().lower()
+    if (not cur_role or cur_role == "player") and new_role in ("gk", "outfield"):
+        cfg["role"] = new_role
+        changed = True
+
+    cur_foot = str(cfg.get("preferred_foot") or "").strip().lower()
+    new_foot = str(meta.get("preferred_foot") or "").strip().lower()
+    if not cur_foot and new_foot in ("left", "right", "both"):
+        cfg["preferred_foot"] = new_foot
+        if not cfg.get("strong_foot"):
+            cfg["strong_foot"] = new_foot
+        changed = True
+
+    if changed:
+        pfile.write_text(json.dumps(cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+    return changed
+
+
+def _save_raw_meta_ssot(
+    raw_dir: Path,
+    entries: Dict[str, Dict[str, Any]],
+) -> Optional[Path]:
+    """Speichert/merged gesammelte Roh-Metadaten unter `leagues/<league>/<club>/assets/raw/raw_meta.json`."""
+    if not entries:
+        return None
+    meta_file = raw_dir / "raw_meta.json"
+    existing: Dict[str, Any] = {}
+    if meta_file.is_file():
+        try:
+            existing = json.loads(meta_file.read_text(encoding="utf-8"))
+        except Exception:
+            existing = {}
+    existing.update(entries)
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    meta_file.write_text(json.dumps(existing, indent=2, ensure_ascii=False), encoding="utf-8")
+    return meta_file
+
+
+# ---------------------------------------------------------------------------
+# Startaufstellung (strikt SSOT: nur leagues/<league>/<club>/configs/club.json)
+# ---------------------------------------------------------------------------
+
+def fetch_and_update_club_lineup(
+    club_id: str,
+    league: str = "bundesliga",
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Parst die voraussichtliche Startaufstellung von der LigaInsider-Vereinsseite und
+    aktualisiert ausschliesslich `leagues/<league>/<club_id>/configs/club.json`.
+    Falls diese SSOT-Datei nicht existiert, wird sauber geloggt & uebersprungen (kein Legacy-Fallback!).
     """
     if club_id not in LIGAINSIDER_CLUBS:
+        return None
+
+    ssot_club_file = _club_cfg_path(club_id, league)
+    if not ssot_club_file.is_file():
+        print(f"   [WARN] SSOT club.json fehlt ({ssot_club_file}) -> ueberspringe Lineup-Update.")
         return None
 
     club_path = LIGAINSIDER_CLUBS[club_id]
     url = f"https://www.ligainsider.de/{club_path}/"
     try:
-        html = fetch_url(url)
+        html = fetch_url(url, retries=retries, backoff_seconds=backoff_seconds)
     except Exception as e:
         print(f"   [WARN] Konnte Vereinsseite fuer {club_id} nicht laden: {e}")
         return None
@@ -282,18 +621,18 @@ def fetch_and_update_club_lineup(club_id: str, league: str = "bundesliga") -> Op
         return None
 
     tactical_lines: List[List[str]] = []
+    lineup_seen: Set[str] = set()
     for r in row_blocks[:5]:
         players = re.findall(
             r'<div class="player_name"><a href="(/[^/\"\'_]+_[0-9]+/)" itemprop="athlete">([^<]+)</a></div>',
             r,
         )
         row_players: List[str] = []
-        seen = set()
         for link, _name in players:
             slug = link.strip("/").split("_")[0]
-            pid = resolve_player_id(slug, club_id, league=league)
-            if pid not in seen:
-                seen.add(pid)
+            pid = resolve_player_id(slug, club_id, league=league, seen_ids=lineup_seen)
+            if pid not in lineup_seen:
+                lineup_seen.add(pid)
                 row_players.append(pid)
         if row_players:
             tactical_lines.append(row_players)
@@ -314,7 +653,6 @@ def fetch_and_update_club_lineup(club_id: str, league: str = "bundesliga") -> Op
         midfield = tactical_lines[2] + tactical_lines[3]
         attack = tactical_lines[4]
 
-    # Sekundaere Konkurrenten bei Doppelbesetzungen herausfiltern
     if club_id == "werder_bremen":
         if "chuki" in midfield and "lynen" in midfield:
             midfield.remove("chuki")
@@ -330,15 +668,11 @@ def fetch_and_update_club_lineup(club_id: str, league: str = "bundesliga") -> Op
 
     formation = f"{len(defense)}-{len(midfield)}-{len(attack)}"
 
-    leagues_cfg_file = REPO_ROOT / "leagues" / league / club_id / "configs" / "club.json"
-    club_cfg_file = REPO_ROOT / "config" / "clubs" / f"{club_id}.json"
-    club_data: Dict[str, Any] = {}
-    load_source = leagues_cfg_file if leagues_cfg_file.is_file() else club_cfg_file
-    if load_source.is_file():
-        try:
-            club_data = json.loads(load_source.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+    try:
+        club_data = json.loads(ssot_club_file.read_text(encoding="utf-8"))
+    except Exception as exc:
+        print(f"   [WARN] Konnte SSOT club.json ({ssot_club_file}) nicht lesen: {exc}")
+        return None
 
     # Kalibrierte Test- und Showcase-Vereine (Werder & VfB) behalten ihre abgestimmte Startelf
     if club_id in ("werder_bremen", "vfb_stuttgart") and club_data.get("squad"):
@@ -353,20 +687,20 @@ def fetch_and_update_club_lineup(club_id: str, league: str = "bundesliga") -> Op
         "attack": attack,
     }
 
-    roster = club_data.get("roster", {})
+    roster = club_data.get("roster", {}) or {}
     if not roster.get("gk") or roster.get("gk") in ("zetterer", "ducksch"):
         roster["gk"] = gk
     roster["match_squad_gk"] = [gk]
-
     club_data["roster"] = roster
 
-    if leagues_cfg_file.parent.is_dir():
-        leagues_cfg_file.write_text(json.dumps(club_data, indent=2, ensure_ascii=False), encoding="utf-8")
-    club_cfg_file.parent.mkdir(parents=True, exist_ok=True)
-    club_cfg_file.write_text(json.dumps(club_data, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"   [LINEUP] Startaufstellung fuer {club_id} aktualisiert: Formation {formation}, GK {gk}")
+    ssot_club_file.write_text(json.dumps(club_data, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"   [LINEUP] Startaufstellung fuer {club_id} aktualisiert (SSOT): Formation {formation}, GK {gk}")
     return club_data["squad"]
 
+
+# ---------------------------------------------------------------------------
+# Hauptfunktion: scout_club (SSOT-only, Elastic-Default, Stats-Report)
+# ---------------------------------------------------------------------------
 
 def scout_club(
     club_id: str,
@@ -374,40 +708,175 @@ def scout_club(
     force: bool = False,
     limit: Optional[int] = None,
     league: str = "bundesliga",
+    update_lineup: bool = True,
+    request_delay_s: Optional[float] = None,
+    retries: int = 3,
+    backoff_seconds: Optional[Sequence[float]] = None,
 ) -> Dict[str, Any]:
     """
-    Scoutet den Kader eines Vereins ueber LigaInsider, laedt Studio-Portraits
-    herunter und verarbeitet sie optional direkt zu 1024x1024 Head-PNGs
-    in leagues/<league>/<club_id>/ (mit Mirroring nach assets/heads/ und config/players/).
+    Scoutet den Kader eines Vereins ueber LigaInsider (strikt SSOT unter `leagues/<league>/<club_id>/`):
+      - Laedt fehlende Studio-Portraits mit Retry, Rate-Limit & Platzhalter-Filter herunter.
+      - Bei `crop=True`: ruft `process_portrait` immer mit `align_mode='elastic'` und `preserve_hair=True` auf.
+      - Bei `crop=False`: speichert Roh-Metadaten in `assets/raw/raw_meta.json` und ergaenzt fehlende
+        Basis-Metadaten in bestehenden Player-JSONs ohne manuelle Picker-Werte zu ueberschreiben.
+      - Gibt vollstaendige Statistiken (`newly_downloaded`, `cached`, `skipped_placeholder`, `failed`) zurueck.
     """
     if club_id not in LIGAINSIDER_CLUBS:
         raise ValueError(
             f"Unbekannter Verein '{club_id}'. Verfuegbare Vereine: {list(LIGAINSIDER_CLUBS.keys())}"
         )
 
+    eff_delay = PROFILE_REQUEST_DELAY_S if request_delay_s is None else max(0.0, float(request_delay_s))
     club_path = LIGAINSIDER_CLUBS[club_id]
     squad_url = f"https://www.ligainsider.de/{club_path}/kader/"
+
     print(f"\n=======================================================")
     print(f"[SCOUT] Starte LigaInsider Scouting fuer '{club_id}' ({league})")
     print(f"        URL: {squad_url}")
     print(f"=======================================================")
 
-    squad_html = fetch_url(squad_url)
+    stats: Dict[str, List[Any]] = {
+        "newly_downloaded": [],
+        "cached": [],
+        "skipped_placeholder": [],
+        "failed": [],
+    }
+
+    try:
+        squad_html = fetch_url(squad_url, retries=retries, backoff_seconds=backoff_seconds)
+    except Exception as exc:
+        print(f"[ERROR] Kaderseite fuer {club_id} nicht erreichbar: {exc}")
+        stats["failed"].append({"player_id": "_squad_page", "url": squad_url, "reason": str(exc)})
+        return {
+            "club_id": club_id,
+            "processed_count": 0,
+            "players": [],
+            "overview_path": None,
+            "stats": stats,
+        }
+
     player_paths = sorted(set(re.findall(r'href=[\"\'](/[^/\"\'_]+_[0-9]+/)[\"\']', squad_html)))
     print(f"[SCOUT] {len(player_paths)} Spieler im Kader gefunden.")
 
-    raw_dir = REPO_ROOT / "leagues" / league / club_id / "assets" / "raw"
-    heads_dir = REPO_ROOT / "leagues" / league / club_id / "assets" / "heads"
+    raw_dir = _raw_dir(club_id, league)
+    heads_dir = _heads_dir(club_id, league)
     raw_dir.mkdir(parents=True, exist_ok=True)
-    heads_dir.mkdir(parents=True, exist_ok=True)
-
-    legacy_raw_dir = REPO_ROOT / "assets" / "clubs" / club_id
-    legacy_heads_dir = REPO_ROOT / "assets" / "heads" / club_id
-    legacy_raw_dir.mkdir(parents=True, exist_ok=True)
-    legacy_heads_dir.mkdir(parents=True, exist_ok=True)
+    if crop:
+        heads_dir.mkdir(parents=True, exist_ok=True)
 
     processed_players: List[Dict[str, Any]] = []
-    seen_ids: set[str] = set()
+    seen_ids: Set[str] = set()
+    raw_meta_entries: Dict[str, Dict[str, Any]] = {}
+
+    def _process_single_player(player_id: str, slug: str, player_url: str, idx_label: str) -> None:
+        print(f"\n{idx_label} {player_id.upper()} ({slug})")
+        print(f"   Profil: {player_url}")
+
+        existing_raw = _find_existing_raw_file(raw_dir, player_id)
+        raw_path = existing_raw if (existing_raw is not None and not force) else (raw_dir / f"{player_id}.jpg")
+        was_newly_downloaded = False
+        meta: Optional[Dict[str, Any]] = None
+
+        if eff_delay > 0.0 and len(seen_ids) > 1:
+            time.sleep(eff_delay)
+
+        if not raw_path.exists() or force:
+            try:
+                meta = parse_player_profile(player_url, retries=retries, backoff_seconds=backoff_seconds)
+            except Exception as exc:
+                print(f"   [ERROR] Profil-Parse fehlgeschlagen fuer {player_id}: {exc}")
+                stats["failed"].append({"player_id": player_id, "url": player_url, "reason": f"profile_parse: {exc}"})
+                return
+
+            img_url = meta.get("img_url")
+            if not img_url:
+                print(f"   [WARN] Kein Bild im Profil von {player_id} gefunden.")
+                stats["failed"].append({"player_id": player_id, "url": player_url, "reason": "no_img_url_in_profile"})
+                return
+
+            print(f"   Download: {img_url}")
+            ok, reason = download_binary(
+                img_url,
+                raw_path,
+                retries=retries,
+                backoff_seconds=backoff_seconds,
+            )
+            if not ok:
+                if reason.startswith("placeholder_"):
+                    stats["skipped_placeholder"].append({"player_id": player_id, "url": img_url, "reason": reason})
+                else:
+                    stats["failed"].append({"player_id": player_id, "url": img_url, "reason": reason})
+                return
+
+            was_newly_downloaded = True
+            stats["newly_downloaded"].append(player_id)
+        else:
+            print(f"   [CACHE] Rohbild bereits vorhanden: {raw_path.name}")
+            stats["cached"].append(player_id)
+            try:
+                meta = parse_player_profile(player_url, retries=retries, backoff_seconds=backoff_seconds)
+            except Exception as exc:
+                print(f"   [WARN] Metadaten-Refresh fuer cached {player_id} uebersprungen: {exc}")
+
+        # Roh-Metadaten sammeln & fehlende Basis-Felder in bestehender Player-JSON ergaenzen
+        if meta:
+            raw_meta_entries[player_id] = {
+                **meta,
+                "profile_url": player_url,
+                "raw_file": raw_path.name,
+            }
+            sync_missing_player_metadata_ssot(club_id, player_id, meta, league=league)
+
+        # 2. Direktes Head Baking via team_cropper (strikt Elastic + preserve_hair!)
+        if crop and raw_path.exists():
+            h_cm = meta.get("height_cm") if meta else None
+            num = meta.get("number") if meta else None
+            role = meta.get("role") if meta else None
+            foot = meta.get("preferred_foot") if meta else None
+
+            try:
+                res = process_portrait(
+                    img_path=str(raw_path),
+                    output_dir=str(heads_dir),
+                    player_name=player_id,
+                    club_name=club_id,
+                    league_name=league,
+                    force=force,
+                    align_mode="elastic",
+                    preserve_hair=True,
+                    custom_height_cm=h_cm,
+                    custom_number=num,
+                    custom_role=role,
+                    custom_preferred_foot=foot,
+                )
+            except Exception as exc:
+                print(f"   [ERROR] Crop fehlgeschlagen fuer {player_id}: {exc}")
+                stats["failed"].append({"player_id": player_id, "url": player_url, "reason": f"crop_error: {exc}"})
+                return
+
+            if res:
+                processed_players.append(res)
+            else:
+                # Kein Gesicht erkannt -> als Platzhalter werten & frisch geladenes Dummy-File bereinigen
+                print(f"   [PLACEHOLDER] Kein Gesicht im Bild erkannt fuer {player_id} -> als Platzhalter markiert.")
+                if was_newly_downloaded:
+                    if player_id in stats["newly_downloaded"]:
+                        stats["newly_downloaded"].remove(player_id)
+                    try:
+                        raw_path.unlink()
+                    except OSError:
+                        pass
+                stats["skipped_placeholder"].append({
+                    "player_id": player_id,
+                    "url": (meta or {}).get("img_url") or player_url,
+                    "reason": "no_face_detected_during_crop",
+                })
+        else:
+            processed_players.append({
+                "name": player_id,
+                "raw_path": str(raw_path),
+                "meta": meta,
+            })
 
     # 1. Kaderspieler von der Kaderseite verarbeiten
     for idx, path in enumerate(player_paths, 1):
@@ -416,137 +885,90 @@ def scout_club(
             break
 
         slug = path.strip("/").split("_")[0]
-        player_id = resolve_player_id(slug, club_id, league=league)
-        if player_id in seen_ids:
-            continue
+        player_id = resolve_player_id(slug, club_id, league=league, seen_ids=seen_ids)
         seen_ids.add(player_id)
 
         player_url = f"https://www.ligainsider.de{path}"
-        print(f"\n[{idx}/{len(player_paths)}] {player_id.upper()} ({slug})")
-        print(f"   Profil: {player_url}")
+        _process_single_player(player_id, slug, player_url, f"[{idx}/{len(player_paths)}]")
 
-        raw_path = raw_dir / f"{player_id}.jpg"
-        meta: Optional[Dict[str, Any]] = None
-
-        if not raw_path.exists() or force:
-            try:
-                meta = parse_player_profile(player_url)
-                if meta["img_url"]:
-                    print(f"   Download: {meta['img_url']}")
-                    ok = download_binary(meta["img_url"], raw_path)
-                    if not ok:
-                        print(f"   [WARN] Konnte Bild fuer {player_id} nicht laden.")
-                        continue
-                    # Auch im Legacy-Verzeichnis spiegeln
-                    try:
-                        import shutil
-                        shutil.copy2(raw_path, legacy_raw_dir / f"{player_id}.jpg")
-                    except Exception:
-                        pass
-                else:
-                    print(f"   [WARN] Kein Bild im Profil von {player_id} gefunden.")
-                    continue
-            except Exception as e:
-                print(f"   [ERROR] Fehler beim Parsen von {player_id}: {e}")
-                continue
-        else:
-            print(f"   [CACHE] Rohbild bereits vorhanden: {raw_path.name}")
-            # Lade Metadaten bei Bedarf fuer Config-Sync
-            try:
-                meta = parse_player_profile(player_url)
-            except Exception:
-                pass
-
-        # 2. Direktes Head Baking via team_cropper
-        if crop and raw_path.exists():
-            h_cm = meta.get("height_cm") if meta else None
-            num = meta.get("number") if meta else None
-            role = meta.get("role") if meta else None
-
-            res = process_portrait(
-                img_path=str(raw_path),
-                output_dir=str(heads_dir),
-                player_name=player_id,
-                club_name=club_id,
-                league_name=league,
-                force=force,
-                custom_height_cm=h_cm,
-                custom_number=num,
-                custom_role=role,
-                custom_preferred_foot=meta.get("preferred_foot") if meta else None,
-            )
-            if res:
-                processed_players.append(res)
-        else:
-            processed_players.append({
-                "name": player_id,
-                "raw_path": str(raw_path),
-                "meta": meta,
-            })
-
-    # 3. Fallback: Pruefe ob Kaderspieler aus club.json fehlen (z.B. Ducksch, Zetterer)
-    leagues_cfg_file = REPO_ROOT / "leagues" / league / club_id / "configs" / "club.json"
-    club_cfg_file = REPO_ROOT / "config" / "clubs" / f"{club_id}.json"
-    c_source = leagues_cfg_file if leagues_cfg_file.is_file() else club_cfg_file
-
-    if c_source.is_file():
+    # 2. Fallback: Pruefe fehlende Kaderspieler aus SSOT club.json (KEIN Legacy-Fallback!)
+    ssot_club_file = _club_cfg_path(club_id, league)
+    if ssot_club_file.is_file():
         try:
-            club_data = json.loads(c_source.read_text(encoding="utf-8"))
-            roster = club_data.get("roster", {})
+            club_data = json.loads(ssot_club_file.read_text(encoding="utf-8"))
+            roster = club_data.get("roster", {}) or {}
             mandatory_players = set(roster.get("field_players", []) + roster.get("goalkeepers", []))
-            missing_mandatory = mandatory_players - seen_ids
+            missing_mandatory = sorted(mandatory_players - seen_ids)
 
             if missing_mandatory:
-                print(f"\n[SCOUT] Pruefe {len(missing_mandatory)} im Club-Roster definierte Spieler via Einzelsuche...")
-                for missing_id in sorted(missing_mandatory):
+                print(f"\n[SCOUT] Pruefe {len(missing_mandatory)} im SSOT club.json Roster definierte Spieler via Einzelsuche...")
+                for missing_id in missing_mandatory:
                     if limit and len(processed_players) >= limit:
                         break
-                    print(f"\n   [SEARCH] Suche LigaInsider-Profil fuer Roster-Spieler '{missing_id}'...")
-                    search_res = search_ligainsider_player(missing_id)
-                    if not search_res:
-                        continue
-                    p_url, p_name = search_res
-                    print(f"   [FOUND] Gefunden: {p_name} -> {p_url}")
-                    raw_path = raw_dir / f"{missing_id}.jpg"
-
-                    try:
-                        meta = parse_player_profile(p_url)
-                        if meta["img_url"] and (not raw_path.exists() or force):
-                            download_binary(meta["img_url"], raw_path)
-                            try:
-                                import shutil
-                                shutil.copy2(raw_path, legacy_raw_dir / f"{missing_id}.jpg")
-                            except Exception:
-                                pass
-
-                        if crop and raw_path.exists():
+                    # Bereits vorhandenes Rohbild erkennen
+                    existing_m = _find_existing_raw_file(raw_dir, missing_id)
+                    if existing_m is not None and not force:
+                        print(f"   [CACHE] Roster-Spieler '{missing_id}' bereits vorhanden: {existing_m.name}")
+                        seen_ids.add(missing_id)
+                        stats["cached"].append(missing_id)
+                        if crop:
                             res = process_portrait(
-                                img_path=str(raw_path),
+                                img_path=str(existing_m),
                                 output_dir=str(heads_dir),
                                 player_name=missing_id,
                                 club_name=club_id,
                                 league_name=league,
                                 force=force,
-                                custom_height_cm=meta.get("height_cm"),
-                                custom_number=meta.get("number"),
-                                custom_role=meta.get("role"),
-                                custom_preferred_foot=meta.get("preferred_foot"),
+                                align_mode="elastic",
+                                preserve_hair=True,
                             )
                             if res:
                                 processed_players.append(res)
-                                seen_ids.add(missing_id)
-                    except Exception as e:
-                        print(f"   [ERROR] Fehler beim Verarbeiten von Suchergebnis {missing_id}: {e}")
+                        else:
+                            processed_players.append({"name": missing_id, "raw_path": str(existing_m), "meta": None})
+                        continue
+
+                    print(f"\n   [SEARCH] Suche LigaInsider-Profil fuer Roster-Spieler '{missing_id}'...")
+                    search_res = search_ligainsider_player(
+                        missing_id,
+                        retries=retries,
+                        backoff_seconds=backoff_seconds,
+                    )
+                    if not search_res:
+                        stats["failed"].append({
+                            "player_id": missing_id,
+                            "url": f"search:{missing_id}",
+                            "reason": "not_found_in_ligainsider_search",
+                        })
+                        continue
+                    p_url, p_name = search_res
+                    print(f"   [FOUND] Gefunden: {p_name} -> {p_url}")
+                    seen_ids.add(missing_id)
+                    _process_single_player(missing_id, missing_id, p_url, "[ROSTER]")
         except Exception as e:
-            print(f"[WARN] Konnte Club-Config {c_source.name} nicht pruefen: {e}")
+            print(f"[WARN] Konnte SSOT club.json ({ssot_club_file}) nicht pruefen: {e}")
+    else:
+        print(f"[INFO] SSOT club.json nicht vorhanden ({ssot_club_file}) -> ueberspringe Roster-Fallback.")
 
-    # 4. Startaufstellung (Lineup & Formation) von LigaInsider aktualisieren
-    try:
-        fetch_and_update_club_lineup(club_id, league=league)
-    except Exception as e:
-        print(f"   [WARN] Fehler beim Aktualisieren der Startaufstellung fuer {club_id}: {e}")
+    # Roh-Metadaten bei --no-crop (oder allgemein) sicher in assets/raw/raw_meta.json ablegen
+    if not crop and raw_meta_entries:
+        _save_raw_meta_ssot(raw_dir, raw_meta_entries)
 
-    # 5. Squad Overview generieren
+    # 3. Startaufstellung aktualisieren (optional abschaltbar per --no-lineup)
+    if update_lineup:
+        try:
+            fetch_and_update_club_lineup(
+                club_id,
+                league=league,
+                retries=retries,
+                backoff_seconds=backoff_seconds,
+            )
+        except Exception as e:
+            print(f"   [WARN] Fehler beim Aktualisieren der Startaufstellung fuer {club_id}: {e}")
+    else:
+        print(f"   [LINEUP] Uebersprungen (--no-lineup aktiv).")
+
+    # 4. Squad Overview generieren (nur in SSOT heads_dir)
     overview_path = None
     if crop and processed_players:
         valid_items = [p for p in processed_players if "head_path" in p and os.path.exists(p["head_path"])]
@@ -554,9 +976,15 @@ def scout_club(
             print(f"\n[SCOUT] Generiere Squad Overview fuer {len(valid_items)} Spieler...")
             overview_path = generate_squad_overview(str(heads_dir), club_id, valid_items, league_name=league)
 
+    # 5. Transparenter Club-Abschlussbericht
     print(f"\n=======================================================")
-    print(f"[SCOUT] ABGESCHLOSSEN: '{club_id}'")
-    print(f"        Spieler verarbeitet: {len(processed_players)}")
+    print(f"[SCOUT] ABGESCHLOSSEN: '{club_id}' ({league})")
+    print(f"        Neu geladen ({len(stats['newly_downloaded'])}):     {', '.join(stats['newly_downloaded']) or '-'}")
+    print(f"        Cached ({len(stats['cached'])}):           {len(stats['cached'])} Spieler")
+    print(f"        Platzhalter ({len(stats['skipped_placeholder'])}):     {', '.join(x['player_id'] for x in stats['skipped_placeholder']) or '-'}")
+    print(f"        Fehlgeschlagen ({len(stats['failed'])}):  {len(stats['failed'])}")
+    for fail in stats["failed"]:
+        print(f"          - {fail['player_id']}: {fail['reason']} ({fail['url']})")
     if overview_path:
         print(f"        Squad Overview:      {overview_path}")
     print(f"=======================================================\n")
@@ -566,18 +994,73 @@ def scout_club(
         "processed_count": len(processed_players),
         "players": processed_players,
         "overview_path": overview_path,
+        "stats": stats,
     }
+
+
+def print_multi_club_summary(results: List[Dict[str, Any]]) -> None:
+    """Gibt eine kompakte Gesamt-Uebersichtstabelle fuer --all / --clubs aus."""
+    if not results:
+        return
+    print("\n" + "=" * 96)
+    print(f"{'CLUB_ID':<28} {'NEU':>5} {'CACHE':>6} {'PLATZH.':>8} {'FEHLER':>7}  NEUE SPIELER")
+    print("-" * 96)
+    tot_new = tot_cache = tot_ph = tot_fail = 0
+    all_failures: List[Tuple[str, Dict[str, Any]]] = []
+    for res in results:
+        cid = res.get("club_id", "?")
+        st = res.get("stats") or {}
+        n_new = len(st.get("newly_downloaded") or [])
+        n_cache = len(st.get("cached") or [])
+        n_ph = len(st.get("skipped_placeholder") or [])
+        n_fail = len(st.get("failed") or [])
+        tot_new += n_new
+        tot_cache += n_cache
+        tot_ph += n_ph
+        tot_fail += n_fail
+        for f in st.get("failed") or []:
+            all_failures.append((cid, f))
+        new_preview = ", ".join((st.get("newly_downloaded") or [])[:6])
+        if n_new > 6:
+            new_preview += f" (+{n_new - 6})"
+        print(f"{cid:<28} {n_new:>5} {n_cache:>6} {n_ph:>8} {n_fail:>7}  {new_preview or '-'}")
+    print("-" * 96)
+    print(f"{'GESAMT':<28} {tot_new:>5} {tot_cache:>6} {tot_ph:>8} {tot_fail:>7}")
+    print("=" * 96)
+    if all_failures:
+        print("\n[FEHLER-DETAILS]")
+        for cid, f in all_failures:
+            print(f"  - [{cid}] {f['player_id']}: {f['reason']} | {f['url']}")
+
+
+def _parse_clubs_arg(clubs_arg: Optional[Sequence[str]]) -> List[str]:
+    """Unterstuetzt sowohl `--clubs a,b,c` als auch `--clubs a b c`."""
+    if not clubs_arg:
+        return []
+    out: List[str] = []
+    for raw in clubs_arg:
+        for part in str(raw).split(","):
+            cid = part.strip().lower()
+            if cid and cid not in out:
+                out.append(cid)
+    return out
 
 
 def main():
     parser = argparse.ArgumentParser(
-        description="OverTurbo LigaInsider Scout & Head Baker"
+        description="OverTurbo LigaInsider Scout & Head Baker (SSOT + Elastic Edition)"
     )
     parser.add_argument(
         "--club",
         type=str,
         default="werder_bremen",
-        help="Vereins-ID (z.B. werder_bremen, vfb_stuttgart). Default: werder_bremen",
+        help="Einzelne Vereins-ID (z.B. werder_bremen, vfb_stuttgart). Default: werder_bremen",
+    )
+    parser.add_argument(
+        "--clubs",
+        nargs="+",
+        default=None,
+        help="Gezielte Auswahl mehrerer Vereine (kommagetrennt oder per Leerzeichen, z.B. --clubs bayern_muenchen,rb_leipzig)",
     )
     parser.add_argument(
         "--league",
@@ -594,13 +1077,19 @@ def main():
         "--crop",
         action="store_true",
         default=True,
-        help="Fuehrt direkt MTCNN Alignment, Rembg und Head Baking durch (Default: True)",
+        help="Fuehrt direkt Elastic Alignment, Rembg und Head Baking durch (Default: True)",
     )
     parser.add_argument(
         "--no-crop",
         action="store_false",
         dest="crop",
-        help="Nur Bilder und Metadaten herunterladen ohne Head Baking",
+        help="Nur Rohbilder und Metadaten herunterladen ohne Head Baking",
+    )
+    parser.add_argument(
+        "--no-lineup",
+        action="store_true",
+        default=False,
+        help="Ueberspringt fetch_and_update_club_lineup() (schuetzt club.json waehrend laufender Render-Batches)",
     )
     parser.add_argument(
         "--force",
@@ -633,11 +1122,29 @@ def main():
             print(f"Kein Spieler fuer '{args.search}' gefunden.")
         return
 
+    update_lineup = not bool(args.no_lineup)
+    target_clubs: List[str]
     if args.all:
-        for cid in LIGAINSIDER_CLUBS:
-            scout_club(cid, crop=args.crop, force=args.force, limit=args.limit, league=args.league)
+        target_clubs = list(LIGAINSIDER_CLUBS.keys())
+    elif args.clubs:
+        target_clubs = _parse_clubs_arg(args.clubs)
     else:
-        scout_club(args.club, crop=args.crop, force=args.force, limit=args.limit, league=args.league)
+        target_clubs = [args.club]
+
+    results: List[Dict[str, Any]] = []
+    for cid in target_clubs:
+        res = scout_club(
+            cid,
+            crop=args.crop,
+            force=args.force,
+            limit=args.limit,
+            league=args.league,
+            update_lineup=update_lineup,
+        )
+        results.append(res)
+
+    if len(results) > 1:
+        print_multi_club_summary(results)
 
 
 if __name__ == "__main__":
