@@ -279,3 +279,31 @@ def test_l2_6_procedural_buzzcut_hairline_symmetry_smoothness_and_taper():
     assert thick_side[-1] <= 0.0005
     assert edge_front[0] == 1.0 and edge_front[3] >= 0.99 and edge_front[-1] == 0.0
     assert edge_side[0] == 1.0 and edge_side[2] < 0.85 and edge_side[3] < 0.25 and edge_side[-1] == 0.0
+
+
+def test_l2_7_hair_picker_thumbnails_complete_and_valid_for_all_29_catalog_ids():
+    """
+    Prueft Paket L2.7 (100 % offline):
+      - Jede einzelne der 29 Hair-IDs aus `HAIR_CATALOG` (inkl. `mid_5`, `quiff_6`, `short_1`, `bald`)
+        besitzt im Hair-Picker (`tools/hair_picker/server.py::get_catalog_data`) eine gueltige
+        `thumb_url` und eine real existierende, nicht-leere PNG-Datei unter `assets/ui/hair_thumbs/`.
+    """
+    from tools.hair_picker.server import get_catalog_data
+
+    cat_data = get_catalog_data()
+    items = cat_data.get("items") or []
+    assert len(items) == len(HAIR_CATALOG) == 29
+
+    seen_ids = set()
+    for item in items:
+        hid = item["id"]
+        seen_ids.add(hid)
+        turl = str(item.get("thumb_url") or "")
+        assert turl == f"/assets/ui/hair_thumbs/{hid}.png", f"Unerwartete thumb_url fuer {hid}: {turl}"
+        thumb_file = ROOT / turl.lstrip("/")
+        assert thumb_file.is_file(), f"Fehlendes Hair-Picker-Thumbnail fuer '{hid}': {thumb_file}"
+        raw = thumb_file.read_bytes()
+        assert len(raw) >= 4096, f"Thumbnail fuer '{hid}' ist verdachtig klein/leer ({len(raw)} bytes)"
+        assert raw[:8] == b"\x89PNG\r\n\x1a\n", f"Thumbnail fuer '{hid}' ist kein gueltiges PNG!"
+
+    assert {"short_1", "short_4", "mid_5", "quiff_3", "quiff_6", "bald"}.issubset(seen_ids)
