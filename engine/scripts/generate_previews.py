@@ -26,7 +26,7 @@ import subprocess
 import functools
 from pathlib import Path
 from typing import Dict, List, Tuple, Optional
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 
 # Ensure all prints flush immediately and terminal handles UTF-8 safely
 if sys.platform == "win32":
@@ -101,6 +101,152 @@ def save_preview_png(src: Path, dst: Path):
         print(f"   [ERROR] Fehler beim Speichern von {dst.name}: {e}")
 
 
+def resolve_preview_kit_id(player_cfg: Dict, kit_mode: str = "auto") -> str:
+    """
+    Loest das Trikot-Kit fuer die Spieler-Vorschau auf:
+      - `kit_mode == 'home_plus_gk'`: Feldspieler -> `home`, Torhueter -> `gk_home`
+      - `kit_mode == 'away_plus_gk'`: Feldspieler -> `away`, Torhueter -> `gk_away`
+      - `kit_mode == 'auto'`: respektiert `player_cfg['kit_id']` (Default `home`) und mappt GK automatisch.
+    """
+    cfg = player_cfg or {}
+    raw_role = str(cfg.get("role") or cfg.get("position") or "").strip().lower()
+    is_keeper = raw_role in ("keeper", "goalkeeper", "gk", "tw", "torwart")
+    mode = str(kit_mode or "auto").strip().lower()
+
+    if mode == "home_plus_gk":
+        return "gk_home" if is_keeper else "home"
+    if mode == "away_plus_gk":
+        return "gk_away" if is_keeper else "away"
+
+    kit_id = str(cfg.get("kit_id") or "home").strip().lower()
+    if is_keeper:
+        if kit_id in ("home", "default"):
+            return "gk_home"
+        if kit_id == "away":
+            return "gk_away"
+    return kit_id
+
+
+def filter_matched_players_by_tier(matched_players: List[Tuple], tier_filter: Optional[str]) -> List[Tuple]:
+    """Filtert `(player_id, club_id, player_cfg, player_file)`-Tupel nach `render_tier` (z.B. `core_15`)."""
+    norm_tier = str(tier_filter or "").strip().lower()
+    if not norm_tier or norm_tier == "all":
+        return list(matched_players)
+    return [
+        item for item in matched_players
+        if str((item[2] or {}).get("render_tier") or "").strip().lower() == norm_tier
+    ]
+
+
+def build_preview_contact_sheet(
+    club_id: str,
+    club_players: List[Tuple[str, Dict]],
+    club_preview_dir: Path,
+    kit_mode: str = "home_plus_gk",
+    output_name: str = "_preview_core15.png",
+) -> Optional[Path]:
+    """
+    Erzeugt ein kompaktes 5-Spalten-Kontaktraster (`_preview_core15.png`) aller gewaehlten Spieler
+    unter `assets/actions/<club_id>/preview/_preview_core15.png` zur blitzschnellen Sichtkontrolle.
+    """
+    if not club_players:
+        return None
+
+    club_preview_dir.mkdir(parents=True, exist_ok=True)
+    cols = min(5, max(1, len(club_players)))
+    rows = (len(club_players) + cols - 1) // cols
+    cell_w, cell_h = 280, 355
+    margin = 20
+    hdr_h = 74
+    canvas = Image.new("RGBA", (cols * cell_w + margin * 2, rows * cell_h + hdr_h + margin), (18, 22, 28, 255))
+    draw = ImageDraw.Draw(canvas)
+
+    try:
+        font_title = ImageFont.truetype("arialbd.ttf", 26)
+        font_sub = ImageFont.truetype("arial.ttf", 14)
+        font_name = ImageFont.truetype("arialbd.ttf", 15)
+        font_meta = ImageFont.truetype("arial.ttf", 12)
+    except Exception:
+        font_title = font_sub = font_name = font_meta = ImageFont.load_default()
+
+    gk_cnt = sum(
+        1 for _, pcfg in club_players
+        if str(pcfg.get("role") or pcfg.get("position") or "").strip().lower() in ("keeper", "goalkeeper", "gk", "tw", "torwart")
+    )
+    draw.text(
+        (margin, 14),
+        f"CORE-15 PREVIEW KONTAKTRASTER: {club_id.upper()} ({len(club_players)} Spieler, {gk_cnt} GK)",
+        fill=(245, 248, 252, 255),
+        font=font_title,
+    )
+    draw.text(
+        (margin, 46),
+        f"Kit-Mode: {kit_mode} | Feldspieler -> home, Torhueter -> gk_home",
+        fill=(148, 163, 184, 255),
+        font=font_sub,
+    )
+
+    for idx, (pid, pcfg) in enumerate(club_players):
+        r, c = idx // cols, idx % cols
+        x0 = margin + c * cell_w
+        y0 = hdr_h + r * cell_h
+
+        draw.rounded_rectangle(
+            (x0 + 6, y0 + 6, x0 + cell_w - 6, y0 + cell_h - 6),
+            radius=10,
+            fill=(28, 34, 44, 255),
+            outline=(52, 64, 84, 255),
+            width=1,
+        )
+
+        # Primaer CAM_head Portraet, Fallback CAM_front / CAM_front_left
+        img_candidates = [
+            club_preview_dir / f"{pid}.png",
+            club_preview_dir / pid / "CAM_head.png",
+            club_preview_dir / pid / "CAM_front.png",
+            club_preview_dir / pid / "CAM_front_left.png",
+        ]
+        img_src = next((p for p in img_candidates if is_valid_png_file(p)), None)
+        if img_src is not None:
+            try:
+                with Image.open(img_src) as im:
+                    rgba = im.convert("RGBA")
+                    rgba.thumbnail((248, 248), Image.Resampling.LANCZOS)
+                    px = x0 + (cell_w - rgba.width) // 2
+                    py = y0 + 14 + (248 - rgba.height) // 2
+                    canvas.alpha_composite(rgba, (px, py))
+            except Exception:
+                pass
+        else:
+            draw.text((x0 + 82, y0 + 125), "NO PREVIEW", fill=(180, 90, 90, 255), font=font_meta)
+
+        eff_kit = resolve_preview_kit_id(pcfg, kit_mode=kit_mode)
+        is_gk = eff_kit.startswith("gk")
+        pill_col = (245, 158, 11, 255) if is_gk else (16, 185, 129, 255)
+        draw.rounded_rectangle((x0 + 14, y0 + 272, x0 + 82, y0 + 292), radius=5, fill=pill_col)
+        draw.text((x0 + 20, y0 + 275), eff_kit.upper(), fill=(12, 16, 22, 255), font=font_meta)
+
+        num = pcfg.get("number", "-")
+        name = str(pcfg.get("name") or pcfg.get("display_name") or pid.replace("_", " ").title())
+        draw.text((x0 + 90, y0 + 273), f"#{num} {name[:16]}", fill=(248, 250, 252, 255), font=font_name)
+
+        hair_d = pcfg.get("hair") if isinstance(pcfg.get("hair"), dict) else {}
+        h_type = hair_d.get("type") or "-"
+        b_type = pcfg.get("body_type") or "standard"
+        draw.text(
+            (x0 + 14, y0 + 302),
+            f"hair: {h_type} | body: {b_type}",
+            fill=(160, 175, 195, 255),
+            font=font_meta,
+        )
+        draw.text((x0 + 14, y0 + 322), f"id: {pid}", fill=(100, 116, 139, 255), font=font_meta)
+
+    out_path = club_preview_dir / output_name
+    canvas.save(out_path, "PNG")
+    print(f"   [GRID] Core-15 Kontaktraster gespeichert: {out_path}")
+    return out_path
+
+
 def parse_args():
     parser = argparse.ArgumentParser(
         description="Generiert 1-Frame Spieler-Vorschauen in assets/actions/<club>/preview/"
@@ -127,6 +273,19 @@ def parse_args():
         type=str,
         default=None,
         help="Filtert nach bestimmtem Spieler (z.B. topp, undav)",
+    )
+    parser.add_argument(
+        "--tier",
+        type=str,
+        default=None,
+        help="Filtert strikt nach render_tier (z.B. 'core_15') und erzeugt _preview_core15.png",
+    )
+    parser.add_argument(
+        "--kit-mode",
+        type=str,
+        default="auto",
+        choices=["auto", "home_plus_gk", "away_plus_gk"],
+        help="Kit-Regel pro Rolle: 'home_plus_gk' (outfield->home, gk->gk_home), 'away_plus_gk', oder 'auto'",
     )
     parser.add_argument(
         "--views",
@@ -373,6 +532,9 @@ def main():
                 continue
             matched_players.append((p_name, cid, p_cfg, p_path))
 
+    if args.tier:
+        matched_players = filter_matched_players_by_tier(matched_players, args.tier)
+
     club_label = "Alle" if selected_club == "all" else clubs_data.get(selected_club, {}).get("display_name", selected_club)
 
     print("\n==================================================")
@@ -381,6 +543,9 @@ def main():
     print(f"   Kameras:           {', '.join(views)}")
     print(f"   Verein:            {club_label} ({selected_club})")
     print(f"   Player-Filter:     {args.player or 'Alle'}")
+    if args.tier:
+        print(f"   Render-Tier:       {args.tier}")
+    print(f"   Kit-Mode:          {args.kit_mode}")
     print(f"   Force Render:      {args.force}")
     print(f"   Gefundene Spieler: {len(matched_players)}")
     print("==================================================")
@@ -425,14 +590,7 @@ def main():
 
         print(f"   [RENDER] Generiere Preview fuer {player_id} ({', '.join(views)})...")
 
-        kit_id = player_cfg.get("kit_id", "home")
-        raw_role = str(player_cfg.get("role") or player_cfg.get("position") or "").strip().lower()
-        is_keeper = raw_role in ("keeper", "goalkeeper", "gk", "tw", "torwart")
-        if is_keeper:
-            if kit_id in ("home", "default"):
-                kit_id = "gk_home"
-            elif kit_id == "away":
-                kit_id = "gk_away"
+        kit_id = resolve_preview_kit_id(player_cfg, kit_mode=args.kit_mode)
 
         job_data = {
             "job_type": "action",
@@ -515,6 +673,21 @@ def main():
         else:
             print(f"   [WARN] Keine gerenderten Bilddateien fuer {player_id} gefunden!")
             error_count += 1
+
+    # Kompaktes Kontaktraster (`_preview_core15.png`) bei --tier core_15 automatisch bauen
+    if str(args.tier or "").strip().lower() == "core_15":
+        by_club: Dict[str, List[Tuple[str, Dict]]] = {}
+        for pid, cid, pcfg, _pf in matched_players:
+            by_club.setdefault(cid, []).append((pid, pcfg))
+        for cid, c_players in by_club.items():
+            c_preview_dir = (actions_output_dir / cid / "preview") if cid else (actions_output_dir / "preview")
+            build_preview_contact_sheet(
+                club_id=cid or "club",
+                club_players=c_players,
+                club_preview_dir=c_preview_dir,
+                kit_mode=args.kit_mode,
+                output_name="_preview_core15.png",
+            )
 
     # Temporaeren Job-Ordner aufraeumen
     if temp_jobs.exists() and not any(temp_jobs.iterdir()):

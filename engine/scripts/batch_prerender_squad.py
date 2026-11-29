@@ -200,12 +200,85 @@ def print_audit_report(club_id: str, kit_type: str, audits: List[Dict[str, Any]]
     print("=" * 84)
 
 
+def load_player_config_for_club(club_id: str, player_id: str, project_root: Optional[Path] = None) -> Dict[str, Any]:
+    """Laedt die Spieler-JSON fuer `player_id` aus `config/players/<club>` (Fallback `leagues/...`)."""
+    root = project_root or PROJECT_ROOT
+    candidates = [
+        root / "config" / "players" / club_id / f"{player_id}.json",
+        root / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{player_id}.json",
+    ]
+    for p in candidates:
+        if p.is_file():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    for p in root.glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+        if p.is_file():
+            try:
+                return json.loads(p.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+    return {}
+
+
+def resolve_effective_kit_for_player(
+    player_cfg: Optional[Dict[str, Any]],
+    kit_type: str = "home",
+    kit_mode: Optional[str] = None,
+) -> str:
+    """
+    Loest das effektive Trikot-Kit pro Spieler auf:
+      - `kit_mode == 'home_plus_gk'`: Feldspieler -> `home`, Torhueter -> `gk_home`.
+      - `kit_mode == 'away_plus_gk'`: Feldspieler -> `away`, Torhueter -> `gk_away`.
+      - Default (`'auto'` / None): Feldspieler -> `kit_type`, Torhueter automatisch `gk_home`/`gk_away`.
+    """
+    cfg = player_cfg or {}
+    is_gk = normalize_role(cfg.get("role") or cfg.get("position")) == "gk"
+    mode = str(kit_mode or "auto").strip().lower()
+
+    if mode == "home_plus_gk":
+        return "gk_home" if is_gk else "home"
+    if mode == "away_plus_gk":
+        return "gk_away" if is_gk else "away"
+
+    if is_gk:
+        if kit_type in ("home", "default"):
+            return "gk_home"
+        if kit_type == "away":
+            return "gk_away"
+    return kit_type
+
+
+def filter_pids_by_tier(
+    club_id: str,
+    pids: List[str],
+    tier_filter: Optional[str] = None,
+    project_root: Optional[Path] = None,
+) -> List[str]:
+    """Filtert Spieler-IDs nach `render_tier` (z.B. `core_15`)."""
+    norm_tier = str(tier_filter or "").strip().lower()
+    if not norm_tier or norm_tier == "all":
+        return list(pids)
+
+    root = project_root or PROJECT_ROOT
+    matched: List[str] = []
+    for pid in pids:
+        pcfg = load_player_config_for_club(club_id, pid, project_root=root)
+        p_tier = str(pcfg.get("render_tier") or "").strip().lower()
+        if p_tier == norm_tier:
+            matched.append(pid)
+    return matched
+
+
 def run_squad_prerender(
     club_id: str,
     kit_type: str = "home",
     player_filter: Optional[List[str]] = None,
     action_filter: Optional[List[str]] = None,
     role_filter: str = "all",
+    tier_filter: Optional[str] = None,
+    kit_mode: Optional[str] = None,
     cameras: Optional[List[str]] = None,
     delta: bool = True,
     force: bool = False,
@@ -222,7 +295,10 @@ def run_squad_prerender(
     effective_cams = cameras or STANDARD_8_CAMERAS
 
     club_data = resolve_club_roster(club_id, root)
-    available_pids = get_squad_player_ids(club_data, role_filter=role_filter)
+    available_pids = get_squad_player_ids(club_data, role_filter=role_filter, project_root=root)
+
+    if tier_filter:
+        available_pids = filter_pids_by_tier(club_id, available_pids, tier_filter=tier_filter, project_root=root)
 
     if player_filter:
         target_pids = [p for p in player_filter if p in available_pids]
@@ -231,14 +307,21 @@ def run_squad_prerender(
     else:
         target_pids = available_pids
 
-    print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({kit_type})...")
+    eff_kit_label = f"{kit_mode}" if (kit_mode and kit_mode != "auto") else kit_type
+    tier_label = f" | Tier: {tier_filter}" if tier_filter else ""
+    print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({eff_kit_label}{tier_label})...")
     audits: List[Dict[str, Any]] = []
     planned_jobs_by_player: Dict[str, List[str]] = {}
+    target_kit_by_player: Dict[str, str] = {}
 
     for pid in target_pids:
+        pcfg = load_player_config_for_club(club_id, pid, project_root=root)
+        p_kit = resolve_effective_kit_for_player(pcfg, kit_type=kit_type, kit_mode=kit_mode)
+        target_kit_by_player[pid] = p_kit
+
         p_audit = audit_player_action_library(
             club=club_id,
-            kit=kit_type,
+            kit=p_kit,
             player_id=pid,
             cameras=effective_cams,
             project_root=root,
@@ -281,13 +364,17 @@ def run_squad_prerender(
     if dry_run:
         print("\n[DRY-RUN] Keine Renders ausgeführt. Job-Plan:")
         for pid, acts in planned_jobs_by_player.items():
-            print(f"   ▶ {pid}: {len(acts)} Actions ({', '.join(acts[:5])}{'...' if len(acts) > 5 else ''})")
+            p_kit = target_kit_by_player.get(pid, kit_type)
+            print(f"   ▶ {pid} [{p_kit}]: {len(acts)} Actions ({', '.join(acts[:5])}{'...' if len(acts) > 5 else ''})")
         return {
             "status": "dry_run",
             "club_id": club_id,
             "kit_type": kit_type,
+            "kit_mode": kit_mode or "auto",
+            "tier_filter": tier_filter,
             "total_actions": total_actions_to_render,
             "jobs": planned_jobs_by_player,
+            "kits_by_player": target_kit_by_player,
         }
 
     # Execute Blender batches
@@ -307,17 +394,8 @@ def run_squad_prerender(
 
     def _render_worker(item):
         idx, pid, p_actions = item
-        p_cfg_path = root / "config" / "players" / club_id / f"{pid}.json"
-        is_gk = False
-        if p_cfg_path.is_file():
-            with open(p_cfg_path, "r", encoding="utf-8") as f:
-                p_data = json.load(f)
-                is_gk = normalize_role(p_data.get("role") or p_data.get("position")) == "gk"
-
-        if is_gk:
-            target_kit = "gk_away" if kit_type == "away" else "gk_home"
-        else:
-            target_kit = kit_type
+        p_data = load_player_config_for_club(club_id, pid, project_root=root)
+        target_kit = resolve_effective_kit_for_player(p_data, kit_type=kit_type, kit_mode=kit_mode)
 
         job_cfg = {
             "player_id": pid,
@@ -383,9 +461,16 @@ def main():
     parser = argparse.ArgumentParser(description="OverTurbo 8-Camera Squad Batch Pre-Render Tool")
     parser.add_argument("--club", required=True, help="Club ID (e.g. werder_bremen, vfb_stuttgart)")
     parser.add_argument("--kit", default="home", choices=["home", "away", "gk_home", "gk_away"], help="Kit type")
+    parser.add_argument(
+        "--kit-mode",
+        default="auto",
+        choices=["auto", "home_plus_gk", "away_plus_gk"],
+        help="Kit-Regel pro Rolle: 'home_plus_gk' (outfield->home, gk->gk_home), 'away_plus_gk', oder 'auto'",
+    )
     parser.add_argument("--player", help="Single player ID or comma-separated list of player IDs")
     parser.add_argument("--action", help="Single action ID or comma-separated list of action IDs")
     parser.add_argument("--role", default="all", choices=["all", "outfield", "gk", "starting11"], help="Role filter")
+    parser.add_argument("--tier", default=None, help="Filtert strikt nach render_tier (z.B. 'core_15')")
     parser.add_argument("--starting11", action="store_true", help="Filter strictly to the 11 starting players in squad")
     parser.add_argument("--cameras", default="8way", help="'8way' (all 8 ring cameras), '4way' (cardinal only), or comma-separated list")
     parser.add_argument("--audit", action="store_true", help="Print audit report and exit without rendering")
@@ -410,21 +495,26 @@ def main():
 
     if args.audit:
         club_data = resolve_club_roster(args.club, PROJECT_ROOT)
-        pids = get_squad_player_ids(club_data, role_filter=effective_role)
+        pids = get_squad_player_ids(club_data, role_filter=effective_role, project_root=PROJECT_ROOT)
+        if args.tier:
+            pids = filter_pids_by_tier(args.club, pids, tier_filter=args.tier, project_root=PROJECT_ROOT)
         if player_filter:
             pids = [p for p in pids if p in player_filter]
-        audits = [
-            audit_player_action_library(
-                club=args.club,
-                kit=args.kit,
-                player_id=pid,
-                cameras=cams,
-                project_root=PROJECT_ROOT,
-                force=args.force,
+        audits = []
+        for pid in pids:
+            pcfg = load_player_config_for_club(args.club, pid, project_root=PROJECT_ROOT)
+            p_kit = resolve_effective_kit_for_player(pcfg, kit_type=args.kit, kit_mode=args.kit_mode)
+            audits.append(
+                audit_player_action_library(
+                    club=args.club,
+                    kit=p_kit,
+                    player_id=pid,
+                    cameras=cams,
+                    project_root=PROJECT_ROOT,
+                    force=args.force,
+                )
             )
-            for pid in pids
-        ]
-        print_audit_report(args.club, args.kit, audits, cams)
+        print_audit_report(args.club, args.kit_mode if args.kit_mode != "auto" else args.kit, audits, cams)
         return
 
     run_squad_prerender(
@@ -433,6 +523,8 @@ def main():
         player_filter=player_filter,
         action_filter=action_filter,
         role_filter=effective_role,
+        tier_filter=args.tier,
+        kit_mode=args.kit_mode,
         cameras=cams,
         delta=not args.force,
         force=args.force,

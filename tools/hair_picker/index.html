@@ -107,6 +107,86 @@
       color: var(--text-sub);
     }
     .badge-counter strong { color: var(--accent); }
+    .core15-counter {
+      background: #1c2533;
+      border: 1px solid var(--border);
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--text-sub);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .core15-counter.ready {
+      border-color: rgba(16, 185, 129, 0.55);
+      background: rgba(16, 185, 129, 0.14);
+      color: #a7f3d0;
+    }
+    .core15-counter strong { color: #fbbf24; }
+    .core15-counter.ready strong { color: #34d399; }
+    .tier-filter-group {
+      display: inline-flex;
+      background: #10161f;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .tier-filter-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-sub);
+      padding: 4px 11px;
+      border-radius: 16px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .tier-filter-btn:hover { color: #fff; }
+    .tier-filter-btn.active {
+      background: #fbbf24;
+      color: #111827;
+    }
+    .core15-toggle-btn {
+      width: 100%;
+      padding: 11px 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #18202c;
+      color: #cbd5e1;
+      font-size: 13px;
+      font-weight: 800;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      transition: all 0.15s ease;
+    }
+    .core15-toggle-btn:hover {
+      border-color: #fbbf24;
+      background: #202a3a;
+    }
+    .core15-toggle-btn.active {
+      background: rgba(251, 191, 36, 0.16);
+      border-color: #fbbf24;
+      color: #fde68a;
+      box-shadow: 0 0 12px rgba(251, 191, 36, 0.25);
+    }
+    .core15-pill-status {
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 800;
+      background: rgba(255, 255, 255, 0.08);
+      color: #94a3b8;
+    }
+    .core15-toggle-btn.active .core15-pill-status {
+      background: #fbbf24;
+      color: #111827;
+    }
 
     /* MAIN CONTAINER */
     main {
@@ -688,6 +768,11 @@
       </div>
     </div>
     <div class="header-controls">
+      <div class="tier-filter-group" title="Spielerliste nach Core-15 Render-Kader filtern">
+        <button class="tier-filter-btn active" id="filterTierAll" onclick="setTierFilter('all')">Alle</button>
+        <button class="tier-filter-btn" id="filterTierCore15" onclick="setTierFilter('core_15')">⭐ Nur Core-15</button>
+      </div>
+      <div class="core15-counter" id="core15Counter">⭐ Core-15: <strong>0 / 15</strong> (0 GK)</div>
       <label class="toggle-wrap">
         <input type="checkbox" id="autoNextToggle" checked>
         Auto-Next nach Klick
@@ -719,6 +804,12 @@
         <h2 id="playerName">Spieler</h2>
         <p id="playerMeta">Größe: 180cm | ID: player</p>
       </div>
+
+      <!-- CORE-15 RENDER-KADER TOGGLE -->
+      <button class="core15-toggle-btn" id="core15ToggleBtn" onclick="toggleCore15()" title="1-Klick-Toggle für den Stamm-15 Render-Kader (Hotkey: C)">
+        <span id="core15ToggleLabel">☆ Core-15 (Render-Kader)</span>
+        <span class="core15-pill-status" id="core15ToggleStatus">AUS</span>
+      </button>
 
       <!-- BODY TYPE SECTION (STATUR IN BLENDER) -->
       <div class="body-type-section">
@@ -800,6 +891,7 @@
     <div class="shortcuts-list">
       <span><kbd>←</kbd> <kbd>→</kbd> Spieler wechseln</span>
       <span><kbd>1</kbd>–<kbd>6</kbd> Kachel-Schnellwahl</span>
+      <span><kbd>C</kbd> Core-15 Toggle</span>
       <span><kbd>B</kbd> Glatze / Bald</span>
       <span><kbd>Enter</kbd> Nächster</span>
     </div>
@@ -818,9 +910,11 @@
   <script>
     let catalog = [];
     let categories = [];
+    let allPlayers = [];
     let players = [];
     let currentIndex = 0;
     let activeCategory = "all";
+    let tierFilter = "all"; // 'all' | 'core_15'
 
     const catColors = {
       short: "#3498db",
@@ -875,12 +969,52 @@
       });
     }
 
+    function isCore15Player(p) {
+      return String(p && p.render_tier || "").toLowerCase() === "core_15";
+    }
+
+    function updateCore15Counter() {
+      const coreList = allPlayers.filter(isCore15Player);
+      const gkCount = coreList.filter(p => Boolean(p.is_gk) || String(p.role || "").toUpperCase() === "GK").length;
+      const el = document.getElementById("core15Counter");
+      if (el) {
+        el.innerHTML = `⭐ Core-15: <strong>${coreList.length} / 15</strong> (${gkCount} GK)`;
+        if (coreList.length >= 15 && gkCount >= 1) {
+          el.classList.add("ready");
+        } else {
+          el.classList.remove("ready");
+        }
+      }
+      const fAll = document.getElementById("filterTierAll");
+      const fCore = document.getElementById("filterTierCore15");
+      if (fAll) fAll.classList.toggle("active", tierFilter === "all");
+      if (fCore) fCore.classList.toggle("active", tierFilter === "core_15");
+    }
+
+    function applyTierFilter(keepPlayerId = null) {
+      players = (tierFilter === "core_15") ? allPlayers.filter(isCore15Player) : [...allPlayers];
+      if (keepPlayerId) {
+        const idx = players.findIndex(p => p.player_id === keepPlayerId);
+        currentIndex = idx >= 0 ? idx : 0;
+      } else {
+        currentIndex = Math.min(currentIndex, Math.max(0, players.length - 1));
+      }
+      updateCore15Counter();
+      updatePlayerView();
+    }
+
+    function setTierFilter(mode) {
+      const curId = (players[currentIndex] && players[currentIndex].player_id) || null;
+      tierFilter = (mode === "core_15") ? "core_15" : "all";
+      applyTierFilter(curId);
+    }
+
     async function loadPlayers() {
       const clubId = document.getElementById("clubSelect").value;
       const res = await fetch(`/api/players/${clubId}`);
-      players = await res.json();
+      allPlayers = await res.json();
       currentIndex = 0;
-      updatePlayerView();
+      applyTierFilter(null);
     }
 
     let currentImgMode = "raw"; // 'raw' (LigaInsider) by default!
@@ -945,7 +1079,23 @@
     });
 
     function updatePlayerView() {
-      if (players.length === 0) return;
+      updateCore15Counter();
+      const coreBtn = document.getElementById("core15ToggleBtn");
+      const coreLbl = document.getElementById("core15ToggleLabel");
+      const coreStatus = document.getElementById("core15ToggleStatus");
+
+      if (players.length === 0) {
+        document.getElementById("progressCounter").innerHTML = `Spieler: <strong>0 / 0</strong>`;
+        document.getElementById("playerName").textContent = tierFilter === "core_15" ? "Noch keine Core-15 gewählt" : "Keine Spieler";
+        document.getElementById("playerMeta").textContent = tierFilter === "core_15" ? "Wechsle auf 'Alle', um Spieler als Core-15 zu markieren." : "";
+        document.getElementById("playerRole").textContent = "-";
+        document.getElementById("playerNumber").textContent = "-";
+        if (coreBtn) coreBtn.classList.remove("active");
+        if (coreLbl) coreLbl.textContent = "☆ Core-15 (Render-Kader)";
+        if (coreStatus) coreStatus.textContent = "AUS";
+        renderHairGrid();
+        return;
+      }
       const p = players[currentIndex];
 
       document.getElementById("progressCounter").innerHTML = `Spieler: <strong>${currentIndex + 1} / ${players.length}</strong>`;
@@ -953,6 +1103,11 @@
       document.getElementById("playerMeta").textContent = `Größe: ${p.height_cm} cm | ID: ${p.player_id}`;
       document.getElementById("playerRole").textContent = p.role;
       document.getElementById("playerNumber").textContent = p.number ? `#${p.number}` : "-";
+
+      const activeCore = isCore15Player(p);
+      if (coreBtn) coreBtn.classList.toggle("active", activeCore);
+      if (coreLbl) coreLbl.textContent = activeCore ? "⭐ Core-15 (Render-Kader)" : "☆ Core-15 (Render-Kader)";
+      if (coreStatus) coreStatus.textContent = activeCore ? "AKTIV ✔" : "AUS";
 
       updatePlayerImage();
 
@@ -1057,6 +1212,40 @@
       }
     }
 
+    async function toggleCore15() {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      const clubId = document.getElementById("clubSelect").value;
+      const nextTier = isCore15Player(p) ? "" : "core_15";
+
+      try {
+        const res = await fetch("/api/player/update_render_tier", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            club_id: clubId,
+            player_id: p.player_id,
+            render_tier: nextTier
+          })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          p.render_tier = data.render_tier;
+          const allMatch = allPlayers.find(x => x.player_id === p.player_id);
+          if (allMatch) allMatch.render_tier = data.render_tier;
+
+          showToast(
+            data.render_tier === "core_15"
+              ? `⭐ ${p.name} in Core-15 aufgenommen!`
+              : `☆ ${p.name} aus Core-15 entfernt`
+          );
+          applyTierFilter(p.player_id);
+        }
+      } catch (err) {
+        console.error("Fehler beim Speichern von Core-15:", err);
+      }
+    }
+
     async function assignBodyType(bodyType) {
       if (players.length === 0) return;
       const p = players[currentIndex];
@@ -1145,6 +1334,8 @@
         if (idx < filtered.length) {
           assignHair(filtered[idx].id);
         }
+      } else if (e.key.toLowerCase() === "c") {
+        toggleCore15();
       } else if (e.key.toLowerCase() === "b") {
         assignHair("bald");
       }

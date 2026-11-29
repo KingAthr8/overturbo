@@ -59,6 +59,38 @@ def get_clubs_data() -> List[Dict[str, Any]]:
     return clubs
 
 
+def _is_gk_player_data(data: Dict[str, Any]) -> bool:
+    role = str(data.get("role") or "").strip().lower()
+    pos = str(data.get("position") or "").strip().upper()
+    return role in ("gk", "keeper", "goalkeeper", "tw", "torwart") or pos in ("GK", "TW", "GOALKEEPER")
+
+
+def _normalize_render_tier(val: Any) -> str:
+    if isinstance(val, bool):
+        return "core_15" if val else ""
+    s = str(val or "").strip().lower()
+    return "core_15" if s in ("core_15", "core15", "true", "1", "yes") else ""
+
+
+def _resolve_player_config_targets(club_id: str, player_id: str) -> List[Path]:
+    """Liefert alle synchron zu pflegenden Spieler-JSONs (config/players + leagues/.../configs/players)."""
+    candidates: List[Path] = [
+        CONFIG_PLAYERS_DIR / club_id / f"{player_id}.json",
+        ROOT_DIR / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{player_id}.json",
+    ]
+    for league_cfg in ROOT_DIR.glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+        candidates.append(league_cfg)
+
+    dedup: List[Path] = []
+    seen = set()
+    for p in candidates:
+        key = str(p.resolve())
+        if key not in seen:
+            seen.add(key)
+            dedup.append(p)
+    return dedup
+
+
 def find_raw_portrait(club_id: str, player_id: str) -> Optional[str]:
     exts = [".jpg", ".jpeg", ".png", ".webp"]
     if (ROOT_DIR / "leagues").exists():
@@ -131,13 +163,18 @@ def get_players_data(club_id: str) -> List[Dict[str, Any]]:
         preview_rel = f"actions/{club_id}/preview/{p_id}.png"
         preview_exists = (ASSETS_DIR / preview_rel).exists()
 
+        is_gk = _is_gk_player_data(data)
+        render_tier = _normalize_render_tier(data.get("render_tier"))
+
         players.append({
             "player_id": p_id,
             "name": name,
-            "role": data.get("role", "player").upper(),
+            "role": "GK" if is_gk else str(data.get("role", "player")).upper(),
+            "is_gk": is_gk,
             "number": data.get("number", "-"),
             "height_cm": data.get("height_cm", 180),
             "body_type": str(data.get("body_type") or data.get("body_shape") or "standard").lower(),
+            "render_tier": render_tier,
             "hair_type": short_id,
             "hair_name": catalog_entry["name"] if catalog_entry else short_id,
             "hair_tint_hex": hair_hex,
@@ -218,6 +255,36 @@ def update_player_body_type(club_id: str, player_id: str, body_type: str) -> Dic
         "player_id": player_id,
         "club_id": club_id,
         "body_type": norm_body,
+    }
+
+
+def update_player_render_tier(club_id: str, player_id: str, render_tier: Any) -> Dict[str, Any]:
+    """
+    Speichert `"render_tier": "core_15"` (bzw. `""` wenn deaktiviert) synchron in
+    `config/players/<club>/<player>.json` UND `leagues/bundesliga/<club>/configs/players/<player>.json`.
+    """
+    norm_tier = _normalize_render_tier(render_tier)
+    cfg_targets = _resolve_player_config_targets(club_id, player_id)
+
+    updated_files: List[str] = []
+    for cfg_path in cfg_targets:
+        if cfg_path.exists():
+            with open(cfg_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            data["render_tier"] = norm_tier
+            with open(cfg_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            updated_files.append(str(cfg_path))
+
+    if not updated_files:
+        raise FileNotFoundError(f"Player config for '{player_id}' in club '{club_id}' not found")
+
+    return {
+        "status": "ok",
+        "player_id": player_id,
+        "club_id": club_id,
+        "render_tier": norm_tier,
+        "updated_files": updated_files,
     }
 
 
@@ -373,6 +440,38 @@ class HairPickerHandler(BaseHTTPRequestHandler):
                     club_id=payload["club_id"],
                     player_id=payload["player_id"],
                     body_type=payload["body_type"],
+                )
+
+                out = json.dumps(res).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            except Exception as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+
+        if path == "/api/player/update_render_tier":
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len)
+                payload = json.loads(body.decode("utf-8"))
+
+                tier_val = payload.get("render_tier")
+                if tier_val is None and "core_15" in payload:
+                    tier_val = payload.get("core_15")
+
+                res = update_player_render_tier(
+                    club_id=payload["club_id"],
+                    player_id=payload["player_id"],
+                    render_tier=tier_val,
                 )
 
                 out = json.dumps(res).encode("utf-8")
