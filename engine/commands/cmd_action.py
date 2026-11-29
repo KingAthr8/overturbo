@@ -1,6 +1,8 @@
 # engine/commands/cmd_action.py
 from __future__ import annotations
 
+import gc
+import inspect
 import json
 import os
 from pathlib import Path
@@ -14,7 +16,16 @@ except ImportError:  # pragma: no cover
 from engine.blender_core.io_json import read_json
 from engine.blender_core.color_utils import resolve_kit_hexes_v2
 from engine.blender_core.apply_face import apply_face
-from engine.blender_core.render_frames import render_frames_all_cams
+from engine.blender_core.render_frames import (
+    configure_fast_render_scene,
+    render_frames_all_cams,
+)
+from engine.blender_core.webp_async_encoder import (
+    AsyncWebPEncoder,
+    DEFAULT_WEBP_METHOD,
+    DEFAULT_WEBP_QUALITY,
+    resolve_venv_python,
+)
 
 
 PROJECT_ROOT_FALLBACK = Path(__file__).resolve().parents[2]
@@ -578,89 +589,144 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
     if player_number is None:
         player_number = player.get("number")
 
-    if bpy is not None and bpy.context.scene.render.engine == "CYCLES":
-        bpy.context.scene.cycles.threads_mode = "FIXED"
-        bpy.context.scene.cycles.threads = 0
+    if bpy is not None:
+        configure_fast_render_scene(bpy.context.scene)
+        if bpy.context.scene.render.engine == "CYCLES":
+            bpy.context.scene.cycles.threads_mode = "FIXED"
+            bpy.context.scene.cycles.threads = 0
 
     render_ext = str(job_cfg.get("image_format", "webp")).lower().lstrip(".")
     if render_ext not in ("webp", "png"):
         render_ext = "webp"
 
+    use_async_webp = (
+        bpy is not None
+        and render_ext == "webp"
+        and bool(job_cfg.get("async_webp", True))
+        and os.environ.get("OVERTURBO_ASYNC_WEBP", "1").strip() != "0"
+    )
+    webp_quality = int(job_cfg.get("webp_quality", DEFAULT_WEBP_QUALITY))
+    webp_method = int(job_cfg.get("webp_method", DEFAULT_WEBP_METHOD))
+    python_exe = resolve_venv_python(project_root=project_root, paths_cfg=paths_cfg) if use_async_webp else None
+    shared_encoder = None
+    if use_async_webp and python_exe:
+        try:
+            shared_encoder = AsyncWebPEncoder(
+                python_exe=python_exe,
+                quality=webp_quality,
+                method=webp_method,
+                debug=debug,
+            ).start()
+            print(
+                f"[BATCH] Async WebP-Encoder aktiv (q={webp_quality}, method={webp_method})",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"[BATCH][WARN] Async WebP-Encoder Fallback auf Blender WEBP: {exc}", flush=True)
+            shared_encoder = None
+
     applied_kit_id: str | None = None
 
     # ---- PHASE 3: IN-MEMORY MULTI-ACTION LOOP ----
     total_pending = len(pending_plan)
-    for idx, item in enumerate(pending_plan, 1):
-        action_id = item["action_id"]
-        action_cfg = item["action_cfg"]
-        action_name = item["action_name"]
-        rig_name = item["rig_name"]
-        fps = item["fps"]
-        frame_start = item["frame_start"]
-        frame_end = item["frame_end"]
-        effective_kit = item["effective_kit"]
-        kit_hex = item["kit_hex"]
-        out_dir = item["out_dir"]
-        out_name = item["out_name"]
-        cameras_to_render = item["cameras_to_render"]
-        current_metadata = item["current_metadata"]
-        validator = item["validator"]
+    try:
+        for idx, item in enumerate(pending_plan, 1):
+            action_id = item["action_id"]
+            action_cfg = item["action_cfg"]
+            action_name = item["action_name"]
+            rig_name = item["rig_name"]
+            fps = item["fps"]
+            frame_start = item["frame_start"]
+            frame_end = item["frame_end"]
+            effective_kit = item["effective_kit"]
+            kit_hex = item["kit_hex"]
+            out_dir = item["out_dir"]
+            out_name = item["out_name"]
+            cameras_to_render = item["cameras_to_render"]
+            current_metadata = item["current_metadata"]
+            validator = item["validator"]
 
-        print(
-            f"⏳ Render-Fortschritt: {player_id} -> {action_id} ({idx}/{total_pending}) | Cams: {cameras_to_render}",
-            flush=True,
-        )
-        validator.cleanup_targets(cameras_to_render)
-
-        if effective_kit != applied_kit_id:
-            if "badge_mode" in job_cfg and "badge_mode" not in kit_hex:
-                kit_hex["badge_mode"] = job_cfg["badge_mode"]
-            _apply_kit_materials(
-                scene_cfg=scene_cfg,
-                assets_root=assets_root,
-                club_id=club_id,
-                kit_hex=kit_hex,
-                player_number=player_number,
-                apply_material_color_fn=apply_material_color,
-                apply_material_image_fn=apply_material_image,
-                is_captain=is_captain,
-                debug=debug,
+            print(
+                f"⏳ Render-Fortschritt: {player_id} -> {action_id} ({idx}/{total_pending}) | Cams: {cameras_to_render}",
+                flush=True,
             )
-            applied_kit_id = effective_kit
+            validator.cleanup_targets(cameras_to_render)
 
-        _configure_action_balls(action_id=action_id, action_cfg=action_cfg, debug=debug)
+            if effective_kit != applied_kit_id:
+                if "badge_mode" in job_cfg and "badge_mode" not in kit_hex:
+                    kit_hex["badge_mode"] = job_cfg["badge_mode"]
+                _apply_kit_materials(
+                    scene_cfg=scene_cfg,
+                    assets_root=assets_root,
+                    club_id=club_id,
+                    kit_hex=kit_hex,
+                    player_number=player_number,
+                    apply_material_color_fn=apply_material_color,
+                    apply_material_image_fn=apply_material_image,
+                    is_captain=is_captain,
+                    debug=debug,
+                )
+                applied_kit_id = effective_kit
 
-        rig = _find_rig(rig_name)
-        _apply_action(rig, action_name)
+            _configure_action_balls(action_id=action_id, action_cfg=action_cfg, debug=debug)
 
-        if bpy is not None:
-            scene = bpy.context.scene
-            scene.render.fps = fps
-            scene.frame_start = frame_start
-            scene.frame_end = frame_end
+            rig = _find_rig(rig_name)
+            _apply_action(rig, action_name)
 
-        files = render_frames_all_cams(
-            cameras=cameras_to_render,
-            out_dir=out_dir,
-            out_name=out_name,
-            frame_start=frame_start,
-            frame_end=frame_end,
-            ext=render_ext,
-            debug=debug,
-        )
+            if bpy is not None:
+                scene = bpy.context.scene
+                scene.render.fps = fps
+                scene.frame_start = frame_start
+                scene.frame_end = frame_end
 
-        print(f"=== DONE [{idx}/{total_pending}] {action_id} ===", flush=True)
-        print("OUT_DIR:", out_dir, flush=True)
-        print("WROTE:", len(files), "frames", flush=True)
+            render_kwargs: Dict[str, Any] = {
+                "cameras": cameras_to_render,
+                "out_dir": out_dir,
+                "out_name": out_name,
+                "frame_start": frame_start,
+                "frame_end": frame_end,
+                "ext": render_ext,
+                "debug": debug,
+            }
+            try:
+                sig_params = inspect.signature(render_frames_all_cams).parameters
+                accepts_async = (
+                    "async_encoder" in sig_params
+                    or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+                )
+            except (TypeError, ValueError):
+                accepts_async = False
+            if accepts_async:
+                render_kwargs.update(
+                    {
+                        "async_encoder": shared_encoder,
+                        "use_async_webp": use_async_webp,
+                        "python_exe": python_exe,
+                        "webp_quality": webp_quality,
+                        "webp_method": webp_method,
+                    }
+                )
 
-        os.makedirs(out_dir, exist_ok=True)
-        metadata_path = os.path.join(out_dir, "cache_metadata.json")
-        with open(metadata_path, "w", encoding="utf-8") as f:
-            json.dump(current_metadata, f, indent=2)
+            files = render_frames_all_cams(**render_kwargs)
 
-        for cam_name in cameras_to_render:
-            cam_dir = os.path.join(out_dir, cam_name)
-            if os.path.isdir(cam_dir):
-                cam_meta_path = os.path.join(cam_dir, "cache_metadata.json")
-                with open(cam_meta_path, "w", encoding="utf-8") as f:
-                    json.dump(current_metadata, f, indent=2)
+            print(f"=== DONE [{idx}/{total_pending}] {action_id} ===", flush=True)
+            print("OUT_DIR:", out_dir, flush=True)
+            print("WROTE:", len(files), "frames", flush=True)
+
+            os.makedirs(out_dir, exist_ok=True)
+            metadata_path = os.path.join(out_dir, "cache_metadata.json")
+            with open(metadata_path, "w", encoding="utf-8") as f:
+                json.dump(current_metadata, f, indent=2)
+
+            for cam_name in cameras_to_render:
+                cam_dir = os.path.join(out_dir, cam_name)
+                if os.path.isdir(cam_dir):
+                    cam_meta_path = os.path.join(cam_dir, "cache_metadata.json")
+                    with open(cam_meta_path, "w", encoding="utf-8") as f:
+                        json.dump(current_metadata, f, indent=2)
+
+            # Lightweight memory hygiene between actions in long 37-action sessions
+            gc.collect()
+    finally:
+        if shared_encoder is not None:
+            shared_encoder.close()

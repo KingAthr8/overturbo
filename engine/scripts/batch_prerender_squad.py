@@ -6,26 +6,29 @@ Features:
   - 8-Camera Ring Support (default) with optional 4-camera fallback.
   - Role-based Action Partitioning (37 Outfield vs. 20 Goalkeeper actions).
   - Single-Session Player Batching (1 Blender boot per player, rendering in RAM).
-  - Native RGBA-WebP Direct Output (96% disk space reduction).
+  - Async RGBA-WebP Pipeline (RLE TARGA -> background `.venv` Pillow WebP q80).
+  - CPU Thread-Oversubscription Control (`--threads-per-worker`, auto `-t N`).
+  - Multi-Club Shared Worker Pool (`--clubs`) with Longest-Job-First (LJF) Queue.
   - Pre-flight Delta Audit (skips already rendered / up-to-date actions).
   - Dry-Run / Audit-Only mode for inspecting missing frames before rendering.
 
 Usage Examples:
   python engine/scripts/batch_prerender_squad.py --audit --club werder_bremen --kit home
   python engine/scripts/batch_prerender_squad.py --club werder_bremen --kit away --dry-run
-  python engine/scripts/batch_prerender_squad.py --club werder_bremen --kit home --player friedl --action tpose
+  python engine/scripts/batch_prerender_squad.py --clubs fc_augsburg borussia_dortmund --tier core_15 --kit-mode home_plus_gk --workers 5
 """
 
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import json
 import os
 import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Tuple
 
 if sys.platform == "win32":
     try:
@@ -67,13 +70,142 @@ CARDINAL_4_CAMERAS = [
 ]
 
 
+def parse_club_ids(
+    club: Optional[str] = None,
+    clubs: Optional[List[str]] = None,
+) -> List[str]:
+    """
+    Parses `--club` and/or `--clubs` (space- and/or comma-separated) into an
+    ordered, deduplicated list of club IDs.
+    """
+    raw: List[str] = []
+    if club:
+        raw.extend(part.strip() for part in str(club).split(",") if part.strip())
+    if clubs:
+        for token in clubs:
+            raw.extend(part.strip() for part in str(token).split(",") if part.strip())
+
+    out: List[str] = []
+    seen = set()
+    for cid in raw:
+        key = cid.lower()
+        if key not in seen:
+            seen.add(key)
+            out.append(cid)
+    return out
+
+
+def compute_threads_per_worker(
+    workers: int,
+    threads_per_worker: int = 0,
+    cpu_count: Optional[int] = None,
+) -> int:
+    """
+    Resolves the Blender `-t <N>` thread count per worker process.
+    - `threads_per_worker > 0`: uses the exact requested thread cap (`-t N`).
+    - `threads_per_worker == 0` (default): returns `0` (Blender Auto-Threads),
+      which benchmarked faster on Blender 5.3 EEVEE + Vulkan than hard `-t 1`/`-t 2`
+      clamping because TBB armature skinning & Vulkan draw-prep benefit from burst threads.
+    - `threads_per_worker < 0` (e.g. `-1` = strict partition mode): divides available
+      vCPUs evenly (`max(1, cpu_count // workers)`).
+    """
+    if threads_per_worker and int(threads_per_worker) > 0:
+        return int(threads_per_worker)
+    if threads_per_worker and int(threads_per_worker) < 0:
+        avail = int(cpu_count) if (cpu_count and int(cpu_count) > 0) else (os.cpu_count() or 8)
+        eff_workers = max(1, int(workers))
+        return max(1, avail // eff_workers)
+    return 0
+
+
+def build_blender_worker_command(
+    blender_exe: str | Path,
+    blend_file: str | Path,
+    run_job_py: str | Path,
+    job_file: str | Path,
+    paths_config_file: str | Path,
+    scene_map_file: str | Path,
+    threads_per_worker: int = 0,
+    gpu_backend: str = "vulkan",
+    debug: bool = False,
+) -> List[str]:
+    """Builds the deterministic `blender.exe` CLI invocation for a player batch job."""
+    cmd = [
+        str(blender_exe),
+        str(blend_file),
+        "--background",
+        "--factory-startup",
+    ]
+    norm_backend = str(gpu_backend or "").strip().lower()
+    if norm_backend in ("vulkan", "opengl"):
+        cmd.extend(["--gpu-backend", norm_backend])
+    if threads_per_worker and int(threads_per_worker) > 0:
+        cmd.extend(["-t", str(int(threads_per_worker))])
+    cmd.extend(
+        [
+            "--python",
+            str(run_job_py),
+            "--",
+            "--job",
+            str(job_file),
+            "--paths",
+            str(paths_config_file),
+            "--scene",
+            str(scene_map_file),
+        ]
+    )
+    if debug:
+        cmd.append("--debug")
+    return cmd
+
+
+def sort_tasks_ljf(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """
+    Sorts unified multi-club player batch tasks using Longest-Job-First (LJF):
+    largest remaining frame workload first, tie-broken by action count and IDs.
+    """
+    return sorted(
+        tasks,
+        key=lambda t: (
+            -int(t.get("est_frames", 0)),
+            -len(t.get("actions", [])),
+            str(t.get("club_id", "")),
+            str(t.get("player_id", "")),
+        ),
+    )
+
+
 def resolve_club_roster(club_id: str, project_root: Path) -> Dict[str, Any]:
-    """Loads club roster from config/clubs/<club_id>.json."""
-    club_file = project_root / "config" / "clubs" / f"{club_id}.json"
-    if not club_file.is_file():
-        raise FileNotFoundError(f"Club config not found: {club_file}")
-    with club_file.open("r", encoding="utf-8") as f:
-        return json.load(f)
+    """Loads club config preferring SSOT `leagues/<league>/<club>/configs/club.json` with fallback to `config/clubs/<club>.json`."""
+    candidates = [
+        project_root / "leagues" / "bundesliga" / club_id / "configs" / "club.json",
+    ]
+    for p in project_root.glob(f"leagues/**/{club_id}/configs/club.json"):
+        if p not in candidates:
+            candidates.append(p)
+    candidates.append(project_root / "config" / "clubs" / f"{club_id}.json")
+
+    for club_file in candidates:
+        if club_file.is_file():
+            with club_file.open("r", encoding="utf-8") as f:
+                return json.load(f)
+
+    raise FileNotFoundError(f"Club config not found for '{club_id}' in leagues/ or config/clubs/")
+
+
+def _collect_player_dirs_for_club(club_id: str, root: Path) -> List[Path]:
+    """Returns SSOT player config dirs first, followed by legacy `config/players/<club>` fallback."""
+    dirs: List[Path] = []
+    ssot_bl = root / "leagues" / "bundesliga" / club_id / "configs" / "players"
+    if ssot_bl.is_dir():
+        dirs.append(ssot_bl)
+    for p in root.glob(f"leagues/**/{club_id}/configs/players"):
+        if p.is_dir() and p not in dirs:
+            dirs.append(p)
+    legacy = root / "config" / "players" / club_id
+    if legacy.is_dir() and legacy not in dirs:
+        dirs.append(legacy)
+    return dirs
 
 
 def get_squad_player_ids(club_data: Dict[str, Any], role_filter: str = "all", project_root: Optional[Path] = None) -> List[str]:
@@ -81,7 +213,7 @@ def get_squad_player_ids(club_data: Dict[str, Any], role_filter: str = "all", pr
     roster = club_data.get("roster", {})
     squad = club_data.get("squad", {})
     club_id = club_data.get("club_id", "")
-    
+
     # 1. Starting 11 players (squad)
     starting_gk = squad.get("gk")
     starting_field = []
@@ -110,30 +242,25 @@ def get_squad_player_ids(club_data: Dict[str, Any], role_filter: str = "all", pr
 
     # 3. Collect all field players
     field_players: List[str] = []
-    # Starters first
     for p in starting_field:
         if p not in gks and p not in field_players:
             field_players.append(p)
-    # Existing roster field_players
     for fp in roster.get("field_players", []):
         if fp and str(fp) not in gks and str(fp) not in field_players:
             field_players.append(str(fp))
-    # Positions
     for pos_grp in ("defenders", "midfielders", "attackers"):
         for p in roster.get(pos_grp, []):
             if p and str(p) not in gks and str(p) not in field_players:
                 field_players.append(str(p))
-    # Takers
     for taker_key in ("freekick_taker", "penalty_taker", "captain"):
         p = roster.get(taker_key)
         if p and str(p) not in gks and str(p) not in field_players:
             field_players.append(str(p))
 
-    # 4. Also check config/players/{club_id}
+    # 4. Also discover players from SSOT leagues/.../configs/players and legacy config/players/<club_id>
     root = project_root or PROJECT_ROOT
     if club_id and root:
-        pdir = root / "config" / "players" / club_id
-        if pdir.exists():
+        for pdir in _collect_player_dirs_for_club(club_id, root):
             for pf in sorted(pdir.glob("*.json")):
                 pid = pf.stem
                 if pid not in gks and pid not in field_players:
@@ -183,7 +310,7 @@ def print_audit_report(club_id: str, kit_type: str, audits: List[Dict[str, Any]]
         s_cnt = a.get("stale_actions_count", 0)
         f_ready = a.get("total_frames_ready", 0)
         f_req = a.get("total_frames_required", 0)
-        
+
         status_icon = "🟢 Ready" if (m_cnt == 0 and s_cnt == 0) else ("🟡 Partial" if r_cnt > 0 else "🔴 Missing")
         print(f"{pid:<16} {role:<10} {r_cnt:<8} {m_cnt:<8} {s_cnt:<8} {f'{f_ready}/{f_req}':<14} {status_icon:<10}")
 
@@ -201,19 +328,17 @@ def print_audit_report(club_id: str, kit_type: str, audits: List[Dict[str, Any]]
 
 
 def load_player_config_for_club(club_id: str, player_id: str, project_root: Optional[Path] = None) -> Dict[str, Any]:
-    """Laedt die Spieler-JSON fuer `player_id` aus `config/players/<club>` (Fallback `leagues/...`)."""
+    """Laedt die Spieler-JSON fuer `player_id` mit SSOT-Prio (`leagues/.../configs/players`, Fallback `config/players/<club>`)."""
     root = project_root or PROJECT_ROOT
     candidates = [
-        root / "config" / "players" / club_id / f"{player_id}.json",
         root / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{player_id}.json",
     ]
-    for p in candidates:
-        if p.is_file():
-            try:
-                return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                pass
     for p in root.glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+        if p not in candidates:
+            candidates.append(p)
+    candidates.append(root / "config" / "players" / club_id / f"{player_id}.json")
+
+    for p in candidates:
         if p.is_file():
             try:
                 return json.loads(p.read_text(encoding="utf-8"))
@@ -271,29 +396,48 @@ def filter_pids_by_tier(
     return matched
 
 
-def run_squad_prerender(
-    club_id: str,
-    kit_type: str = "home",
-    player_filter: Optional[List[str]] = None,
+def _estimate_task_frames(
+    p_audit: Dict[str, Any],
+    act_jobs: List[str],
+    num_cameras: int,
     action_filter: Optional[List[str]] = None,
-    role_filter: str = "all",
-    tier_filter: Optional[str] = None,
-    kit_mode: Optional[str] = None,
-    cameras: Optional[List[str]] = None,
-    delta: bool = True,
-    force: bool = False,
-    dry_run: bool = False,
-    debug: bool = False,
-    workers: int = 4,
-    project_root: Optional[Path] = None,
-) -> Dict[str, Any]:
-    """
-    Executes or simulates batch pre-rendering for a club squad.
-    """
-    root = project_root or PROJECT_ROOT
-    paths_cfg = load_paths_config(root / "config" / "paths_config.json")
-    effective_cams = cameras or STANDARD_8_CAMERAS
+) -> int:
+    """Estimates remaining frame count for Longest-Job-First (LJF) sorting."""
+    per_action = p_audit.get("actions")
+    if isinstance(per_action, dict):
+        total = 0
+        for aid in act_jobs:
+            info = per_action.get(aid)
+            if isinstance(info, dict):
+                f_rem = int(info.get("frames_to_render") or 0)
+                if f_rem <= 0:
+                    f_rem = int(info.get("frames_required") or 0)
+                total += f_rem
+        if total > 0:
+            return total
 
+    if not action_filter:
+        audit_rem = int(p_audit.get("total_frames_to_render") or 0)
+        if audit_rem > 0:
+            return audit_rem
+
+    return max(1, len(act_jobs)) * 30 * max(1, int(num_cameras))
+
+
+def _plan_club_tasks(
+    club_id: str,
+    kit_type: str,
+    player_filter: Optional[List[str]],
+    action_filter: Optional[List[str]],
+    role_filter: str,
+    tier_filter: Optional[str],
+    kit_mode: Optional[str],
+    effective_cams: List[str],
+    delta: bool,
+    force: bool,
+    root: Path,
+) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    """Audits one club and builds its pending player batch tasks + club stats."""
     club_data = resolve_club_roster(club_id, root)
     available_pids = get_squad_player_ids(club_data, role_filter=role_filter, project_root=root)
 
@@ -303,16 +447,20 @@ def run_squad_prerender(
     if player_filter:
         target_pids = [p for p in player_filter if p in available_pids]
         if not target_pids:
-            target_pids = player_filter
+            target_pids = list(player_filter)
     else:
         target_pids = available_pids
 
     eff_kit_label = f"{kit_mode}" if (kit_mode and kit_mode != "auto") else kit_type
     tier_label = f" | Tier: {tier_filter}" if tier_filter else ""
     print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({eff_kit_label}{tier_label})...")
+
     audits: List[Dict[str, Any]] = []
     planned_jobs_by_player: Dict[str, List[str]] = {}
     target_kit_by_player: Dict[str, str] = {}
+    tasks: List[Dict[str, Any]] = []
+    skipped_players = 0
+    skipped_actions = 0
 
     for pid in target_pids:
         pcfg = load_player_config_for_club(club_id, pid, project_root=root)
@@ -343,123 +491,363 @@ def run_squad_prerender(
         else:
             act_jobs = candidates
 
+        skipped_actions += max(0, len(candidates) - len(act_jobs))
         if act_jobs:
             planned_jobs_by_player[pid] = act_jobs
+            est_frames = _estimate_task_frames(
+                p_audit=p_audit,
+                act_jobs=act_jobs,
+                num_cameras=len(effective_cams),
+                action_filter=action_filter,
+            )
+            tasks.append(
+                {
+                    "club_id": club_id,
+                    "player_id": pid,
+                    "actions": act_jobs,
+                    "kit_id": p_kit,
+                    "est_frames": est_frames,
+                }
+            )
+        else:
+            skipped_players += 1
 
-    print_audit_report(club_id, kit_type, audits, effective_cams)
+    print_audit_report(club_id, eff_kit_label, audits, effective_cams)
 
-    total_actions_to_render = sum(len(acts) for acts in planned_jobs_by_player.values())
-    print(f"\n📦 Geplante Render-Aufträge: {len(planned_jobs_by_player)} Spieler, {total_actions_to_render} Action-Pakete.")
+    club_meta = {
+        "club_id": club_id,
+        "total_players": len(target_pids),
+        "planned_players": len(tasks),
+        "skipped_players": skipped_players,
+        "planned_actions": sum(len(t["actions"]) for t in tasks),
+        "skipped_actions": skipped_actions,
+        "est_frames": sum(t["est_frames"] for t in tasks),
+        "jobs": planned_jobs_by_player,
+        "kits_by_player": target_kit_by_player,
+        "rendered_players": 0,
+        "failed_players": 0,
+        "first_start_ts": None,
+        "last_end_ts": None,
+        "worker_seconds": 0.0,
+    }
+    return tasks, club_meta
+
+
+def _print_multi_club_summary(
+    club_ids: List[str],
+    club_stats: Dict[str, Dict[str, Any]],
+    total_wall_s: float,
+) -> None:
+    print("\n" + "=" * 92)
+    print("🏁 MULTI-CLUB BATCH ZUSAMMENFASSUNG")
+    print("=" * 92)
+    print(
+        f"{'Club':<22} {'Gerendert':<11} {'Überspr.':<10} {'Fehler':<8} "
+        f"{'Actions':<9} {'Club-Wall':<12} {'Worker-Zeit':<12}"
+    )
+    print("-" * 92)
+    for cid in club_ids:
+        st = club_stats[cid]
+        t0 = st.get("first_start_ts")
+        t1 = st.get("last_end_ts")
+        club_wall = (t1 - t0) if (t0 is not None and t1 is not None) else 0.0
+        print(
+            f"{cid:<22} {st['rendered_players']:<11} {st['skipped_players']:<10} "
+            f"{st['failed_players']:<8} {st['planned_actions']:<9} "
+            f"{club_wall:>8.1f}s    {st['worker_seconds']:>8.1f}s"
+        )
+    print("-" * 92)
+    print(f"GESAMTLAUFZEIT (Wall-Clock): {total_wall_s:.1f}s ({total_wall_s / 60.0:.2f} min)")
+    print("=" * 92)
+
+
+def run_multi_club_prerender(
+    club_ids: List[str],
+    kit_type: str = "home",
+    player_filter: Optional[List[str]] = None,
+    action_filter: Optional[List[str]] = None,
+    role_filter: str = "all",
+    tier_filter: Optional[str] = None,
+    kit_mode: Optional[str] = None,
+    cameras: Optional[List[str]] = None,
+    delta: bool = True,
+    force: bool = False,
+    dry_run: bool = False,
+    debug: bool = False,
+    workers: int = 4,
+    threads_per_worker: int = 0,
+    gpu_backend: str = "vulkan",
+    async_webp: bool = True,
+    webp_method: int = 1,
+    project_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Executes or simulates unified Multi-Club batch pre-rendering using ONE shared
+    worker pool (no waiting barrier between clubs) and Longest-Job-First (LJF)
+    task ordering across all clubs.
+    """
+    if not club_ids:
+        raise ValueError("Mindestens ein Club muss über --club oder --clubs angegeben werden.")
+
+    root = project_root or PROJECT_ROOT
+    paths_cfg = load_paths_config(root / "config" / "paths_config.json")
+    effective_cams = cameras or STANDARD_8_CAMERAS
+
+    t_global_start = time.time()
+    all_tasks: List[Dict[str, Any]] = []
+    club_stats: Dict[str, Dict[str, Any]] = {}
+
+    for cid in club_ids:
+        c_tasks, c_meta = _plan_club_tasks(
+            club_id=cid,
+            kit_type=kit_type,
+            player_filter=player_filter,
+            action_filter=action_filter,
+            role_filter=role_filter,
+            tier_filter=tier_filter,
+            kit_mode=kit_mode,
+            effective_cams=effective_cams,
+            delta=delta,
+            force=force,
+            root=root,
+        )
+        all_tasks.extend(c_tasks)
+        club_stats[cid] = c_meta
+
+    # Longest-Job-First (LJF) across ALL clubs in ONE shared queue
+    ordered_tasks = sort_tasks_ljf(all_tasks)
+    total_actions_to_render = sum(len(t["actions"]) for t in ordered_tasks)
+    eff_threads = compute_threads_per_worker(workers=workers, threads_per_worker=threads_per_worker)
+    threads_label = f"-t {eff_threads}" if eff_threads > 0 else "AUTO"
+
+    print(
+        f"\n📦 Geplante Render-Aufträge ({len(club_ids)} Club(s)): "
+        f"{len(ordered_tasks)} Spieler, {total_actions_to_render} Action-Pakete "
+        f"(LJF-Queue, GPU={gpu_backend}, Threads={threads_label})."
+    )
 
     if total_actions_to_render == 0:
         print("🎉 Alle angeforderten Actions sind bereits vollständig gerendert!")
         return {
             "status": "completed",
-            "club_id": club_id,
+            "club_ids": list(club_ids),
             "kit_type": kit_type,
+            "threads_per_worker": eff_threads,
             "total_actions": 0,
-            "jobs": planned_jobs_by_player,
+            "queue": [],
+            "clubs": club_stats,
+            "elapsed_s": round(time.time() - t_global_start, 2),
         }
 
     if dry_run:
-        print("\n[DRY-RUN] Keine Renders ausgeführt. Job-Plan:")
-        for pid, acts in planned_jobs_by_player.items():
-            p_kit = target_kit_by_player.get(pid, kit_type)
-            print(f"   ▶ {pid} [{p_kit}]: {len(acts)} Actions ({', '.join(acts[:5])}{'...' if len(acts) > 5 else ''})")
+        print("\n[DRY-RUN] Keine Renders ausgeführt. LJF-Job-Plan:")
+        for idx, t in enumerate(ordered_tasks, 1):
+            acts = t["actions"]
+            print(
+                f"   {idx:>2}. {t['club_id']}/{t['player_id']} [{t['kit_id']}]: "
+                f"{len(acts)} Actions (~{t['est_frames']} Frames) "
+                f"({', '.join(acts[:5])}{'...' if len(acts) > 5 else ''})"
+            )
         return {
             "status": "dry_run",
-            "club_id": club_id,
+            "club_ids": list(club_ids),
             "kit_type": kit_type,
             "kit_mode": kit_mode or "auto",
             "tier_filter": tier_filter,
+            "threads_per_worker": eff_threads,
             "total_actions": total_actions_to_render,
-            "jobs": planned_jobs_by_player,
-            "kits_by_player": target_kit_by_player,
+            "queue": ordered_tasks,
+            "clubs": club_stats,
+            "elapsed_s": round(time.time() - t_global_start, 2),
         }
 
-    # Execute Blender batches
+    # Execute unified Multi-Club Blender batches
     blender_exe = paths_cfg["blender_exe"]
     blend_file = paths_cfg["blend_files"]["action"]
     run_job_py = root / Path(paths_cfg["engine_run_py"])
     scene_map = root / Path(paths_cfg["scene_map_json"])
+    paths_config_file = root / "config" / "paths_config.json"
     jobs_dir = root / "jobs" / "action" / "generated" / f"cli_batch_{int(time.time())}"
     jobs_dir.mkdir(parents=True, exist_ok=True)
 
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+    total_players = len(ordered_tasks)
+    concurrency = min(max(1, int(workers)), total_players) if total_players > 0 else 1
+    eff_threads = compute_threads_per_worker(workers=concurrency, threads_per_worker=threads_per_worker)
+    threads_label = f"-t {eff_threads}" if eff_threads > 0 else "AUTO"
 
-    total_players = len(planned_jobs_by_player)
-    concurrency = min(workers, total_players) if total_players > 0 else 1
     print(f"\n🚀 Starte Single-Session Player Batches mit Blender ({blender_exe})...")
-    print(f"⚡ Multi-Worker-Turbo: {concurrency} parallele Blender-Instanzen!")
+    print(
+        f"⚡ Shared Multi-Club Pool: {concurrency} parallele Blender-Instanzen "
+        f"| GPU={gpu_backend} | Threads={threads_label} | Async-WebP={'AN' if async_webp else 'AUS'} (m={webp_method}) | LJF aktiv!"
+    )
 
-    def _render_worker(item):
-        idx, pid, p_actions = item
-        p_data = load_player_config_for_club(club_id, pid, project_root=root)
-        target_kit = resolve_effective_kit_for_player(p_data, kit_type=kit_type, kit_mode=kit_mode)
+    def _render_worker(item: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
+        idx, task = item
+        cid = task["club_id"]
+        pid = task["player_id"]
+        p_actions = task["actions"]
+        target_kit = task["kit_id"]
 
         job_cfg = {
             "player_id": pid,
             "action_ids": p_actions,
-            "club_id": club_id,
+            "club_id": cid,
             "kit_id": target_kit,
             "views": effective_cams,
             "force": bool(force),
             "image_format": "webp",
+            "async_webp": bool(async_webp),
+            "webp_method": int(webp_method),
         }
-        job_file = jobs_dir / f"{pid}_batch.json"
+        job_file = jobs_dir / f"{cid}__{pid}_batch.json"
         with job_file.open("w", encoding="utf-8") as f:
             json.dump(job_cfg, f, indent=2)
 
-        cmd = [
-            str(blender_exe),
-            str(blend_file),
-            "--background",
-            "--factory-startup",
-            "--python",
-            str(run_job_py),
-            "--",
-            "--job",
-            str(job_file),
-            "--paths",
-            str(root / "config" / "paths_config.json"),
-            "--scene",
-            str(scene_map),
-        ]
-        if debug:
-            cmd.append("--debug")
+        cmd = build_blender_worker_command(
+            blender_exe=blender_exe,
+            blend_file=blend_file,
+            run_job_py=run_job_py,
+            job_file=job_file,
+            paths_config_file=paths_config_file,
+            scene_map_file=scene_map,
+            threads_per_worker=eff_threads,
+            gpu_backend=gpu_backend,
+            debug=debug,
+        )
 
-        print(f"\n[Worker] 🎬 Starte Render {pid} ({len(p_actions)} Actions in {len(effective_cams)} Cams)...")
+        print(
+            f"\n[Worker {idx}/{total_players}] 🎬 Starte {cid}/{pid} "
+            f"({len(p_actions)} Actions, ~{task['est_frames']} Frames, GPU={gpu_backend}, Threads={threads_label})...",
+            flush=True,
+        )
         b_env = dict(os.environ)
         b_env["PYTHONIOENCODING"] = "utf-8"
+        if eff_threads > 0:
+            b_env["OMP_NUM_THREADS"] = str(eff_threads)
+        if not async_webp:
+            b_env["OVERTURBO_ASYNC_WEBP"] = "0"
+
         t0 = time.time()
         ret = subprocess.run(cmd, env=b_env)
-        elapsed = round(time.time() - t0, 2)
-        if ret.returncode != 0:
-            print(f"❌ Fehler bei Blender-Render für {pid} (Exit-Code: {ret.returncode})")
-            return pid, False
+        t1 = time.time()
+        elapsed = round(t1 - t0, 2)
+        ok = (ret.returncode == 0)
+        if not ok:
+            print(f"❌ Fehler bei Blender-Render für {cid}/{pid} (Exit-Code: {ret.returncode}, {elapsed}s)", flush=True)
         else:
-            print(f"✅ {pid} erfolgreich in {elapsed}s gerendert!")
-            return pid, True
+            print(f"✅ {cid}/{pid} erfolgreich in {elapsed}s gerendert!", flush=True)
+        return {
+            "club_id": cid,
+            "player_id": pid,
+            "ok": ok,
+            "elapsed_s": elapsed,
+            "start_ts": t0,
+            "end_ts": t1,
+        }
 
-    worker_items = [(idx, pid, acts) for idx, (pid, acts) in enumerate(planned_jobs_by_player.items(), 1)]
+    worker_items = list(enumerate(ordered_tasks, 1))
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [executor.submit(_render_worker, item) for item in worker_items]
-        for f in as_completed(futures):
-            f.result()
+        for fut in as_completed(futures):
+            res = fut.result()
+            st = club_stats[res["club_id"]]
+            if res["ok"]:
+                st["rendered_players"] += 1
+            else:
+                st["failed_players"] += 1
+            st["worker_seconds"] = round(st["worker_seconds"] + res["elapsed_s"], 2)
+            if st["first_start_ts"] is None or res["start_ts"] < st["first_start_ts"]:
+                st["first_start_ts"] = res["start_ts"]
+            if st["last_end_ts"] is None or res["end_ts"] > st["last_end_ts"]:
+                st["last_end_ts"] = res["end_ts"]
 
-    print("\n🏁 Squad Pre-Render abgeschlossen!")
+    total_wall_s = round(time.time() - t_global_start, 2)
+    _print_multi_club_summary(club_ids, club_stats, total_wall_s)
+
+    total_failed = sum(st["failed_players"] for st in club_stats.values())
     return {
-        "status": "success",
+        "status": "success" if total_failed == 0 else "partial_failure",
+        "club_ids": list(club_ids),
+        "kit_type": kit_type,
+        "threads_per_worker": eff_threads,
+        "total_actions": total_actions_to_render,
+        "failed_players": total_failed,
+        "queue": ordered_tasks,
+        "clubs": club_stats,
+        "elapsed_s": total_wall_s,
+    }
+
+
+def run_squad_prerender(
+    club_id: str,
+    kit_type: str = "home",
+    player_filter: Optional[List[str]] = None,
+    action_filter: Optional[List[str]] = None,
+    role_filter: str = "all",
+    tier_filter: Optional[str] = None,
+    kit_mode: Optional[str] = None,
+    cameras: Optional[List[str]] = None,
+    delta: bool = True,
+    force: bool = False,
+    dry_run: bool = False,
+    debug: bool = False,
+    workers: int = 4,
+    threads_per_worker: int = 0,
+    gpu_backend: str = "vulkan",
+    async_webp: bool = True,
+    webp_method: int = 1,
+    project_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Executes or simulates batch pre-rendering for a single club squad.
+    Preserves full backward compatibility for existing callers and tests.
+    """
+    multi = run_multi_club_prerender(
+        club_ids=[club_id],
+        kit_type=kit_type,
+        player_filter=player_filter,
+        action_filter=action_filter,
+        role_filter=role_filter,
+        tier_filter=tier_filter,
+        kit_mode=kit_mode,
+        cameras=cameras,
+        delta=delta,
+        force=force,
+        dry_run=dry_run,
+        debug=debug,
+        workers=workers,
+        threads_per_worker=threads_per_worker,
+        gpu_backend=gpu_backend,
+        async_webp=async_webp,
+        webp_method=webp_method,
+        project_root=project_root,
+    )
+    c_meta = multi["clubs"][club_id]
+    res: Dict[str, Any] = {
+        "status": multi["status"],
         "club_id": club_id,
         "kit_type": kit_type,
-        "total_actions": total_actions_to_render,
-        "jobs": planned_jobs_by_player,
+        "threads_per_worker": multi["threads_per_worker"],
+        "total_actions": multi["total_actions"],
+        "jobs": c_meta["jobs"],
+        "elapsed_s": multi["elapsed_s"],
     }
+    if dry_run:
+        res["kit_mode"] = kit_mode or "auto"
+        res["tier_filter"] = tier_filter
+        res["kits_by_player"] = c_meta["kits_by_player"]
+    return res
 
 
 def main():
     parser = argparse.ArgumentParser(description="OverTurbo 8-Camera Squad Batch Pre-Render Tool")
-    parser.add_argument("--club", required=True, help="Club ID (e.g. werder_bremen, vfb_stuttgart)")
+    parser.add_argument("--club", default=None, help="Single club ID (e.g. werder_bremen, vfb_stuttgart)")
+    parser.add_argument(
+        "--clubs",
+        nargs="+",
+        default=None,
+        help="Multiple club IDs (space- or comma-separated) sharing ONE unified LJF worker pool",
+    )
     parser.add_argument("--kit", default="home", choices=["home", "away", "gk_home", "gk_away"], help="Kit type")
     parser.add_argument(
         "--kit-mode",
@@ -476,10 +864,37 @@ def main():
     parser.add_argument("--audit", action="store_true", help="Print audit report and exit without rendering")
     parser.add_argument("--dry-run", action="store_true", help="Simulate batch packaging without executing Blender")
     parser.add_argument("--workers", type=int, default=4, help="Number of concurrent Blender instances (default: 4)")
+    parser.add_argument(
+        "--threads-per-worker",
+        type=int,
+        default=0,
+        help="Blender CPU threads per worker (-t N); 0 = Blender AUTO (fastest on EEVEE+Vulkan), -1 = strict cpu_count//workers",
+    )
+    parser.add_argument(
+        "--gpu-backend",
+        default="vulkan",
+        choices=["vulkan", "opengl", "auto"],
+        help="Blender 5.3 GPU backend (default: vulkan — faster & pixel-identical on RTX A4500)",
+    )
+    parser.add_argument(
+        "--no-async-webp",
+        action="store_true",
+        help="Disable async Pillow WebP worker and fall back to native Blender WEBP",
+    )
+    parser.add_argument(
+        "--webp-method",
+        type=int,
+        default=1,
+        choices=[0, 1, 2, 3, 4, 5, 6],
+        help="libwebp compression effort for async Pillow WebP encoder (default: 1)",
+    )
     parser.add_argument("--force", action="store_true", help="Force re-render even if cache is valid")
     parser.add_argument("--debug", action="store_true", help="Enable debug output in Blender")
 
     args = parser.parse_args()
+    club_ids = parse_club_ids(club=args.club, clubs=args.clubs)
+    if not club_ids:
+        parser.error("Bitte mindestens einen Club über --club oder --clubs angeben.")
 
     effective_role = "starting11" if args.starting11 else args.role
 
@@ -494,45 +909,72 @@ def main():
     action_filter = [a.strip() for a in args.action.split(",") if a.strip()] if args.action else None
 
     if args.audit:
-        club_data = resolve_club_roster(args.club, PROJECT_ROOT)
-        pids = get_squad_player_ids(club_data, role_filter=effective_role, project_root=PROJECT_ROOT)
-        if args.tier:
-            pids = filter_pids_by_tier(args.club, pids, tier_filter=args.tier, project_root=PROJECT_ROOT)
-        if player_filter:
-            pids = [p for p in pids if p in player_filter]
-        audits = []
-        for pid in pids:
-            pcfg = load_player_config_for_club(args.club, pid, project_root=PROJECT_ROOT)
-            p_kit = resolve_effective_kit_for_player(pcfg, kit_type=args.kit, kit_mode=args.kit_mode)
-            audits.append(
-                audit_player_action_library(
-                    club=args.club,
-                    kit=p_kit,
-                    player_id=pid,
-                    cameras=cams,
-                    project_root=PROJECT_ROOT,
-                    force=args.force,
+        for cid in club_ids:
+            club_data = resolve_club_roster(cid, PROJECT_ROOT)
+            pids = get_squad_player_ids(club_data, role_filter=effective_role, project_root=PROJECT_ROOT)
+            if args.tier:
+                pids = filter_pids_by_tier(cid, pids, tier_filter=args.tier, project_root=PROJECT_ROOT)
+            if player_filter:
+                pids = [p for p in pids if p in player_filter]
+            audits = []
+            for pid in pids:
+                pcfg = load_player_config_for_club(cid, pid, project_root=PROJECT_ROOT)
+                p_kit = resolve_effective_kit_for_player(pcfg, kit_type=args.kit, kit_mode=args.kit_mode)
+                audits.append(
+                    audit_player_action_library(
+                        club=cid,
+                        kit=p_kit,
+                        player_id=pid,
+                        cameras=cams,
+                        project_root=PROJECT_ROOT,
+                        force=args.force,
+                    )
                 )
-            )
-        print_audit_report(args.club, args.kit_mode if args.kit_mode != "auto" else args.kit, audits, cams)
+            print_audit_report(cid, args.kit_mode if args.kit_mode != "auto" else args.kit, audits, cams)
         return
 
-    run_squad_prerender(
-        club_id=args.club,
-        kit_type=args.kit,
-        player_filter=player_filter,
-        action_filter=action_filter,
-        role_filter=effective_role,
-        tier_filter=args.tier,
-        kit_mode=args.kit_mode,
-        cameras=cams,
-        delta=not args.force,
-        force=args.force,
-        dry_run=args.dry_run,
-        debug=args.debug,
-        workers=args.workers,
-        project_root=PROJECT_ROOT,
-    )
+    if len(club_ids) == 1:
+        run_squad_prerender(
+            club_id=club_ids[0],
+            kit_type=args.kit,
+            player_filter=player_filter,
+            action_filter=action_filter,
+            role_filter=effective_role,
+            tier_filter=args.tier,
+            kit_mode=args.kit_mode,
+            cameras=cams,
+            delta=not args.force,
+            force=args.force,
+            dry_run=args.dry_run,
+            debug=args.debug,
+            workers=args.workers,
+            threads_per_worker=args.threads_per_worker,
+            gpu_backend=args.gpu_backend,
+            async_webp=not args.no_async_webp,
+            webp_method=args.webp_method,
+            project_root=PROJECT_ROOT,
+        )
+    else:
+        run_multi_club_prerender(
+            club_ids=club_ids,
+            kit_type=args.kit,
+            player_filter=player_filter,
+            action_filter=action_filter,
+            role_filter=effective_role,
+            tier_filter=args.tier,
+            kit_mode=args.kit_mode,
+            cameras=cams,
+            delta=not args.force,
+            force=args.force,
+            dry_run=args.dry_run,
+            debug=args.debug,
+            workers=args.workers,
+            threads_per_worker=args.threads_per_worker,
+            gpu_backend=args.gpu_backend,
+            async_webp=not args.no_async_webp,
+            webp_method=args.webp_method,
+            project_root=PROJECT_ROOT,
+        )
 
 
 if __name__ == "__main__":
