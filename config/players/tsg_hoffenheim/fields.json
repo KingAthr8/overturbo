@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 46,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/tsg_hoffenheim/fields.png",
   "skin": {
-    "tint_hex": "#A46B56"
+    "tint_hex": "#96685C"
   },
   "hair": {
     "type": "quiff_2",
     "tint_hex": "#433532"
   },
   "gloves": {
-    "tint_hex": "#A46B56"
+    "tint_hex": "#96685C"
   },
   "hands": {
-    "tint_hex": "#A46B56"
+    "tint_hex": "#96685C"
   },
   "shoes": {
     "tint_hex": "#000000"

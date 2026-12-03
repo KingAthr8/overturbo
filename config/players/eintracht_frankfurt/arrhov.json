@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 31,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/arrhov.png",
   "skin": {
-    "tint_hex": "#C48974"
+    "tint_hex": "#E2B38D"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#413124"
   },
   "gloves": {
-    "tint_hex": "#C48974"
+    "tint_hex": "#E2B38D"
   },
   "hands": {
-    "tint_hex": "#C48974"
+    "tint_hex": "#E2B38D"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "aouchiche",
+  "player_ident": "aouchiche",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/aouchiche.png",
+  "skin": {
+    "tint_hex": "#E8BA91"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2B2A24"
+  },
+  "gloves": {
+    "tint_hex": "#E8BA91"
+  },
+  "hands": {
+    "tint_hex": "#E8BA91"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

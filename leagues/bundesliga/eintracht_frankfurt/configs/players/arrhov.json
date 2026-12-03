@@ -1,0 +1,29 @@
+{
+  "player_id": "arrhov",
+  "player_ident": "arrhov",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/arrhov.png",
+  "skin": {
+    "tint_hex": "#E2B38D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#413124"
+  },
+  "gloves": {
+    "tint_hex": "#E2B38D"
+  },
+  "hands": {
+    "tint_hex": "#E2B38D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

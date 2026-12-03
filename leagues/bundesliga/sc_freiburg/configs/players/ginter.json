@@ -1,0 +1,29 @@
+{
+  "player_id": "ginter",
+  "player_ident": "ginter",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/ginter.png",
+  "skin": {
+    "tint_hex": "#E1B69A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3E322A"
+  },
+  "gloves": {
+    "tint_hex": "#E1B69A"
+  },
+  "hands": {
+    "tint_hex": "#E1B69A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

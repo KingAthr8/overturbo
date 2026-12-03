@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 4,
   "height_cm": 191,
+  "body_type": "slim",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/borussia_dortmund/schlotterbeck.png",
   "skin": {
-    "tint_hex": "#D1A48D"
+    "tint_hex": "#E7C2A5"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#47382B"
   },
   "gloves": {
-    "tint_hex": "#D1A48D"
+    "tint_hex": "#E7C2A5"
   },
   "hands": {
-    "tint_hex": "#D1A48D"
+    "tint_hex": "#E7C2A5"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

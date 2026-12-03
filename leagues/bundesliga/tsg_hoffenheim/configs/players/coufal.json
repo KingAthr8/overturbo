@@ -1,0 +1,29 @@
+{
+  "player_id": "coufal",
+  "player_ident": "coufal",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 34,
+  "height_cm": 174,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/coufal.png",
+  "skin": {
+    "tint_hex": "#DFAF8D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#524337"
+  },
+  "gloves": {
+    "tint_hex": "#DFAF8D"
+  },
+  "hands": {
+    "tint_hex": "#DFAF8D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 3,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/koeln/sosa.png",
   "skin": {
-    "tint_hex": "#C78E7C"
+    "tint_hex": "#A77A5D"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#453524"
   },
   "gloves": {
-    "tint_hex": "#C78E7C"
+    "tint_hex": "#A77A5D"
   },
   "hands": {
-    "tint_hex": "#C78E7C"
+    "tint_hex": "#A77A5D"
   },
   "shoes": {
     "tint_hex": "#000000"

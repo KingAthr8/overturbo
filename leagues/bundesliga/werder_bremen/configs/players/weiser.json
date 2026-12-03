@@ -1,0 +1,29 @@
+{
+  "player_id": "weiser",
+  "player_ident": "weiser",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 176,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/weiser.png",
+  "skin": {
+    "tint_hex": "#EBC0AB"
+  },
+  "hair": {
+    "type": "quiff_5",
+    "tint_hex": "#322F26"
+  },
+  "gloves": {
+    "tint_hex": "#EBC0AB"
+  },
+  "hands": {
+    "tint_hex": "#EBC0AB"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

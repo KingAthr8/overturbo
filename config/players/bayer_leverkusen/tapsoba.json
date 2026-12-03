@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 12,
   "height_cm": 192,
+  "body_type": "muscular",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/tapsoba.png",
   "skin": {
-    "tint_hex": "#6B4E3F"
+    "tint_hex": "#675046"
   },
   "hair": {
-    "type": "short_3",
+    "type": "afro_2",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#6B4E3F"
+    "tint_hex": "#675046"
   },
   "hands": {
-    "tint_hex": "#6B4E3F"
+    "tint_hex": "#675046"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

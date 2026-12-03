@@ -1,0 +1,29 @@
+{
+  "player_id": "dahmen",
+  "player_ident": "dahmen",
+  "role": "gk",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/dahmen.png",
+  "skin": {
+    "tint_hex": "#F1C5A6"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3F3024"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

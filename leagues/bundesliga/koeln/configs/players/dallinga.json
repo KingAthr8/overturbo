@@ -1,0 +1,29 @@
+{
+  "player_id": "dallinga",
+  "player_ident": "dallinga",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/dallinga.png",
+  "skin": {
+    "tint_hex": "#E4B7A1"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2C231A"
+  },
+  "gloves": {
+    "tint_hex": "#E4B7A1"
+  },
+  "hands": {
+    "tint_hex": "#E4B7A1"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

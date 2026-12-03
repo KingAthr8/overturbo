@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 40,
   "height_cm": 196,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/santos.png",
   "skin": {
-    "tint_hex": "#8A5B42"
+    "tint_hex": "#81563A"
   },
   "hair": {
     "type": "short_3",

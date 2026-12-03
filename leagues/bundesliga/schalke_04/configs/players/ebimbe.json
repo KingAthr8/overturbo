@@ -1,0 +1,29 @@
+{
+  "player_id": "ebimbe",
+  "player_ident": "ebimbe",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/ebimbe.png",
+  "skin": {
+    "tint_hex": "#986B5C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#312A29"
+  },
+  "gloves": {
+    "tint_hex": "#986B5C"
+  },
+  "hands": {
+    "tint_hex": "#986B5C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

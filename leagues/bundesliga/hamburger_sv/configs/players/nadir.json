@@ -1,0 +1,29 @@
+{
+  "player_id": "nadir",
+  "player_ident": "nadir",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/nadir.png",
+  "skin": {
+    "tint_hex": "#C89C77"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C89C77"
+  },
+  "hands": {
+    "tint_hex": "#C89C77"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

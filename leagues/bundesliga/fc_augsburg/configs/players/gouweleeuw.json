@@ -1,0 +1,29 @@
+{
+  "player_id": "gouweleeuw",
+  "player_ident": "gouweleeuw",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 188,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/gouweleeuw.png",
+  "skin": {
+    "tint_hex": "#DFB399"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#28221D"
+  },
+  "gloves": {
+    "tint_hex": "#DFB399"
+  },
+  "hands": {
+    "tint_hex": "#DFB399"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "joncour",
+  "player_ident": "joncour",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/joncour.png",
+  "skin": {
+    "tint_hex": "#E6BFAE"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#352A22"
+  },
+  "gloves": {
+    "tint_hex": "#E6BFAE"
+  },
+  "hands": {
+    "tint_hex": "#E6BFAE"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

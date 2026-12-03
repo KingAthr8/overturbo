@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 18,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/pieringer.png",
   "skin": {
-    "tint_hex": "#CF9F88"
+    "tint_hex": "#DAAF8E"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#393229"
   },
   "gloves": {
-    "tint_hex": "#CF9F88"
+    "tint_hex": "#DAAF8E"
   },
   "hands": {
-    "tint_hex": "#CF9F88"
+    "tint_hex": "#DAAF8E"
   },
   "shoes": {
     "tint_hex": "#000000"

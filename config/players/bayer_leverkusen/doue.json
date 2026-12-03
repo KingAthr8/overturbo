@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 20,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/doue.png",
   "skin": {
-    "tint_hex": "#B58163"
+    "tint_hex": "#BE916A"
   },
   "hair": {
-    "type": "short_3",
+    "type": "dreads_2",
     "tint_hex": "#322E28"
   },
   "gloves": {
-    "tint_hex": "#B58163"
+    "tint_hex": "#BE916A"
   },
   "hands": {
-    "tint_hex": "#B58163"
+    "tint_hex": "#BE916A"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": ""
 }

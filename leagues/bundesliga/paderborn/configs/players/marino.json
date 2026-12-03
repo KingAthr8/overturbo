@@ -1,0 +1,29 @@
+{
+  "player_id": "marino",
+  "player_ident": "marino",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/marino.png",
+  "skin": {
+    "tint_hex": "#C6986D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#C6986D"
+  },
+  "hands": {
+    "tint_hex": "#C6986D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

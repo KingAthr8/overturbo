@@ -1,0 +1,29 @@
+{
+  "player_id": "hein",
+  "player_ident": "hein",
+  "role": "gk",
+  "club_id": "werder_bremen",
+  "kit_id": "gk_home",
+  "number": 35,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/hein.png",
+  "skin": {
+    "tint_hex": "#E6B99A"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#282218"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

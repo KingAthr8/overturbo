@@ -1,0 +1,29 @@
+{
+  "player_id": "grull",
+  "player_ident": "grull",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/grull.png",
+  "skin": {
+    "tint_hex": "#E4B994"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#7F7257"
+  },
+  "gloves": {
+    "tint_hex": "#E4B994"
+  },
+  "hands": {
+    "tint_hex": "#E4B994"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

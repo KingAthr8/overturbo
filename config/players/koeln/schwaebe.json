@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/schwaebe.png",
   "skin": {
-    "tint_hex": "#AE7564"
+    "tint_hex": "#CC9C7B"
   },
   "hair": {
     "type": "short_3",

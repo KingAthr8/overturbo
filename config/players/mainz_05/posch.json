@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 4,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/posch.png",
   "skin": {
-    "tint_hex": "#D9A485"
+    "tint_hex": "#EBC09D"
   },
   "hair": {
-    "type": "part_3",
+    "type": "mid_5",
     "tint_hex": "#3E2D20"
   },
   "gloves": {
-    "tint_hex": "#D9A485"
+    "tint_hex": "#EBC09D"
   },
   "hands": {
-    "tint_hex": "#D9A485"
+    "tint_hex": "#EBC09D"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

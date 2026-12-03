@@ -1,0 +1,30 @@
+{
+  "player_id": "widmer",
+  "player_ident": "widmer",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/widmer.png",
+  "skin": {
+    "tint_hex": "#E2B485"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#443326"
+  },
+  "gloves": {
+    "tint_hex": "#E2B485"
+  },
+  "hands": {
+    "tint_hex": "#E2B485"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

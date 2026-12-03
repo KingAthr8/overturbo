@@ -1,0 +1,30 @@
+{
+  "player_id": "stanisic",
+  "player_ident": "stanisic",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 187,
+  "body_type": "muscular",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/stanisic.png",
+  "skin": {
+    "tint_hex": "#ECBF98"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#453225"
+  },
+  "gloves": {
+    "tint_hex": "#ECBF98"
+  },
+  "hands": {
+    "tint_hex": "#ECBF98"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

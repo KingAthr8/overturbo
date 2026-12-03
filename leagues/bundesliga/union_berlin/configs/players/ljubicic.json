@@ -1,0 +1,29 @@
+{
+  "player_id": "ljubicic",
+  "player_ident": "ljubicic",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/ljubicic.png",
+  "skin": {
+    "tint_hex": "#D9AB7A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2E2517"
+  },
+  "gloves": {
+    "tint_hex": "#D9AB7A"
+  },
+  "hands": {
+    "tint_hex": "#D9AB7A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

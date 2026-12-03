@@ -1,0 +1,29 @@
+{
+  "player_id": "cardozo",
+  "player_ident": "cardozo",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/cardozo.png",
+  "skin": {
+    "tint_hex": "#CEA179"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#CEA179"
+  },
+  "hands": {
+    "tint_hex": "#CEA179"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

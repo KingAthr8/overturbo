@@ -1,0 +1,29 @@
+{
+  "player_id": "sebulonsen",
+  "player_ident": "sebulonsen",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 187,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/sebulonsen.png",
+  "skin": {
+    "tint_hex": "#E0B19C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#463324"
+  },
+  "gloves": {
+    "tint_hex": "#E0B19C"
+  },
+  "hands": {
+    "tint_hex": "#E0B19C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

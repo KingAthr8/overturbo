@@ -1,0 +1,29 @@
+{
+  "player_id": "vagnoman",
+  "player_ident": "vagnoman",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/vagnoman.png",
+  "skin": {
+    "tint_hex": "#D2A371"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#25221E"
+  },
+  "gloves": {
+    "tint_hex": "#D2A371"
+  },
+  "hands": {
+    "tint_hex": "#D2A371"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

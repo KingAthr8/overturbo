@@ -1,0 +1,29 @@
+{
+  "player_id": "assignon",
+  "player_ident": "assignon",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 179,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/assignon.png",
+  "skin": {
+    "tint_hex": "#B2845D"
+  },
+  "hair": {
+    "type": "dreads_2",
+    "tint_hex": "#1F1C1A"
+  },
+  "gloves": {
+    "tint_hex": "#B2845D"
+  },
+  "hands": {
+    "tint_hex": "#B2845D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

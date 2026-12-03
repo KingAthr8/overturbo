@@ -1,0 +1,29 @@
+{
+  "player_id": "klaas",
+  "player_ident": "klaas",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/klaas.png",
+  "skin": {
+    "tint_hex": "#F4C8A0"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#382F23"
+  },
+  "gloves": {
+    "tint_hex": "#F4C8A0"
+  },
+  "hands": {
+    "tint_hex": "#F4C8A0"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

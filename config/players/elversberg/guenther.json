@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 21,
   "height_cm": 181,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/elversberg/guenther.png",
   "skin": {
-    "tint_hex": "#C69581"
+    "tint_hex": "#AB7E68"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#4A3B2D"
   },
   "gloves": {
-    "tint_hex": "#C69581"
+    "tint_hex": "#AB7E68"
   },
   "hands": {
-    "tint_hex": "#C69581"
+    "tint_hex": "#AB7E68"
   },
   "shoes": {
     "tint_hex": "#000000"

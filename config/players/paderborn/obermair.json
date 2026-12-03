@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 182,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/obermair.png",
   "skin": {
-    "tint_hex": "#C8957A"
+    "tint_hex": "#E0B38F"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C8957A"
+    "tint_hex": "#E0B38F"
   },
   "hands": {
-    "tint_hex": "#C8957A"
+    "tint_hex": "#E0B38F"
   },
   "shoes": {
     "tint_hex": "#000000"

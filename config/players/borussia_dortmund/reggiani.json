@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 49,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/reggiani.png",
   "skin": {
-    "tint_hex": "#CC997D"
+    "tint_hex": "#E4B792"
   },
   "hair": {
-    "type": "part_3",
+    "type": "short_3",
     "tint_hex": "#241E19"
   },
   "gloves": {
-    "tint_hex": "#CC997D"
+    "tint_hex": "#E4B792"
   },
   "hands": {
-    "tint_hex": "#CC997D"
+    "tint_hex": "#E4B792"
   },
   "shoes": {
     "tint_hex": "#000000"

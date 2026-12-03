@@ -1,0 +1,29 @@
+{
+  "player_id": "ouedraogo",
+  "player_ident": "ouedraogo",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/ouedraogo.png",
+  "skin": {
+    "tint_hex": "#8D6042"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#181212"
+  },
+  "gloves": {
+    "tint_hex": "#8D6042"
+  },
+  "hands": {
+    "tint_hex": "#8D6042"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

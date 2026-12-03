@@ -11,17 +11,17 @@
   "strong_foot": "right",
   "face_texture": "assets/heads/vfb_stuttgart/fuehrich.png",
   "skin": {
-    "tint_hex": "#F5C8AD"
+    "tint_hex": "#F5C8AC"
   },
   "hair": {
     "type": "quiff_1",
-    "tint_hex": "#735D45"
+    "tint_hex": "#745C46"
   },
   "gloves": {
-    "tint_hex": "#F5C8AD"
+    "tint_hex": "#F5C8AC"
   },
   "hands": {
-    "tint_hex": "#F5C8AD"
+    "tint_hex": "#F5C8AC"
   },
   "shoes": {
     "tint_hex": "#000000"

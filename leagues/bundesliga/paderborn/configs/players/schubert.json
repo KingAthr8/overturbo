@@ -1,0 +1,29 @@
+{
+  "player_id": "schubert",
+  "player_ident": "schubert",
+  "role": "gk",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 189,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/schubert.png",
+  "skin": {
+    "tint_hex": "#D3A88F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#392F20"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

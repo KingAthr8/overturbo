@@ -1,0 +1,29 @@
+{
+  "player_id": "sticker",
+  "player_ident": "sticker",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/sticker.png",
+  "skin": {
+    "tint_hex": "#DEB08E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#352D22"
+  },
+  "gloves": {
+    "tint_hex": "#DEB08E"
+  },
+  "hands": {
+    "tint_hex": "#DEB08E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

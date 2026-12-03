@@ -1,0 +1,29 @@
+{
+  "player_id": "rots",
+  "player_ident": "rots",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/rots.png",
+  "skin": {
+    "tint_hex": "#EACBBF"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#57442D"
+  },
+  "gloves": {
+    "tint_hex": "#EACBBF"
+  },
+  "hands": {
+    "tint_hex": "#EACBBF"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

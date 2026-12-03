@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 9,
   "height_cm": 188,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/kane.png",
   "skin": {
-    "tint_hex": "#D59B83"
+    "tint_hex": "#F0C298"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_3",
     "tint_hex": "#68503B"
   },
   "gloves": {
-    "tint_hex": "#D59B83"
+    "tint_hex": "#F0C298"
   },
   "hands": {
-    "tint_hex": "#D59B83"
+    "tint_hex": "#F0C298"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

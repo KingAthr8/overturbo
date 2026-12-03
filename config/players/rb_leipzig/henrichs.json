@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 39,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/rb_leipzig/henrichs.png",
   "skin": {
-    "tint_hex": "#92664B"
+    "tint_hex": "#966A47"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#1A1B17"
   },
   "gloves": {
-    "tint_hex": "#92664B"
+    "tint_hex": "#966A47"
   },
   "hands": {
-    "tint_hex": "#92664B"
+    "tint_hex": "#966A47"
   },
   "shoes": {
     "tint_hex": "#000000"

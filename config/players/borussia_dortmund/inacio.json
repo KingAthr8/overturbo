@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 40,
   "height_cm": 176,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/inacio.png",
   "skin": {
-    "tint_hex": "#BE9071"
+    "tint_hex": "#D4A880"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#251C15"
   },
   "gloves": {
-    "tint_hex": "#BE9071"
+    "tint_hex": "#D4A880"
   },
   "hands": {
-    "tint_hex": "#BE9071"
+    "tint_hex": "#D4A880"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": ""
 }

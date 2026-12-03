@@ -1,0 +1,30 @@
+{
+  "player_id": "bischof",
+  "player_ident": "bischof",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/bischof.png",
+  "skin": {
+    "tint_hex": "#9F7454"
+  },
+  "hair": {
+    "type": "mid_5",
+    "tint_hex": "#301E13"
+  },
+  "gloves": {
+    "tint_hex": "#9F7454"
+  },
+  "hands": {
+    "tint_hex": "#9F7454"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

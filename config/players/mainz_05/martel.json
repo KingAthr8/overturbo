@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/martel.png",
   "skin": {
-    "tint_hex": "#C78F76"
+    "tint_hex": "#D4A888"
   },
   "hair": {
-    "type": "part_3",
+    "type": "mid_1",
     "tint_hex": "#191212"
   },
   "gloves": {
-    "tint_hex": "#C78F76"
+    "tint_hex": "#D4A888"
   },
   "hands": {
-    "tint_hex": "#C78F76"
+    "tint_hex": "#D4A888"
   },
   "shoes": {
     "tint_hex": "#000000"

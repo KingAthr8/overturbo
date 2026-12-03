@@ -1,0 +1,30 @@
+{
+  "player_id": "inacio",
+  "player_ident": "inacio",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/inacio.png",
+  "skin": {
+    "tint_hex": "#D4A880"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#251C15"
+  },
+  "gloves": {
+    "tint_hex": "#D4A880"
+  },
+  "hands": {
+    "tint_hex": "#D4A880"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}

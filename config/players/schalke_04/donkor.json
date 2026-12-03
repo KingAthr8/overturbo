@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 30,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/schalke_04/donkor.png",
   "skin": {
-    "tint_hex": "#9F7053"
+    "tint_hex": "#895E42"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#2B2925"
   },
   "gloves": {
-    "tint_hex": "#9F7053"
+    "tint_hex": "#895E42"
   },
   "hands": {
-    "tint_hex": "#9F7053"
+    "tint_hex": "#895E42"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "yamamoto",
+  "player_ident": "yamamoto",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/yamamoto.png",
+  "skin": {
+    "tint_hex": "#C59774"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#151212"
+  },
+  "gloves": {
+    "tint_hex": "#C59774"
+  },
+  "hands": {
+    "tint_hex": "#C59774"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "capaldo",
+  "player_ident": "capaldo",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 24,
+  "height_cm": 177,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/capaldo.png",
+  "skin": {
+    "tint_hex": "#D9AD8B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#181715"
+  },
+  "gloves": {
+    "tint_hex": "#D9AD8B"
+  },
+  "hands": {
+    "tint_hex": "#D9AD8B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

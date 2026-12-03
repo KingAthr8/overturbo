@@ -1,0 +1,29 @@
+{
+  "player_id": "moerstedt",
+  "player_ident": "moerstedt",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 194,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/moerstedt.png",
+  "skin": {
+    "tint_hex": "#A78968"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#54462D"
+  },
+  "gloves": {
+    "tint_hex": "#A78968"
+  },
+  "hands": {
+    "tint_hex": "#A78968"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/wolf.png",
   "skin": {
-    "tint_hex": "#C18D7D"
+    "tint_hex": "#D1A27F"
   },
   "hair": {
     "type": "short_1",
     "tint_hex": "#6B5341"
   },
   "gloves": {
-    "tint_hex": "#C18D7D"
+    "tint_hex": "#D1A27F"
   },
   "hands": {
-    "tint_hex": "#C18D7D"
+    "tint_hex": "#D1A27F"
   },
   "shoes": {
     "tint_hex": "#000000"

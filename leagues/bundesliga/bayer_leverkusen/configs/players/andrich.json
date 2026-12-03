@@ -1,0 +1,30 @@
+{
+  "player_id": "andrich",
+  "player_ident": "andrich",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/andrich.png",
+  "skin": {
+    "tint_hex": "#DFB28B"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#443A2E"
+  },
+  "gloves": {
+    "tint_hex": "#DFB28B"
+  },
+  "hands": {
+    "tint_hex": "#DFB28B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}

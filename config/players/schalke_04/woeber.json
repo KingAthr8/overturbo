@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 39,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/schalke_04/woeber.png",
   "skin": {
-    "tint_hex": "#C89383"
+    "tint_hex": "#D6A88D"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#27231D"
   },
   "gloves": {
-    "tint_hex": "#C89383"
+    "tint_hex": "#D6A88D"
   },
   "hands": {
-    "tint_hex": "#C89383"
+    "tint_hex": "#D6A88D"
   },
   "shoes": {
     "tint_hex": "#000000"

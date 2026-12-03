@@ -1,0 +1,29 @@
+{
+  "player_id": "lokonga",
+  "player_ident": "lokonga",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/lokonga.png",
+  "skin": {
+    "tint_hex": "#62564E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#62564E"
+  },
+  "hands": {
+    "tint_hex": "#62564E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

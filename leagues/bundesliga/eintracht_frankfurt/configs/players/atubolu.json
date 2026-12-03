@@ -1,0 +1,29 @@
+{
+  "player_id": "atubolu",
+  "player_ident": "atubolu",
+  "role": "gk",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/atubolu.png",
+  "skin": {
+    "tint_hex": "#C1936C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1E1D1C"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

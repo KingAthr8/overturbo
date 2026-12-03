@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 4,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/tsg_hoffenheim/dulic.png",
   "skin": {
-    "tint_hex": "#CA9F7B"
+    "tint_hex": "#DDB386"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#CA9F7B"
+    "tint_hex": "#DDB386"
   },
   "hands": {
-    "tint_hex": "#CA9F7B"
+    "tint_hex": "#DDB386"
   },
   "shoes": {
     "tint_hex": "#000000"

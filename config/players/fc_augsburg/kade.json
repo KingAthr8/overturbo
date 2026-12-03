@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 30,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/kade.png",
   "skin": {
-    "tint_hex": "#C29A91"
+    "tint_hex": "#DFB9AF"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#604E3F"
   },
   "gloves": {
-    "tint_hex": "#C29A91"
+    "tint_hex": "#DFB9AF"
   },
   "hands": {
-    "tint_hex": "#C29A91"
+    "tint_hex": "#DFB9AF"
   },
   "shoes": {
     "tint_hex": "#000000"

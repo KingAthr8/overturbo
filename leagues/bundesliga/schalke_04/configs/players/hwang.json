@@ -1,0 +1,29 @@
+{
+  "player_id": "hwang",
+  "player_ident": "hwang",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 177,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/hwang.png",
+  "skin": {
+    "tint_hex": "#D6A480"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151213"
+  },
+  "gloves": {
+    "tint_hex": "#D6A480"
+  },
+  "hands": {
+    "tint_hex": "#D6A480"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

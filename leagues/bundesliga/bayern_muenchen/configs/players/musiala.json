@@ -1,0 +1,30 @@
+{
+  "player_id": "musiala",
+  "player_ident": "musiala",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 10,
+  "height_cm": 186,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/musiala.png",
+  "skin": {
+    "tint_hex": "#CC9E78"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#CC9E78"
+  },
+  "hands": {
+    "tint_hex": "#CC9E78"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

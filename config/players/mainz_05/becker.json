@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/becker.png",
   "skin": {
-    "tint_hex": "#644232"
+    "tint_hex": "#6B483A"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#644232"
+    "tint_hex": "#6B483A"
   },
   "hands": {
-    "tint_hex": "#644232"
+    "tint_hex": "#6B483A"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

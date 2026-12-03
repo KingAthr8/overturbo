@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 32,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/eickel.png",
   "skin": {
-    "tint_hex": "#D5A293"
+    "tint_hex": "#937757"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#6F5E41"
   },
   "gloves": {
-    "tint_hex": "#D5A293"
+    "tint_hex": "#937757"
   },
   "hands": {
-    "tint_hex": "#D5A293"
+    "tint_hex": "#937757"
   },
   "shoes": {
     "tint_hex": "#000000"

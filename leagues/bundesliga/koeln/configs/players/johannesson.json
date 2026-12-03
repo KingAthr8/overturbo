@@ -1,0 +1,29 @@
+{
+  "player_id": "johannesson",
+  "player_ident": "johannesson",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/johannesson.png",
+  "skin": {
+    "tint_hex": "#876151"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#261B13"
+  },
+  "gloves": {
+    "tint_hex": "#876151"
+  },
+  "hands": {
+    "tint_hex": "#876151"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

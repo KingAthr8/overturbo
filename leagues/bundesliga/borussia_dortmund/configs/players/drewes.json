@@ -1,0 +1,29 @@
+{
+  "player_id": "drewes",
+  "player_ident": "drewes",
+  "role": "gk",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 194,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/drewes.png",
+  "skin": {
+    "tint_hex": "#DEB29A"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#2D2520"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

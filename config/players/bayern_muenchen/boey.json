@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/boey.png",
   "skin": {
-    "tint_hex": "#A46A50"
+    "tint_hex": "#A07253"
   },
   "hair": {
-    "type": "short_3",
+    "type": "dreads_1",
     "tint_hex": "#25201D"
   },
   "gloves": {
-    "tint_hex": "#A46A50"
+    "tint_hex": "#A07253"
   },
   "hands": {
-    "tint_hex": "#A46A50"
+    "tint_hex": "#A07253"
   },
   "shoes": {
     "tint_hex": "#000000"

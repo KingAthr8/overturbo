@@ -1,0 +1,30 @@
+{
+  "player_id": "sano",
+  "player_ident": "sano",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/sano.png",
+  "skin": {
+    "tint_hex": "#C2946C"
+  },
+  "hair": {
+    "type": "mid_5",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#C2946C"
+  },
+  "hands": {
+    "tint_hex": "#C2946C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

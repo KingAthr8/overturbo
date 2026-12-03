@@ -1,0 +1,29 @@
+{
+  "player_id": "backhaus",
+  "player_ident": "backhaus",
+  "role": "gk",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 194,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/backhaus.png",
+  "skin": {
+    "tint_hex": "#D8A986"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#25221F"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

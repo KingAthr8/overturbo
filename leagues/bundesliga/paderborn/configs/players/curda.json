@@ -1,0 +1,29 @@
+{
+  "player_id": "curda",
+  "player_ident": "curda",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/curda.png",
+  "skin": {
+    "tint_hex": "#E0B494"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#533C26"
+  },
+  "gloves": {
+    "tint_hex": "#E0B494"
+  },
+  "hands": {
+    "tint_hex": "#E0B494"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

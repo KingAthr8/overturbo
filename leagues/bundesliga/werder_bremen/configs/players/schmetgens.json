@@ -1,0 +1,29 @@
+{
+  "player_id": "schmetgens",
+  "player_ident": "schmetgens",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 33,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/schmetgens.png",
+  "skin": {
+    "tint_hex": "#8A6E56"
+  },
+  "hair": {
+    "type": "mid_4",
+    "tint_hex": "#2E281D"
+  },
+  "gloves": {
+    "tint_hex": "#8A6E56"
+  },
+  "hands": {
+    "tint_hex": "#8A6E56"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

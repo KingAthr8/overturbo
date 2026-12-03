@@ -1,0 +1,29 @@
+{
+  "player_id": "jatta",
+  "player_ident": "jatta",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/jatta.png",
+  "skin": {
+    "tint_hex": "#5B5048"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#5B5048"
+  },
+  "hands": {
+    "tint_hex": "#5B5048"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

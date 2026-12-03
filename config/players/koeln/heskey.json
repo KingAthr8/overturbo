@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 11,
   "height_cm": 184,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/heskey.png",
   "skin": {
-    "tint_hex": "#825A41"
+    "tint_hex": "#714D38"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#181816"
   },
   "gloves": {
-    "tint_hex": "#825A41"
+    "tint_hex": "#714D38"
   },
   "hands": {
-    "tint_hex": "#825A41"
+    "tint_hex": "#714D38"
   },
   "shoes": {
     "tint_hex": "#000000"

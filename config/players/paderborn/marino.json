@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 30,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/marino.png",
   "skin": {
-    "tint_hex": "#BC8065"
+    "tint_hex": "#C6986D"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#131212"
   },
   "gloves": {
-    "tint_hex": "#BC8065"
+    "tint_hex": "#C6986D"
   },
   "hands": {
-    "tint_hex": "#BC8065"
+    "tint_hex": "#C6986D"
   },
   "shoes": {
     "tint_hex": "#000000"

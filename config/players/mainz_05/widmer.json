@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 30,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/widmer.png",
   "skin": {
-    "tint_hex": "#CF9775"
+    "tint_hex": "#E2B485"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_3",
     "tint_hex": "#443326"
   },
   "gloves": {
-    "tint_hex": "#CF9775"
+    "tint_hex": "#E2B485"
   },
   "hands": {
-    "tint_hex": "#CF9775"
+    "tint_hex": "#E2B485"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

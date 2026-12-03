@@ -1,0 +1,29 @@
+{
+  "player_id": "stange",
+  "player_ident": "stange",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 187,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/stange.png",
+  "skin": {
+    "tint_hex": "#BB8F80"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#231D14"
+  },
+  "gloves": {
+    "tint_hex": "#BB8F80"
+  },
+  "hands": {
+    "tint_hex": "#BB8F80"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

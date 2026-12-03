@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 10,
   "height_cm": 193,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/schalke_04/dzeko.png",
   "skin": {
-    "tint_hex": "#D6A087"
+    "tint_hex": "#DAAD87"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#453A2D"
   },
   "gloves": {
-    "tint_hex": "#D6A087"
+    "tint_hex": "#DAAD87"
   },
   "hands": {
-    "tint_hex": "#D6A087"
+    "tint_hex": "#DAAD87"
   },
   "shoes": {
     "tint_hex": "#000000"

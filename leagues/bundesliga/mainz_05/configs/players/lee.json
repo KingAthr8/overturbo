@@ -1,0 +1,30 @@
+{
+  "player_id": "lee",
+  "player_ident": "lee",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/lee.png",
+  "skin": {
+    "tint_hex": "#996D51"
+  },
+  "hair": {
+    "type": "mid_5",
+    "tint_hex": "#131212"
+  },
+  "gloves": {
+    "tint_hex": "#996D51"
+  },
+  "hands": {
+    "tint_hex": "#996D51"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

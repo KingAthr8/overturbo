@@ -1,0 +1,29 @@
+{
+  "player_id": "friedrich",
+  "player_ident": "friedrich",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 38,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/friedrich.png",
+  "skin": {
+    "tint_hex": "#625145"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#161212"
+  },
+  "gloves": {
+    "tint_hex": "#625145"
+  },
+  "hands": {
+    "tint_hex": "#625145"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

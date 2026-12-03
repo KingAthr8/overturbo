@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 6,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/baack.png",
   "skin": {
-    "tint_hex": "#C9987E"
+    "tint_hex": "#D5A985"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#181613"
   },
   "gloves": {
-    "tint_hex": "#C9987E"
+    "tint_hex": "#D5A985"
   },
   "hands": {
-    "tint_hex": "#C9987E"
+    "tint_hex": "#D5A985"
   },
   "shoes": {
     "tint_hex": "#000000"

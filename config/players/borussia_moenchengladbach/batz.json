@@ -6,15 +6,16 @@
   "kit_id": "home",
   "number": 33,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/borussia_moenchengladbach/batz.png",
   "skin": {
-    "tint_hex": "#C7967E"
+    "tint_hex": "#DCB090"
   },
   "hair": {
     "type": "part_3",
-    "tint_hex": "#271D15"
+    "tint_hex": "#281D15"
   },
   "gloves": {
     "tint_hex": "#000000"

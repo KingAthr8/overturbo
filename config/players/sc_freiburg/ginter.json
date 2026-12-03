@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 28,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/sc_freiburg/ginter.png",
   "skin": {
-    "tint_hex": "#C1897A"
+    "tint_hex": "#E1B69A"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#3E322A"
   },
   "gloves": {
-    "tint_hex": "#C1897A"
+    "tint_hex": "#E1B69A"
   },
   "hands": {
-    "tint_hex": "#C1897A"
+    "tint_hex": "#E1B69A"
   },
   "shoes": {
     "tint_hex": "#000000"

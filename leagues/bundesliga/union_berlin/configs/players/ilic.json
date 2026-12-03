@@ -1,0 +1,29 @@
+{
+  "player_id": "ilic",
+  "player_ident": "ilic",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 189,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/ilic.png",
+  "skin": {
+    "tint_hex": "#E2B497"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#251E19"
+  },
+  "gloves": {
+    "tint_hex": "#E2B497"
+  },
+  "hands": {
+    "tint_hex": "#E2B497"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

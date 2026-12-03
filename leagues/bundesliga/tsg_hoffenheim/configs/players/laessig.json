@@ -1,0 +1,29 @@
+{
+  "player_id": "laessig",
+  "player_ident": "laessig",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/laessig.png",
+  "skin": {
+    "tint_hex": "#F2C6B7"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#4E4136"
+  },
+  "gloves": {
+    "tint_hex": "#F2C6B7"
+  },
+  "hands": {
+    "tint_hex": "#F2C6B7"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

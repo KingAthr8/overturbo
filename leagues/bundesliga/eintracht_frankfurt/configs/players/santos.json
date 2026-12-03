@@ -1,0 +1,29 @@
+{
+  "player_id": "santos",
+  "player_ident": "santos",
+  "role": "gk",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 196,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/santos.png",
+  "skin": {
+    "tint_hex": "#81563A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,92 @@
+{
+  "club_id": "schalke_04",
+  "display_name": "FC Schalke 04",
+  "stadium_colors": {
+    "primary": "#004D9D",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#004D9D",
+      "shorts": "#FFFFFF",
+      "socks": "#004D9D",
+      "numbers_color": "white",
+      "club_badge": "schalke_04",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#004D9D",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#004D9D",
+      "socks": "#FFFFFF",
+      "numbers_color": "blue",
+      "club_badge": "schalke_04",
+      "shirt_pattern": "contrast_sleeves",
+      "sleeve_color": "#004D9D",
+      "trim_color": "#004D9D",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#004D9D",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk": {
+      "shirt": "#00E676",
+      "shorts": "#00E676",
+      "socks": "#00E676",
+      "numbers_color": "black",
+      "club_badge": "schalke_04",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk_away": {
+      "shirt": "#212121",
+      "shorts": "#212121",
+      "socks": "#212121",
+      "numbers_color": "white",
+      "club_badge": "schalke_04",
+      "shirt_pattern": "solid",
+      "trim_color": "#004D9D",
+      "shorts_trim": "#004D9D",
+      "socks_trim": "#004D9D",
+      "captain_armband": "#004D9D"
+    }
+  },
+  "squad": {
+    "formation": "5-3-3",
+    "gk": "karius",
+    "defense": [
+      "ayhan",
+      "becker",
+      "gantenbein",
+      "katic",
+      "kurucay"
+    ],
+    "midfield": [
+      "faouzi",
+      "karaman",
+      "tanaka"
+    ],
+    "attack": [
+      "ljubicic",
+      "ebimbe",
+      "adamu"
+    ]
+  },
+  "roster": {
+    "gk": "karius",
+    "match_squad_gk": [
+      "karius"
+    ],
+    "captain": "karaman"
+  },
+  "badge_shape": "circle",
+  "badge_code": "S04",
+  "founding_year": "1904",
+  "stars": 0,
+  "captain": "karaman"
+}

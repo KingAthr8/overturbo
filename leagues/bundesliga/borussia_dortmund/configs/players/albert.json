@@ -1,0 +1,29 @@
+{
+  "player_id": "albert",
+  "player_ident": "albert",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 41,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/albert.png",
+  "skin": {
+    "tint_hex": "#A87C58"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#A87C58"
+  },
+  "hands": {
+    "tint_hex": "#A87C58"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

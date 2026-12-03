@@ -1,0 +1,29 @@
+{
+  "player_id": "baku",
+  "player_ident": "baku",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/baku.png",
+  "skin": {
+    "tint_hex": "#6E4D3B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#6E4D3B"
+  },
+  "hands": {
+    "tint_hex": "#6E4D3B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

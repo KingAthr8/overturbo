@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 177,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/tsg_hoffenheim/kramaric.png",
   "skin": {
-    "tint_hex": "#C8907E"
+    "tint_hex": "#E5B88D"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#141212"
   },
   "gloves": {
-    "tint_hex": "#C8907E"
+    "tint_hex": "#E5B88D"
   },
   "hands": {
-    "tint_hex": "#C8907E"
+    "tint_hex": "#E5B88D"
   },
   "shoes": {
     "tint_hex": "#000000"

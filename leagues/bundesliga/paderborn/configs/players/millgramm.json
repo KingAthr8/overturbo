@@ -1,0 +1,29 @@
+{
+  "player_id": "millgramm",
+  "player_ident": "millgramm",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 175,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/millgramm.png",
+  "skin": {
+    "tint_hex": "#DEB18C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#362D23"
+  },
+  "gloves": {
+    "tint_hex": "#DEB18C"
+  },
+  "hands": {
+    "tint_hex": "#DEB18C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

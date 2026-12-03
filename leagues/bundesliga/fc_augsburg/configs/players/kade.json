@@ -1,0 +1,29 @@
+{
+  "player_id": "kade",
+  "player_ident": "kade",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/kade.png",
+  "skin": {
+    "tint_hex": "#DFB9AF"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#604E3F"
+  },
+  "gloves": {
+    "tint_hex": "#DFB9AF"
+  },
+  "hands": {
+    "tint_hex": "#DFB9AF"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

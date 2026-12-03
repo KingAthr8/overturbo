@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 6,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/sc_freiburg/osterhage.png",
   "skin": {
-    "tint_hex": "#C78B7C"
+    "tint_hex": "#E5B798"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#463427"
   },
   "gloves": {
-    "tint_hex": "#C78B7C"
+    "tint_hex": "#E5B798"
   },
   "hands": {
-    "tint_hex": "#C78B7C"
+    "tint_hex": "#E5B798"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "castaneda",
+  "player_ident": "castaneda",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 5,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/castaneda.png",
+  "skin": {
+    "tint_hex": "#BF9266"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#BF9266"
+  },
+  "hands": {
+    "tint_hex": "#BF9266"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

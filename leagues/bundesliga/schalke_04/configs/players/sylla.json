@@ -1,0 +1,29 @@
+{
+  "player_id": "sylla",
+  "player_ident": "sylla",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/sylla.png",
+  "skin": {
+    "tint_hex": "#6B4E3E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#171918"
+  },
+  "gloves": {
+    "tint_hex": "#6B4E3E"
+  },
+  "hands": {
+    "tint_hex": "#6B4E3E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "bah",
+  "player_ident": "bah",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 35,
+  "height_cm": 195,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/bah.png",
+  "skin": {
+    "tint_hex": "#685042"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#685042"
+  },
+  "hands": {
+    "tint_hex": "#685042"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

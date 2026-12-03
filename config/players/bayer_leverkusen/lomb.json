@@ -6,14 +6,15 @@
   "kit_id": "home",
   "number": 36,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/lomb.png",
   "skin": {
-    "tint_hex": "#D3A691"
+    "tint_hex": "#E3BA9D"
   },
   "hair": {
-    "type": "short_1",
+    "type": "bald",
     "tint_hex": "#9F8475"
   },
   "gloves": {

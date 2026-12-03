@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 29,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/lippmann.png",
   "skin": {
-    "tint_hex": "#BC8D71"
+    "tint_hex": "#D9AC84"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#56442E"
   },
   "gloves": {
-    "tint_hex": "#BC8D71"
+    "tint_hex": "#D9AC84"
   },
   "hands": {
-    "tint_hex": "#BC8D71"
+    "tint_hex": "#D9AC84"
   },
   "shoes": {
     "tint_hex": "#000000"

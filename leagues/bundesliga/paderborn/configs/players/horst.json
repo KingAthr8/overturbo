@@ -1,0 +1,29 @@
+{
+  "player_id": "horst",
+  "player_ident": "horst",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/horst.png",
+  "skin": {
+    "tint_hex": "#ECC9B3"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#362F25"
+  },
+  "gloves": {
+    "tint_hex": "#ECC9B3"
+  },
+  "hands": {
+    "tint_hex": "#ECC9B3"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

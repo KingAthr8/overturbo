@@ -1,0 +1,29 @@
+{
+  "player_id": "koemuer",
+  "player_ident": "koemuer",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 10,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/koemuer.png",
+  "skin": {
+    "tint_hex": "#D9AE95"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#D9AE95"
+  },
+  "hands": {
+    "tint_hex": "#D9AE95"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

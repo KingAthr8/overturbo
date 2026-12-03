@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 18,
   "height_cm": 192,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/breithaupt.png",
   "skin": {
-    "tint_hex": "#C09285"
+    "tint_hex": "#C69979"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#58402C"
   },
   "gloves": {
-    "tint_hex": "#C09285"
+    "tint_hex": "#C69979"
   },
   "hands": {
-    "tint_hex": "#C09285"
+    "tint_hex": "#C69979"
   },
   "shoes": {
     "tint_hex": "#000000"

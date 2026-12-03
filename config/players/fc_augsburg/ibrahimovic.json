@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 21,
   "height_cm": 176,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/ibrahimovic.png",
   "skin": {
-    "tint_hex": "#B38875"
+    "tint_hex": "#C79A80"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#191916"
   },
   "gloves": {
-    "tint_hex": "#B38875"
+    "tint_hex": "#C79A80"
   },
   "hands": {
-    "tint_hex": "#B38875"
+    "tint_hex": "#C79A80"
   },
   "shoes": {
     "tint_hex": "#000000"

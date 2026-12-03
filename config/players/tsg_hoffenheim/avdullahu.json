@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 7,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/tsg_hoffenheim/avdullahu.png",
   "skin": {
-    "tint_hex": "#CC9D8A"
+    "tint_hex": "#F6C9A8"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#CC9D8A"
+    "tint_hex": "#F6C9A8"
   },
   "hands": {
-    "tint_hex": "#CC9D8A"
+    "tint_hex": "#F6C9A8"
   },
   "shoes": {
     "tint_hex": "#000000"

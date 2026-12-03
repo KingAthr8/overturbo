@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 170,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/mwene.png",
   "skin": {
-    "tint_hex": "#A36C4A"
+    "tint_hex": "#A67750"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_2",
     "tint_hex": "#151212"
   },
   "gloves": {
-    "tint_hex": "#A36C4A"
+    "tint_hex": "#A67750"
   },
   "hands": {
-    "tint_hex": "#A36C4A"
+    "tint_hex": "#A67750"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

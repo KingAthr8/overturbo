@@ -1,0 +1,30 @@
+{
+  "player_id": "oermann",
+  "player_ident": "oermann",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 187,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/oermann.png",
+  "skin": {
+    "tint_hex": "#E8B994"
+  },
+  "hair": {
+    "type": "quiff_5",
+    "tint_hex": "#2A241E"
+  },
+  "gloves": {
+    "tint_hex": "#E8B994"
+  },
+  "hands": {
+    "tint_hex": "#E8B994"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

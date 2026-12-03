@@ -1,0 +1,29 @@
+{
+  "player_id": "gantenbein",
+  "player_ident": "gantenbein",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/gantenbein.png",
+  "skin": {
+    "tint_hex": "#EDC5A6"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#EDC5A6"
+  },
+  "hands": {
+    "tint_hex": "#EDC5A6"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

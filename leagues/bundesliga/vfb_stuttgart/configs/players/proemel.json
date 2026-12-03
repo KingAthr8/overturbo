@@ -1,0 +1,29 @@
+{
+  "player_id": "proemel",
+  "player_ident": "proemel",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 184,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/proemel.png",
+  "skin": {
+    "tint_hex": "#E8B790"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#614C3A"
+  },
+  "gloves": {
+    "tint_hex": "#E8B790"
+  },
+  "hands": {
+    "tint_hex": "#E8B790"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

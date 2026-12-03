@@ -1,0 +1,30 @@
+{
+  "player_id": "medina",
+  "player_ident": "medina",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/medina.png",
+  "skin": {
+    "tint_hex": "#CEA075"
+  },
+  "hair": {
+    "type": "quiff_2",
+    "tint_hex": "#292B29"
+  },
+  "gloves": {
+    "tint_hex": "#CEA075"
+  },
+  "hands": {
+    "tint_hex": "#CEA075"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}

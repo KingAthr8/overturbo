@@ -1,0 +1,29 @@
+{
+  "player_id": "treu",
+  "player_ident": "treu",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 173,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/treu.png",
+  "skin": {
+    "tint_hex": "#A77B65"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#332015"
+  },
+  "gloves": {
+    "tint_hex": "#A77B65"
+  },
+  "hands": {
+    "tint_hex": "#A77B65"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

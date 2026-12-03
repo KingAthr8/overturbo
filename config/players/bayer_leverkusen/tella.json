@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 173,
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/tella.png",
   "skin": {
-    "tint_hex": "#705141"
+    "tint_hex": "#644C40"
   },
   "hair": {
-    "type": "part_3",
+    "type": "afro_2",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#705141"
+    "tint_hex": "#644C40"
   },
   "hands": {
-    "tint_hex": "#705141"
+    "tint_hex": "#644C40"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

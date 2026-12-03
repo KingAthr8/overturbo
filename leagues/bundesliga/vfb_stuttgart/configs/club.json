@@ -1,0 +1,141 @@
+{
+  "club_id": "vfb_stuttgart",
+  "display_name": "VfB Stuttgart",
+  "stadium_colors": {
+    "primary": "#E30613",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FFFFFF",
+      "shirt_pattern": "chest_ring",
+      "shirt_secondary": "#E30613",
+      "trim_color": "#E30613",
+      "ring_y": 0.52,
+      "ring_height": 0.16,
+      "back_number_patch": 1.0,
+      "shorts": "#FFFFFF",
+      "shorts_trim": "#E30613",
+      "socks": "#FFFFFF",
+      "socks_trim": "#E30613",
+      "numbers_color": "black",
+      "club_badge": "vfb_stuttgart",
+      "captain_armband": "#E30613"
+    },
+    "away": {
+      "shirt": "#E30613",
+      "shirt_pattern": "chest_ring",
+      "shirt_secondary": "#FFFFFF",
+      "trim_color": "#FFFFFF",
+      "ring_y": 0.52,
+      "ring_height": 0.16,
+      "back_number_patch": 1.0,
+      "shorts": "#E30613",
+      "shorts_trim": "#FFFFFF",
+      "socks": "#E30613",
+      "socks_trim": "#FFFFFF",
+      "numbers_color": "white",
+      "club_badge": "vfb_stuttgart",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk": {
+      "shirt": "#D4FF00",
+      "shorts": "#D4FF00",
+      "socks": "#D4FF00",
+      "numbers_color": "black",
+      "club_badge": "vfb_stuttgart",
+      "captain_armband": "#E30613"
+    },
+    "gk_away": {
+      "shirt": "#00A859",
+      "shorts": "#00A859",
+      "socks": "#00A859",
+      "numbers_color": "white",
+      "club_badge": "vfb_stuttgart",
+      "captain_armband": "#FFFFFF"
+    }
+  },
+  "roster": {
+    "gk": "bredlow",
+    "freekick_taker": "stiller",
+    "penalty_taker": "undav",
+    "field_players": [
+      "al_dakhil",
+      "assignon",
+      "bouanani",
+      "chabot",
+      "demirovic",
+      "el_khannouss",
+      "fuehrich",
+      "hendriks",
+      "jeltsch",
+      "karazor",
+      "leweling",
+      "mittelstaedt",
+      "pejcinovic",
+      "stergiou",
+      "stiller",
+      "undav",
+      "vagnoman",
+      "zagadou"
+    ],
+    "goalkeepers": [
+      "bredlow",
+      "seimen"
+    ],
+    "defenders": [
+      "mittelstaedt",
+      "chabot",
+      "zagadou",
+      "vagnoman",
+      "assignon",
+      "al_dakhil",
+      "hendriks",
+      "stergiou",
+      "jeltsch"
+    ],
+    "midfielders": [
+      "stiller",
+      "karazor",
+      "fuehrich",
+      "el_khannouss",
+      "leweling"
+    ],
+    "attackers": [
+      "undav",
+      "demirovic",
+      "bouanani",
+      "pejcinovic"
+    ],
+    "match_squad_gk": [
+      "bredlow",
+      "seimen"
+    ],
+    "captain": "karazor"
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "bredlow",
+    "defense": [
+      "vagnoman",
+      "chabot",
+      "zagadou",
+      "mittelstaedt"
+    ],
+    "midfield": [
+      "stiller",
+      "karazor",
+      "fuehrich"
+    ],
+    "attack": [
+      "leweling",
+      "undav",
+      "demirovic"
+    ]
+  },
+  "badge_shape": "shield",
+  "badge_code": "VFB",
+  "founding_year": "1893",
+  "stars": 1,
+  "captain": "karazor"
+}

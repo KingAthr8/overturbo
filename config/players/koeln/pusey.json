@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 22,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/pusey.png",
   "skin": {
-    "tint_hex": "#B9856B"
+    "tint_hex": "#CDA074"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#B9856B"
+    "tint_hex": "#CDA074"
   },
   "hands": {
-    "tint_hex": "#B9856B"
+    "tint_hex": "#CDA074"
   },
   "shoes": {
     "tint_hex": "#000000"

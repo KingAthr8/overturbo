@@ -1,0 +1,29 @@
+{
+  "player_id": "lomb",
+  "player_ident": "lomb",
+  "role": "gk",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 36,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/lomb.png",
+  "skin": {
+    "tint_hex": "#E3BA9D"
+  },
+  "hair": {
+    "type": "bald",
+    "tint_hex": "#9F8475"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

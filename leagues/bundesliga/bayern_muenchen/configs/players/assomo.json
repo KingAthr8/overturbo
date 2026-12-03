@@ -1,0 +1,29 @@
+{
+  "player_id": "assomo",
+  "player_ident": "assomo",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/assomo.png",
+  "skin": {
+    "tint_hex": "#846256"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#181512"
+  },
+  "gloves": {
+    "tint_hex": "#846256"
+  },
+  "hands": {
+    "tint_hex": "#846256"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

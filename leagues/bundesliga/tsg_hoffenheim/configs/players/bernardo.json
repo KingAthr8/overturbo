@@ -1,0 +1,29 @@
+{
+  "player_id": "bernardo",
+  "player_ident": "bernardo",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 13,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/bernardo.png",
+  "skin": {
+    "tint_hex": "#845A3C"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#845A3C"
+  },
+  "hands": {
+    "tint_hex": "#845A3C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 20,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/ruoppi.png",
   "skin": {
-    "tint_hex": "#D7A48C"
+    "tint_hex": "#E6BC9F"
   },
   "hair": {
-    "type": "short_1",
+    "type": "mid_5",
     "tint_hex": "#95704D"
   },
   "gloves": {
-    "tint_hex": "#D7A48C"
+    "tint_hex": "#E6BC9F"
   },
   "hands": {
-    "tint_hex": "#D7A48C"
+    "tint_hex": "#E6BC9F"
   },
   "shoes": {
     "tint_hex": "#000000"

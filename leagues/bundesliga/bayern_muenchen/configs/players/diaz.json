@@ -1,0 +1,30 @@
+{
+  "player_id": "diaz",
+  "player_ident": "diaz",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/diaz.png",
+  "skin": {
+    "tint_hex": "#D8A881"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#6C6C61"
+  },
+  "gloves": {
+    "tint_hex": "#D8A881"
+  },
+  "hands": {
+    "tint_hex": "#D8A881"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

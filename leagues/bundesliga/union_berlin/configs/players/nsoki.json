@@ -1,0 +1,29 @@
+{
+  "player_id": "nsoki",
+  "player_ident": "nsoki",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 34,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/nsoki.png",
+  "skin": {
+    "tint_hex": "#6D5A52"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#6D5A52"
+  },
+  "hands": {
+    "tint_hex": "#6D5A52"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "porath",
+  "player_ident": "porath",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/porath.png",
+  "skin": {
+    "tint_hex": "#D3A883"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#59472E"
+  },
+  "gloves": {
+    "tint_hex": "#D3A883"
+  },
+  "hands": {
+    "tint_hex": "#D3A883"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

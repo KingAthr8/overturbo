@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 9,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/tietz.png",
   "skin": {
-    "tint_hex": "#C88B73"
+    "tint_hex": "#D6A782"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#675A48"
   },
   "gloves": {
-    "tint_hex": "#C88B73"
+    "tint_hex": "#D6A782"
   },
   "hands": {
-    "tint_hex": "#C88B73"
+    "tint_hex": "#D6A782"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

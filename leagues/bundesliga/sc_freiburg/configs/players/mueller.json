@@ -1,0 +1,29 @@
+{
+  "player_id": "mueller",
+  "player_ident": "mueller",
+  "role": "gk",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/mueller.png",
+  "skin": {
+    "tint_hex": "#ECC0A8"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#4F3F32"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

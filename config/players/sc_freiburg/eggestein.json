@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/sc_freiburg/eggestein.png",
   "skin": {
-    "tint_hex": "#BD856F"
+    "tint_hex": "#E9BD9B"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#271B14"
   },
   "gloves": {
-    "tint_hex": "#BD856F"
+    "tint_hex": "#E9BD9B"
   },
   "hands": {
-    "tint_hex": "#BD856F"
+    "tint_hex": "#E9BD9B"
   },
   "shoes": {
     "tint_hex": "#000000"

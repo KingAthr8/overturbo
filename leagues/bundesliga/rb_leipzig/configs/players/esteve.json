@@ -1,0 +1,29 @@
+{
+  "player_id": "esteve",
+  "player_ident": "esteve",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/esteve.png",
+  "skin": {
+    "tint_hex": "#C89B6E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C89B6E"
+  },
+  "hands": {
+    "tint_hex": "#C89B6E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

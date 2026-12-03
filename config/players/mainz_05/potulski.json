@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 48,
   "height_cm": 195,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/potulski.png",
   "skin": {
-    "tint_hex": "#D4A28B"
+    "tint_hex": "#E2B58C"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_5",
     "tint_hex": "#594432"
   },
   "gloves": {
-    "tint_hex": "#D4A28B"
+    "tint_hex": "#E2B58C"
   },
   "hands": {
-    "tint_hex": "#D4A28B"
+    "tint_hex": "#E2B58C"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": ""
 }

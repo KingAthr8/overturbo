@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 7,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/bellingham.png",
   "skin": {
-    "tint_hex": "#AD7B64"
+    "tint_hex": "#B78A68"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#131212"
   },
   "gloves": {
-    "tint_hex": "#AD7B64"
+    "tint_hex": "#B78A68"
   },
   "hands": {
-    "tint_hex": "#AD7B64"
+    "tint_hex": "#B78A68"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

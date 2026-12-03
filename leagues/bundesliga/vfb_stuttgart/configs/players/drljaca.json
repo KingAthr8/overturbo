@@ -1,0 +1,29 @@
+{
+  "player_id": "drljaca",
+  "player_ident": "drljaca",
+  "role": "gk",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 46,
+  "height_cm": 193,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/drljaca.png",
+  "skin": {
+    "tint_hex": "#EEC096"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1F1913"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

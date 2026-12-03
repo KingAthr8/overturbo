@@ -1,0 +1,29 @@
+{
+  "player_id": "moore",
+  "player_ident": "moore",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/moore.png",
+  "skin": {
+    "tint_hex": "#DCB69D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#271D12"
+  },
+  "gloves": {
+    "tint_hex": "#DCB69D"
+  },
+  "hands": {
+    "tint_hex": "#DCB69D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

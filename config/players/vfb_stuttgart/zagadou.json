@@ -11,17 +11,17 @@
   "strong_foot": "left",
   "face_texture": "assets/heads/vfb_stuttgart/zagadou.png",
   "skin": {
-    "tint_hex": "#7A4F33"
+    "tint_hex": "#794E32"
   },
   "hair": {
     "type": "mid_1",
-    "tint_hex": "#181314"
+    "tint_hex": "#171213"
   },
   "gloves": {
-    "tint_hex": "#7A4F33"
+    "tint_hex": "#794E32"
   },
   "hands": {
-    "tint_hex": "#7A4F33"
+    "tint_hex": "#794E32"
   },
   "shoes": {
     "tint_hex": "#000000"

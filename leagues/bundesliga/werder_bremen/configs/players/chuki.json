@@ -1,0 +1,29 @@
+{
+  "player_id": "chuki",
+  "player_ident": "chuki",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/chuki.png",
+  "skin": {
+    "tint_hex": "#DBAF8E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#514430"
+  },
+  "gloves": {
+    "tint_hex": "#DBAF8E"
+  },
+  "hands": {
+    "tint_hex": "#DBAF8E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "keidel",
+  "player_ident": "keidel",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 43,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/keidel.png",
+  "skin": {
+    "tint_hex": "#DFB29E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#DFB29E"
+  },
+  "hands": {
+    "tint_hex": "#DFB29E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

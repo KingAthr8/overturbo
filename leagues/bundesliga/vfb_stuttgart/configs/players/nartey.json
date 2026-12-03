@@ -1,0 +1,29 @@
+{
+  "player_id": "nartey",
+  "player_ident": "nartey",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 185,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/nartey.png",
+  "skin": {
+    "tint_hex": "#BF8E62"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#26201B"
+  },
+  "gloves": {
+    "tint_hex": "#BF8E62"
+  },
+  "hands": {
+    "tint_hex": "#BF8E62"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

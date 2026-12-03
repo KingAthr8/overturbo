@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 15,
   "height_cm": 192,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/hamburger_sv/poulsen.png",
   "skin": {
-    "tint_hex": "#B4876B"
+    "tint_hex": "#CEA278"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#393831"
   },
   "gloves": {
-    "tint_hex": "#B4876B"
+    "tint_hex": "#CEA278"
   },
   "hands": {
-    "tint_hex": "#B4876B"
+    "tint_hex": "#CEA278"
   },
   "shoes": {
     "tint_hex": "#000000"

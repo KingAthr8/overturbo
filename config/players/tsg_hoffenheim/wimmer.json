@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 182,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/tsg_hoffenheim/wimmer.png",
   "skin": {
-    "tint_hex": "#D7A291"
+    "tint_hex": "#EDC1AD"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#534639"
   },
   "gloves": {
-    "tint_hex": "#D7A291"
+    "tint_hex": "#EDC1AD"
   },
   "hands": {
-    "tint_hex": "#D7A291"
+    "tint_hex": "#EDC1AD"
   },
   "shoes": {
     "tint_hex": "#000000"

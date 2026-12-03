@@ -1,0 +1,29 @@
+{
+  "player_id": "campbell",
+  "player_ident": "campbell",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 170,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/campbell.png",
+  "skin": {
+    "tint_hex": "#805D4A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#443222"
+  },
+  "gloves": {
+    "tint_hex": "#805D4A"
+  },
+  "hands": {
+    "tint_hex": "#805D4A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

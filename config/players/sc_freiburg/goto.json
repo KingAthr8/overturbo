@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 43,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/sc_freiburg/goto.png",
   "skin": {
-    "tint_hex": "#C49378"
+    "tint_hex": "#CC9F7C"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C49378"
+    "tint_hex": "#CC9F7C"
   },
   "hands": {
-    "tint_hex": "#C49378"
+    "tint_hex": "#CC9F7C"
   },
   "shoes": {
     "tint_hex": "#000000"

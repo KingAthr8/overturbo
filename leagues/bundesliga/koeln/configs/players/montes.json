@@ -1,0 +1,29 @@
+{
+  "player_id": "montes",
+  "player_ident": "montes",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 175,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/montes.png",
+  "skin": {
+    "tint_hex": "#E9BBA0"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2C211B"
+  },
+  "gloves": {
+    "tint_hex": "#E9BBA0"
+  },
+  "hands": {
+    "tint_hex": "#E9BBA0"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

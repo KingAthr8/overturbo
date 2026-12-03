@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 3,
   "height_cm": 193,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/rb_leipzig/esteve.png",
   "skin": {
-    "tint_hex": "#BC8A6B"
+    "tint_hex": "#C89B6E"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#BC8A6B"
+    "tint_hex": "#C89B6E"
   },
   "hands": {
-    "tint_hex": "#BC8A6B"
+    "tint_hex": "#C89B6E"
   },
   "shoes": {
     "tint_hex": "#000000"

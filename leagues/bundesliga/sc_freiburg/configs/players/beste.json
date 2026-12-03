@@ -1,0 +1,29 @@
+{
+  "player_id": "beste",
+  "player_ident": "beste",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 175,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/beste.png",
+  "skin": {
+    "tint_hex": "#E9BDA7"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#644D3B"
+  },
+  "gloves": {
+    "tint_hex": "#E9BDA7"
+  },
+  "hands": {
+    "tint_hex": "#E9BDA7"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

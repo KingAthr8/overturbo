@@ -1,0 +1,29 @@
+{
+  "player_id": "evora",
+  "player_ident": "evora",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/bayern_muenchen/evora.png",
+  "skin": {
+    "tint_hex": "#C29981"
+  },
+  "hair": {
+    "type": "afro_2",
+    "tint_hex": "#731713"
+  },
+  "gloves": {
+    "tint_hex": "#C29981"
+  },
+  "hands": {
+    "tint_hex": "#C29981"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

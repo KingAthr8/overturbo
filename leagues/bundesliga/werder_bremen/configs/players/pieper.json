@@ -1,0 +1,29 @@
+{
+  "player_id": "pieper",
+  "player_ident": "pieper",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 5,
+  "height_cm": 192,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/pieper.png",
+  "skin": {
+    "tint_hex": "#E3B893"
+  },
+  "hair": {
+    "type": "afro_3",
+    "tint_hex": "#6E5F49"
+  },
+  "gloves": {
+    "tint_hex": "#E3B893"
+  },
+  "hands": {
+    "tint_hex": "#E3B893"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

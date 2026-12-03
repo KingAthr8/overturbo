@@ -1,0 +1,29 @@
+{
+  "player_id": "baum",
+  "player_ident": "baum",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/baum.png",
+  "skin": {
+    "tint_hex": "#E2B49D"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#433429"
+  },
+  "gloves": {
+    "tint_hex": "#E2B49D"
+  },
+  "hands": {
+    "tint_hex": "#E2B49D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

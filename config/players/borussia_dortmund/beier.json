@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 14,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/beier.png",
   "skin": {
-    "tint_hex": "#D1A28D"
+    "tint_hex": "#E4B99A"
   },
   "hair": {
-    "type": "part_3",
+    "type": "quiff_1",
     "tint_hex": "#644D38"
   },
   "gloves": {
-    "tint_hex": "#D1A28D"
+    "tint_hex": "#E4B99A"
   },
   "hands": {
-    "tint_hex": "#D1A28D"
+    "tint_hex": "#E4B99A"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

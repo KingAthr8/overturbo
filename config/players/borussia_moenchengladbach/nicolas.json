@@ -6,15 +6,16 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 193,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/nicolas.png",
   "skin": {
-    "tint_hex": "#CC987E"
+    "tint_hex": "#E1BA9F"
   },
   "hair": {
     "type": "short_3",
-    "tint_hex": "#392B1F"
+    "tint_hex": "#3A2A1F"
   },
   "gloves": {
     "tint_hex": "#000000"

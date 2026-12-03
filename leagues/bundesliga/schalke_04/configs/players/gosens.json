@@ -1,0 +1,29 @@
+{
+  "player_id": "gosens",
+  "player_ident": "gosens",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 8,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/gosens.png",
+  "skin": {
+    "tint_hex": "#E3B79D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3A372F"
+  },
+  "gloves": {
+    "tint_hex": "#E3B79D"
+  },
+  "hands": {
+    "tint_hex": "#E3B79D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

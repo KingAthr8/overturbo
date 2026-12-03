@@ -1,0 +1,29 @@
+{
+  "player_id": "pfeiffer",
+  "player_ident": "pfeiffer",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 16,
+  "height_cm": 196,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/pfeiffer.png",
+  "skin": {
+    "tint_hex": "#D5A88B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#231E1B"
+  },
+  "gloves": {
+    "tint_hex": "#D5A88B"
+  },
+  "hands": {
+    "tint_hex": "#D5A88B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

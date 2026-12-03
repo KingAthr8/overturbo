@@ -6,15 +6,16 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 184,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/olschowsky.png",
   "skin": {
-    "tint_hex": "#C6886C"
+    "tint_hex": "#CE9E70"
   },
   "hair": {
     "type": "part_3",
-    "tint_hex": "#281D15"
+    "tint_hex": "#2D2018"
   },
   "gloves": {
     "tint_hex": "#000000"

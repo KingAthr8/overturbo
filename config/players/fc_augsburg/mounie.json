@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 15,
   "height_cm": 189,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/mounie.png",
   "skin": {
-    "tint_hex": "#9A6A50"
+    "tint_hex": "#9C7054"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#201915"
   },
   "gloves": {
-    "tint_hex": "#9A6A50"
+    "tint_hex": "#9C7054"
   },
   "hands": {
-    "tint_hex": "#9A6A50"
+    "tint_hex": "#9C7054"
   },
   "shoes": {
     "tint_hex": "#000000"

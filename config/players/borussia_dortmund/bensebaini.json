@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 187,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/borussia_dortmund/bensebaini.png",
   "skin": {
-    "tint_hex": "#C69375"
+    "tint_hex": "#CEA073"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#191716"
   },
   "gloves": {
-    "tint_hex": "#C69375"
+    "tint_hex": "#CEA073"
   },
   "hands": {
-    "tint_hex": "#C69375"
+    "tint_hex": "#CEA073"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

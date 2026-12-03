@@ -1,0 +1,29 @@
+{
+  "player_id": "mane",
+  "player_ident": "mane",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 188,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/mane.png",
+  "skin": {
+    "tint_hex": "#9C6F52"
+  },
+  "hair": {
+    "type": "dreads_2",
+    "tint_hex": "#171514"
+  },
+  "gloves": {
+    "tint_hex": "#9C6F52"
+  },
+  "hands": {
+    "tint_hex": "#9C6F52"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

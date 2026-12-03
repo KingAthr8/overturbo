@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 179,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/elversberg/poreba.png",
   "skin": {
-    "tint_hex": "#C58E7A"
+    "tint_hex": "#E3B49B"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#3E332D"
   },
   "gloves": {
-    "tint_hex": "#C58E7A"
+    "tint_hex": "#E3B49B"
   },
   "hands": {
-    "tint_hex": "#C58E7A"
+    "tint_hex": "#E3B49B"
   },
   "shoes": {
     "tint_hex": "#000000"

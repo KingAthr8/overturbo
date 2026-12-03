@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 11,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/ebnoutalib.png",
   "skin": {
-    "tint_hex": "#B87C66"
+    "tint_hex": "#C2916D"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#2A2420"
   },
   "gloves": {
-    "tint_hex": "#B87C66"
+    "tint_hex": "#C2916D"
   },
   "hands": {
-    "tint_hex": "#B87C66"
+    "tint_hex": "#C2916D"
   },
   "shoes": {
     "tint_hex": "#000000"

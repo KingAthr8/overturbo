@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 39,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/ndiaye.png",
   "skin": {
-    "tint_hex": "#463531"
+    "tint_hex": "#5B4A49"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_6",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#463531"
+    "tint_hex": "#5B4A49"
   },
   "hands": {
-    "tint_hex": "#463531"
+    "tint_hex": "#5B4A49"
   },
   "shoes": {
     "tint_hex": "#000000"

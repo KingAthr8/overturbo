@@ -1,0 +1,30 @@
+{
+  "player_id": "can",
+  "player_ident": "can",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 186,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/can.png",
+  "skin": {
+    "tint_hex": "#E4B788"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#22201F"
+  },
+  "gloves": {
+    "tint_hex": "#E4B788"
+  },
+  "hands": {
+    "tint_hex": "#E4B788"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}

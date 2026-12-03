@@ -1,0 +1,29 @@
+{
+  "player_id": "zobel",
+  "player_ident": "zobel",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 46,
+  "height_cm": 195,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/zobel.png",
+  "skin": {
+    "tint_hex": "#FBCFA4"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#26231D"
+  },
+  "gloves": {
+    "tint_hex": "#FBCFA4"
+  },
+  "hands": {
+    "tint_hex": "#FBCFA4"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "fullkrug",
+  "player_ident": "fullkrug",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 189,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/fullkrug.png",
+  "skin": {
+    "tint_hex": "#E8BB9F"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2F2519"
+  },
+  "gloves": {
+    "tint_hex": "#E8BB9F"
+  },
+  "hands": {
+    "tint_hex": "#E8BB9F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

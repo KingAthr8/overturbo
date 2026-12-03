@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 9,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/ribeiro.png",
   "skin": {
-    "tint_hex": "#C18C7B"
+    "tint_hex": "#765A4B"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C18C7B"
+    "tint_hex": "#765A4B"
   },
   "hands": {
-    "tint_hex": "#C18C7B"
+    "tint_hex": "#765A4B"
   },
   "shoes": {
     "tint_hex": "#000000"

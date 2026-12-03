@@ -1,0 +1,29 @@
+{
+  "player_id": "futkeu",
+  "player_ident": "futkeu",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/futkeu.png",
+  "skin": {
+    "tint_hex": "#785242"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#322922"
+  },
+  "gloves": {
+    "tint_hex": "#785242"
+  },
+  "hands": {
+    "tint_hex": "#785242"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

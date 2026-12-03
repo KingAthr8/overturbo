@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 25,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/hack.png",
   "skin": {
-    "tint_hex": "#C58C73"
+    "tint_hex": "#99745A"
   },
   "hair": {
     "type": "part_3",
-    "tint_hex": "#483625"
+    "tint_hex": "#443222"
   },
   "gloves": {
-    "tint_hex": "#C58C73"
+    "tint_hex": "#99745A"
   },
   "hands": {
-    "tint_hex": "#C58C73"
+    "tint_hex": "#99745A"
   },
   "shoes": {
     "tint_hex": "#000000"

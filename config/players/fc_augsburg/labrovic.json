@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 22,
   "height_cm": 196,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/labrovic.png",
   "skin": {
-    "tint_hex": "#BA8B72"
+    "tint_hex": "#D3A679"
   },
   "hair": {
     "type": "short_3",

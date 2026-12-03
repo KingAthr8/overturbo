@@ -1,0 +1,29 @@
+{
+  "player_id": "fleck",
+  "player_ident": "fleck",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 170,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/borussia_moenchengladbach/assets/heads/fleck.png",
+  "skin": {
+    "tint_hex": "#AB8458"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#6A5233"
+  },
+  "gloves": {
+    "tint_hex": "#AB8458"
+  },
+  "hands": {
+    "tint_hex": "#AB8458"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

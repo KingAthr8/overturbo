@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 39,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/mane.png",
   "skin": {
-    "tint_hex": "#9E694E"
+    "tint_hex": "#9C6F52"
   },
   "hair": {
-    "type": "short_3",
+    "type": "dreads_2",
     "tint_hex": "#171514"
   },
   "gloves": {
-    "tint_hex": "#9E694E"
+    "tint_hex": "#9C6F52"
   },
   "hands": {
-    "tint_hex": "#9E694E"
+    "tint_hex": "#9C6F52"
   },
   "shoes": {
     "tint_hex": "#000000"

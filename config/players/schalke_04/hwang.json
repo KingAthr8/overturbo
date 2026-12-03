@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 7,
   "height_cm": 177,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/schalke_04/hwang.png",
   "skin": {
-    "tint_hex": "#ECA590"
+    "tint_hex": "#D6A480"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#151213"
   },
   "gloves": {
-    "tint_hex": "#ECA590"
+    "tint_hex": "#D6A480"
   },
   "hands": {
-    "tint_hex": "#ECA590"
+    "tint_hex": "#D6A480"
   },
   "shoes": {
     "tint_hex": "#000000"

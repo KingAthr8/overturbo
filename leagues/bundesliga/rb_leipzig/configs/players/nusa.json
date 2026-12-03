@@ -1,0 +1,29 @@
+{
+  "player_id": "nusa",
+  "player_ident": "nusa",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/nusa.png",
+  "skin": {
+    "tint_hex": "#9D7047"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2A2217"
+  },
+  "gloves": {
+    "tint_hex": "#9D7047"
+  },
+  "hands": {
+    "tint_hex": "#9D7047"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 4,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/massengo.png",
   "skin": {
-    "tint_hex": "#B77F64"
+    "tint_hex": "#BE8E68"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#141212"
   },
   "gloves": {
-    "tint_hex": "#B77F64"
+    "tint_hex": "#BE8E68"
   },
   "hands": {
-    "tint_hex": "#B77F64"
+    "tint_hex": "#BE8E68"
   },
   "shoes": {
     "tint_hex": "#000000"

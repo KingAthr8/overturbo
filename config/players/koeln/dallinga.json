@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/dallinga.png",
   "skin": {
-    "tint_hex": "#C48C7B"
+    "tint_hex": "#E4B7A1"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#2C231A"
   },
   "gloves": {
-    "tint_hex": "#C48C7B"
+    "tint_hex": "#E4B7A1"
   },
   "hands": {
-    "tint_hex": "#C48C7B"
+    "tint_hex": "#E4B7A1"
   },
   "shoes": {
     "tint_hex": "#000000"

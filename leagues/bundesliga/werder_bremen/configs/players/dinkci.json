@@ -1,0 +1,29 @@
+{
+  "player_id": "dinkci",
+  "player_ident": "dinkci",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 188,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/dinkci.png",
+  "skin": {
+    "tint_hex": "#E6B98A"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#E6B98A"
+  },
+  "hands": {
+    "tint_hex": "#E6B98A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "conte",
+  "player_ident": "conte",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/conte.png",
+  "skin": {
+    "tint_hex": "#9D724C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#181612"
+  },
+  "gloves": {
+    "tint_hex": "#9D724C"
+  },
+  "hands": {
+    "tint_hex": "#9D724C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

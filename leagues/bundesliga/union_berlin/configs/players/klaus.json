@@ -1,0 +1,29 @@
+{
+  "player_id": "klaus",
+  "player_ident": "klaus",
+  "role": "gk",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 25,
+  "height_cm": 189,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/klaus.png",
+  "skin": {
+    "tint_hex": "#B98E77"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#1F1912"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "querfeld",
+  "player_ident": "querfeld",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/querfeld.png",
+  "skin": {
+    "tint_hex": "#E2B585"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#554025"
+  },
+  "gloves": {
+    "tint_hex": "#E2B585"
+  },
+  "hands": {
+    "tint_hex": "#E2B585"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

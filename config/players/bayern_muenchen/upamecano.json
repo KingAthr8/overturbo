@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 186,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/upamecano.png",
   "skin": {
-    "tint_hex": "#644B43"
+    "tint_hex": "#604D48"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_1",
     "tint_hex": "#1D1D1D"
   },
   "gloves": {
-    "tint_hex": "#644B43"
+    "tint_hex": "#604D48"
   },
   "hands": {
-    "tint_hex": "#644B43"
+    "tint_hex": "#604D48"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

@@ -1,0 +1,29 @@
+{
+  "player_id": "agu",
+  "player_ident": "agu",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 180,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/agu.png",
+  "skin": {
+    "tint_hex": "#9F745A"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#151715"
+  },
+  "gloves": {
+    "tint_hex": "#9F745A"
+  },
+  "hands": {
+    "tint_hex": "#9F745A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

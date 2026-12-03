@@ -1,0 +1,29 @@
+{
+  "player_id": "itten",
+  "player_ident": "itten",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 189,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/itten.png",
+  "skin": {
+    "tint_hex": "#DAAE9B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#23201A"
+  },
+  "gloves": {
+    "tint_hex": "#DAAE9B"
+  },
+  "hands": {
+    "tint_hex": "#DAAE9B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

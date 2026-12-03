@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 13,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/union_berlin/schaefer.png",
   "skin": {
-    "tint_hex": "#CF9E89"
+    "tint_hex": "#E9BEA3"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#5F4D37"
   },
   "gloves": {
-    "tint_hex": "#CF9E89"
+    "tint_hex": "#E9BEA3"
   },
   "hands": {
-    "tint_hex": "#CF9E89"
+    "tint_hex": "#E9BEA3"
   },
   "shoes": {
     "tint_hex": "#000000"

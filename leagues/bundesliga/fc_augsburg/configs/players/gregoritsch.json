@@ -1,0 +1,29 @@
+{
+  "player_id": "gregoritsch",
+  "player_ident": "gregoritsch",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/gregoritsch.png",
+  "skin": {
+    "tint_hex": "#E3B8A4"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1B1613"
+  },
+  "gloves": {
+    "tint_hex": "#E3B8A4"
+  },
+  "hands": {
+    "tint_hex": "#E3B8A4"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "saibari",
+  "player_ident": "saibari",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 34,
+  "height_cm": 185,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/saibari.png",
+  "skin": {
+    "tint_hex": "#C89B71"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#141212"
+  },
+  "gloves": {
+    "tint_hex": "#C89B71"
+  },
+  "hands": {
+    "tint_hex": "#C89B71"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

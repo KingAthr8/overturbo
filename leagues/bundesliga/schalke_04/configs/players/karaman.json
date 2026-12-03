@@ -1,0 +1,29 @@
+{
+  "player_id": "karaman",
+  "player_ident": "karaman",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 189,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/karaman.png",
+  "skin": {
+    "tint_hex": "#DBAC8A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#27231D"
+  },
+  "gloves": {
+    "tint_hex": "#DBAC8A"
+  },
+  "hands": {
+    "tint_hex": "#DBAC8A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

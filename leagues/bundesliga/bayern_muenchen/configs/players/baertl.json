@@ -1,0 +1,29 @@
+{
+  "player_id": "baertl",
+  "player_ident": "baertl",
+  "role": "gk",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 35,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/baertl.png",
+  "skin": {
+    "tint_hex": "#AE8266"
+  },
+  "hair": {
+    "type": "mid_5",
+    "tint_hex": "#211412"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

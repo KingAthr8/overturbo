@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 21,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/sc_freiburg/mueller.png",
   "skin": {
-    "tint_hex": "#D3A697"
+    "tint_hex": "#ECC0A8"
   },
   "hair": {
     "type": "part_3",

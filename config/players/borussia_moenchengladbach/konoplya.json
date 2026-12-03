@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 22,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/konoplya.png",
   "skin": {
-    "tint_hex": "#CD9B86"
+    "tint_hex": "#DCB09B"
   },
   "hair": {
     "type": "short_3",
-    "tint_hex": "#674527"
+    "tint_hex": "#674224"
   },
   "gloves": {
-    "tint_hex": "#CD9B86"
+    "tint_hex": "#DCB09B"
   },
   "hands": {
-    "tint_hex": "#CD9B86"
+    "tint_hex": "#DCB09B"
   },
   "shoes": {
     "tint_hex": "#000000"

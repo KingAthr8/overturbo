@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 12,
   "height_cm": 193,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/hamburger_sv/tangvik.png",
   "skin": {
-    "tint_hex": "#CAA28A"
+    "tint_hex": "#E1B795"
   },
   "hair": {
     "type": "part_3",

@@ -1,0 +1,29 @@
+{
+  "player_id": "grueger",
+  "player_ident": "grueger",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 37,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/grueger.png",
+  "skin": {
+    "tint_hex": "#B98D75"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2A2319"
+  },
+  "gloves": {
+    "tint_hex": "#B98D75"
+  },
+  "hands": {
+    "tint_hex": "#B98D75"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

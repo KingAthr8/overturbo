@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 7,
   "height_cm": 176,
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/gnabry.png",
   "skin": {
-    "tint_hex": "#AD7257"
+    "tint_hex": "#AC7E5D"
   },
   "hair": {
-    "type": "part_3",
+    "type": "dreads_1",
     "tint_hex": "#191818"
   },
   "gloves": {
-    "tint_hex": "#AD7257"
+    "tint_hex": "#AC7E5D"
   },
   "hands": {
-    "tint_hex": "#AD7257"
+    "tint_hex": "#AC7E5D"
   },
   "shoes": {
     "tint_hex": "#000000"

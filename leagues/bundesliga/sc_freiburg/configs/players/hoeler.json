@@ -1,0 +1,29 @@
+{
+  "player_id": "hoeler",
+  "player_ident": "hoeler",
+  "role": "outfield",
+  "club_id": "sc_freiburg",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 184,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/hoeler.png",
+  "skin": {
+    "tint_hex": "#EDBF9F"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#352A21"
+  },
+  "gloves": {
+    "tint_hex": "#EDBF9F"
+  },
+  "hands": {
+    "tint_hex": "#EDBF9F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

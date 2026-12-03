@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 43,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/schalke_04/ayhan.png",
   "skin": {
-    "tint_hex": "#C18C6B"
+    "tint_hex": "#C59A72"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C18C6B"
+    "tint_hex": "#C59A72"
   },
   "hands": {
-    "tint_hex": "#C18C6B"
+    "tint_hex": "#C59A72"
   },
   "shoes": {
     "tint_hex": "#000000"

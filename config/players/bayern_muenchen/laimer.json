@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/laimer.png",
   "skin": {
-    "tint_hex": "#DAA38D"
+    "tint_hex": "#ECC0A0"
   },
   "hair": {
-    "type": "short_1",
+    "type": "quiff_1",
     "tint_hex": "#80634B"
   },
   "gloves": {
-    "tint_hex": "#DAA38D"
+    "tint_hex": "#ECC0A0"
   },
   "hands": {
-    "tint_hex": "#DAA38D"
+    "tint_hex": "#ECC0A0"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

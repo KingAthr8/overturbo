@@ -11,17 +11,17 @@
   "strong_foot": "right",
   "face_texture": "assets/heads/vfb_stuttgart/undav.png",
   "skin": {
-    "tint_hex": "#FCCEA0"
+    "tint_hex": "#FBCD9F"
   },
   "hair": {
     "type": "short_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#FCCEA0"
+    "tint_hex": "#FBCD9F"
   },
   "hands": {
-    "tint_hex": "#FCCEA0"
+    "tint_hex": "#FBCD9F"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 4,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/elversberg/seifert.png",
   "skin": {
-    "tint_hex": "#C29787"
+    "tint_hex": "#E4BAA4"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#2F251D"
   },
   "gloves": {
-    "tint_hex": "#C29787"
+    "tint_hex": "#E4BAA4"
   },
   "hands": {
-    "tint_hex": "#C29787"
+    "tint_hex": "#E4BAA4"
   },
   "shoes": {
     "tint_hex": "#000000"

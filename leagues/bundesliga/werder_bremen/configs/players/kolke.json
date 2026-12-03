@@ -1,0 +1,29 @@
+{
+  "player_id": "kolke",
+  "player_ident": "kolke",
+  "role": "gk",
+  "club_id": "werder_bremen",
+  "kit_id": "gk_home",
+  "number": 25,
+  "height_cm": 187,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/kolke.png",
+  "skin": {
+    "tint_hex": "#DFB69E"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#2A2924"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

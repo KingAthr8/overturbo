@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 19,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/union_berlin/haberer.png",
   "skin": {
-    "tint_hex": "#CE9A7F"
+    "tint_hex": "#E6BA9E"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#2A2218"
   },
   "gloves": {
-    "tint_hex": "#CE9A7F"
+    "tint_hex": "#E6BA9E"
   },
   "hands": {
-    "tint_hex": "#CE9A7F"
+    "tint_hex": "#E6BA9E"
   },
   "shoes": {
     "tint_hex": "#000000"

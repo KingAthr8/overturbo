@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 10,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/amiri.png",
   "skin": {
-    "tint_hex": "#BA8260"
+    "tint_hex": "#C89A69"
   },
   "hair": {
-    "type": "part_3",
+    "type": "quiff_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#BA8260"
+    "tint_hex": "#C89A69"
   },
   "hands": {
-    "tint_hex": "#BA8260"
+    "tint_hex": "#C89A69"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

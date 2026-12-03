@@ -1,0 +1,29 @@
+{
+  "player_id": "aseko",
+  "player_ident": "aseko",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/aseko.png",
+  "skin": {
+    "tint_hex": "#664B43"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#664B43"
+  },
+  "hands": {
+    "tint_hex": "#664B43"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

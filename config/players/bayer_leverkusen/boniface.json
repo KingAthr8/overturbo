@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 22,
   "height_cm": 190,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/boniface.png",
   "skin": {
-    "tint_hex": "#5A463D"
+    "tint_hex": "#5C4E47"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#5A463D"
+    "tint_hex": "#5C4E47"
   },
   "hands": {
-    "tint_hex": "#5A463D"
+    "tint_hex": "#5C4E47"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 31,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/paderborn/pruhs.png",
   "skin": {
-    "tint_hex": "#D8A591"
+    "tint_hex": "#936535"
   },
   "hair": {
     "type": "short_3",

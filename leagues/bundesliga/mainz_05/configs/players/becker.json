@@ -1,0 +1,30 @@
+{
+  "player_id": "becker",
+  "player_ident": "becker",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/becker.png",
+  "skin": {
+    "tint_hex": "#6B483A"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#6B483A"
+  },
+  "hands": {
+    "tint_hex": "#6B483A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

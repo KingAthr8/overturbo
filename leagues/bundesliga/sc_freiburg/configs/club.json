@@ -1,0 +1,96 @@
+{
+  "club_id": "sc_freiburg",
+  "display_name": "SC Freiburg",
+  "stadium_colors": {
+    "primary": "#D11218",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#D11218",
+      "shorts": "#000000",
+      "socks": "#D11218",
+      "numbers_color": "white",
+      "club_badge": "sc_freiburg",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#FFFFFF",
+      "stripe_scale": 6.0,
+      "trim_color": "#000000",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#D11218",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "sc_freiburg",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#000000",
+      "stripe_scale": 6.0,
+      "trim_color": "#D11218",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#DE0028"
+    },
+    "gk": {
+      "shirt": "#00C853",
+      "shorts": "#00C853",
+      "socks": "#00C853",
+      "numbers_color": "black",
+      "club_badge": "sc_freiburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk_away": {
+      "shirt": "#FFD600",
+      "shorts": "#FFD600",
+      "socks": "#FFD600",
+      "numbers_color": "black",
+      "club_badge": "sc_freiburg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#DE0028"
+    }
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "backhaus",
+    "defense": [
+      "treu",
+      "ginter",
+      "lienhart",
+      "makengo"
+    ],
+    "midfield": [
+      "eggestein",
+      "suzuki",
+      "engelhardt"
+    ],
+    "attack": [
+      "beste",
+      "matanovic",
+      "scherhant"
+    ]
+  },
+  "roster": {
+    "gk": "backhaus",
+    "match_squad_gk": [
+      "backhaus"
+    ],
+    "captain": "guenter"
+  },
+  "badge_shape": "shield",
+  "badge_code": "SCF",
+  "founding_year": "1904",
+  "stars": 0,
+  "captain": "guenter"
+}

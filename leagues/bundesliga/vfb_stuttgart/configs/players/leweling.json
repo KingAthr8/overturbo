@@ -1,0 +1,29 @@
+{
+  "player_id": "leweling",
+  "player_ident": "leweling",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 184,
+  "body_type": "slim",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/leweling.png",
+  "skin": {
+    "tint_hex": "#B98B5D"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#26201C"
+  },
+  "gloves": {
+    "tint_hex": "#B98B5D"
+  },
+  "hands": {
+    "tint_hex": "#B98B5D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

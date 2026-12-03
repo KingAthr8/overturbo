@@ -1,0 +1,30 @@
+{
+  "player_id": "olise",
+  "player_ident": "olise",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 180,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/olise.png",
+  "skin": {
+    "tint_hex": "#9C7066"
+  },
+  "hair": {
+    "type": "dreads_1",
+    "tint_hex": "#181616"
+  },
+  "gloves": {
+    "tint_hex": "#9C7066"
+  },
+  "hands": {
+    "tint_hex": "#9C7066"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

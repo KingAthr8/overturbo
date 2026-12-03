@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 6,
   "height_cm": 184,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/hoejlund.png",
   "skin": {
-    "tint_hex": "#C58D79"
+    "tint_hex": "#E3B693"
   },
   "hair": {
     "type": "short_1",
     "tint_hex": "#6F543B"
   },
   "gloves": {
-    "tint_hex": "#C58D79"
+    "tint_hex": "#E3B693"
   },
   "hands": {
-    "tint_hex": "#C58D79"
+    "tint_hex": "#E3B693"
   },
   "shoes": {
     "tint_hex": "#000000"

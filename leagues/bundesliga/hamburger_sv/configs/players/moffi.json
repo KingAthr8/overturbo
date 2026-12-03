@@ -1,0 +1,29 @@
+{
+  "player_id": "moffi",
+  "player_ident": "moffi",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 188,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/moffi.png",
+  "skin": {
+    "tint_hex": "#624F47"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121213"
+  },
+  "gloves": {
+    "tint_hex": "#624F47"
+  },
+  "hands": {
+    "tint_hex": "#624F47"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

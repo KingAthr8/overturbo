@@ -1,0 +1,30 @@
+{
+  "player_id": "kane",
+  "player_ident": "kane",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 9,
+  "height_cm": 188,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/kane.png",
+  "skin": {
+    "tint_hex": "#F0C298"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#68503B"
+  },
+  "gloves": {
+    "tint_hex": "#F0C298"
+  },
+  "hands": {
+    "tint_hex": "#F0C298"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

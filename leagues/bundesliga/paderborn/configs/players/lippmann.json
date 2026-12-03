@@ -1,0 +1,29 @@
+{
+  "player_id": "lippmann",
+  "player_ident": "lippmann",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/lippmann.png",
+  "skin": {
+    "tint_hex": "#D9AC84"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#56442E"
+  },
+  "gloves": {
+    "tint_hex": "#D9AC84"
+  },
+  "hands": {
+    "tint_hex": "#D9AC84"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

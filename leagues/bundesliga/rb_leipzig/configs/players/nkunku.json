@@ -1,0 +1,29 @@
+{
+  "player_id": "nkunku",
+  "player_ident": "nkunku",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 177,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/nkunku.png",
+  "skin": {
+    "tint_hex": "#AD7F55"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#AD7F55"
+  },
+  "hands": {
+    "tint_hex": "#AD7F55"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

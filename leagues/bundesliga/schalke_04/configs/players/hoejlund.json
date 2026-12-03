@@ -1,0 +1,29 @@
+{
+  "player_id": "hoejlund",
+  "player_ident": "hoejlund",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 192,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/hoejlund.png",
+  "skin": {
+    "tint_hex": "#B0846B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2B1F17"
+  },
+  "gloves": {
+    "tint_hex": "#B0846B"
+  },
+  "hands": {
+    "tint_hex": "#B0846B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

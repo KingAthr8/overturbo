@@ -1,0 +1,29 @@
+{
+  "player_id": "jeltsch",
+  "player_ident": "jeltsch",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 186,
+  "body_type": "slim",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/jeltsch.png",
+  "skin": {
+    "tint_hex": "#EFC29A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#624932"
+  },
+  "gloves": {
+    "tint_hex": "#EFC29A"
+  },
+  "hands": {
+    "tint_hex": "#EFC29A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

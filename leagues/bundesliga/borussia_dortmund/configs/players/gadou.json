@@ -1,0 +1,30 @@
+{
+  "player_id": "gadou",
+  "player_ident": "gadou",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 195,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/gadou.png",
+  "skin": {
+    "tint_hex": "#604941"
+  },
+  "hair": {
+    "type": "dreads_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#604941"
+  },
+  "hands": {
+    "tint_hex": "#604941"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

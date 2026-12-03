@@ -1,0 +1,30 @@
+{
+  "player_id": "urbig",
+  "player_ident": "urbig",
+  "role": "gk",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 40,
+  "height_cm": 189,
+  "body_type": "stocky",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/urbig.png",
+  "skin": {
+    "tint_hex": "#EABFAE"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#3B291D"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

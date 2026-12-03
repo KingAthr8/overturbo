@@ -1,0 +1,29 @@
+{
+  "player_id": "vitalie_becker",
+  "player_ident": "vitalie_becker",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/vitalie_becker.png",
+  "skin": {
+    "tint_hex": "#E4B698"
+  },
+  "hair": {
+    "type": "mid_2",
+    "tint_hex": "#2F271B"
+  },
+  "gloves": {
+    "tint_hex": "#E4B698"
+  },
+  "hands": {
+    "tint_hex": "#E4B698"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

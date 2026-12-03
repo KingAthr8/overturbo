@@ -1,0 +1,29 @@
+{
+  "player_id": "henrichs",
+  "player_ident": "henrichs",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/henrichs.png",
+  "skin": {
+    "tint_hex": "#966A47"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1A1B17"
+  },
+  "gloves": {
+    "tint_hex": "#966A47"
+  },
+  "hands": {
+    "tint_hex": "#966A47"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

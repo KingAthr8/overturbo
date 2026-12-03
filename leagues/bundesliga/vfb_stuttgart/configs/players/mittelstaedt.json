@@ -1,0 +1,29 @@
+{
+  "player_id": "mittelstaedt",
+  "player_ident": "mittelstaedt",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 180,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/mittelstaedt.png",
+  "skin": {
+    "tint_hex": "#EABD9F"
+  },
+  "hair": {
+    "type": "quiff_3",
+    "tint_hex": "#513D2D"
+  },
+  "gloves": {
+    "tint_hex": "#EABD9F"
+  },
+  "hands": {
+    "tint_hex": "#EABD9F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

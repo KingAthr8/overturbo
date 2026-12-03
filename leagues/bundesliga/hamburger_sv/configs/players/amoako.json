@@ -1,0 +1,29 @@
+{
+  "player_id": "amoako",
+  "player_ident": "amoako",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/amoako.png",
+  "skin": {
+    "tint_hex": "#5A524D"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#131719"
+  },
+  "gloves": {
+    "tint_hex": "#5A524D"
+  },
+  "hands": {
+    "tint_hex": "#5A524D"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "player_id": "rohr",
+  "player_ident": "rohr",
+  "role": "outfield",
+  "club_id": "elversberg",
+  "kit_id": "home",
+  "number": 31,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "both",
+  "strong_foot": "both",
+  "face_texture": "leagues/bundesliga/elversberg/assets/heads/rohr.png",
+  "skin": {
+    "tint_hex": "#F0C5A7"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#473A2E"
+  },
+  "gloves": {
+    "tint_hex": "#F0C5A7"
+  },
+  "hands": {
+    "tint_hex": "#F0C5A7"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

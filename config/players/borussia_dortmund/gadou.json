@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 22,
   "height_cm": 195,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/gadou.png",
   "skin": {
-    "tint_hex": "#6A4B3D"
+    "tint_hex": "#604941"
   },
   "hair": {
-    "type": "part_3",
+    "type": "dreads_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#6A4B3D"
+    "tint_hex": "#604941"
   },
   "hands": {
-    "tint_hex": "#6A4B3D"
+    "tint_hex": "#604941"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

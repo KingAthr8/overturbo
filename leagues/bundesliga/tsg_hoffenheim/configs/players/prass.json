@@ -1,0 +1,29 @@
+{
+  "player_id": "prass",
+  "player_ident": "prass",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 22,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/prass.png",
+  "skin": {
+    "tint_hex": "#B28668"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#2B2016"
+  },
+  "gloves": {
+    "tint_hex": "#B28668"
+  },
+  "hands": {
+    "tint_hex": "#B28668"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

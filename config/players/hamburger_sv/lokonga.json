@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 6,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/hamburger_sv/lokonga.png",
   "skin": {
-    "tint_hex": "#614D41"
+    "tint_hex": "#62564E"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#614D41"
+    "tint_hex": "#62564E"
   },
   "hands": {
-    "tint_hex": "#614D41"
+    "tint_hex": "#62564E"
   },
   "shoes": {
     "tint_hex": "#000000"

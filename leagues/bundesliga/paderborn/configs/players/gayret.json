@@ -1,0 +1,29 @@
+{
+  "player_id": "gayret",
+  "player_ident": "gayret",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/gayret.png",
+  "skin": {
+    "tint_hex": "#E5BAA3"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#161616"
+  },
+  "gloves": {
+    "tint_hex": "#E5BAA3"
+  },
+  "hands": {
+    "tint_hex": "#E5BAA3"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

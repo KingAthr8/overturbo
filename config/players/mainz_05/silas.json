@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 26,
   "height_cm": 189,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/silas.png",
   "skin": {
-    "tint_hex": "#563F37"
+    "tint_hex": "#614940"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#563F37"
+    "tint_hex": "#614940"
   },
   "hands": {
-    "tint_hex": "#563F37"
+    "tint_hex": "#614940"
   },
   "shoes": {
     "tint_hex": "#000000"

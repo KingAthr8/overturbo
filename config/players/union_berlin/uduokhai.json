@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 192,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/union_berlin/uduokhai.png",
   "skin": {
-    "tint_hex": "#82553C"
+    "tint_hex": "#875B40"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#82553C"
+    "tint_hex": "#875B40"
   },
   "hands": {
-    "tint_hex": "#82553C"
+    "tint_hex": "#875B40"
   },
   "shoes": {
     "tint_hex": "#000000"

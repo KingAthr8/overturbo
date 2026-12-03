@@ -1,0 +1,29 @@
+{
+  "player_id": "deman",
+  "player_ident": "deman",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 2,
+  "height_cm": 181,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/deman.png",
+  "skin": {
+    "tint_hex": "#E1B49E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#201B15"
+  },
+  "gloves": {
+    "tint_hex": "#E1B49E"
+  },
+  "hands": {
+    "tint_hex": "#E1B49E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

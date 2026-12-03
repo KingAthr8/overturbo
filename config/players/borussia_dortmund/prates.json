@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 36,
   "height_cm": 184,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/borussia_dortmund/prates.png",
   "skin": {
-    "tint_hex": "#B47F62"
+    "tint_hex": "#BB8C64"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#B47F62"
+    "tint_hex": "#BB8C64"
   },
   "hands": {
-    "tint_hex": "#B47F62"
+    "tint_hex": "#BB8C64"
   },
   "shoes": {
     "tint_hex": "#000000"

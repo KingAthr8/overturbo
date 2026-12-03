@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/union_berlin/ljubicic.png",
   "skin": {
-    "tint_hex": "#CE9E83"
+    "tint_hex": "#D9AB7A"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#2E2517"
   },
   "gloves": {
-    "tint_hex": "#CE9E83"
+    "tint_hex": "#D9AB7A"
   },
   "hands": {
-    "tint_hex": "#CE9E83"
+    "tint_hex": "#D9AB7A"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "spalt",
+  "player_ident": "spalt",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 47,
+  "height_cm": 184,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/spalt.png",
+  "skin": {
+    "tint_hex": "#AB7F5B"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#302114"
+  },
+  "gloves": {
+    "tint_hex": "#AB7F5B"
+  },
+  "hands": {
+    "tint_hex": "#AB7F5B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 186,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/fc_augsburg/dahmen.png",
   "skin": {
-    "tint_hex": "#C7907A"
+    "tint_hex": "#F1C5A6"
   },
   "hair": {
     "type": "short_3",

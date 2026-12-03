@@ -1,0 +1,29 @@
+{
+  "player_id": "ljubicic",
+  "player_ident": "ljubicic",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 21,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/ljubicic.png",
+  "skin": {
+    "tint_hex": "#D1A37B"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#181815"
+  },
+  "gloves": {
+    "tint_hex": "#D1A37B"
+  },
+  "hands": {
+    "tint_hex": "#D1A37B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

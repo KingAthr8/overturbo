@@ -1,0 +1,30 @@
+{
+  "player_id": "laimer",
+  "player_ident": "laimer",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/laimer.png",
+  "skin": {
+    "tint_hex": "#ECC0A0"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#80634B"
+  },
+  "gloves": {
+    "tint_hex": "#ECC0A0"
+  },
+  "hands": {
+    "tint_hex": "#ECC0A0"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

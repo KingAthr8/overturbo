@@ -1,0 +1,29 @@
+{
+  "player_id": "daghim",
+  "player_ident": "daghim",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 14,
+  "height_cm": 189,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/daghim.png",
+  "skin": {
+    "tint_hex": "#E4B68C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1B1A1B"
+  },
+  "gloves": {
+    "tint_hex": "#E4B68C"
+  },
+  "hands": {
+    "tint_hex": "#E4B68C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

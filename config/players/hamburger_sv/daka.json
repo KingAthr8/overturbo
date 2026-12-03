@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/hamburger_sv/daka.png",
   "skin": {
-    "tint_hex": "#6C5445"
+    "tint_hex": "#5F524A"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#6C5445"
+    "tint_hex": "#5F524A"
   },
   "hands": {
-    "tint_hex": "#6C5445"
+    "tint_hex": "#5F524A"
   },
   "shoes": {
     "tint_hex": "#000000"

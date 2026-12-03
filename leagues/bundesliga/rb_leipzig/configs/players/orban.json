@@ -1,0 +1,29 @@
+{
+  "player_id": "orban",
+  "player_ident": "orban",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/orban.png",
+  "skin": {
+    "tint_hex": "#C6986E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2E2418"
+  },
+  "gloves": {
+    "tint_hex": "#C6986E"
+  },
+  "hands": {
+    "tint_hex": "#C6986E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

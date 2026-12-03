@@ -1,0 +1,30 @@
+{
+  "player_id": "ryerson",
+  "player_ident": "ryerson",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 26,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/ryerson.png",
+  "skin": {
+    "tint_hex": "#DEB09B"
+  },
+  "hair": {
+    "type": "short_1",
+    "tint_hex": "#706652"
+  },
+  "gloves": {
+    "tint_hex": "#DEB09B"
+  },
+  "hands": {
+    "tint_hex": "#DEB09B"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

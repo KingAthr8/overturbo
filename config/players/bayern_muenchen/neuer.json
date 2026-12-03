@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 193,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/neuer.png",
   "skin": {
-    "tint_hex": "#CD9781"
+    "tint_hex": "#E9BD9E"
   },
   "hair": {
     "type": "short_3",
@@ -24,5 +25,6 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": ""
 }

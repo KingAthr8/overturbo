@@ -1,0 +1,29 @@
+{
+  "player_id": "rieder",
+  "player_ident": "rieder",
+  "role": "outfield",
+  "club_id": "fc_augsburg",
+  "kit_id": "home",
+  "number": 32,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/rieder.png",
+  "skin": {
+    "tint_hex": "#E7BC9E"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#E7BC9E"
+  },
+  "hands": {
+    "tint_hex": "#E7BC9E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

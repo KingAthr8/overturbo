@@ -1,0 +1,29 @@
+{
+  "player_id": "seiwald",
+  "player_ident": "seiwald",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 13,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/seiwald.png",
+  "skin": {
+    "tint_hex": "#CDA073"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#644422"
+  },
+  "gloves": {
+    "tint_hex": "#CDA073"
+  },
+  "hands": {
+    "tint_hex": "#CDA073"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

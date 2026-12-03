@@ -1,0 +1,29 @@
+{
+  "player_id": "agyekum",
+  "player_ident": "agyekum",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 39,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/agyekum.png",
+  "skin": {
+    "tint_hex": "#62554F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#62554F"
+  },
+  "hands": {
+    "tint_hex": "#62554F"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

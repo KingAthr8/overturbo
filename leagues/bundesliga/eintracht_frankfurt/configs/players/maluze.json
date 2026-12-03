@@ -1,0 +1,29 @@
+{
+  "player_id": "maluze",
+  "player_ident": "maluze",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 37,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/maluze.png",
+  "skin": {
+    "tint_hex": "#B58665"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#B58665"
+  },
+  "hands": {
+    "tint_hex": "#B58665"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

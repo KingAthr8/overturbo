@@ -1,0 +1,29 @@
+{
+  "player_id": "otavio",
+  "player_ident": "otavio",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 5,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/otavio.png",
+  "skin": {
+    "tint_hex": "#AA7C5C"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#181616"
+  },
+  "gloves": {
+    "tint_hex": "#AA7C5C"
+  },
+  "hands": {
+    "tint_hex": "#AA7C5C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

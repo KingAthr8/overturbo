@@ -1,0 +1,29 @@
+{
+  "player_id": "burger",
+  "player_ident": "burger",
+  "role": "outfield",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 18,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/burger.png",
+  "skin": {
+    "tint_hex": "#D0A386"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#312A1E"
+  },
+  "gloves": {
+    "tint_hex": "#D0A386"
+  },
+  "hands": {
+    "tint_hex": "#D0A386"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

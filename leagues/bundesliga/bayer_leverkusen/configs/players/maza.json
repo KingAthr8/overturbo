@@ -1,0 +1,29 @@
+{
+  "player_id": "maza",
+  "player_ident": "maza",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 30,
+  "height_cm": 180,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/maza.png",
+  "skin": {
+    "tint_hex": "#DCB086"
+  },
+  "hair": {
+    "type": "afro_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#DCB086"
+  },
+  "hands": {
+    "tint_hex": "#DCB086"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

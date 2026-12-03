@@ -1,0 +1,29 @@
+{
+  "player_id": "ouahdi",
+  "player_ident": "ouahdi",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 7,
+  "height_cm": 175,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/ouahdi.png",
+  "skin": {
+    "tint_hex": "#C7A284"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C7A284"
+  },
+  "hands": {
+    "tint_hex": "#C7A284"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

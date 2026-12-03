@@ -1,0 +1,30 @@
+{
+  "player_id": "karetsas",
+  "player_ident": "karetsas",
+  "role": "outfield",
+  "club_id": "borussia_dortmund",
+  "kit_id": "home",
+  "number": 19,
+  "height_cm": 173,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/borussia_dortmund/assets/heads/karetsas.png",
+  "skin": {
+    "tint_hex": "#E8BA90"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#372D24"
+  },
+  "gloves": {
+    "tint_hex": "#E8BA90"
+  },
+  "hands": {
+    "tint_hex": "#E8BA90"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

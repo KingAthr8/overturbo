@@ -1,0 +1,29 @@
+{
+  "player_id": "said_el_mala",
+  "player_ident": "said_el_mala",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/koeln/said_el_mala.png",
+  "skin": {
+    "tint_hex": "#DDAF91"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#1C1512"
+  },
+  "gloves": {
+    "tint_hex": "#DDAF91"
+  },
+  "hands": {
+    "tint_hex": "#DDAF91"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

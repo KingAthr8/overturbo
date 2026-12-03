@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 26,
   "height_cm": 192,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/ulreich.png",
   "skin": {
-    "tint_hex": "#D0967B"
+    "tint_hex": "#E8BA93"
   },
   "hair": {
     "type": "short_3",

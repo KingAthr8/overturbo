@@ -1,0 +1,29 @@
+{
+  "player_id": "goetze",
+  "player_ident": "goetze",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/goetze.png",
+  "skin": {
+    "tint_hex": "#EBBEA9"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#5A4B3A"
+  },
+  "gloves": {
+    "tint_hex": "#EBBEA9"
+  },
+  "hands": {
+    "tint_hex": "#EBBEA9"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 21,
   "height_cm": 189,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/tsg_hoffenheim/hajdari.png",
   "skin": {
-    "tint_hex": "#C8917C"
+    "tint_hex": "#AB8269"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C8917C"
+    "tint_hex": "#AB8269"
   },
   "hands": {
-    "tint_hex": "#C8917C"
+    "tint_hex": "#AB8269"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "schwolow",
+  "player_ident": "schwolow",
+  "role": "gk",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 190,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/schwolow.png",
+  "skin": {
+    "tint_hex": "#ECBF98"
+  },
+  "hair": {
+    "type": "quiff_1",
+    "tint_hex": "#271B15"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

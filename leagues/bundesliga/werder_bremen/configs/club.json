@@ -1,0 +1,155 @@
+{
+  "club_id": "werder_bremen",
+  "display_name": "SV Werder Bremen",
+  "stadium_colors": {
+    "primary": "#1B7F49",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#1B7F49",
+      "shorts": "#FFFFFF",
+      "socks": "#1B7F49",
+      "numbers_color": "white",
+      "club_badge": "werder_bremen",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#1B7F49",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFE600"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#1B7F49",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "werder_bremen",
+      "shirt_pattern": "contrast_sleeves",
+      "sleeve_color": "#1B7F49",
+      "trim_color": "#1B7F49",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#1B7F49",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk": {
+      "shirt": "#D4FF00",
+      "shorts": "#D4FF00",
+      "socks": "#D4FF00",
+      "numbers_color": "black",
+      "club_badge": "werder_bremen",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#1D9053"
+    },
+    "gk_away": {
+      "shirt": "#0B94CD",
+      "shorts": "#0B94CD",
+      "socks": "#0B94CD",
+      "numbers_color": "white",
+      "club_badge": "werder_bremen",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#1D9053"
+    }
+  },
+  "roster": {
+    "gk": "hein",
+    "freekick_taker": "friedl",
+    "penalty_taker": "fullkrug",
+    "field_players": [
+      "agu",
+      "alvero",
+      "arthur",
+      "deman",
+      "dinkci",
+      "friedl",
+      "fullkrug",
+      "grull",
+      "itten",
+      "lynen",
+      "malatini",
+      "njinmah",
+      "pieper",
+      "regeer",
+      "reis",
+      "stage",
+      "stark"
+    ],
+    "goalkeepers": [
+      "hein",
+      "schlager",
+      "kolke",
+      "smarkalev",
+      "hoecker"
+    ],
+    "defenders": [
+      "friedl",
+      "stark",
+      "pieper",
+      "malatini",
+      "agu",
+      "deman",
+      "arthur",
+      "ndiaye",
+      "quetant",
+      "schmetgens",
+      "wojcik"
+    ],
+    "midfielders": [
+      "stage",
+      "lynen",
+      "alvero",
+      "regeer",
+      "reis",
+      "stalmach",
+      "chuki",
+      "covic",
+      "soylu",
+      "musah",
+      "erevbenagie"
+    ],
+    "attackers": [
+      "fullkrug",
+      "njinmah",
+      "weiser",
+      "grull",
+      "topp",
+      "dinkci",
+      "mbangula",
+      "itten"
+    ],
+    "match_squad_gk": [
+      "hein"
+    ],
+    "captain": "friedl"
+  },
+  "squad": {
+    "formation": "4-3-3",
+    "gk": "hein",
+    "defense": [
+      "arthur",
+      "pieper",
+      "friedl",
+      "deman"
+    ],
+    "midfield": [
+      "regeer",
+      "lynen",
+      "reis"
+    ],
+    "attack": [
+      "dinkci",
+      "fullkrug",
+      "njinmah"
+    ]
+  },
+  "badge_shape": "diamond",
+  "badge_code": "SVW",
+  "founding_year": "1899",
+  "stars": 1,
+  "captain": "friedl"
+}

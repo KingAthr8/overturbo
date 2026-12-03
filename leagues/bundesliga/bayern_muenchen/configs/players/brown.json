@@ -1,0 +1,30 @@
+{
+  "player_id": "brown",
+  "player_ident": "brown",
+  "role": "outfield",
+  "club_id": "bayern_muenchen",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 176,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/brown.png",
+  "skin": {
+    "tint_hex": "#C29469"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#C29469"
+  },
+  "hands": {
+    "tint_hex": "#C29469"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

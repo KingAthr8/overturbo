@@ -1,0 +1,94 @@
+{
+  "club_id": "tsg_hoffenheim",
+  "display_name": "TSG Hoffenheim",
+  "stadium_colors": {
+    "primary": "#005CA9",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#005CA9",
+      "shorts": "#005CA9",
+      "socks": "#005CA9",
+      "numbers_color": "white",
+      "club_badge": "tsg_hoffenheim",
+      "shirt_pattern": "sash",
+      "shirt_secondary": "#002855",
+      "trim_color": "#FFFFFF",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "away": {
+      "shirt": "#FFFFFF",
+      "shorts": "#FFFFFF",
+      "socks": "#FFFFFF",
+      "numbers_color": "blue",
+      "club_badge": "tsg_hoffenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#005CA9",
+      "shorts_trim": "#005CA9",
+      "socks_trim": "#005CA9",
+      "captain_armband": "#0055A5"
+    },
+    "gk": {
+      "shirt": "#FF9100",
+      "shorts": "#FF9100",
+      "socks": "#FF9100",
+      "numbers_color": "black",
+      "club_badge": "tsg_hoffenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk_away": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "tsg_hoffenheim",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#0055A5"
+    }
+  },
+  "squad": {
+    "formation": "5-3-4",
+    "gk": "baumann",
+    "defense": [
+      "coufal",
+      "kabak",
+      "machida",
+      "rots",
+      "bernardo"
+    ],
+    "midfield": [
+      "kramaric",
+      "conte",
+      "avdullahu"
+    ],
+    "attack": [
+      "lemperle",
+      "daghim",
+      "hlozek",
+      "asllani"
+    ]
+  },
+  "roster": {
+    "gk": "baumann",
+    "match_squad_gk": [
+      "baumann"
+    ],
+    "captain": "baumann"
+  },
+  "badge_shape": "shield",
+  "badge_code": "TSG",
+  "founding_year": "1899",
+  "stars": 0,
+  "captain": "baumann"
+}

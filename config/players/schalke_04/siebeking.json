@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 36,
   "height_cm": 195,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/schalke_04/siebeking.png",
   "skin": {
-    "tint_hex": "#CE9489"
+    "tint_hex": "#A28765"
   },
   "hair": {
     "type": "part_3",

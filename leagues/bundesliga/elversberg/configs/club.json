@@ -1,0 +1,94 @@
+{
+  "club_id": "elversberg",
+  "display_name": "SV 07 Elversberg",
+  "stadium_colors": {
+    "primary": "#000000",
+    "secondary": "#FFFFFF"
+  },
+  "kits": {
+    "home": {
+      "shirt": "#FFFFFF",
+      "shorts": "#000000",
+      "socks": "#FFFFFF",
+      "numbers_color": "black",
+      "club_badge": "elversberg",
+      "shirt_pattern": "vertical_stripes",
+      "shirt_secondary": "#000000",
+      "stripe_scale": 6.0,
+      "trim_color": "#000000",
+      "back_number_patch": 1.0,
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    },
+    "away": {
+      "shirt": "#000000",
+      "shorts": "#000000",
+      "socks": "#000000",
+      "numbers_color": "white",
+      "club_badge": "elversberg",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
+      "captain_armband": "#FFFFFF"
+    },
+    "gk": {
+      "shirt": "#FFEA00",
+      "shorts": "#FFEA00",
+      "socks": "#FFEA00",
+      "numbers_color": "black",
+      "club_badge": "elversberg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#000000"
+    },
+    "gk_away": {
+      "shirt": "#00E5FF",
+      "shorts": "#00E5FF",
+      "socks": "#00E5FF",
+      "numbers_color": "black",
+      "club_badge": "elversberg",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
+      "captain_armband": "#FFFFFF"
+    }
+  },
+  "squad": {
+    "formation": "4-4-3",
+    "gk": "kristof",
+    "defense": [
+      "sirch",
+      "gyamerah",
+      "pinckert",
+      "joncour"
+    ],
+    "midfield": [
+      "keidel",
+      "onyeka",
+      "darvich",
+      "poreba"
+    ],
+    "attack": [
+      "petkov",
+      "mokwa",
+      "futkeu"
+    ]
+  },
+  "roster": {
+    "gk": "kristof",
+    "match_squad_gk": [
+      "kristof"
+    ],
+    "captain": "conde"
+  },
+  "badge_shape": "shield",
+  "badge_code": "SVE",
+  "founding_year": "1907",
+  "stars": 0,
+  "captain": "conde"
+}

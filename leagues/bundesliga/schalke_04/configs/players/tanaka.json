@@ -1,0 +1,29 @@
+{
+  "player_id": "tanaka",
+  "player_ident": "tanaka",
+  "role": "outfield",
+  "club_id": "schalke_04",
+  "kit_id": "home",
+  "number": 13,
+  "height_cm": 174,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/schalke_04/assets/heads/tanaka.png",
+  "skin": {
+    "tint_hex": "#141414"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#141414"
+  },
+  "hands": {
+    "tint_hex": "#141414"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

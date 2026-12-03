@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/bayern_muenchen/bischof.png",
   "skin": {
-    "tint_hex": "#C68B70"
+    "tint_hex": "#9F7454"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_5",
     "tint_hex": "#301E13"
   },
   "gloves": {
-    "tint_hex": "#C68B70"
+    "tint_hex": "#9F7454"
   },
   "hands": {
-    "tint_hex": "#C68B70"
+    "tint_hex": "#9F7454"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

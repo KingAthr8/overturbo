@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 20,
   "height_cm": 184,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/schalke_04/adamu.png",
   "skin": {
-    "tint_hex": "#7D5740"
+    "tint_hex": "#704E3C"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#36322A"
   },
   "gloves": {
-    "tint_hex": "#7D5740"
+    "tint_hex": "#704E3C"
   },
   "hands": {
-    "tint_hex": "#7D5740"
+    "tint_hex": "#704E3C"
   },
   "shoes": {
     "tint_hex": "#000000"

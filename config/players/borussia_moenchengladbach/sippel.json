@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 21,
   "height_cm": 183,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/sippel.png",
   "skin": {
-    "tint_hex": "#B7836F"
+    "tint_hex": "#CB9E81"
   },
   "hair": {
     "type": "short_3",

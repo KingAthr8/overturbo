@@ -1,0 +1,30 @@
+{
+  "player_id": "potulski",
+  "player_ident": "potulski",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 48,
+  "height_cm": 195,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/potulski.png",
+  "skin": {
+    "tint_hex": "#E2B58C"
+  },
+  "hair": {
+    "type": "quiff_5",
+    "tint_hex": "#594432"
+  },
+  "gloves": {
+    "tint_hex": "#E2B58C"
+  },
+  "hands": {
+    "tint_hex": "#E2B58C"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}

@@ -6,14 +6,15 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/schwolow.png",
   "skin": {
-    "tint_hex": "#D3997E"
+    "tint_hex": "#ECBF98"
   },
   "hair": {
-    "type": "part_3",
+    "type": "quiff_1",
     "tint_hex": "#271B15"
   },
   "gloves": {

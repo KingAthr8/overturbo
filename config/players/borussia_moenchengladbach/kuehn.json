@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 19,
   "height_cm": 174,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/borussia_moenchengladbach/kuehn.png",
   "skin": {
-    "tint_hex": "#D5927E"
+    "tint_hex": "#ECBEA7"
   },
   "hair": {
     "type": "part_3",
-    "tint_hex": "#1C1312"
+    "tint_hex": "#1D1312"
   },
   "gloves": {
-    "tint_hex": "#D5927E"
+    "tint_hex": "#ECBEA7"
   },
   "hands": {
-    "tint_hex": "#D5927E"
+    "tint_hex": "#ECBEA7"
   },
   "shoes": {
     "tint_hex": "#000000"

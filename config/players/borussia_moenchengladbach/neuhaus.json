@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 10,
   "height_cm": 185,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/neuhaus.png",
   "skin": {
-    "tint_hex": "#C58E71"
+    "tint_hex": "#CE9F72"
   },
   "hair": {
     "type": "short_3",
-    "tint_hex": "#36261C"
+    "tint_hex": "#39281E"
   },
   "gloves": {
-    "tint_hex": "#C58E71"
+    "tint_hex": "#CE9F72"
   },
   "hands": {
-    "tint_hex": "#C58E71"
+    "tint_hex": "#CE9F72"
   },
   "shoes": {
     "tint_hex": "#000000"

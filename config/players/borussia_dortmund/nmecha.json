@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/nmecha.png",
   "skin": {
-    "tint_hex": "#9C6B4F"
+    "tint_hex": "#B3855E"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#131212"
   },
   "gloves": {
-    "tint_hex": "#9C6B4F"
+    "tint_hex": "#B3855E"
   },
   "hands": {
-    "tint_hex": "#9C6B4F"
+    "tint_hex": "#B3855E"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

@@ -6,11 +6,12 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 194,
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_dortmund/kobel.png",
   "skin": {
-    "tint_hex": "#C6907A"
+    "tint_hex": "#DBAE8E"
   },
   "hair": {
     "type": "part_3",
@@ -24,5 +25,6 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 191,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/borussia_moenchengladbach/leszczynski.png",
   "skin": {
-    "tint_hex": "#CB9172"
+    "tint_hex": "#DCAE82"
   },
   "hair": {
     "type": "short_3",
-    "tint_hex": "#523D2C"
+    "tint_hex": "#533E2C"
   },
   "gloves": {
-    "tint_hex": "#CB9172"
+    "tint_hex": "#DCAE82"
   },
   "hands": {
-    "tint_hex": "#CB9172"
+    "tint_hex": "#DCAE82"
   },
   "shoes": {
     "tint_hex": "#000000"

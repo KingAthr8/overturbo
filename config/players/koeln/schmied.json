@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 188,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/schmied.png",
   "skin": {
-    "tint_hex": "#C1947E"
+    "tint_hex": "#DEB392"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#34281F"
   },
   "gloves": {
-    "tint_hex": "#C1947E"
+    "tint_hex": "#DEB392"
   },
   "hands": {
-    "tint_hex": "#C1947E"
+    "tint_hex": "#DEB392"
   },
   "shoes": {
     "tint_hex": "#000000"

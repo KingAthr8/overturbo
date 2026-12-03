@@ -1,0 +1,29 @@
+{
+  "player_id": "aebischer",
+  "player_ident": "aebischer",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 20,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/aebischer.png",
+  "skin": {
+    "tint_hex": "#D8AB8A"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#161212"
+  },
+  "gloves": {
+    "tint_hex": "#D8AB8A"
+  },
+  "hands": {
+    "tint_hex": "#D8AB8A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 17,
   "height_cm": 179,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/borussia_moenchengladbach/castrop.png",
   "skin": {
-    "tint_hex": "#D1977C"
+    "tint_hex": "#BB8F72"
   },
   "hair": {
     "type": "short_3",
-    "tint_hex": "#131212"
+    "tint_hex": "#141212"
   },
   "gloves": {
-    "tint_hex": "#D1977C"
+    "tint_hex": "#BB8F72"
   },
   "hands": {
-    "tint_hex": "#D1977C"
+    "tint_hex": "#BB8F72"
   },
   "shoes": {
     "tint_hex": "#000000"

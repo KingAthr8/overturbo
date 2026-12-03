@@ -1,0 +1,29 @@
+{
+  "player_id": "nicolas",
+  "player_ident": "nicolas",
+  "role": "gk",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 1,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_moenchengladbach/assets/heads/nicolas.png",
+  "skin": {
+    "tint_hex": "#E1BA9F"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#3A2A1F"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

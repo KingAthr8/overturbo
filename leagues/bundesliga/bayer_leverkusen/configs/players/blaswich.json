@@ -1,0 +1,29 @@
+{
+  "player_id": "blaswich",
+  "player_ident": "blaswich",
+  "role": "gk",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 28,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/blaswich.png",
+  "skin": {
+    "tint_hex": "#DCAF86"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#201C17"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

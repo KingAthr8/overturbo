@@ -1,0 +1,29 @@
+{
+  "player_id": "wolfe",
+  "player_ident": "wolfe",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/wolfe.png",
+  "skin": {
+    "tint_hex": "#DBB79A"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2B261E"
+  },
+  "gloves": {
+    "tint_hex": "#DBB79A"
+  },
+  "hands": {
+    "tint_hex": "#DBB79A"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

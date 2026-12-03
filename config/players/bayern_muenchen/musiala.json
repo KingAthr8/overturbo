@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 10,
   "height_cm": 186,
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayern_muenchen/musiala.png",
   "skin": {
-    "tint_hex": "#B17C63"
+    "tint_hex": "#CC9E78"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#B17C63"
+    "tint_hex": "#CC9E78"
   },
   "hands": {
-    "tint_hex": "#B17C63"
+    "tint_hex": "#CC9E78"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

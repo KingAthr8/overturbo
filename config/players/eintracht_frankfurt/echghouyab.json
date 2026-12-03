@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 29,
   "height_cm": 179,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/eintracht_frankfurt/echghouyab.png",
   "skin": {
-    "tint_hex": "#AE7962"
+    "tint_hex": "#CE9F76"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#AE7962"
+    "tint_hex": "#CE9F76"
   },
   "hands": {
-    "tint_hex": "#AE7962"
+    "tint_hex": "#CE9F76"
   },
   "shoes": {
     "tint_hex": "#000000"

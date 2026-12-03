@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 27,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/sc_freiburg/yilmaz.png",
   "skin": {
-    "tint_hex": "#D49A82"
+    "tint_hex": "#EABC93"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#26211F"
   },
   "gloves": {
-    "tint_hex": "#D49A82"
+    "tint_hex": "#EABC93"
   },
   "hands": {
-    "tint_hex": "#D49A82"
+    "tint_hex": "#EABC93"
   },
   "shoes": {
     "tint_hex": "#000000"

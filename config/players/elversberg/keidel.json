@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 43,
   "height_cm": 178,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/elversberg/keidel.png",
   "skin": {
-    "tint_hex": "#C99484"
+    "tint_hex": "#DFB29E"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#C99484"
+    "tint_hex": "#DFB29E"
   },
   "hands": {
-    "tint_hex": "#C99484"
+    "tint_hex": "#DFB29E"
   },
   "shoes": {
     "tint_hex": "#000000"

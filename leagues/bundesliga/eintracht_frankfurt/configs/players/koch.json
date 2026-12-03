@@ -1,0 +1,29 @@
+{
+  "player_id": "koch",
+  "player_ident": "koch",
+  "role": "outfield",
+  "club_id": "eintracht_frankfurt",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 192,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/koch.png",
+  "skin": {
+    "tint_hex": "#BE9177"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#191312"
+  },
+  "gloves": {
+    "tint_hex": "#BE9177"
+  },
+  "hands": {
+    "tint_hex": "#BE9177"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

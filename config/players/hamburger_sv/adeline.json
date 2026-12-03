@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 180,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/hamburger_sv/adeline.png",
   "skin": {
-    "tint_hex": "#B4876A"
+    "tint_hex": "#D0A478"
   },
   "hair": {
     "type": "part_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#B4876A"
+    "tint_hex": "#D0A478"
   },
   "hands": {
-    "tint_hex": "#B4876A"
+    "tint_hex": "#D0A478"
   },
   "shoes": {
     "tint_hex": "#000000"

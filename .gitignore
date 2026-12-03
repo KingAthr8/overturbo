@@ -1,69 +1,88 @@
 # ==============================================================================
-# OverTurbo — .gitignore (Clean Source, Config, Docs & Tests Only)
+# OverTurbo — Saubere Cross-Platform .gitignore (GitHub + Google Drive + Colab)
+# ==============================================================================
+# Hinweis: Vorlage fuer den Umzug (bestehende .gitignore wurde nicht veraendert).
+# Aktivierung auf Bestaetigung: Copy-Item .gitignore.migration .gitignore -Force
+#
+# Regel:
+#   - GitHub: Nur Code, SSOT-JSON-Configs (config/ + leagues/**/configs/), Docs & Tests (~6 MB)
+#   - Google Drive: Alle schweren Binaer-Assets (.blend, Texturen, Heads, Hintergruende, Audio)
 # ==============================================================================
 
-# --- Large Binary Assets & Pre-Rendered Media ---
-assets/*
-!assets/audio/
-assets/audio/*
-!assets/audio/custom/
-assets/audio/custom/*
-!assets/audio/custom/README.txt
-assets/actions/
-assets/backgrounds/
-assets/players/
-assets/props/
-assets/sfx/
-assets/ui/
-assets/heads/
-blender/
-leagues/
-matchday/
-output/
-jobs/
-cache/
-scratch/
-debug/
-data/statsbomb_cache/
-
-# --- Media, 3D & Binary File Extensions ---
-*.mp4
-*.mov
-*.avi
-*.mkv
-*.webm
-*.webp
-*.blend
-*.blend1
-*.blend2
-*.fbx
-*.obj
-*.wav
-*.mp3
-*.ogg
-*.ttf
-*.otf
-
-# --- Secrets & Local Environment ---
-.env
-.env.*
-!.env.example
-
-# --- Python, Virtualenvs & Test Caches ---
+# --- Python, Virtualenvs & Caches ---
+.venv/
+venv/
+env/
 __pycache__/
 *.py[cod]
 *$py.class
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
-.venv/
-venv/
-env/
 *.egg-info/
 dist/
 build/
 
-# --- Logs, Databases & OS Junk ---
+# --- Schwere 3D-, Bild-, Video- & Audio-Binaerdateien ---
+*.blend
+*.blend1
+*.blend2
+*.fbx
+*.obj
+*.png
+*.PNG
+*.jpg
+*.JPG
+*.jpeg
+*.JPEG
+*.webp
+*.WEBP
+*.tga
+*.exr
+*.mp4
+*.mov
+*.avi
+*.mkv
+*.webm
+*.zip
+*.tar
+*.gz
+*.7z
+*.wav
+*.mp3
+*.ogg
+*.ttf
+*.otf
+*.task
+*.npz
+
+# --- Render-, Output-, Cache- & Arbeitsverzeichnisse ---
+blender/
+cache/
+renders/
+output/
+matchday/
+jobs/
+scratch/
+debug/
+data/statsbomb_cache/
+
+# --- Assets: Binaer-Assets komplett raus, nur leichte Text-/Doku-Dateien erlauben ---
+assets/*
+!assets/audio/
+assets/audio/*
+!assets/audio/custom/
+assets/audio/custom/*
+!assets/audio/custom/README.txt
+
+# --- Leagues SSOT: Binaer-Assets (heads/raw) raus, aber configs/**/*.json EXPLIZIT in Git! ---
+leagues/**/assets/
+leagues/*/*/assets/
+
+# --- Secrets, Logs, Datenbanken & OS-Dateien ---
+.env
+.env.*
+!.env.example
 *.log
 *.sqlite
 *.sqlite3

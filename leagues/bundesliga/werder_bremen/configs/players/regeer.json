@@ -1,0 +1,29 @@
+{
+  "player_id": "regeer",
+  "player_ident": "regeer",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 44,
+  "height_cm": 177,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/regeer.png",
+  "skin": {
+    "tint_hex": "#D7AB97"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#25221C"
+  },
+  "gloves": {
+    "tint_hex": "#D7AB97"
+  },
+  "hands": {
+    "tint_hex": "#D7AB97"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

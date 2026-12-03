@@ -1,0 +1,29 @@
+{
+  "player_id": "seghir",
+  "player_ident": "seghir",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 29,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/seghir.png",
+  "skin": {
+    "tint_hex": "#DBAF8E"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#171412"
+  },
+  "gloves": {
+    "tint_hex": "#DBAF8E"
+  },
+  "hands": {
+    "tint_hex": "#DBAF8E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

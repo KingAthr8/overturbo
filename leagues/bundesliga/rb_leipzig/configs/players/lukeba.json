@@ -1,0 +1,29 @@
+{
+  "player_id": "lukeba",
+  "player_ident": "lukeba",
+  "role": "outfield",
+  "club_id": "rb_leipzig",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 183,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/rb_leipzig/assets/heads/lukeba.png",
+  "skin": {
+    "tint_hex": "#644B41"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#151717"
+  },
+  "gloves": {
+    "tint_hex": "#644B41"
+  },
+  "hands": {
+    "tint_hex": "#644B41"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,14 +6,15 @@
   "kit_id": "home",
   "number": 40,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/mainz_05/kinzig.png",
   "skin": {
-    "tint_hex": "#D1998D"
+    "tint_hex": "#C89B87"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_3",
     "tint_hex": "#281A12"
   },
   "gloves": {

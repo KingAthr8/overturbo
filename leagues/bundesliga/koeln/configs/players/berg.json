@@ -1,0 +1,29 @@
+{
+  "player_id": "berg",
+  "player_ident": "berg",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 33,
+  "height_cm": 191,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/berg.png",
+  "skin": {
+    "tint_hex": "#D1A489"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#2C1F17"
+  },
+  "gloves": {
+    "tint_hex": "#D1A489"
+  },
+  "hands": {
+    "tint_hex": "#D1A489"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

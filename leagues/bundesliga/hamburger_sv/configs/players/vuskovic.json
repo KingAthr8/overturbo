@@ -1,0 +1,29 @@
+{
+  "player_id": "vuskovic",
+  "player_ident": "vuskovic",
+  "role": "outfield",
+  "club_id": "hamburger_sv",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/vuskovic.png",
+  "skin": {
+    "tint_hex": "#C19476"
+  },
+  "hair": {
+    "type": "afro_2",
+    "tint_hex": "#332C2A"
+  },
+  "gloves": {
+    "tint_hex": "#C19476"
+  },
+  "hands": {
+    "tint_hex": "#C19476"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

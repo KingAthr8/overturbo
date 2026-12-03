@@ -1,0 +1,29 @@
+{
+  "player_id": "hendriks",
+  "player_ident": "hendriks",
+  "role": "outfield",
+  "club_id": "vfb_stuttgart",
+  "kit_id": "home",
+  "number": 3,
+  "height_cm": 189,
+  "body_type": "slim",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/hendriks.png",
+  "skin": {
+    "tint_hex": "#E5B898"
+  },
+  "hair": {
+    "type": "short_2",
+    "tint_hex": "#49392C"
+  },
+  "gloves": {
+    "tint_hex": "#E5B898"
+  },
+  "hands": {
+    "tint_hex": "#E5B898"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

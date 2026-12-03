@@ -1,0 +1,29 @@
+{
+  "player_id": "engstler",
+  "player_ident": "engstler",
+  "role": "outfield",
+  "club_id": "koeln",
+  "kit_id": "home",
+  "number": 23,
+  "height_cm": 185,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/koeln/assets/heads/engstler.png",
+  "skin": {
+    "tint_hex": "#D7AB8E"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#262019"
+  },
+  "gloves": {
+    "tint_hex": "#D7AB8E"
+  },
+  "hands": {
+    "tint_hex": "#D7AB8E"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 18,
   "height_cm": 173,
+  "body_type": "standard",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/union_berlin/juranovic.png",
   "skin": {
-    "tint_hex": "#D9A88D"
+    "tint_hex": "#E9BD99"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#29251D"
   },
   "gloves": {
-    "tint_hex": "#D9A88D"
+    "tint_hex": "#E9BD99"
   },
   "hands": {
-    "tint_hex": "#D9A88D"
+    "tint_hex": "#E9BD99"
   },
   "shoes": {
     "tint_hex": "#000000"

@@ -1,0 +1,29 @@
+{
+  "player_id": "grant",
+  "player_ident": "grant",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 4,
+  "height_cm": 193,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/grant.png",
+  "skin": {
+    "tint_hex": "#CFA173"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#1C1B18"
+  },
+  "gloves": {
+    "tint_hex": "#CFA173"
+  },
+  "hands": {
+    "tint_hex": "#CFA173"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

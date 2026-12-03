@@ -6,21 +6,22 @@
   "kit_id": "home",
   "number": 28,
   "height_cm": 190,
+  "body_type": "standard",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/tsg_hoffenheim/machida.png",
   "skin": {
-    "tint_hex": "#CBA17F"
+    "tint_hex": "#B68C60"
   },
   "hair": {
     "type": "short_3",
     "tint_hex": "#121212"
   },
   "gloves": {
-    "tint_hex": "#CBA17F"
+    "tint_hex": "#B68C60"
   },
   "hands": {
-    "tint_hex": "#CBA17F"
+    "tint_hex": "#B68C60"
   },
   "shoes": {
     "tint_hex": "#000000"

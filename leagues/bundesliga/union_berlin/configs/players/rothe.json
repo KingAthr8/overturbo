@@ -1,0 +1,29 @@
+{
+  "player_id": "rothe",
+  "player_ident": "rothe",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 15,
+  "height_cm": 192,
+  "body_type": "standard",
+  "preferred_foot": "left",
+  "strong_foot": "left",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/rothe.png",
+  "skin": {
+    "tint_hex": "#EFC299"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#5E492D"
+  },
+  "gloves": {
+    "tint_hex": "#EFC299"
+  },
+  "hands": {
+    "tint_hex": "#EFC299"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

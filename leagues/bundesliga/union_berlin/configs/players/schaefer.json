@@ -1,0 +1,29 @@
+{
+  "player_id": "schaefer",
+  "player_ident": "schaefer",
+  "role": "outfield",
+  "club_id": "union_berlin",
+  "kit_id": "home",
+  "number": 13,
+  "height_cm": 178,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/union_berlin/assets/heads/schaefer.png",
+  "skin": {
+    "tint_hex": "#E9BEA3"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#5F4D37"
+  },
+  "gloves": {
+    "tint_hex": "#E9BEA3"
+  },
+  "hands": {
+    "tint_hex": "#E9BEA3"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

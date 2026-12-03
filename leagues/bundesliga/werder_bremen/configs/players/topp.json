@@ -1,0 +1,29 @@
+{
+  "player_id": "topp",
+  "player_ident": "topp",
+  "role": "outfield",
+  "club_id": "werder_bremen",
+  "kit_id": "home",
+  "number": 42,
+  "height_cm": 192,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/topp.png",
+  "skin": {
+    "tint_hex": "#DFBA96"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#392F21"
+  },
+  "gloves": {
+    "tint_hex": "#DFBA96"
+  },
+  "hands": {
+    "tint_hex": "#DFBA96"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

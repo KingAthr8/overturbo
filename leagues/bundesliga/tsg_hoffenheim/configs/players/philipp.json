@@ -1,0 +1,29 @@
+{
+  "player_id": "philipp",
+  "player_ident": "philipp",
+  "role": "gk",
+  "club_id": "tsg_hoffenheim",
+  "kit_id": "home",
+  "number": 37,
+  "height_cm": 192,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/tsg_hoffenheim/assets/heads/philipp.png",
+  "skin": {
+    "tint_hex": "#D7AB92"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#181612"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

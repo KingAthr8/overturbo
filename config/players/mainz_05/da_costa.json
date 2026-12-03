@@ -1,0 +1,30 @@
+{
+  "player_id": "da_costa",
+  "player_ident": "da_costa",
+  "role": "outfield",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 0,
+  "height_cm": 182,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "assets/heads/mainz_05/da_costa.png",
+  "skin": {
+    "tint_hex": "#3E2921"
+  },
+  "hair": {
+    "type": "mid_1",
+    "tint_hex": "#121212"
+  },
+  "gloves": {
+    "tint_hex": "#3E2921"
+  },
+  "hands": {
+    "tint_hex": "#3E2921"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

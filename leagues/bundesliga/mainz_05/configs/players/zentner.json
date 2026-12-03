@@ -1,0 +1,30 @@
+{
+  "player_id": "zentner",
+  "player_ident": "zentner",
+  "role": "gk",
+  "club_id": "mainz_05",
+  "kit_id": "home",
+  "number": 27,
+  "height_cm": 194,
+  "body_type": "stocky",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/mainz_05/assets/heads/zentner.png",
+  "skin": {
+    "tint_hex": "#CE9F7B"
+  },
+  "hair": {
+    "type": "short_5",
+    "tint_hex": "#503F30"
+  },
+  "gloves": {
+    "tint_hex": "#000000"
+  },
+  "hands": {
+    "tint_hex": "#000000"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": "core_15"
+}

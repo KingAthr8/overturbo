@@ -1,0 +1,29 @@
+{
+  "player_id": "castrop",
+  "player_ident": "castrop",
+  "role": "outfield",
+  "club_id": "borussia_moenchengladbach",
+  "kit_id": "home",
+  "number": 17,
+  "height_cm": 179,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/borussia_moenchengladbach/assets/heads/castrop.png",
+  "skin": {
+    "tint_hex": "#BB8F72"
+  },
+  "hair": {
+    "type": "short_3",
+    "tint_hex": "#141212"
+  },
+  "gloves": {
+    "tint_hex": "#BB8F72"
+  },
+  "hands": {
+    "tint_hex": "#BB8F72"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

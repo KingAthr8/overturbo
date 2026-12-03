@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 6,
   "height_cm": 178,
+  "body_type": "muscular",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/bayer_leverkusen/fernandez.png",
   "skin": {
-    "tint_hex": "#CB9672"
+    "tint_hex": "#D4A677"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_1",
     "tint_hex": "#151716"
   },
   "gloves": {
-    "tint_hex": "#CB9672"
+    "tint_hex": "#D4A677"
   },
   "hands": {
-    "tint_hex": "#CB9672"
+    "tint_hex": "#D4A677"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

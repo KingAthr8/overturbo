@@ -1,0 +1,29 @@
+{
+  "player_id": "baack",
+  "player_ident": "baack",
+  "role": "outfield",
+  "club_id": "paderborn",
+  "kit_id": "home",
+  "number": 6,
+  "height_cm": 186,
+  "body_type": "standard",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/paderborn/assets/heads/baack.png",
+  "skin": {
+    "tint_hex": "#D5A985"
+  },
+  "hair": {
+    "type": "part_3",
+    "tint_hex": "#181613"
+  },
+  "gloves": {
+    "tint_hex": "#D5A985"
+  },
+  "hands": {
+    "tint_hex": "#D5A985"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  }
+}

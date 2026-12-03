@@ -6,23 +6,25 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 169,
+  "body_type": "standard",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/mainz_05/nebel.png",
   "skin": {
-    "tint_hex": "#C68F79"
+    "tint_hex": "#DFB08B"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_2",
     "tint_hex": "#161212"
   },
   "gloves": {
-    "tint_hex": "#C68F79"
+    "tint_hex": "#DFB08B"
   },
   "hands": {
-    "tint_hex": "#C68F79"
+    "tint_hex": "#DFB08B"
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15"
 }

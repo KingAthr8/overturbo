@@ -1,0 +1,30 @@
+{
+  "player_id": "terrier",
+  "player_ident": "terrier",
+  "role": "outfield",
+  "club_id": "bayer_leverkusen",
+  "kit_id": "home",
+  "number": 11,
+  "height_cm": 184,
+  "body_type": "muscular",
+  "preferred_foot": "right",
+  "strong_foot": "right",
+  "face_texture": "leagues/bundesliga/bayer_leverkusen/assets/heads/terrier.png",
+  "skin": {
+    "tint_hex": "#8D6A59"
+  },
+  "hair": {
+    "type": "mid_3",
+    "tint_hex": "#131312"
+  },
+  "gloves": {
+    "tint_hex": "#8D6A59"
+  },
+  "hands": {
+    "tint_hex": "#8D6A59"
+  },
+  "shoes": {
+    "tint_hex": "#000000"
+  },
+  "render_tier": ""
+}
