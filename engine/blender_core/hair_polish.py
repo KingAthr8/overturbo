@@ -239,27 +239,28 @@ def compute_beard_bridge_weights_np(
     # Nur seitlicher & unterer Kopfbereich (streng oberhalb Halsansatz Z >= 1.650)
     is_head = (z >= 1.650) & (z <= 1.870) & (abs_x <= 0.160)
 
-    # 1. Koteletten-Streifen direkt vor dem Ohr (verbindet Haar-Taper bei Z~1.86 weich nach unten zum Kiefer)
-    sideburn_x = _smoothstep(0.084, 0.104, abs_x)
-    sideburn_y = _smoothstep(-0.095, -0.070, y) * (1.0 - _smoothstep(-0.056, -0.038, y))
+    # 1. Koteletten-Streifen direkt vor dem Ohr (verbindet Haar-Taper bei Z~1.87 nahtlos nach unten zum Kiefer)
+    sideburn_x = _smoothstep(0.080, 0.102, abs_x)
+    sideburn_y = _smoothstep(-0.106, -0.076, y) * (1.0 - _smoothstep(-0.056, -0.036, y))
     sideburn_z = _smoothstep(1.715, 1.745, z) * (1.0 - _smoothstep(1.842, 1.878, z))
-    sideburn_w = sideburn_x * sideburn_y * sideburn_z * 0.58
+    sideburn_w = sideburn_x * sideburn_y * sideburn_z * 0.90
 
-    # 2. Kiefer-/Unterkiefer-Bruecke: schmiegt sich sanft & weich an den Kieferknochen (kein dunkler Klotz!)
+    # 2. Kiefer-/Unterkiefer-Bruecke: ueberlappt vollstaendig nach vorn bis unter HRN_Master_MASK
+    #    (kein Front-Fade -> 0 mm hautfarbene Luecke im 3/4- und Seitenprofil!)
     y_front_t = 1.0 - _smoothstep(-0.145, -0.048, y)
-    jaw_z_top = 1.762 * (1.0 - y_front_t) + 1.738 * y_front_t
-    jaw_z_bot = 1.688 * (1.0 - y_front_t) + 1.668 * y_front_t
+    jaw_z_top = 1.782 * (1.0 - y_front_t) + 1.756 * y_front_t
+    jaw_z_bot = 1.682 * (1.0 - y_front_t) + 1.662 * y_front_t
 
-    jaw_x = _smoothstep(0.055, 0.092, abs_x)
-    jaw_y = _smoothstep(-0.175, -0.115, y) * (1.0 - _smoothstep(-0.052, -0.022, y))
-    jaw_z = _smoothstep(jaw_z_bot, jaw_z_bot + 0.026, z) * (1.0 - _smoothstep(jaw_z_top - 0.024, jaw_z_top + 0.014, z))
-    jaw_w = jaw_x * jaw_y * jaw_z * 0.66
+    jaw_x = _smoothstep(0.044, 0.074, abs_x)
+    jaw_y = 1.0 - _smoothstep(-0.052, -0.022, y)
+    jaw_z = _smoothstep(jaw_z_bot, jaw_z_bot + 0.024, z) * (1.0 - _smoothstep(jaw_z_top - 0.022, jaw_z_top + 0.014, z))
+    jaw_w = jaw_x * jaw_y * jaw_z * 0.96
 
-    # 3. Dezenter Unterkinn-Schatten direkt hinter dem Kinnbart
+    # 3. Sanfter Unterkinn-Schatten direkt hinter dem Kinnbart
     underchin_x = 1.0 - _smoothstep(0.072, 0.108, abs_x)
-    underchin_y = _smoothstep(-0.175, -0.120, y) * (1.0 - _smoothstep(-0.078, -0.042, y))
-    underchin_z = _smoothstep(1.660, 1.678, z) * (1.0 - _smoothstep(1.690, 1.714, z))
-    underchin_w = underchin_x * underchin_y * underchin_z * 0.52
+    underchin_y = 1.0 - _smoothstep(-0.078, -0.042, y)
+    underchin_z = _smoothstep(1.656, 1.674, z) * (1.0 - _smoothstep(1.688, 1.712, z))
+    underchin_w = underchin_x * underchin_y * underchin_z * 0.80
 
     # Strenge Ohren-Aussparung (etwas grosszuegiger vor dem Ohransatz)
     ear_x = _smoothstep(0.118, 0.128, abs_x)
@@ -1327,6 +1328,14 @@ def apply_scalp_fade_to_player_mesh(
         beard_density=float(beard_density),
         mask_vert_indices=mask_vs,
     )
+    # Nahtlose Ueberlappung im Auslauf von HRN_Master_MASK (Skin_Face_Mix.A):
+    # Bewahrt volle Bartdichte genau dort, wo der Oval-Alpha von HRN_Master_MASK von 1->0 fadet!
+    mask_beard_weights = compute_beard_bridge_weights_np(
+        pts_w,
+        has_beard=bool(has_beard),
+        beard_density=float(beard_density),
+        mask_vert_indices=None,
+    )
 
     # Attribute auf Player_01 schreiben
     w_attr = me.attributes.get("scalp_fade_weight") or me.attributes.new("scalp_fade_weight", "FLOAT", "POINT")
@@ -1334,6 +1343,9 @@ def apply_scalp_fade_to_player_mesh(
 
     b_attr = me.attributes.get("beard_bridge_weight") or me.attributes.new("beard_bridge_weight", "FLOAT", "POINT")
     b_attr.data.foreach_set("value", beard_weights)
+
+    mb_attr = me.attributes.get("mask_beard_bridge_weight") or me.attributes.new("mask_beard_bridge_weight", "FLOAT", "POINT")
+    mb_attr.data.foreach_set("value", mask_beard_weights)
 
     p_attr = me.attributes.get("scalp_rest_pos") or me.attributes.new("scalp_rest_pos", "FLOAT_VECTOR", "POINT")
     p_attr.data.foreach_set("vector", pts_w.astype(np.float32).ravel())
@@ -1356,6 +1368,15 @@ def apply_scalp_fade_to_player_mesh(
             rgba_hair=rgba_hair,
             stubble_scale=stubble_scale,
             enabled=bool(prof_cfg.get("enabled", False)),
+            has_beard=bool(has_beard),
+            rgba_beard=rgba_beard,
+        )
+
+    # Auch den Auslauf-Skin-Fallback (Skin_Face_Mix.A) in HRN_Master_MASK mit derselben Bart-Bruecke
+    # verdrahten, damit beim Uebergang von HRN_Master_MASK -> MAT_skin 0 mm hautfarbene Luecke entsteht!
+    if mask_mat and mask_mat.node_tree:
+        _wire_beard_bridge_in_mask_material(
+            mat=mask_mat,
             has_beard=bool(has_beard),
             rgba_beard=rgba_beard,
         )
@@ -1481,19 +1502,20 @@ def _wire_scalp_fade_in_skin_material(
         b_noise = N.new("ShaderNodeTexNoise")
         b_noise.name = "SF_BeardNoise"
         b_noise.location = (-820, -860)
-        b_noise.inputs["Scale"].default_value = 215.0
-        b_noise.inputs["Detail"].default_value = 7.0
-        b_noise.inputs["Roughness"].default_value = 0.80
+        b_noise.inputs["Scale"].default_value = 240.0
+        b_noise.inputs["Detail"].default_value = 8.0
+        b_noise.inputs["Roughness"].default_value = 0.82
         L.new(attr_p.outputs["Vector"], b_noise.inputs["Vector"])
 
+        # Satter, dichter Kern (0.82..1.16) mit feiner Haar-/Stoppel-Mikrotextur statt blassem Schleier!
         b_mod = N.new("ShaderNodeMapRange")
         b_mod.name = "SF_BeardMod"
         b_mod.location = (-600, -860)
         b_mod.clamp = True
-        b_mod.inputs["From Min"].default_value = 0.22
-        b_mod.inputs["From Max"].default_value = 0.78
-        b_mod.inputs["To Min"].default_value = 0.65
-        b_mod.inputs["To Max"].default_value = 1.15
+        b_mod.inputs["From Min"].default_value = 0.20
+        b_mod.inputs["From Max"].default_value = 0.80
+        b_mod.inputs["To Min"].default_value = 0.82
+        b_mod.inputs["To Max"].default_value = 1.16
         L.new(b_noise.outputs["Fac"], b_mod.inputs["Value"])
 
         b_fac = N.new("ShaderNodeMath")
@@ -1580,6 +1602,95 @@ def _wire_scalp_fade_in_skin_material(
         L.new(mix_r.outputs[0], bsdf.inputs["Roughness"])
     else:
         bsdf.inputs["Roughness"].default_value = 0.58
+
+
+def _wire_beard_bridge_in_mask_material(
+    mat: Any,
+    has_beard: bool = False,
+    rgba_beard: Optional[Tuple[float, float, float, float]] = None,
+) -> None:
+    """
+    Verdrahtet dieselbe prozedurale Bart-Bruecke idempotent (`SFB_`-Prefix) in den Haut-Fallback
+    (`Skin_Face_Mix.A`) von `HRN_Master_MASK`:
+      - Innerhalb des Gesicht-Ovals (`Mask_Alpha_Multiply = 1.0`) bleibt 100 % die echte Bart-Textur sichtbar.
+      - Am aeusseren Kiefer-Uebergang (`1.0 -> 0.0`) blendet die Textur direkt in die satte Bart-Bruecke
+        statt in helle Haut -> 0 mm hautfarbene Luecke beim Uebergang zu `MAT_skin`!
+      - Bei glattrasierten Spielern (`has_beard=False`) direkt zurueck auf `skin.Color`.
+    """
+    nt = mat.node_tree
+    N = nt.nodes
+    L = nt.links
+
+    for node in [n for n in N if n.name.startswith("SFB_")]:
+        N.remove(node)
+
+    skin_node = next((n for n in N if n.type == "RGB" and (n.name == "skin" or n.label == "skin")), None)
+    mix_node = N.get("Skin_Face_Mix")
+    if skin_node is None or mix_node is None:
+        return
+
+    # Socket A finden (in Blender 4/5 Mix RGBA = inputs[6] bzw. 'A')
+    sock_a = mix_node.inputs[6] if len(mix_node.inputs) > 6 else mix_node.inputs.get("A")
+    if sock_a is None:
+        return
+
+    for lk in list(sock_a.links):
+        L.remove(lk)
+
+    if not has_beard or rgba_beard is None:
+        L.new(skin_node.outputs["Color"], sock_a)
+        return
+
+    attr_b = N.new("ShaderNodeAttribute")
+    attr_b.name = "SFB_BeardAttr"
+    attr_b.attribute_name = "mask_beard_bridge_weight"
+    attr_b.location = (920, -180)
+
+    attr_p = N.new("ShaderNodeAttribute")
+    attr_p.name = "SFB_PosAttr"
+    attr_p.attribute_name = "scalp_rest_pos"
+    attr_p.location = (740, -340)
+
+    b_noise = N.new("ShaderNodeTexNoise")
+    b_noise.name = "SFB_BeardNoise"
+    b_noise.location = (920, -340)
+    b_noise.inputs["Scale"].default_value = 240.0
+    b_noise.inputs["Detail"].default_value = 8.0
+    b_noise.inputs["Roughness"].default_value = 0.82
+    L.new(attr_p.outputs["Vector"], b_noise.inputs["Vector"])
+
+    b_mod = N.new("ShaderNodeMapRange")
+    b_mod.name = "SFB_BeardMod"
+    b_mod.location = (1100, -340)
+    b_mod.clamp = True
+    b_mod.inputs["From Min"].default_value = 0.20
+    b_mod.inputs["From Max"].default_value = 0.80
+    b_mod.inputs["To Min"].default_value = 0.82
+    b_mod.inputs["To Max"].default_value = 1.16
+    L.new(b_noise.outputs["Fac"], b_mod.inputs["Value"])
+
+    b_fac = N.new("ShaderNodeMath")
+    b_fac.name = "SFB_BeardFac"
+    b_fac.operation = "MULTIPLY"
+    b_fac.use_clamp = True
+    b_fac.location = (1280, -240)
+    L.new(attr_b.outputs["Fac"], b_fac.inputs[0])
+    L.new(b_mod.outputs["Result"], b_fac.inputs[1])
+
+    rgb_b = N.new("ShaderNodeRGB")
+    rgb_b.name = "SFB_BeardColor"
+    rgb_b.location = (1100, -80)
+    rgb_b.outputs[0].default_value = rgba_beard
+
+    mix_b = N.new("ShaderNodeMix")
+    mix_b.name = "SFB_MaskBeardMix"
+    mix_b.data_type = "RGBA"
+    mix_b.blend_type = "MIX"
+    mix_b.location = (1440, 220)
+    L.new(b_fac.outputs["Value"], mix_b.inputs["Factor"])
+    L.new(skin_node.outputs["Color"], mix_b.inputs[6])
+    L.new(rgb_b.outputs["Color"], mix_b.inputs[7])
+    L.new(mix_b.outputs[2], sock_a)
 
 
 # ---------------------------------------------------------------------------
@@ -1852,14 +1963,22 @@ def apply_seamless_face_mask_polish(
             u_sock = sep.outputs["X"]
             v_sock = sep.outputs["Y"]
 
-            # Anatomisches rx_eff(v): +18 px im Wangen-/Bartbereich, weicher Jaw-Taper (-48 px) zum Kinnwinkel
-            beard_rise = _map_range("BeardRise", v_sock, 1.0 - 630.0 / 1024.0, 1.0 - 575.0 / 1024.0, 1.0, 0.0, (400, -720))
-            beard_fall = _map_range("BeardFall", v_sock, 1.0 - 775.0 / 1024.0, 1.0 - 710.0 / 1024.0, 0.0, 1.0, (400, -900))
+            # Anatomisches rx_eff(v) bis ans physische Limit von HRN_Master_MASK im Kiefer-/Bartbereich:
+            # +14 px Wangen-Boost + +16 px unterer Kiefer-Boost (y=660..790), sanfter Kinn-Taper (-28 px ab y=765)
+            beard_rise = _map_range("BeardRise", v_sock, 1.0 - 625.0 / 1024.0, 1.0 - 575.0 / 1024.0, 1.0, 0.0, (400, -720))
+            beard_fall = _map_range("BeardFall", v_sock, 1.0 - 815.0 / 1024.0, 1.0 - 745.0 / 1024.0, 0.0, 1.0, (400, -900))
             beard_env = _math("MULTIPLY", "BeardEnv", beard_rise, beard_fall, (580, -810))
-            beard_boost = _math("MULTIPLY", "BeardBoost", beard_env, 18.0 / 1024.0, (740, -810))
-            jaw_taper = _map_range("JawTaper", v_sock, 1.0 - 835.0 / 1024.0, 1.0 - 725.0 / 1024.0, -48.0 / 1024.0, 0.0, (580, -1020))
-            rx_mid = _math("ADD", "rx_mid", rx_base_uv, beard_boost, (900, -810))
-            rx_eff = _math("ADD", "rx_eff", rx_mid, jaw_taper, (1060, -810))
+            beard_boost = _math("MULTIPLY", "BeardBoost", beard_env, 14.0 / 1024.0, (740, -810))
+
+            lj_rise = _map_range("LowerJawRise", v_sock, 1.0 - 705.0 / 1024.0, 1.0 - 655.0 / 1024.0, 1.0, 0.0, (400, -1060))
+            lj_fall = _map_range("LowerJawFall", v_sock, 1.0 - 835.0 / 1024.0, 1.0 - 775.0 / 1024.0, 0.0, 1.0, (400, -1220))
+            lj_env = _math("MULTIPLY", "LowerJawEnv", lj_rise, lj_fall, (580, -1140))
+            lj_boost = _math("MULTIPLY", "LowerJawBoost", lj_env, 16.0 / 1024.0, (740, -1140))
+
+            jaw_taper = _map_range("JawTaper", v_sock, 1.0 - 845.0 / 1024.0, 1.0 - 765.0 / 1024.0, -28.0 / 1024.0, 0.0, (580, -1340))
+            rx_mid1 = _math("ADD", "rx_mid1", rx_base_uv, beard_boost, (900, -810))
+            rx_mid2 = _math("ADD", "rx_mid2", rx_mid1, lj_boost, (1040, -960))
+            rx_eff = _math("ADD", "rx_eff", rx_mid2, jaw_taper, (1180, -960))
 
             # Asymmetrisches ry_eff(dy): oben enger (unterhalb Stirnfalte), unten groesser (volles Kinn/Bart)
             dx = _math("SUBTRACT", "dx", u_sock, cu_uv, (400, -420))
@@ -1882,8 +2001,8 @@ def apply_seamless_face_mask_polish(
             mr.clamp = True
             mr.location = (1380, -490)
             L.new(r_val, mr.inputs["Value"])
-            mr.inputs["From Min"].default_value = 0.68
-            mr.inputs["From Max"].default_value = 0.99
+            mr.inputs["From Min"].default_value = 0.72
+            mr.inputs["From Max"].default_value = 0.995
             mr.inputs["To Min"].default_value = 1.0
             mr.inputs["To Max"].default_value = 0.0
 

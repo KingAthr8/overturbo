@@ -703,11 +703,15 @@ def build_anatomical_face_alpha_mask(
         t_s = np.clip((val - e0) / max(1e-5, e1 - e0), 0.0, 1.0)
         return t_s * t_s * (3.0 - 2.0 * t_s)
 
-    # Koteletten-/Wangen-Bart-Erweiterung (+14 px bei 1024) + weicher Kiefer-Taper zum Kinn hin
+    # Koteletten-/Wangen-Bart-Erweiterung bis ans physische Limit von HRN_Master_MASK:
+    # - Bei y=640 (Ohrhoehe) bleibt rx<=178 (Ohrkante sauber ausgeblendet).
+    # - Im unteren Wangen-/Kiefer-Bartbereich (y=660..790) maximale echte Bart-Textur (+24 px),
+    #   zum Kinnwinkel erst ab y>765 sanft verjuengt (-26 px).
     y_norm = ys / max(1e-5, sy)
-    beard_boost = (14.0 * sx) * _sstep(575.0, 630.0, y_norm) * (1.0 - _sstep(705.0, 765.0, y_norm))
-    jaw_taper = (-54.0 * sx) * _sstep(720.0, 835.0, y_norm)
-    rx_eff = np.maximum(90.0 * sx, rx_base + beard_boost + jaw_taper)
+    beard_boost = (14.0 * sx) * _sstep(575.0, 625.0, y_norm) * (1.0 - _sstep(745.0, 815.0, y_norm))
+    lower_jaw_boost = (16.0 * sx) * _sstep(655.0, 705.0, y_norm) * (1.0 - _sstep(775.0, 835.0, y_norm))
+    jaw_taper = (-28.0 * sx) * _sstep(765.0, 845.0, y_norm)
+    rx_eff = np.maximum(105.0 * sx, rx_base + beard_boost + lower_jaw_boost + jaw_taper)
 
     ry_eff = np.where(ys < cy, ry_top, ry_bot).astype(np.float32)
 
