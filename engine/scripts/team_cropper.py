@@ -1522,6 +1522,7 @@ def run_archetypes_cropper(
     from engine.blender_core.face_uv_warper import (
         align_face_elastic_to_uv,
         build_anatomical_face_alpha_mask,
+        detect_beard_in_aligned_face,
     )
 
     root = Path(project_root).resolve() if project_root else ROOT_DIR
@@ -1650,6 +1651,9 @@ def run_archetypes_cropper(
         final_rgba = np.dstack([blended_rgb, final_alpha_u8])
         Image.fromarray(final_rgba, mode="RGBA").save(cropped_out, "PNG")
 
+        # Automatische Bart-Erkennung fuer die prozedurale Koteletten-/Kiefer-Bruecke auf MAT_skin
+        beard_info = detect_beard_in_aligned_face(final_rgba)
+
         # 256x256 UI-Thumbnail (enger Gesichtsfokus fuer schnelle Erkennbarkeit im Appearance-Picker)
         face_crop = Image.fromarray(blended_rgb, mode="RGB").crop((256, 360, 768, 872))
         thumb_img = face_crop.resize((256, 256), Image.Resampling.LANCZOS)
@@ -1664,6 +1668,9 @@ def run_archetypes_cropper(
             "skin_hex": skin_hex,
             "skin_rgb_srgb": skin_rgb_srgb,
             "skin_rgb_linear": skin_rgb_linear,
+            "has_beard": bool(beard_info.get("has_beard", False)),
+            "beard_hex": beard_info.get("beard_hex"),
+            "beard_density": float(beard_info.get("beard_density", 0.0)),
             "align_method": "mediapipe_tps" if detector_used == "mediapipe" else detector_used,
             "detector": detector_used,
             "active_anchors": int(warp_diag.get("active_anchors", 0)),
@@ -1672,8 +1679,9 @@ def run_archetypes_cropper(
         }
         archetypes_map[arch_id] = entry
         processed_items.append({**entry, "thumb_abs": str(thumb_out)})
+        beard_tag = f"beard={entry['beard_hex']}({entry['beard_density']:.2f})" if entry["has_beard"] else "beard=none"
         print(
-            f"   [OK] {arch_id}: skin={skin_hex} | detector={detector_used} "
+            f"   [OK] {arch_id}: skin={skin_hex} | {beard_tag} | detector={detector_used} "
             f"(anchors={entry['active_anchors']}, res={entry['max_anchor_residual_px']}px)"
         )
 

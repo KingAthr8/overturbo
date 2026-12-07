@@ -150,8 +150,8 @@
     "short_5": {
       "blender_object": "hair09",
       "classification": "helmet_breakup_and_legacy_mat",
-      "location_offset": [-0.003, 0.002, 0.0],
-      "scale_mul": [1.0, 1.0, 1.0],
+      "location_offset": [-0.003, 0.001, 0.004],
+      "scale_mul": [1.01, 1.01, 1.02],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "low_fade",
       "helmet_breakup": true,
@@ -227,8 +227,8 @@
     "quiff_1": {
       "blender_object": "quiff_brush_side",
       "classification": "toupet_fit_and_fade",
-      "location_offset": [-0.011, -0.003, -0.012],
-      "scale_mul": [1.02, 1.01, 1.01],
+      "location_offset": [-0.006, -0.006, -0.004],
+      "scale_mul": [1.03, 1.02, 1.02],
       "rotation_deg": [0.0, 0.0, 0.0],
       "fade_profile": "mid_fade",
       "helmet_breakup": false,
@@ -278,8 +278,8 @@
     "quiff_6": {
       "blender_object": "quiff_sport_taper",
       "classification": "corrupted_transform_fixed",
-      "override_location": [0.088, -0.312, 1.872],
-      "override_scale": [0.460, 0.440, 0.540],
+      "override_location": [0.088, -0.320, 1.864],
+      "override_scale": [0.475, 0.455, 0.540],
       "location_offset": [0.0, 0.0, 0.0],
       "scale_mul": [1.0, 1.0, 1.0],
       "rotation_deg": [0.0, 0.0, 0.0],

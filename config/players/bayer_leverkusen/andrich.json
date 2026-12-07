@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 186,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/bayer_leverkusen/andrich.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#DFB28B"
   },
   "hair": {
-    "type": "quiff_3",
+    "type": "quiff_1",
     "tint_hex": "#443A2E"
   },
   "gloves": {
@@ -26,5 +26,7 @@
   "shoes": {
     "tint_hex": "#000000"
   },
-  "render_tier": ""
+  "render_tier": "core_15",
+  "face_archetype": "arch_20",
+  "boot_color": "pink_blast"
 }

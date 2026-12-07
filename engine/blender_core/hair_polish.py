@@ -169,8 +169,10 @@ def compute_scalp_fade_weights_np(
     z_bot = z_bot_side * (1.0 - front_t) + forehead_z_min * front_t
     z_top = z_top_side * (1.0 - front_t) + (forehead_z_min + 0.030) * front_t
 
-    # Vertikaler Smoothstep-Fade
-    vert_fade = _smoothstep(z_bot, z_top, z)
+    # Vertikaler Smoothstep-Fade inkl. weichem Taper-Schatten (~3.5 cm unterhalb der Haarlinie)
+    taper_shadow = _smoothstep(z_bot - 0.036, z_bot + 0.008, z)
+    core_fade = _smoothstep(z_bot, z_top, z)
+    vert_fade = 0.22 * taper_shadow + 0.78 * core_fade
 
     # Strenge Ohren-Aussparung (weicher Uebergang um die Ohrmuschel |X| > 0.124, Y in [-0.048, +0.060])
     ear_x = _smoothstep(0.122, 0.130, abs_x)
@@ -180,9 +182,9 @@ def compute_scalp_fade_weights_np(
 
     # Strenge Stirn-/Gesichts-Aussparung:
     # Ein moderner Fade sitzt an Schlaefen, Seiten & Nacken — NIEMALS mitten auf der Stirn
-    # und laeuft sauber HINTER der harten Polygonkante von HRN_Master_MASK (Y ~ -0.100) weich aus!
+    # und laeuft sauber HINTER der Polygonkante von HRN_Master_MASK (Y ~ -0.075) weich aus!
     center_forehead_exclude = (1.0 - _smoothstep(-0.115, -0.075, y)) * (1.0 - _smoothstep(0.080, 0.110, abs_x))
-    temple_mask_edge_exclude = (1.0 - _smoothstep(-0.098, -0.068, y)) * (1.0 - _smoothstep(1.926, 1.942, z))
+    temple_mask_edge_exclude = (1.0 - _smoothstep(-0.090, -0.058, y)) * (1.0 - _smoothstep(1.926, 1.942, z))
     face_front_exclude = (1.0 - _smoothstep(-0.145, -0.105, y)) * (
         1.0 - _smoothstep(forehead_z_min - 0.004, forehead_z_min + 0.015, z)
     )
@@ -201,6 +203,78 @@ def compute_scalp_fade_weights_np(
         if len(mask_idx):
             low_mask = mask_idx[z[mask_idx] < (forehead_z_min + 0.008)]
             w[low_mask] = 0.0
+
+    return np.clip(w, 0.0, 1.0).astype(np.float32)
+
+
+def compute_beard_bridge_weights_np(
+    pts_world: np.ndarray,
+    has_beard: bool = False,
+    beard_density: float = 0.80,
+    mask_vert_indices: Optional[Iterable[int]] = None,
+) -> np.ndarray:
+    """
+    100 % offline-testbare (reines NumPy) 3D-Anatomie-Maske fuer die prozedurale Koteletten- &
+    Kiefer-Bartbruecke auf `MAT_skin` (`Player_01`):
+      - Verbindet bei Barttraegern (`has_beard=True`) den Haaransatz vor dem Ohr (Kotelette)
+        weich entlang der Kieferlinie bis zur vorderen `HRN_Master_MASK`-Bartkante und sanft
+        unter das Kinn.
+      - Schuetzt Ohrmuschel, obere Wangen, Stirn, tiefen Nacken/Hals sowie `HRN_Master_MASK`-Vertices.
+    """
+    pts = np.asarray(pts_world, dtype=np.float64)
+    n = pts.shape[0]
+    weights = np.zeros(n, dtype=np.float32)
+    if not has_beard or n == 0:
+        return weights
+
+    density = float(np.clip(beard_density, 0.0, 1.0))
+    if density <= 1e-4:
+        return weights
+
+    x = pts[:, 0]
+    y = pts[:, 1]
+    z = pts[:, 2]
+    abs_x = np.abs(x)
+
+    # Nur seitlicher & unterer Kopfbereich (streng oberhalb Halsansatz Z >= 1.650)
+    is_head = (z >= 1.650) & (z <= 1.870) & (abs_x <= 0.160)
+
+    # 1. Koteletten-Streifen direkt vor dem Ohr (verbindet Haar-Taper bei Z~1.86 weich nach unten zum Kiefer)
+    sideburn_x = _smoothstep(0.084, 0.104, abs_x)
+    sideburn_y = _smoothstep(-0.095, -0.070, y) * (1.0 - _smoothstep(-0.056, -0.038, y))
+    sideburn_z = _smoothstep(1.715, 1.745, z) * (1.0 - _smoothstep(1.842, 1.878, z))
+    sideburn_w = sideburn_x * sideburn_y * sideburn_z * 0.58
+
+    # 2. Kiefer-/Unterkiefer-Bruecke: schmiegt sich sanft & weich an den Kieferknochen (kein dunkler Klotz!)
+    y_front_t = 1.0 - _smoothstep(-0.145, -0.048, y)
+    jaw_z_top = 1.762 * (1.0 - y_front_t) + 1.738 * y_front_t
+    jaw_z_bot = 1.688 * (1.0 - y_front_t) + 1.668 * y_front_t
+
+    jaw_x = _smoothstep(0.055, 0.092, abs_x)
+    jaw_y = _smoothstep(-0.175, -0.115, y) * (1.0 - _smoothstep(-0.052, -0.022, y))
+    jaw_z = _smoothstep(jaw_z_bot, jaw_z_bot + 0.026, z) * (1.0 - _smoothstep(jaw_z_top - 0.024, jaw_z_top + 0.014, z))
+    jaw_w = jaw_x * jaw_y * jaw_z * 0.66
+
+    # 3. Dezenter Unterkinn-Schatten direkt hinter dem Kinnbart
+    underchin_x = 1.0 - _smoothstep(0.072, 0.108, abs_x)
+    underchin_y = _smoothstep(-0.175, -0.120, y) * (1.0 - _smoothstep(-0.078, -0.042, y))
+    underchin_z = _smoothstep(1.660, 1.678, z) * (1.0 - _smoothstep(1.690, 1.714, z))
+    underchin_w = underchin_x * underchin_y * underchin_z * 0.52
+
+    # Strenge Ohren-Aussparung (etwas grosszuegiger vor dem Ohransatz)
+    ear_x = _smoothstep(0.118, 0.128, abs_x)
+    ear_y = _smoothstep(-0.054, -0.036, y) * (1.0 - _smoothstep(0.048, 0.066, y))
+    ear_z = (1.0 - _smoothstep(1.855, 1.872, z)) * _smoothstep(1.735, 1.755, z)
+    ear_exclude = np.clip(ear_x * ear_y * ear_z, 0.0, 1.0)
+
+    w = np.maximum(np.maximum(sideburn_w, jaw_w), underchin_w) * (1.0 - ear_exclude) * density
+    w = np.where(is_head, w, 0.0)
+
+    # HRN_Master_MASK-Vertices strikt schuetzen (vorderer Bart kommt aus der Textur!)
+    if mask_vert_indices is not None:
+        mask_idx = np.array(sorted(set(int(i) for i in mask_vert_indices if 0 <= int(i) < n)), dtype=np.int64)
+        if len(mask_idx):
+            w[mask_idx] = 0.0
 
     return np.clip(w, 0.0, 1.0).astype(np.float32)
 
@@ -720,13 +794,182 @@ def build_procedural_buzzcut_shell(
     return proc_obj
 
 
+def _apply_bvh_scalp_fit_in_mesh_space(
+    hair_obj: Any,
+    player_mesh: Any,
+    clearance_mm: float = 3.2,
+    influence_radius_mm: float = 24.0,
+    debug: bool = False,
+) -> int:
+    """
+    Nicht-destruktiver, deterministischer BVH-Scalp-Fit im Mesh-Data-Vertexraum (Objekt-Origin &
+    Transforms bleiben 100 % unveraendert!):
+      1. Evaluiert `player_mesh` inkl. aktivem Body-Shape-Key (`Basis`, `body_stocky`, `body_muscular`, `body_slim`).
+      2. Findet per Outward/Inward-Raycast echte sichtbare Kopfhaut-Durchstiche (Scalp Poke-Through)
+         durch die Hair-Kappe (z. B. Stirn-/Scheiteldurchstiche bei `quiff_1`, `short_5`, `mid_4`).
+      3. Hebt ausschliesslich den unmittelbar betroffenen, unter der Kopfhaut versunkenen Hair-Patch
+         sanft auf `+clearance_mm` ueber die Kopfhaut — aeussere Silhouette, Locken, Zopf/Mullet &
+         tief eingebettete Haarwurzeln bleiben 100 % unberuehrt!
+    """
+    if bpy is None or bmesh is None or BVHTree is None or hair_obj is None or player_mesh is None:
+        return 0
+    if hair_obj.type != "MESH" or player_mesh.type != "MESH":
+        return 0
+    me_h = hair_obj.data
+    n_hv = len(me_h.vertices)
+    if n_hv < 16:
+        return 0
+
+    try:
+        deps = bpy.context.evaluated_depsgraph_get()
+        p_eval = player_mesh.evaluated_get(deps)
+        eval_me = p_eval.to_mesh()
+    except Exception:
+        return 0
+
+    try:
+        bm_head = bmesh.new()
+        bm_head.from_mesh(eval_me)
+        bmesh.ops.transform(bm_head, matrix=p_eval.matrix_world, verts=bm_head.verts)
+        bmesh.ops.delete(
+            bm_head,
+            geom=[f for f in bm_head.faces if f.calc_center_median().z < 1.72],
+            context="FACES",
+        )
+        bm_head.normal_update()
+        bvh_head = BVHTree.FromBMesh(bm_head)
+        scalp_pts = []
+        scalp_norms = []
+        for v in bm_head.verts:
+            if v.co.z >= 1.880:
+                scalp_pts.append((float(v.co.x), float(v.co.y), float(v.co.z)))
+                scalp_norms.append((float(v.normal.x), float(v.normal.y), float(v.normal.z)))
+        bm_head.free()
+    finally:
+        p_eval.to_mesh_clear()
+
+    if not scalp_pts:
+        return 0
+
+    mw_h = hair_obj.matrix_world.copy()
+    mw_h_inv = mw_h.inverted()
+    mat_n = mw_h.to_3x3()
+
+    co_local = np.zeros(n_hv * 3, dtype=np.float64)
+    me_h.vertices.foreach_get("co", co_local)
+    co_local = co_local.reshape(-1, 3)
+    mw_np = np.array(mw_h, dtype=np.float64)
+    ones = np.ones((n_hv, 1), dtype=np.float64)
+    pts_w = (np.hstack([co_local, ones]) @ mw_np.T)[:, :3]
+
+    # Hair-BVH in Weltkoordinaten fuer exakten Poke-Through-Raycast
+    bm_h = bmesh.new()
+    bm_h.from_mesh(me_h)
+    bmesh.ops.transform(bm_h, matrix=mw_h, verts=bm_h.verts)
+    bmesh.ops.recalc_face_normals(bm_h, faces=bm_h.faces)
+    bvh_h = BVHTree.FromBMesh(bm_h)
+    bm_h.free()
+
+    hx0, hx1 = float(pts_w[:, 0].min()) + 0.004, float(pts_w[:, 0].max()) - 0.004
+    hy0, hy1 = float(pts_w[:, 1].min()) + 0.004, float(pts_w[:, 1].max()) - 0.004
+    hz0 = float(pts_w[:, 2].min()) + 0.012
+
+    from mathutils import Vector
+
+    exposed_pts = []
+    for sp, sn in zip(scalp_pts, scalp_norms):
+        if not (hx0 <= sp[0] <= hx1 and hy0 <= sp[1] <= hy1 and sp[2] >= hz0):
+            continue
+        v_sp = Vector(sp)
+        v_sn = Vector(sn)
+        if v_sn.length < 1e-6:
+            continue
+        v_sn.normalize()
+        # Outward-Ray: wenn Haar aussen liegt -> sauber abgedeckt!
+        hit_out = bvh_h.ray_cast(v_sp + v_sn * 0.0004, v_sn, 0.090)
+        if hit_out[0] is not None:
+            continue
+        # Inward-Ray: wenn Haar unmittelbar HINTER der Kopfhaut versunken ist -> echter Poke-Through!
+        hit_in = bvh_h.ray_cast(v_sp + v_sn * 0.0004, -v_sn, 0.018)
+        if hit_in[0] is not None:
+            exposed_pts.append(sp)
+
+    if not exposed_pts:
+        return 0
+
+    exp_arr = np.array(exposed_pts, dtype=np.float64)
+    r_inf = float(influence_radius_mm) * 0.001
+    r_core = r_inf * 0.35
+    target_sd = float(clearance_mm) * 0.001
+
+    # Vorfilter ueber Bounding-Box der betroffenen Poke-Through-Punkte
+    ex0, ey0, ez0 = exp_arr.min(axis=0) - r_inf
+    ex1, ey1, ez1 = exp_arr.max(axis=0) + r_inf
+    cand_mask = (
+        (pts_w[:, 0] >= ex0) & (pts_w[:, 0] <= ex1)
+        & (pts_w[:, 1] >= ey0) & (pts_w[:, 1] <= ey1)
+        & (pts_w[:, 2] >= ez0) & (pts_w[:, 2] <= ez1)
+    )
+    cand_indices = np.where(cand_mask)[0]
+    if len(cand_indices) == 0:
+        return 0
+
+    moved = 0
+    for vi in cand_indices:
+        p = pts_w[vi]
+        dists = np.linalg.norm(exp_arr - p[None, :], axis=1)
+        d_min = float(dists.min())
+        if d_min >= r_inf:
+            continue
+
+        loc, norm, _idx, _dist = bvh_head.find_nearest((float(p[0]), float(p[1]), float(p[2])))
+        if loc is None or norm is None or float(loc.z) < 1.872:
+            continue
+        loc_a = np.array((loc.x, loc.y, loc.z), dtype=np.float64)
+        n_a = np.array((norm.x, norm.y, norm.z), dtype=np.float64)
+        n_l = float(np.linalg.norm(n_a))
+        if n_l < 1e-6:
+            continue
+        n_a /= n_l
+
+        sd = float(np.dot(p - loc_a, n_a))
+        if not (-0.018 <= sd < target_sd):
+            continue
+
+        # Nur aeussere/seitliche Hair-Flaechen anheben, tief umgedrehte Kappen-Innenseite schuetzen
+        nw_v = (mat_n @ me_h.vertices[int(vi)].normal).normalized()
+        align = float(np.dot(np.array((nw_v.x, nw_v.y, nw_v.z), dtype=np.float64), n_a))
+        if align < -0.20:
+            continue
+
+        t_rad = max(0.0, min(1.0, (r_inf - d_min) / max(1e-6, r_inf - r_core)))
+        w_rad = t_rad * t_rad * (3.0 - 2.0 * t_rad)
+        lift = (target_sd - sd) * w_rad
+        if lift > 1e-5:
+            pts_w[vi] = p + n_a * lift
+            moved += 1
+
+    if moved > 0:
+        mw_inv_np = np.array(mw_h_inv, dtype=np.float64)
+        new_local = (np.hstack([pts_w, ones]) @ mw_inv_np.T)[:, :3]
+        me_h.vertices.foreach_set("co", new_local.astype(np.float32).ravel())
+        me_h.update()
+        if debug:
+            print(
+                f"[HAIR-POLISH] BVH Scalp-Fit '{hair_obj.name}': "
+                f"{len(exposed_pts)} Poke-Through-Punkte erkannt, {moved} Hair-Vertices sanft angehoben",
+                flush=True,
+            )
+    return moved
+
+
 def apply_hair_transform_and_geometry(
     hair_obj: Any,
     fit_entry: Dict[str, Any],
     player_mesh: Optional[Any] = None,
     debug: bool = False,
 ) -> None:
-    """Wendet SSOT-Passform, Negative-Scale-Fix, Helmet-Breakup & Normalen-Fix an."""
+    """Wendet SSOT-Passform, Negative-Scale-Fix, Helmet-Breakup, BVH-Scalp-Fit & Normalen-Fix an."""
     if bpy is None or hair_obj is None:
         return
 
@@ -772,6 +1015,16 @@ def apply_hair_transform_and_geometry(
             rim_tuck_strength=float(fit_entry.get("rim_tuck_strength", 0.065)),
             strand_displace_mm=float(fit_entry.get("strand_displace_mm", 2.2)),
             cap_hug_strength=float(fit_entry.get("cap_hug_strength", 0.0)),
+        )
+
+    # 4b. Deterministischer BVH-Scalp-Fit im Mesh-Data-Raum gegen Kopfhaut-Durchstiche
+    if player_mesh is not None and bool(fit_entry.get("bvh_scalp_fit", True)):
+        _apply_bvh_scalp_fit_in_mesh_space(
+            hair_obj,
+            player_mesh,
+            clearance_mm=float(fit_entry.get("scalp_clearance_mm", 3.2)),
+            influence_radius_mm=float(fit_entry.get("scalp_fit_radius_mm", 24.0)),
+            debug=debug,
         )
 
     # 5. Saubere Aussen-Normalen & Smooth-Shading
@@ -1026,11 +1279,17 @@ def apply_scalp_fade_to_player_mesh(
     hair_hex: str,
     skin_hex: str,
     fit_cfg: Optional[Dict[str, Any]] = None,
+    has_beard: bool = False,
+    beard_hex: Optional[str] = None,
+    beard_density: float = 0.80,
     debug: bool = False,
 ) -> None:
     """
-    Backt das anatomische `scalp_fade_weight` + `scalp_rest_pos` Attribut nicht-destruktiv auf
-    `Player_01` und konfiguriert den weichen Stoppel-Fade direkt in `MAT_skin`.
+    Backt die anatomischen Attribute `scalp_fade_weight`, `beard_bridge_weight` + `scalp_rest_pos`
+    nicht-destruktiv auf `Player_01` und konfiguriert in `MAT_skin`:
+      1. Weichen Taper-/Stoppel-Fade unterhalb der Haarlinie (Schlaefen & Nacken)
+      2. Prozedurale Koteletten-/Kiefer-Bartbruecke (nur bei `has_beard=True`)
+      3. Warmes Ambient-Occlusion-Shading (Ohrmuschel & Kiefertiefe) + dezentes Subsurface Scattering
     100 % animationsfest (folgt dem Head-Bone in jeder Mixamo-Pose ohne Schwimmen!).
     """
     if bpy is None or player_mesh is None:
@@ -1062,19 +1321,30 @@ def apply_scalp_fade_to_player_mesh(
                 mask_vs.update(poly.vertices)
 
     weights = compute_scalp_fade_weights_np(pts_w, prof_cfg, mask_vert_indices=mask_vs)
+    beard_weights = compute_beard_bridge_weights_np(
+        pts_w,
+        has_beard=bool(has_beard),
+        beard_density=float(beard_density),
+        mask_vert_indices=mask_vs,
+    )
 
     # Attribute auf Player_01 schreiben
     w_attr = me.attributes.get("scalp_fade_weight") or me.attributes.new("scalp_fade_weight", "FLOAT", "POINT")
     w_attr.data.foreach_set("value", weights)
 
+    b_attr = me.attributes.get("beard_bridge_weight") or me.attributes.new("beard_bridge_weight", "FLOAT", "POINT")
+    b_attr.data.foreach_set("value", beard_weights)
+
     p_attr = me.attributes.get("scalp_rest_pos") or me.attributes.new("scalp_rest_pos", "FLOAT_VECTOR", "POINT")
     p_attr.data.foreach_set("vector", pts_w.astype(np.float32).ravel())
     me.update()
 
-    # MAT_skin + MAT_skin_head sauber mit dem Stoppel-Fade verdrahten
+    # MAT_skin + MAT_skin_head sauber mit Taper-Fade, Bart-Bruecke, warmem AO & SSS verdrahten
     stubble_scale = float(prof_cfg.get("stubble_scale", 165.0))
     rgba_hair = hex_to_rgba01(hair_hex or "#1E1A17")
     rgba_skin = hex_to_rgba01(skin_hex or "#D8B094")
+    eff_beard_hex = beard_hex or hair_hex or "#1E1A17"
+    rgba_beard = hex_to_rgba01(eff_beard_hex)
 
     for mat_name in ("MAT_skin", "MAT_skin_head"):
         mat = bpy.data.materials.get(mat_name)
@@ -1086,11 +1356,18 @@ def apply_scalp_fade_to_player_mesh(
             rgba_hair=rgba_hair,
             stubble_scale=stubble_scale,
             enabled=bool(prof_cfg.get("enabled", False)),
+            has_beard=bool(has_beard),
+            rgba_beard=rgba_beard,
         )
 
     if debug:
         nz = int(np.sum(weights > 0.02))
-        print(f"[HAIR-POLISH] Scalp-Fade '{prof_name}': {nz} aktive Kopfhaut-Vertices auf Player_01", flush=True)
+        nb = int(np.sum(beard_weights > 0.02))
+        print(
+            f"[HAIR-POLISH] Scalp-Fade '{prof_name}': {nz} Kopfhaut-Verts | "
+            f"Beard-Bridge ({has_beard}, {eff_beard_hex if has_beard else 'off'}): {nb} Kiefer-Verts",
+            flush=True,
+        )
 
 
 def _wire_scalp_fade_in_skin_material(
@@ -1099,8 +1376,15 @@ def _wire_scalp_fade_in_skin_material(
     rgba_hair: Tuple[float, float, float, float],
     stubble_scale: float = 165.0,
     enabled: bool = True,
+    has_beard: bool = False,
+    rgba_beard: Optional[Tuple[float, float, float, float]] = None,
 ) -> None:
-    """Verdrahtet den weichen Kopfhaut-Stoppel-Fade idempotent in `MAT_skin` / `MAT_skin_head`."""
+    """
+    Verdrahtet idempotent (`SF_`-Prefix) in `MAT_skin` / `MAT_skin_head`:
+      1. Weichen Taper-/Kopfhaut-Stoppel-Fade (`scalp_fade_weight` + 3D-Noise)
+      2. Prozedurale Koteletten-/Kiefer-Bartbruecke (`beard_bridge_weight` + 3D-Noise in `beard_hex`)
+      3. Warmes Ambient Occlusion (Ohrmuschel & Kieferunterseite) + dezentes Subsurface Scattering
+    """
     nt = mat.node_tree
     N = nt.nodes
     L = nt.links
@@ -1116,85 +1400,186 @@ def _wire_scalp_fade_in_skin_material(
 
     skin_node.outputs[0].default_value = rgba_skin
 
-    if not enabled:
-        # Sauberer direkter Anschluss skin -> Base Color
-        for lk in list(bsdf.inputs["Base Color"].links):
-            L.remove(lk)
-        L.new(skin_node.outputs["Color"], bsdf.inputs["Base Color"])
-        return
+    # Dezentes warmes Subsurface Scattering fuer natuerliche Haut-Tiefe (EEVEE & Cycles sicher!)
+    if "Subsurface Weight" in bsdf.inputs:
+        bsdf.inputs["Subsurface Weight"].default_value = 0.08
+    if "Subsurface Scale" in bsdf.inputs:
+        bsdf.inputs["Subsurface Scale"].default_value = 0.008
+    if "Subsurface Radius" in bsdf.inputs:
+        try:
+            bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.18)
+        except Exception:
+            pass
 
-    # 1. Attribute auslesen (scalp_fade_weight + scalp_rest_pos)
-    attr_w = N.new("ShaderNodeAttribute")
-    attr_w.name = "SF_WeightAttr"
-    attr_w.attribute_name = "scalp_fade_weight"
-    attr_w.location = (-720, -240)
+    color_sock = skin_node.outputs["Color"]
+    rough_factor_sock = None
 
-    attr_p = N.new("ShaderNodeAttribute")
-    attr_p.name = "SF_PosAttr"
-    attr_p.attribute_name = "scalp_rest_pos"
-    attr_p.location = (-920, -440)
+    attr_p = None
+    if enabled or has_beard:
+        attr_p = N.new("ShaderNodeAttribute")
+        attr_p.name = "SF_PosAttr"
+        attr_p.attribute_name = "scalp_rest_pos"
+        attr_p.location = (-1040, -440)
 
-    # 2. Feinkoerniger 3D-Stoppel-Noise (keine starre Farbe, echter rasierter Kurzhaar-Look!)
-    noise = N.new("ShaderNodeTexNoise")
-    noise.name = "SF_StubbleNoise"
-    noise.location = (-720, -440)
-    noise.inputs["Scale"].default_value = stubble_scale
-    noise.inputs["Detail"].default_value = 6.0
-    noise.inputs["Roughness"].default_value = 0.78
-    L.new(attr_p.outputs["Vector"], noise.inputs["Vector"])
+    # 1. Schlaefen-/Nacken-Taper-Fade (Hair Stubble)
+    if enabled:
+        attr_w = N.new("ShaderNodeAttribute")
+        attr_w.name = "SF_WeightAttr"
+        attr_w.attribute_name = "scalp_fade_weight"
+        attr_w.location = (-820, -220)
 
-    # Stoppel-Dichte-Modulation: zwischen 0.68 und 1.12 um das vertikale Fade-Gewicht
-    stubble_map = N.new("ShaderNodeMapRange")
-    stubble_map.name = "SF_StubbleMod"
-    stubble_map.location = (-500, -440)
-    stubble_map.clamp = True
-    stubble_map.inputs["From Min"].default_value = 0.20
-    stubble_map.inputs["From Max"].default_value = 0.80
-    stubble_map.inputs["To Min"].default_value = 0.68
-    stubble_map.inputs["To Max"].default_value = 1.12
-    L.new(noise.outputs["Fac"], stubble_map.inputs["Value"])
+        noise = N.new("ShaderNodeTexNoise")
+        noise.name = "SF_StubbleNoise"
+        noise.location = (-820, -420)
+        noise.inputs["Scale"].default_value = stubble_scale
+        noise.inputs["Detail"].default_value = 6.0
+        noise.inputs["Roughness"].default_value = 0.78
+        L.new(attr_p.outputs["Vector"], noise.inputs["Vector"])
 
-    # Effektiver Blend-Faktor = clamp(scalp_fade_weight * stubble_mod, 0..0.92)
-    mul_fac = N.new("ShaderNodeMath")
-    mul_fac.name = "SF_FadeFac"
-    mul_fac.operation = "MULTIPLY"
-    mul_fac.use_clamp = True
-    mul_fac.location = (-280, -320)
-    L.new(attr_w.outputs["Fac"], mul_fac.inputs[0])
-    L.new(stubble_map.outputs["Result"], mul_fac.inputs[1])
+        stubble_map = N.new("ShaderNodeMapRange")
+        stubble_map.name = "SF_StubbleMod"
+        stubble_map.location = (-600, -420)
+        stubble_map.clamp = True
+        stubble_map.inputs["From Min"].default_value = 0.20
+        stubble_map.inputs["From Max"].default_value = 0.80
+        stubble_map.inputs["To Min"].default_value = 0.68
+        stubble_map.inputs["To Max"].default_value = 1.12
+        L.new(noise.outputs["Fac"], stubble_map.inputs["Value"])
 
-    # Stoppel-Farbe: Hair-Color ganz leicht Richtung Haut entsaettigt/abgeschwaecht fuer natuerlichen Rasur-Ton
-    rgb_hair = N.new("ShaderNodeRGB")
-    rgb_hair.name = "SF_HairColor"
-    rgb_hair.label = "SF_HairColor"
-    rgb_hair.location = (-500, -140)
-    rgb_hair.outputs[0].default_value = rgba_hair
+        mul_fac = N.new("ShaderNodeMath")
+        mul_fac.name = "SF_FadeFac"
+        mul_fac.operation = "MULTIPLY"
+        mul_fac.use_clamp = True
+        mul_fac.location = (-380, -300)
+        L.new(attr_w.outputs["Fac"], mul_fac.inputs[0])
+        L.new(stubble_map.outputs["Result"], mul_fac.inputs[1])
 
-    mix_col = N.new("ShaderNodeMix")
-    mix_col.name = "SF_SkinHairMix"
-    mix_col.data_type = "RGBA"
-    mix_col.blend_type = "MIX"
-    mix_col.location = (-40, -120)
-    L.new(mul_fac.outputs["Value"], mix_col.inputs["Factor"])
-    L.new(skin_node.outputs["Color"], mix_col.inputs[6])  # A = skin
-    L.new(rgb_hair.outputs["Color"], mix_col.inputs[7])   # B = hair stubble
+        rgb_hair = N.new("ShaderNodeRGB")
+        rgb_hair.name = "SF_HairColor"
+        rgb_hair.label = "SF_HairColor"
+        rgb_hair.location = (-600, -120)
+        rgb_hair.outputs[0].default_value = rgba_hair
+
+        mix_col = N.new("ShaderNodeMix")
+        mix_col.name = "SF_SkinHairMix"
+        mix_col.data_type = "RGBA"
+        mix_col.blend_type = "MIX"
+        mix_col.location = (-160, -120)
+        L.new(mul_fac.outputs["Value"], mix_col.inputs["Factor"])
+        L.new(color_sock, mix_col.inputs[6])             # A = skin
+        L.new(rgb_hair.outputs["Color"], mix_col.inputs[7])  # B = hair stubble
+        color_sock = mix_col.outputs[2]
+        rough_factor_sock = attr_w.outputs["Fac"]
+
+    # 2. Prozedurale Koteletten- & Kiefer-Bartbruecke (nur wenn has_beard=True!)
+    if has_beard:
+        attr_b = N.new("ShaderNodeAttribute")
+        attr_b.name = "SF_BeardAttr"
+        attr_b.attribute_name = "beard_bridge_weight"
+        attr_b.location = (-820, -660)
+
+        b_noise = N.new("ShaderNodeTexNoise")
+        b_noise.name = "SF_BeardNoise"
+        b_noise.location = (-820, -860)
+        b_noise.inputs["Scale"].default_value = 215.0
+        b_noise.inputs["Detail"].default_value = 7.0
+        b_noise.inputs["Roughness"].default_value = 0.80
+        L.new(attr_p.outputs["Vector"], b_noise.inputs["Vector"])
+
+        b_mod = N.new("ShaderNodeMapRange")
+        b_mod.name = "SF_BeardMod"
+        b_mod.location = (-600, -860)
+        b_mod.clamp = True
+        b_mod.inputs["From Min"].default_value = 0.22
+        b_mod.inputs["From Max"].default_value = 0.78
+        b_mod.inputs["To Min"].default_value = 0.65
+        b_mod.inputs["To Max"].default_value = 1.15
+        L.new(b_noise.outputs["Fac"], b_mod.inputs["Value"])
+
+        b_fac = N.new("ShaderNodeMath")
+        b_fac.name = "SF_BeardFac"
+        b_fac.operation = "MULTIPLY"
+        b_fac.use_clamp = True
+        b_fac.location = (-380, -740)
+        L.new(attr_b.outputs["Fac"], b_fac.inputs[0])
+        L.new(b_mod.outputs["Result"], b_fac.inputs[1])
+
+        rgb_beard = N.new("ShaderNodeRGB")
+        rgb_beard.name = "SF_BeardColor"
+        rgb_beard.label = "SF_BeardColor"
+        rgb_beard.location = (-600, -620)
+        rgb_beard.outputs[0].default_value = rgba_beard if rgba_beard is not None else rgba_hair
+
+        mix_beard = N.new("ShaderNodeMix")
+        mix_beard.name = "SF_BeardMix"
+        mix_beard.data_type = "RGBA"
+        mix_beard.blend_type = "MIX"
+        mix_beard.location = (60, -240)
+        L.new(b_fac.outputs["Value"], mix_beard.inputs["Factor"])
+        L.new(color_sock, mix_beard.inputs[6])
+        L.new(rgb_beard.outputs["Color"], mix_beard.inputs[7])
+        color_sock = mix_beard.outputs[2]
+
+        if rough_factor_sock is not None:
+            r_max = N.new("ShaderNodeMath")
+            r_max.name = "SF_RoughMax"
+            r_max.operation = "MAXIMUM"
+            r_max.use_clamp = True
+            r_max.location = (-160, -560)
+            L.new(rough_factor_sock, r_max.inputs[0])
+            L.new(attr_b.outputs["Fac"], r_max.inputs[1])
+            rough_factor_sock = r_max.outputs["Value"]
+        else:
+            rough_factor_sock = attr_b.outputs["Fac"]
+
+    # 3. Subtiles warmes Ambient Occlusion fuer Ohrmuschel- & Kiefer-Tiefe (EEVEE & Cycles)
+    ao = N.new("ShaderNodeAmbientOcclusion")
+    ao.name = "SF_SkinAO"
+    ao.samples = 8
+    ao.location = (-40, 140)
+    if "Distance" in ao.inputs:
+        ao.inputs["Distance"].default_value = 0.048
+
+    ao_tint = N.new("ShaderNodeMix")
+    ao_tint.name = "SF_AOWarmTint"
+    ao_tint.data_type = "RGBA"
+    ao_tint.blend_type = "MIX"
+    ao_tint.clamp_factor = True
+    ao_tint.location = (160, 140)
+    L.new(ao.outputs["AO"], ao_tint.inputs["Factor"])
+    # Warmes Hautschatten-Braunrot statt kaltem Grau in Ohrmuschel & unter dem Kiefer
+    ao_tint.inputs[6].default_value = (0.72, 0.50, 0.42, 1.0)
+    ao_tint.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
+
+    ao_mul = N.new("ShaderNodeMix")
+    ao_mul.name = "SF_AOMultiply"
+    ao_mul.data_type = "RGBA"
+    ao_mul.blend_type = "MULTIPLY"
+    ao_mul.clamp_factor = True
+    ao_mul.location = (360, -40)
+    ao_mul.inputs["Factor"].default_value = 0.52
+    L.new(color_sock, ao_mul.inputs[6])
+    L.new(ao_tint.outputs[2], ao_mul.inputs[7])
+    color_sock = ao_mul.outputs[2]
 
     for lk in list(bsdf.inputs["Base Color"].links):
         L.remove(lk)
-    L.new(mix_col.outputs[2], bsdf.inputs["Base Color"])
+    L.new(color_sock, bsdf.inputs["Base Color"])
 
-    # Roughness im Stoppelbereich auf matt (0.86) hochziehen, uebrige Haut bleibt unberuehrt (~0.58)
-    base_skin_rough = float(bsdf.inputs["Roughness"].default_value) if not bsdf.inputs["Roughness"].is_linked else 0.58
-    mix_r = N.new("ShaderNodeMix")
-    mix_r.name = "SF_RoughnessMix"
-    mix_r.data_type = "FLOAT"
-    mix_r.location = (-40, -360)
-    L.new(attr_w.outputs["Fac"], mix_r.inputs["Factor"])
-    mix_r.inputs[2].default_value = base_skin_rough
-    mix_r.inputs[3].default_value = 0.86
+    # Roughness: Haut (~0.58) vs. Stoppel-/Bart-Zone (matt ~0.87)
     for lk in list(bsdf.inputs["Roughness"].links):
         L.remove(lk)
-    L.new(mix_r.outputs[0], bsdf.inputs["Roughness"])
+    if rough_factor_sock is not None:
+        mix_r = N.new("ShaderNodeMix")
+        mix_r.name = "SF_RoughnessMix"
+        mix_r.data_type = "FLOAT"
+        mix_r.location = (160, -440)
+        L.new(rough_factor_sock, mix_r.inputs["Factor"])
+        mix_r.inputs[2].default_value = 0.58
+        mix_r.inputs[3].default_value = 0.87
+        L.new(mix_r.outputs[0], bsdf.inputs["Roughness"])
+    else:
+        bsdf.inputs["Roughness"].default_value = 0.58
 
 
 # ---------------------------------------------------------------------------
@@ -1208,6 +1593,9 @@ def apply_hair_polish(
     hair_hex: str = "#1E1A17",
     skin_hex: str = "#D8B094",
     fit_cfg: Optional[Dict[str, Any]] = None,
+    has_beard: bool = False,
+    beard_hex: Optional[str] = None,
+    beard_density: float = 0.80,
     debug: bool = False,
 ) -> Dict[str, Any]:
     """
@@ -1271,7 +1659,7 @@ def apply_hair_polish(
                 for idx in range(len(active_obj.data.materials)):
                     active_obj.data.materials[idx] = mat_hair
 
-    # 3. Anatomischer Kopfhaut-Fade auf Player_01
+    # 3. Anatomischer Kopfhaut-Fade + optionale Bart-Bruecke + warmes AO/SSS auf Player_01
     if player_mesh is not None:
         apply_scalp_fade_to_player_mesh(
             player_mesh=player_mesh,
@@ -1279,6 +1667,9 @@ def apply_hair_polish(
             hair_hex=hair_hex,
             skin_hex=skin_hex,
             fit_cfg=cfg,
+            has_beard=bool(has_beard),
+            beard_hex=beard_hex,
+            beard_density=float(beard_density),
             debug=debug,
         )
 
@@ -1378,6 +1769,15 @@ def apply_seamless_face_mask_polish(
                 bsdf.inputs["Coat Weight"].default_value = 0.0
             if "Sheen Weight" in bsdf.inputs:
                 bsdf.inputs["Sheen Weight"].default_value = 0.0
+            if "Subsurface Weight" in bsdf.inputs:
+                bsdf.inputs["Subsurface Weight"].default_value = 0.08
+            if "Subsurface Scale" in bsdf.inputs:
+                bsdf.inputs["Subsurface Scale"].default_value = 0.008
+            if "Subsurface Radius" in bsdf.inputs:
+                try:
+                    bsdf.inputs["Subsurface Radius"].default_value = (1.0, 0.35, 0.18)
+                except Exception:
+                    pass
         for node in N:
             if node.type == "RGB" and (node.name == "skin" or node.label == "skin"):
                 node.outputs[0].default_value = rgba_skin
@@ -1397,21 +1797,23 @@ def apply_seamless_face_mask_polish(
         mul_node = N.get("Mask_Alpha_Multiply")
         if tex_coords is not None and mul_node is not None:
             # SSOT-Zentrum & Halbachsen in normierten Texturkoordinaten (u_tex, v_tex)
-            # Paket L2.6: Augenbrauen (~477 px) bleiben 100 % gedeckt, obere Kante laeuft bereits
-            # bei y~431 px (Z~1.908, klar unterhalb der Stirn-Geometriegrenze Z=1.924..1.936!) auf 0.0 aus.
+            # Final Polish: Obere Kante laeuft sauber unterhalb der Stirnfalte (y~438 px, Z~1.910) aus;
+            # Wangen-/Koteletten-/Bartbereich (y~580..750 px) sanft verbreitert, zum Kinnwinkel entlang
+            # der 3D-Kiefernaht verjuengt, und deutlich weicherer Smoothstep-Feather (0.68..0.99) gegen Treppenkanten!
             if ssot is not None:
                 lms = ssot["landmarks"]
                 cx_px = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
                 eye_y_px = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
                 chin_y_px = float(lms["chin_bottom"][1])
-                cy_px = 0.5 * ((eye_y_px - 108.0) + (chin_y_px + 24.0))
+                cy_px = 0.5 * ((eye_y_px - 102.0) + (chin_y_px + 11.0))  # ~656 px
                 eye_half = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0]))
-                rx_uv = max(135.0, eye_half * 1.42) / 1024.0
-                ry_uv = max(185.0, 0.5 * (chin_y_px - eye_y_px) * 1.54) / 1024.0
+                rx_base_uv = max(135.0, eye_half * 1.41) / 1024.0
+                ry_top_uv = max(180.0, 0.5 * (chin_y_px - eye_y_px) * 1.53) / 1024.0  # ~218 px -> top_zero ~438 px!
+                ry_bot_uv = max(200.0, 0.5 * (chin_y_px - eye_y_px) * 1.71) / 1024.0  # ~244 px -> volles Kinn/Bart!
                 cu_uv = cx_px / 1024.0
                 cv_uv = 1.0 - (cy_px / 1024.0)
             else:
-                cu_uv, cv_uv, rx_uv, ry_uv = 0.5081, 0.3629, 0.1610, 0.2179
+                cu_uv, cv_uv, rx_base_uv, ry_top_uv, ry_bot_uv = 0.5081, 0.3594, 0.1602, 0.2129, 0.2383
 
             def _math(op: str, name: str, a: Any, b: Any = None, loc: Tuple[int, int] = (0, 0)):
                 m = N.new("ShaderNodeMath")
@@ -1429,18 +1831,46 @@ def apply_seamless_face_mask_polish(
                         L.new(b, m.inputs[1])
                 return m.outputs["Value"]
 
+            def _map_range(name: str, src: Any, fmin: float, fmax: float, tmin: float, tmax: float, loc: Tuple[int, int]):
+                mr_n = N.new("ShaderNodeMapRange")
+                mr_n.name = "FM_" + name
+                mr_n.interpolation_type = "SMOOTHSTEP"
+                mr_n.clamp = True
+                mr_n.location = loc
+                L.new(src, mr_n.inputs["Value"])
+                mr_n.inputs["From Min"].default_value = float(fmin)
+                mr_n.inputs["From Max"].default_value = float(fmax)
+                mr_n.inputs["To Min"].default_value = float(tmin)
+                mr_n.inputs["To Max"].default_value = float(tmax)
+                return mr_n.outputs["Result"]
+
             sep = N.new("ShaderNodeSeparateXYZ")
             sep.name = "FM_SepTexUV"
             sep.location = (220, -460)
             L.new(tex_coords.outputs[0], sep.inputs["Vector"])
 
-            # Super-Ellipse r = (|dx/rx|^2.8 + |dy/ry|^2.8)^(1/2.8)
-            dx = _math("SUBTRACT", "dx", sep.outputs["X"], cu_uv, (400, -420))
-            dy = _math("SUBTRACT", "dy", sep.outputs["Y"], cv_uv, (400, -560))
+            u_sock = sep.outputs["X"]
+            v_sock = sep.outputs["Y"]
+
+            # Anatomisches rx_eff(v): +18 px im Wangen-/Bartbereich, weicher Jaw-Taper (-48 px) zum Kinnwinkel
+            beard_rise = _map_range("BeardRise", v_sock, 1.0 - 630.0 / 1024.0, 1.0 - 575.0 / 1024.0, 1.0, 0.0, (400, -720))
+            beard_fall = _map_range("BeardFall", v_sock, 1.0 - 775.0 / 1024.0, 1.0 - 710.0 / 1024.0, 0.0, 1.0, (400, -900))
+            beard_env = _math("MULTIPLY", "BeardEnv", beard_rise, beard_fall, (580, -810))
+            beard_boost = _math("MULTIPLY", "BeardBoost", beard_env, 18.0 / 1024.0, (740, -810))
+            jaw_taper = _map_range("JawTaper", v_sock, 1.0 - 835.0 / 1024.0, 1.0 - 725.0 / 1024.0, -48.0 / 1024.0, 0.0, (580, -1020))
+            rx_mid = _math("ADD", "rx_mid", rx_base_uv, beard_boost, (900, -810))
+            rx_eff = _math("ADD", "rx_eff", rx_mid, jaw_taper, (1060, -810))
+
+            # Asymmetrisches ry_eff(dy): oben enger (unterhalb Stirnfalte), unten groesser (volles Kinn/Bart)
+            dx = _math("SUBTRACT", "dx", u_sock, cu_uv, (400, -420))
+            dy = _math("SUBTRACT", "dy", v_sock, cv_uv, (400, -560))
+            ry_eff = _map_range("ry_eff", dy, -0.015, 0.015, ry_bot_uv, ry_top_uv, (580, -640))
+
+            # Super-Ellipse r = (|dx/rx_eff|^2.8 + |dy/ry_eff|^2.8)^(1/2.8)
             adx = _math("ABSOLUTE", "adx", dx, loc=(560, -420))
-            ady = _math("ABSOLUTE", "ady", dy, loc=(560, -560))
-            nx = _math("DIVIDE", "nx", adx, rx_uv, (720, -420))
-            ny = _math("DIVIDE", "ny", ady, ry_uv, (720, -560))
+            ady = _math("ABSOLUTE", "ady", dy, loc=(560, -520))
+            nx = _math("DIVIDE", "nx", adx, rx_eff, (720, -420))
+            ny = _math("DIVIDE", "ny", ady, ry_eff, (720, -560))
             nx_p = _math("POWER", "nx_p", nx, 2.8, (880, -420))
             ny_p = _math("POWER", "ny_p", ny, 2.8, (880, -560))
             r_sum = _math("ADD", "r_sum", nx_p, ny_p, (1040, -490))
@@ -1452,7 +1882,7 @@ def apply_seamless_face_mask_polish(
             mr.clamp = True
             mr.location = (1380, -490)
             L.new(r_val, mr.inputs["Value"])
-            mr.inputs["From Min"].default_value = 0.80
+            mr.inputs["From Min"].default_value = 0.68
             mr.inputs["From Max"].default_value = 0.99
             mr.inputs["To Min"].default_value = 1.0
             mr.inputs["To Max"].default_value = 0.0
@@ -1510,7 +1940,7 @@ def apply_seamless_face_mask_polish(
                         if vi in mask_v_ids:
                             continue
                         p = pts_w[vi]
-                        if not (1.890 <= p[2] <= 1.9245 and p[1] < -0.088 and abs(p[0]) < 0.120):
+                        if not (1.890 <= p[2] <= 1.9265 and p[1] < -0.088 and abs(p[0]) < 0.120):
                             continue
                         loc, norm, _idx, dist = bvh_mask.find_nearest((float(p[0]), float(p[1]), float(p[2])))
                         if loc is None or norm is None or dist > 0.025:
@@ -1523,8 +1953,8 @@ def apply_seamless_face_mask_polish(
                         n_a /= n_l
                         sd = float(np.dot(p - loc_a, n_a))
                         if sd > -0.0025:
-                            # Weicher Auslauf nahe Z=1.9245, damit die glatte Stirnkuppel (Z>=1.925) unberuehrt bleibt
-                            t_keep = max(0.0, min(1.0, (1.9245 - p[2]) / 0.0025))
+                            # Weicher Auslauf nahe Z=1.9265, damit keine MAT_skin-Insel bei Z~1.920 durchsticht
+                            t_keep = max(0.0, min(1.0, (1.9265 - p[2]) / 0.0025))
                             target_p = loc_a - n_a * 0.0040
                             pts_w[vi] = p * (1.0 - t_keep) + target_p * t_keep
                             moved += 1

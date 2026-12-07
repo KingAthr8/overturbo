@@ -298,6 +298,13 @@ def parse_args():
         help="Rendert alle 9 Standardkameras (8 Ring-Kameras + CAM_head)",
     )
     parser.add_argument(
+        "--face-mode",
+        type=str,
+        default="photo",
+        choices=["photo", "stylized"],
+        help="Gesichts- & Dual-Cache-Modus: 'photo' (assets/actions, Default) oder 'stylized' (assets/actions_stylized)",
+    )
+    parser.add_argument(
         "--force",
         "-f",
         action="store_true",
@@ -471,7 +478,7 @@ def prompt_club_selection(clubs_data: Dict[str, dict]) -> Optional[str]:
 def main():
     args = parse_args()
     paths_json = BASE_DIR / "config" / "paths_config.json"
-    paths = load_paths_config(paths_json)
+    paths = load_paths_config(paths_json, face_mode=args.face_mode)
 
     blender_exe = paths["blender_exe"]
     blend_file = paths["blend_files"]["action"]
@@ -545,6 +552,7 @@ def main():
     if args.tier:
         print(f"   Render-Tier:       {args.tier}")
     print(f"   Kit-Mode:          {args.kit_mode}")
+    print(f"   Face-Mode:         {args.face_mode}")
     print(f"   Force Render:      {args.force}")
     print(f"   Gefundene Spieler: {len(matched_players)}")
     print("==================================================")
@@ -600,6 +608,7 @@ def main():
             "views": views,
             "out_name": f"preview_{player_id}",
             "image_format": "png",
+            "face_mode": args.face_mode,
             "force": True
         }
 
@@ -609,6 +618,7 @@ def main():
 
         blender_env = dict(os.environ)
         blender_env["PYTHONIOENCODING"] = "utf-8"
+        blender_env["OVERTURBO_FACE_MODE"] = args.face_mode
 
         res = subprocess.run([
             str(blender_exe), str(blend_file), "--background", "--factory-startup",

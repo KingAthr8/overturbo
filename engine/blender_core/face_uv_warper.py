@@ -668,35 +668,51 @@ def blend_hex_colors(hex_a: str, hex_b: str, weight_a: float = 0.70) -> str:
 def build_anatomical_face_alpha_mask(
     canvas_size: Tuple[int, int] = (1024, 1024),
     ssot_data: Optional[Dict[str, Any]] = None,
-    fade_start: float = 0.80,
+    fade_start: float = 0.76,
     fade_end: float = 0.99,
 ) -> np.ndarray:
     """
-    Erzeugt eine saubere anatomische Super-Ellipsen-Alpha-Maske (`float32` in `[0.0 .. 1.0]`)
+    Erzeugt eine saubere anatomische Oval-Alpha-Maske (`float32` in `[0.0 .. 1.0]`)
     basierend auf den SSOT-UV-Ankern aus `config/engine/head_uv_landmarks.json`:
       - `alpha = 1.0` ueber Augen, Brauen, Nase, Mund, Innenwangen & Kinn/Bart.
-      - Sanfter Smoothstep-Uebergang nach `alpha = 0.0` an oberer Stirn (unterhalb 2D-Haarlinie),
-        Schlaefen, aeusseren Wangen (deutlich vor den Ohren) und unterhalb des Kinns.
+      - Obere Kante laeuft sauber unterhalb der geometrischen Stirnfalte (`y ~ 430 px`, `Z ~ 1.91`) auf `0.0` aus.
+      - Im unteren Wangen-/Koteletten-/Bartbereich (`y ~ 580..750 px`) sanft verbreitert, sodass Barttraeger
+        (z. B. `arch_20`) natuerlich auslaufen, und zum Kinnwinkel hin weich entlang der 3D-Kiefernaht verjuengt,
+        damit keine polygonale Treppenkante an `HRN_Master_MASK` entsteht.
     """
     ssot = ssot_data if ssot_data is not None else load_head_uv_landmarks()
     lms = ssot["landmarks"]
     w, h = int(canvas_size[0]), int(canvas_size[1])
 
-    cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
-    eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
-    chin_y = float(lms["chin_bottom"][1])
-    # Oval-Zentrum so justiert, dass Augenbrauen (~477 px) bei alpha=1.0 bleiben und die obere Kante
-    # bereits bei y~431 px (Z~1.908, klar unterhalb der Stirn-Geometriegrenze Z=1.924..1.936!) auf 0.0 auslaeuft.
-    cy = 0.5 * ((eye_y - 108.0) + (chin_y + 24.0))  # ~652 px
+    sx = float(w) / 1024.0
+    sy = float(h) / 1024.0
 
-    # Halbachsen exakt auf Augenbreite + Kinnlaenge skaliert (Super-Ellipse p=2.8 -> schuetzt aeusseren Augenwinkel!)
-    eye_half_span = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0]))  # ~116 px
-    rx = max(135.0, eye_half_span * 1.42)  # ~165 px (fade_end 0.99 -> x in [357, 684], klar vor Ohren!)
-    ry = max(185.0, 0.5 * (chin_y - eye_y) * 1.54)  # ~223 px (fade_end 0.99 -> top y~431 px, bottom y~873 px)
+    cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28)) * sx
+    eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1])) * sy
+    chin_y = float(lms["chin_bottom"][1]) * sy
+    cy = 0.5 * ((eye_y - 102.0 * sy) + (chin_y + 11.0 * sy))  # ~656 px bei 1024
+
+    eye_half_span = 0.5 * (float(lms["right_eye_outer"][0]) - float(lms["left_eye_outer"][0])) * sx  # ~116 px
+    rx_base = max(135.0 * sx, eye_half_span * 1.41)  # ~164 px an Augen/Schlaefen
+    ry_top = max(185.0 * sy, 0.5 * (chin_y - eye_y) * 1.58)  # ~225 px -> top_zero ~431 px (unter Stirnfalte!)
+    ry_bot = max(205.0 * sy, 0.5 * (chin_y - eye_y) * 1.73)  # ~246 px -> deckt Kinn/Bart voll ab
 
     ys, xs = np.meshgrid(np.arange(h, dtype=np.float32), np.arange(w, dtype=np.float32), indexing="ij")
-    nx = np.abs(xs - cx) / float(rx)
-    ny = np.abs(ys - cy) / float(ry)
+
+    def _sstep(e0: float, e1: float, val: np.ndarray) -> np.ndarray:
+        t_s = np.clip((val - e0) / max(1e-5, e1 - e0), 0.0, 1.0)
+        return t_s * t_s * (3.0 - 2.0 * t_s)
+
+    # Koteletten-/Wangen-Bart-Erweiterung (+14 px bei 1024) + weicher Kiefer-Taper zum Kinn hin
+    y_norm = ys / max(1e-5, sy)
+    beard_boost = (14.0 * sx) * _sstep(575.0, 630.0, y_norm) * (1.0 - _sstep(705.0, 765.0, y_norm))
+    jaw_taper = (-54.0 * sx) * _sstep(720.0, 835.0, y_norm)
+    rx_eff = np.maximum(90.0 * sx, rx_base + beard_boost + jaw_taper)
+
+    ry_eff = np.where(ys < cy, ry_top, ry_bot).astype(np.float32)
+
+    nx = np.abs(xs - cx) / rx_eff
+    ny = np.abs(ys - cy) / ry_eff
     p = 2.8
     r = np.power(np.power(nx, p) + np.power(ny, p), 1.0 / p)
 
@@ -771,3 +787,122 @@ def compute_face_perimeter_skin_hex(
 
     # Sanfte Harmonisierung mit dem konfigurierten skin.tint_hex (bewahrt Grundton, eliminiert Stufen!)
     return blend_hex_colors(perim_hex, fallback_hex, weight_a=blend_with_fallback)
+
+
+def detect_beard_in_aligned_face(
+    face_rgb: np.ndarray,
+    ssot_data: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Erkennt automatisch (100 % NumPy, offline & ohne cv2), ob eine UV-ausgerichtete 1024x1024-
+    Gesichtstextur einen deutlichen Kiefer-/Vollbart bzw. Bartstoppeln im unteren Wangen-/Kieferbereich
+    traegt, der eine prozedurale Koteletten-/Kiefer-Bruecke auf `MAT_skin` benoetigt.
+
+    Nutzt drei relative Merkmale gegenueber der bartfreien oberen Wange (Jochbein):
+      - Luminanz-Abfall (`ref_L - L_px`)
+      - Saettigungs-Abfall (unterscheidet echten Bart von warm-roetlichem Hautschatten!)
+      - Lokale Hochfrequenz-Textur (`g_ratio`: Haarstrich-/Stoppel-Gradient vs. glatte Haut)
+
+    Rueckgabe:
+      {
+        "has_beard": bool,
+        "beard_hex": Optional[str],   # z.B. "#1F1E1C" oder None
+        "beard_density": float,       # 0.0 .. 1.0
+        "jaw_beard_ratio": float,
+        "texture_ratio": float,
+      }
+    """
+    empty_res: Dict[str, Any] = {
+        "has_beard": False,
+        "beard_hex": None,
+        "beard_density": 0.0,
+        "jaw_beard_ratio": 0.0,
+        "texture_ratio": 1.0,
+    }
+    if face_rgb is None or face_rgb.ndim != 3 or face_rgb.shape[2] < 3:
+        return empty_res
+
+    h, w = face_rgb.shape[:2]
+    ssot = ssot_data if ssot_data is not None else load_head_uv_landmarks()
+    cx = float((ssot.get("symmetry") or {}).get("axis_x", 520.28))
+    lms = ssot["landmarks"]
+    eye_y = 0.5 * (float(lms["left_eye_center"][1]) + float(lms["right_eye_center"][1]))
+    nose_y = float(lms["nose_tip"][1])
+
+    sx = float(w) / 1024.0
+    sy = float(h) / 1024.0
+
+    rgb = face_rgb[:, :, :3].astype(np.float32)
+    alpha = face_rgb[:, :, 3] if face_rgb.shape[2] >= 4 else np.full((h, w), 255, dtype=np.uint8)
+    lum = 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    cmax = rgb.max(axis=2)
+    cmin = rgb.min(axis=2)
+    sat = np.where(cmax > 1.0, (cmax - cmin) / np.maximum(cmax, 1.0), 0.0)
+    gx = np.abs(np.diff(lum, axis=1, prepend=lum[:, :1]))
+    gy = np.abs(np.diff(lum, axis=0, prepend=lum[:1, :]))
+    grad = gx + gy
+
+    def _sample(x0_1k: float, x1_1k: float, y0_1k: float, y1_1k: float):
+        ix0 = max(0, min(w - 1, int(round(x0_1k * sx))))
+        ix1 = max(ix0 + 1, min(w, int(round(x1_1k * sx))))
+        iy0 = max(0, min(h - 1, int(round(y0_1k * sy))))
+        iy1 = max(iy0 + 1, min(h, int(round(y1_1k * sy))))
+        vis = alpha[iy0:iy1, ix0:ix1] > 180
+        return (
+            rgb[iy0:iy1, ix0:ix1][vis],
+            lum[iy0:iy1, ix0:ix1][vis],
+            sat[iy0:iy1, ix0:ix1][vis],
+            grad[iy0:iy1, ix0:ix1][vis],
+        )
+
+    # Bartfreie Referenz: linke & rechte obere Wange / Jochbein
+    _, cL_l, cL_s, cL_g = _sample(cx - 125.0, cx - 72.0, eye_y + 28.0, nose_y + 12.0)
+    _, cR_l, cR_s, cR_g = _sample(cx + 72.0, cx + 125.0, eye_y + 28.0, nose_y + 12.0)
+    ref_l_arr = np.concatenate([cL_l, cR_l]) if (len(cL_l) or len(cR_l)) else np.array([], dtype=np.float32)
+    if len(ref_l_arr) < 32:
+        return empty_res
+    ref_l = float(np.median(ref_l_arr))
+    ref_s = float(np.median(np.concatenate([cL_s, cR_s])))
+    ref_g = float(np.median(np.concatenate([cL_g, cR_g])))
+
+    # Unterer Wangen-/Kiefer-Bartbereich links & rechts (streng ausserhalb des Mundes!)
+    jL_rgb, jL_l, jL_s, jL_g = _sample(cx - 134.0, cx - 78.0, 695.0, 795.0)
+    jR_rgb, jR_l, jR_s, jR_g = _sample(cx + 78.0, cx + 134.0, 695.0, 795.0)
+    if len(jL_l) + len(jR_l) < 32:
+        return empty_res
+
+    j_rgb = np.vstack([p for p in (jL_rgb, jR_rgb) if len(p) > 0])
+    j_l = np.concatenate([p for p in (jL_l, jR_l) if len(p) > 0])
+    j_s = np.concatenate([p for p in (jL_s, jR_s) if len(p) > 0])
+    j_g = np.concatenate([p for p in (jL_g, jR_g) if len(p) > 0])
+
+    dark_hair = (j_l < ref_l * 0.50) & ((ref_l - j_l) > 16.0)
+    desat_beard = (j_l < ref_l * 0.78) & (j_s < ref_s - 0.015) & ((ref_l - j_l) > 14.0)
+    textured_beard = (j_l < ref_l * 0.84) & (j_g > max(4.5, ref_g * 2.2)) & ((ref_l - j_l) > 10.0)
+    b_mask = dark_hair | desat_beard | textured_beard
+
+    jaw_ratio = float(np.mean(b_mask))
+    tex_ratio = float(np.mean(j_g)) / max(0.5, ref_g)
+    has_beard = bool(jaw_ratio >= 0.44 and tex_ratio >= 1.88)
+
+    beard_hex: Optional[str] = None
+    beard_density = 0.0
+    if has_beard:
+        b_px = j_rgb[b_mask] if np.any(b_mask) else j_rgb
+        # 35. Perzentil trifft echte Barthaarfarbe ohne durchscheinende Haut-Highlights
+        col = np.percentile(b_px, 35, axis=0)
+        r_c = int(np.clip(round(float(col[0])), 0, 255))
+        g_c = int(np.clip(round(float(col[1])), 0, 255))
+        b_c = int(np.clip(round(float(col[2])), 0, 255))
+        beard_hex = f"#{r_c:02X}{g_c:02X}{b_c:02X}"
+        # Dichte aus Flaechenanteil + Dunkelheitskontrast ableiten (0.45 fuer Stoppeln .. 1.0 fuer Vollbart)
+        dark_contrast = float(np.clip((ref_l - float(np.median(j_l[b_mask]))) / max(20.0, ref_l * 0.65), 0.0, 1.0))
+        beard_density = float(np.clip(0.35 + 0.40 * jaw_ratio + 0.35 * dark_contrast, 0.42, 1.0))
+
+    return {
+        "has_beard": has_beard,
+        "beard_hex": beard_hex,
+        "beard_density": round(beard_density, 3),
+        "jaw_beard_ratio": round(jaw_ratio, 3),
+        "texture_ratio": round(tex_ratio, 3),
+    }

@@ -213,6 +213,9 @@ def apply_modular_head(
     eff_face_mode = normalize_face_mode(kwargs.get("face_mode"))
     stylized_skin_hex: Optional[str] = None
     stylized_skin_linear: Optional[Tuple[float, float, float, float]] = None
+    stylized_has_beard: bool = False
+    stylized_beard_hex: Optional[str] = None
+    stylized_beard_density: float = 0.80
     resolved_face_path = None
 
     if eff_face_mode == "stylized":
@@ -233,9 +236,15 @@ def apply_modular_head(
                     lin = arch_entry.get("skin_rgb_linear")
                     if isinstance(lin, (list, tuple)) and len(lin) >= 3:
                         stylized_skin_linear = (float(lin[0]), float(lin[1]), float(lin[2]), 1.0)
+                    stylized_has_beard = bool(arch_entry.get("has_beard", False))
+                    if arch_entry.get("beard_hex"):
+                        stylized_beard_hex = str(arch_entry["beard_hex"]).strip()
+                    if arch_entry.get("beard_density") is not None:
+                        stylized_beard_density = float(arch_entry["beard_density"])
                 print(
                     f"[FACE][OK] [STYLIZED] Nutze Archetyp '{arch_id}' ({stylized_path.name}, "
-                    f"skin={stylized_skin_hex or 'player_fallback'}) fuer '{player_id}'.",
+                    f"skin={stylized_skin_hex or 'player_fallback'}, "
+                    f"beard={stylized_beard_hex if stylized_has_beard else 'none'}) fuer '{player_id}'.",
                     flush=True,
                 )
             else:
@@ -635,7 +644,7 @@ def apply_modular_head(
     except Exception as e:
         print(f"[FACE][WARN] Face-Mask-Seam-Polish uebersprungen ({e})", flush=True)
 
-    # Paket L2: Nicht-destruktiver Hair-Fit, Matte-Strand-Shader & Kopfhaut-Fade
+    # Paket L2: Nicht-destruktiver Hair-Fit, Matte-Strand-Shader, Kopfhaut-Taper, Bart-Bruecke & AO/SSS
     try:
         from engine.blender_core.hair_polish import apply_hair_polish
         apply_hair_polish(
@@ -644,6 +653,9 @@ def apply_modular_head(
             player_mesh=player_mesh,
             hair_hex=hair_hex or "#1A1A1A",
             skin_hex=effective_skin_hex,
+            has_beard=stylized_has_beard,
+            beard_hex=stylized_beard_hex,
+            beard_density=stylized_beard_density,
             debug=debug,
         )
     except Exception as e:

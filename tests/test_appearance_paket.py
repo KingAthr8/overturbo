@@ -422,3 +422,61 @@ def test_picker_returns_raw_and_crop_urls_and_resolves_both_player_photo_layouts
     assert find_raw_portrait("bayer_leverkusen", "wirtz", project_root=tmp_path) == "leagues/bundesliga/bayer_leverkusen/assets/raw/wirtz.jpg"
     assert find_raw_portrait("bayer_leverkusen", "nonexistent", project_root=tmp_path) is None
 
+
+# ---------------------------------------------------------------------------
+# 6. Beard Detection & Procedural MAT_skin Beard/Sideburn Bridge
+# ---------------------------------------------------------------------------
+
+def test_beard_detection_distinguishes_bearded_and_clean_shaven_archetypes():
+    import numpy as np
+    from engine.blender_core.face_uv_warper import detect_beard_in_aligned_face
+
+    # Clean-shaven synthetic 1024x1024 face (uniform warm skin + subtle smooth jaw shadow)
+    clean = np.full((1024, 1024, 4), (210, 165, 138, 255), dtype=np.uint8)
+    clean[720:840, 380:660, :3] = (176, 132, 106)  # smooth warm skin shadow (low gradient)
+    res_clean = detect_beard_in_aligned_face(clean)
+    assert res_clean["has_beard"] is False
+    assert res_clean["beard_hex"] is None
+
+    # Bearded synthetic 1024x1024 face (dark textured jaw beard with fine hair strokes)
+    bearded = clean.copy()
+    rng = np.random.default_rng(7)
+    beard_patch = rng.integers(18, 62, size=(120, 290, 3), dtype=np.uint8)
+    bearded[695:815, 375:665, :3] = beard_patch
+    res_beard = detect_beard_in_aligned_face(bearded)
+    assert res_beard["has_beard"] is True
+    assert isinstance(res_beard["beard_hex"], str) and res_beard["beard_hex"].startswith("#")
+    assert res_beard["beard_density"] >= 0.45
+
+
+def test_procedural_beard_bridge_protects_ears_mask_and_disables_cleanly():
+    import numpy as np
+    from engine.blender_core.hair_polish import compute_beard_bridge_weights_np
+
+    pts = np.array(
+        [
+            [0.00, -0.05, 1.30],   # 0: torso -> 0.0
+            [0.142, 0.00, 1.81],   # 1: left ear -> ~0.0
+            [-0.142, 0.01, 1.82],  # 2: right ear -> ~0.0
+            [0.00, -0.17, 1.86],   # 3: brow/forehead -> 0.0
+            [0.108, -0.068, 1.77], # 4: sideburn in front of ear -> > 0.25
+            [0.105, -0.085, 1.72], # 5: lateral jawline -> > 0.35
+            [0.090, -0.115, 1.71], # 6: mask vertex (protected) -> 0.0
+        ],
+        dtype=np.float64,
+    )
+
+    # Disabled for clean-shaven players
+    w_off = compute_beard_bridge_weights_np(pts, has_beard=False, beard_density=1.0, mask_vert_indices=[6])
+    assert float(np.max(w_off)) == 0.0
+
+    # Active for bearded players
+    w_on = compute_beard_bridge_weights_np(pts, has_beard=True, beard_density=0.95, mask_vert_indices=[6])
+    assert w_on[0] == 0.0
+    assert w_on[1] < 0.05 and w_on[2] < 0.05
+    assert w_on[3] == 0.0
+    assert w_on[4] > 0.25, f"Sideburn bridge too weak: {w_on[4]:.3f}"
+    assert w_on[5] > 0.35, f"Jawline bridge too weak: {w_on[5]:.3f}"
+    assert w_on[6] == 0.0
+
+
