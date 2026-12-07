@@ -645,6 +645,123 @@
       font-size: 12px;
       user-select: text;
     }
+    /* SIDE-BY-SIDE COMPARISON PANEL (REAL PHOTO vs ASSIGNED 3D FACE) */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      width: 100%;
+    }
+    .compare-card {
+      background: #090c10;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      height: 295px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      overflow: hidden;
+      cursor: zoom-in;
+    }
+    .compare-card img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center top;
+      transition: transform 0.2s ease;
+    }
+    .compare-card.is-crop img {
+      object-fit: contain;
+      object-position: center;
+    }
+    .compare-card:hover img {
+      transform: scale(1.03);
+    }
+    .compare-card-label {
+      position: absolute;
+      top: 8px;
+      left: 8px;
+      background: rgba(10, 14, 22, 0.85);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-size: 10px;
+      font-weight: 800;
+      color: #e2e8f0;
+      z-index: 4;
+      pointer-events: none;
+    }
+    .compare-card-label.is-3d {
+      border-color: rgba(0, 255, 204, 0.45);
+      color: var(--accent);
+    }
+    .compare-placeholder {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+      padding: 16px;
+      gap: 6px;
+      color: #64748b;
+      font-size: 12px;
+      height: 100%;
+      width: 100%;
+      background: radial-gradient(circle at center, #131b26 0%, #090c10 100%);
+    }
+    .compare-placeholder .ph-icon {
+      font-size: 32px;
+      opacity: 0.7;
+    }
+    .compare-placeholder strong {
+      color: #94a3b8;
+      font-size: 12px;
+    }
+
+    /* FACE PREVIEW MODE BAR (RAW | CROP TOGGLE) */
+    .face-toolbar {
+      padding: 10px 24px;
+      background: #121720;
+      border-bottom: 1px solid var(--border);
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .face-toolbar-info {
+      font-size: 12px;
+      color: var(--text-sub);
+    }
+    .face-toolbar-info strong {
+      color: #e2e8f0;
+    }
+    .preview-mode-toggle {
+      display: inline-flex;
+      background: #0d121a;
+      border: 1px solid var(--border);
+      border-radius: 20px;
+      padding: 2px;
+      gap: 2px;
+    }
+    .preview-mode-btn {
+      background: transparent;
+      border: none;
+      color: var(--text-sub);
+      padding: 4px 12px;
+      border-radius: 16px;
+      font-size: 12px;
+      font-weight: 800;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .preview-mode-btn:hover { color: #fff; }
+    .preview-mode-btn.active {
+      background: var(--accent);
+      color: #051014;
+    }
     .skin-chip {
       display: inline-block;
       width: 12px;
@@ -919,14 +1036,36 @@
         <button class="btn-nav" onclick="nextPlayer()">Weiter ▶ <kbd>→</kbd></button>
       </div>
 
-      <div class="player-image-wrap" onclick="openLightbox()" title="Klicken für XXL-Großansicht">
-        <div class="role-badge" id="playerRole">ST</div>
-        <div class="number-badge" id="playerNumber">#7</div>
-        <div class="zoom-badge">🔍 Großansicht</div>
-        <img id="playerFaceImg" src="" alt="Player Photo">
-        <button class="img-mode-badge" id="imgModeToggle" onclick="event.stopPropagation(); toggleImgMode()" title="Zwischen LigaInsider-Original und Blender-UV umschalten">
-          📷 LigaInsider Original
-        </button>
+      <div class="compare-grid">
+        <!-- LINKS: REALES SPIELERFOTO -->
+        <div class="compare-card" id="realPhotoCard" onclick="openLightbox('real')" title="Reales Spielerfoto (Klicken für Großansicht)">
+          <div class="compare-card-label" id="realPhotoBadge">📷 Reales Foto</div>
+          <div class="role-badge" id="playerRole" style="top:34px;left:8px;">ST</div>
+          <div class="number-badge" id="playerNumber" style="top:34px;left:58px;">#7</div>
+          <img id="playerFaceImg" src="" alt="Reales Spielerfoto">
+          <div class="compare-placeholder" id="realPhotoPlaceholder" style="display:none;">
+            <span class="ph-icon">📷</span>
+            <strong>Kein Foto gefunden</strong>
+            <span>leagues/.../assets/raw</span>
+          </div>
+          <button class="img-mode-badge" id="imgModeToggle" onclick="event.stopPropagation(); toggleImgMode()" title="Zwischen Original-Foto und Photo-UV-Cutout umschalten">
+            📷 Original
+          </button>
+        </div>
+
+        <!-- RECHTS: ZUGEWIESENES STILISIERTES 3D-GESICHT -->
+        <div class="compare-card" id="stylizedFaceCard" onclick="openLightbox('stylized')" title="Zugewiesenes 3D-Gesicht (Klicken für Großansicht)">
+          <div class="compare-card-label is-3d" id="stylizedFaceBadge">🎭 3D-Gesicht</div>
+          <img id="assignedFaceImg" src="" alt="Zugewiesenes 3D-Gesicht" style="display:none;">
+          <div class="compare-placeholder" id="assignedFacePlaceholder">
+            <span class="ph-icon">🎭</span>
+            <strong>Kein 3D-Gesicht</strong>
+            <span>Im Tab „Stilisiertes Gesicht“ wählen</span>
+          </div>
+          <button class="img-mode-badge" id="sideFaceModeToggle" onclick="event.stopPropagation(); toggleFacePreviewMode()" title="Vorschau zwischen Raw-Porträt und Blender UV-Crop umschalten">
+            👁️ Ansicht: Raw
+          </button>
+        </div>
       </div>
 
       <div class="player-info">
@@ -1025,6 +1164,17 @@
       <!-- CATEGORY FILTER BAR (Hair Tab only) -->
       <div class="cat-bar" id="catBar"></div>
 
+      <!-- FACE PREVIEW TOOLBAR (Faces Tab only: Raw | Crop Toggle) -->
+      <div class="face-toolbar" id="faceToolbar">
+        <div class="face-toolbar-info">
+          Vorschau-Modus (inkl. Side-by-Side) — <strong>SSOT für Blender bleibt immer</strong> <code>assets/face_archetypes/cropped/</code>
+        </div>
+        <div class="preview-mode-toggle" title="Zwischen ungeschnittenem Raw-Porträt und fertiger Blender-UV-Maske umschalten">
+          <button class="preview-mode-btn active" id="btnFacePreviewRaw" onclick="setFacePreviewMode('raw')">Raw (Porträt)</button>
+          <button class="preview-mode-btn" id="btnFacePreviewCrop" onclick="setFacePreviewMode('crop')">Crop (UV-Maske)</button>
+        </div>
+      </div>
+
       <!-- GRID OF CARDS -->
       <div class="hair-grid-wrap">
         <div class="hair-grid" id="hairGrid"></div>
@@ -1066,6 +1216,7 @@
     let currentIndex = 0;
     let activeCategory = "all";
     let activeGalleryTab = "hair"; // 'hair' | 'faces'
+    let facePreviewMode = "raw";   // 'raw' | 'crop' (Default: raw; SSOT bleibt cropped!)
     let tierFilter = "all"; // 'all' | 'core_15'
 
     const catColors = {
@@ -1190,48 +1341,144 @@
       updatePlayerImage();
     }
 
-    function updatePlayerImage() {
-      if (players.length === 0) return;
+    function getArchetypePreviewSrc(item) {
+      if (!item) return null;
+      if (facePreviewMode === "crop") {
+        return (item.thumb_exists && item.thumb_url) ? item.thumb_url : null;
+      }
+      // Raw-Modus: strikt raw_url ohne stillen Fallback auf thumb_url!
+      return (item.raw_exists && item.raw_url) ? item.raw_url : null;
+    }
+
+    function setFacePreviewMode(mode) {
+      facePreviewMode = (mode === "crop") ? "crop" : "raw";
+      const btnRaw = document.getElementById("btnFacePreviewRaw");
+      const btnCrop = document.getElementById("btnFacePreviewCrop");
+      if (btnRaw) btnRaw.classList.toggle("active", facePreviewMode === "raw");
+      if (btnCrop) btnCrop.classList.toggle("active", facePreviewMode === "crop");
+      updateAssignedFacePreview();
+      if (activeGalleryTab === "faces") {
+        renderFaceArchetypeGrid();
+      }
+    }
+
+    function toggleFacePreviewMode() {
+      setFacePreviewMode(facePreviewMode === "raw" ? "crop" : "raw");
+    }
+
+    function updateAssignedFacePreview() {
+      const img = document.getElementById("assignedFaceImg");
+      const ph = document.getElementById("assignedFacePlaceholder");
+      const badge = document.getElementById("stylizedFaceBadge");
+      const card = document.getElementById("stylizedFaceCard");
+      const modeBtn = document.getElementById("sideFaceModeToggle");
+      if (!img || !ph) return;
+
+      if (modeBtn) {
+        modeBtn.textContent = facePreviewMode === "raw" ? "👁️ Ansicht: Raw (Klick → Crop)" : "✂️ Ansicht: Crop (Klick → Raw)";
+      }
+      if (card) {
+        card.classList.toggle("is-crop", facePreviewMode === "crop");
+      }
+
       const p = players[currentIndex];
+      const archId = (p && p.face_archetype) ? String(p.face_archetype).toLowerCase() : "";
+      const arch = archId ? faceArchetypes.find(a => a.id === archId) : null;
+      const src = getArchetypePreviewSrc(arch);
+
+      if (arch && src) {
+        img.src = src;
+        img.style.display = "block";
+        ph.style.display = "none";
+        if (badge) {
+          badge.textContent = `🎭 ${arch.id} (${facePreviewMode === "raw" ? "Raw" : "Crop"})`;
+        }
+      } else if (archId) {
+        img.style.display = "none";
+        ph.style.display = "flex";
+        ph.innerHTML = `<span class="ph-icon">🎭</span><strong>${archId}</strong><span>Kein Vorschaubild gefunden</span>`;
+        if (badge) badge.textContent = `🎭 ${archId}`;
+      } else {
+        img.style.display = "none";
+        ph.style.display = "flex";
+        ph.innerHTML = `<span class="ph-icon">🎭</span><strong>Kein 3D-Gesicht</strong><span>Im Tab „Stilisiertes Gesicht“ wählen</span>`;
+        if (badge) badge.textContent = "🎭 3D-Gesicht";
+      }
+    }
+
+    function updatePlayerImage() {
       const faceImg = document.getElementById("playerFaceImg");
+      const ph = document.getElementById("realPhotoPlaceholder");
       const toggleBtn = document.getElementById("imgModeToggle");
+      const badge = document.getElementById("realPhotoBadge");
+      const card = document.getElementById("realPhotoCard");
+
+      if (players.length === 0) {
+        if (faceImg) faceImg.style.display = "none";
+        if (ph) ph.style.display = "flex";
+        if (toggleBtn) toggleBtn.style.display = "none";
+        updateAssignedFacePreview();
+        return;
+      }
+      const p = players[currentIndex];
 
       if (currentImgMode === "raw" && p.raw_url) {
         faceImg.src = p.raw_url;
         faceImg.style.display = "block";
+        if (ph) ph.style.display = "none";
+        if (card) card.classList.remove("is-crop");
+        if (badge) badge.textContent = "📷 Reales Foto";
         if (toggleBtn) {
-          toggleBtn.style.display = "flex";
-          toggleBtn.innerHTML = "📷 LigaInsider Original <span style='opacity:0.6;font-size:10px;'>(Klick für Cutout)</span>";
+          toggleBtn.style.display = p.face_url ? "flex" : "none";
+          toggleBtn.innerHTML = "📷 Original <span style='opacity:0.6;font-size:10px;'>(→ Cutout)</span>";
         }
       } else if (p.face_url) {
         faceImg.src = p.face_url;
         faceImg.style.display = "block";
+        if (ph) ph.style.display = "none";
+        if (card) card.classList.add("is-crop");
+        if (badge) badge.textContent = "👤 Photo UV-Cutout";
         if (toggleBtn) {
-          toggleBtn.style.display = "flex";
-          toggleBtn.innerHTML = "👤 Blender UV Cutout <span style='opacity:0.6;font-size:10px;'>(Klick für Original)</span>";
+          toggleBtn.style.display = p.raw_url ? "flex" : "none";
+          toggleBtn.innerHTML = "👤 UV-Cutout <span style='opacity:0.6;font-size:10px;'>(→ Original)</span>";
         }
       } else if (p.raw_url) {
         faceImg.src = p.raw_url;
         faceImg.style.display = "block";
-        if (toggleBtn) {
-          toggleBtn.style.display = "flex";
-          toggleBtn.innerHTML = "📷 LigaInsider Original";
-        }
+        if (ph) ph.style.display = "none";
+        if (card) card.classList.remove("is-crop");
+        if (badge) badge.textContent = "📷 Reales Foto";
+        if (toggleBtn) toggleBtn.style.display = "none";
       } else {
-        faceImg.src = p.preview_url || "/assets/ui/hair_thumbs/bald.png";
+        faceImg.src = "";
+        faceImg.style.display = "none";
+        if (ph) ph.style.display = "flex";
+        if (badge) badge.textContent = "📷 Reales Foto";
         if (toggleBtn) toggleBtn.style.display = "none";
       }
+
+      updateAssignedFacePreview();
     }
 
-    function openLightbox() {
-      const faceImg = document.getElementById("playerFaceImg");
-      if (!faceImg || !faceImg.src) return;
+    function openLightbox(which = "real") {
+      if (players.length === 0) return;
+      const p = players[currentIndex];
+      let targetImg = null;
+      let caption = "";
+      if (which === "stylized") {
+        targetImg = document.getElementById("assignedFaceImg");
+        if (!targetImg || targetImg.style.display === "none" || !targetImg.src) return;
+        caption = `${p.name} — Zugewiesenes 3D-Gesicht: ${p.face_archetype} (${facePreviewMode === "raw" ? "Raw-Porträt" : "Blender UV-Crop"})`;
+      } else {
+        targetImg = document.getElementById("playerFaceImg");
+        if (!targetImg || targetImg.style.display === "none" || !targetImg.src) return;
+        const modeLabel = currentImgMode === "raw" ? "Reales Spielerfoto" : "Photo UV-Cutout";
+        caption = `${p.name} (#${p.number || "-"} ${p.role}) — ${modeLabel}`;
+      }
       const lb = document.getElementById("lightbox");
       const lbImg = document.getElementById("lightboxImg");
-      const p = players[currentIndex];
-      lbImg.src = faceImg.src;
-      const modeLabel = currentImgMode === "raw" ? "LigaInsider Original-Porträt" : "Blender UV Cutout";
-      document.getElementById("lightboxCaption").textContent = `${p.name} (#${p.number || "-"} ${p.role}) — ${modeLabel}`;
+      lbImg.src = targetImg.src;
+      document.getElementById("lightboxCaption").textContent = caption;
       lb.classList.add("active");
     }
 
@@ -1329,9 +1576,11 @@
       const btnHair = document.getElementById("tabBtnHair");
       const btnFaces = document.getElementById("tabBtnFaces");
       const catBar = document.getElementById("catBar");
+      const faceToolbar = document.getElementById("faceToolbar");
       if (btnHair) btnHair.classList.toggle("active", activeGalleryTab === "hair");
       if (btnFaces) btnFaces.classList.toggle("active", activeGalleryTab === "faces");
       if (catBar) catBar.style.display = activeGalleryTab === "hair" ? "flex" : "none";
+      if (faceToolbar) faceToolbar.style.display = activeGalleryTab === "faces" ? "flex" : "none";
       renderActiveGallery();
     }
 
@@ -1408,13 +1657,17 @@
         const card = document.createElement("div");
         card.className = "hair-card" + (isSelected ? " selected" : "");
         card.onclick = () => assignFaceArchetype(item.id);
-        const thumbHtml = item.thumb_exists
-          ? `<img class="hair-thumb-img" style="border-radius:8px;object-fit:cover;" src="${item.thumb_url}" alt="${item.label}">`
-          : `<div class="hair-thumb-img" style="display:flex;align-items:center;justify-content:center;background:#0d121a;border-radius:8px;color:#94a3b8;font-size:12px;">Kein Thumbnail</div>`;
+        const previewSrc = getArchetypePreviewSrc(item);
+        const objFit = facePreviewMode === "crop" ? "contain" : "cover";
+        const thumbHtml = previewSrc
+          ? `<img class="hair-thumb-img" style="border-radius:8px;object-fit:${objFit};object-position:center top;" src="${previewSrc}" alt="${item.label}">`
+          : `<div class="hair-thumb-img" style="display:flex;align-items:center;justify-content:center;text-align:center;padding:8px;background:#0d121a;border-radius:8px;color:#f87171;font-size:12px;">${facePreviewMode === "raw" ? "Raw-Bild fehlt<br>(Server neu laden?)" : "Crop-Thumbnail fehlt"}</div>`;
+        const modeTag = facePreviewMode === "raw" ? "Raw" : "UV-Crop";
+        const tagBg = facePreviewMode === "raw" ? "#0ea5e9" : "#8b5cf6";
         card.innerHTML = `
           ${thumbHtml}
           <div class="hair-card-meta">
-            <span class="hair-cat-tag" style="background:#0ea5e9;">3D Face</span>
+            <span class="hair-cat-tag" style="background:${tagBg};">${modeTag}</span>
             <span class="hair-id-tag">${item.id}</span>
           </div>
           <h3>${item.label}</h3>

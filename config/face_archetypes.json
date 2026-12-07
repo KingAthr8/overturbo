@@ -3,5 +3,710 @@
   "cropped_dir": "assets/face_archetypes/cropped",
   "thumbs_dir": "assets/ui/face_thumbs",
   "grid_path": "assets/ui/face_archetypes_grid.png",
-  "archetypes": {}
+  "archetypes": {
+    "arch_01": {
+      "id": "arch_01",
+      "label": "Arch 01",
+      "cropped_file": "arch_01.png",
+      "thumb_file": "arch_01.png",
+      "skin_hex": "#D5B09B",
+      "skin_rgb_srgb": [
+        213,
+        176,
+        155
+      ],
+      "skin_rgb_linear": [
+        0.6654,
+        0.4342,
+        0.3278
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.004,
+      "min_confidence": 0.25
+    },
+    "arch_02": {
+      "id": "arch_02",
+      "label": "Arch 02",
+      "cropped_file": "arch_02.png",
+      "thumb_file": "arch_02.png",
+      "skin_hex": "#D6B09B",
+      "skin_rgb_srgb": [
+        214,
+        176,
+        155
+      ],
+      "skin_rgb_linear": [
+        0.6724,
+        0.4342,
+        0.3278
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_03": {
+      "id": "arch_03",
+      "label": "Arch 03",
+      "cropped_file": "arch_03.png",
+      "thumb_file": "arch_03.png",
+      "skin_hex": "#D6AD9A",
+      "skin_rgb_srgb": [
+        214,
+        173,
+        154
+      ],
+      "skin_rgb_linear": [
+        0.6724,
+        0.4179,
+        0.3231
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_04": {
+      "id": "arch_04",
+      "label": "Arch 04",
+      "cropped_file": "arch_04.png",
+      "thumb_file": "arch_04.png",
+      "skin_hex": "#D5AA96",
+      "skin_rgb_srgb": [
+        213,
+        170,
+        150
+      ],
+      "skin_rgb_linear": [
+        0.6654,
+        0.402,
+        0.305
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_05": {
+      "id": "arch_05",
+      "label": "Arch 05",
+      "cropped_file": "arch_05.png",
+      "thumb_file": "arch_05.png",
+      "skin_hex": "#D5B19E",
+      "skin_rgb_srgb": [
+        213,
+        177,
+        158
+      ],
+      "skin_rgb_linear": [
+        0.6654,
+        0.4397,
+        0.3419
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_06": {
+      "id": "arch_06",
+      "label": "Arch 06",
+      "cropped_file": "arch_06.png",
+      "thumb_file": "arch_06.png",
+      "skin_hex": "#D4AE9A",
+      "skin_rgb_srgb": [
+        212,
+        174,
+        154
+      ],
+      "skin_rgb_linear": [
+        0.6584,
+        0.4233,
+        0.3231
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.004,
+      "min_confidence": 0.25
+    },
+    "arch_07": {
+      "id": "arch_07",
+      "label": "Arch 07",
+      "cropped_file": "arch_07.png",
+      "thumb_file": "arch_07.png",
+      "skin_hex": "#D09F6C",
+      "skin_rgb_srgb": [
+        208,
+        159,
+        108
+      ],
+      "skin_rgb_linear": [
+        0.6308,
+        0.3467,
+        0.15
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_08": {
+      "id": "arch_08",
+      "label": "Arch 08",
+      "cropped_file": "arch_08.png",
+      "thumb_file": "arch_08.png",
+      "skin_hex": "#D5AF9B",
+      "skin_rgb_srgb": [
+        213,
+        175,
+        155
+      ],
+      "skin_rgb_linear": [
+        0.6654,
+        0.4287,
+        0.3278
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.004,
+      "min_confidence": 0.25
+    },
+    "arch_09": {
+      "id": "arch_09",
+      "label": "Arch 09",
+      "cropped_file": "arch_09.png",
+      "thumb_file": "arch_09.png",
+      "skin_hex": "#D8B6A2",
+      "skin_rgb_srgb": [
+        216,
+        182,
+        162
+      ],
+      "skin_rgb_linear": [
+        0.6867,
+        0.4678,
+        0.3613
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_10": {
+      "id": "arch_10",
+      "label": "Arch 10",
+      "cropped_file": "arch_10.png",
+      "thumb_file": "arch_10.png",
+      "skin_hex": "#DCBDA2",
+      "skin_rgb_srgb": [
+        220,
+        189,
+        162
+      ],
+      "skin_rgb_linear": [
+        0.7157,
+        0.5089,
+        0.3613
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_11": {
+      "id": "arch_11",
+      "label": "Arch 11",
+      "cropped_file": "arch_11.png",
+      "thumb_file": "arch_11.png",
+      "skin_hex": "#D7AF92",
+      "skin_rgb_srgb": [
+        215,
+        175,
+        146
+      ],
+      "skin_rgb_linear": [
+        0.6795,
+        0.4287,
+        0.2874
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_12": {
+      "id": "arch_12",
+      "label": "Arch 12",
+      "cropped_file": "arch_12.png",
+      "thumb_file": "arch_12.png",
+      "skin_hex": "#CF9C7B",
+      "skin_rgb_srgb": [
+        207,
+        156,
+        123
+      ],
+      "skin_rgb_linear": [
+        0.624,
+        0.3325,
+        0.1981
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_13": {
+      "id": "arch_13",
+      "label": "Arch 13",
+      "cropped_file": "arch_13.png",
+      "thumb_file": "arch_13.png",
+      "skin_hex": "#CB9574",
+      "skin_rgb_srgb": [
+        203,
+        149,
+        116
+      ],
+      "skin_rgb_linear": [
+        0.5972,
+        0.3005,
+        0.1746
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_14": {
+      "id": "arch_14",
+      "label": "Arch 14",
+      "cropped_file": "arch_14.png",
+      "thumb_file": "arch_14.png",
+      "skin_hex": "#C8936F",
+      "skin_rgb_srgb": [
+        200,
+        147,
+        111
+      ],
+      "skin_rgb_linear": [
+        0.5776,
+        0.2918,
+        0.159
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_15": {
+      "id": "arch_15",
+      "label": "Arch 15",
+      "cropped_file": "arch_15.png",
+      "thumb_file": "arch_15.png",
+      "skin_hex": "#D9AF91",
+      "skin_rgb_srgb": [
+        217,
+        175,
+        145
+      ],
+      "skin_rgb_linear": [
+        0.6939,
+        0.4287,
+        0.2831
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_16": {
+      "id": "arch_16",
+      "label": "Arch 16",
+      "cropped_file": "arch_16.png",
+      "thumb_file": "arch_16.png",
+      "skin_hex": "#CC915F",
+      "skin_rgb_srgb": [
+        204,
+        145,
+        95
+      ],
+      "skin_rgb_linear": [
+        0.6038,
+        0.2831,
+        0.1144
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_17": {
+      "id": "arch_17",
+      "label": "Arch 17",
+      "cropped_file": "arch_17.png",
+      "thumb_file": "arch_17.png",
+      "skin_hex": "#C8A16E",
+      "skin_rgb_srgb": [
+        200,
+        161,
+        110
+      ],
+      "skin_rgb_linear": [
+        0.5776,
+        0.3564,
+        0.1559
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_18": {
+      "id": "arch_18",
+      "label": "Arch 18",
+      "cropped_file": "arch_18.png",
+      "thumb_file": "arch_18.png",
+      "skin_hex": "#C69373",
+      "skin_rgb_srgb": [
+        198,
+        147,
+        115
+      ],
+      "skin_rgb_linear": [
+        0.5647,
+        0.2918,
+        0.1714
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_19": {
+      "id": "arch_19",
+      "label": "Arch 19",
+      "cropped_file": "arch_19.png",
+      "thumb_file": "arch_19.png",
+      "skin_hex": "#C18C6D",
+      "skin_rgb_srgb": [
+        193,
+        140,
+        109
+      ],
+      "skin_rgb_linear": [
+        0.5333,
+        0.2623,
+        0.1529
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_20": {
+      "id": "arch_20",
+      "label": "Arch 20",
+      "cropped_file": "arch_20.png",
+      "thumb_file": "arch_20.png",
+      "skin_hex": "#CB9775",
+      "skin_rgb_srgb": [
+        203,
+        151,
+        117
+      ],
+      "skin_rgb_linear": [
+        0.5972,
+        0.3095,
+        0.1779
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_21": {
+      "id": "arch_21",
+      "label": "Arch 21",
+      "cropped_file": "arch_21.png",
+      "thumb_file": "arch_21.png",
+      "skin_hex": "#C28A6C",
+      "skin_rgb_srgb": [
+        194,
+        138,
+        108
+      ],
+      "skin_rgb_linear": [
+        0.5395,
+        0.2542,
+        0.15
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_22": {
+      "id": "arch_22",
+      "label": "Arch 22",
+      "cropped_file": "arch_22.png",
+      "thumb_file": "arch_22.png",
+      "skin_hex": "#C89270",
+      "skin_rgb_srgb": [
+        200,
+        146,
+        112
+      ],
+      "skin_rgb_linear": [
+        0.5776,
+        0.2874,
+        0.162
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_23": {
+      "id": "arch_23",
+      "label": "Arch 23",
+      "cropped_file": "arch_23.png",
+      "thumb_file": "arch_23.png",
+      "skin_hex": "#C38A69",
+      "skin_rgb_srgb": [
+        195,
+        138,
+        105
+      ],
+      "skin_rgb_linear": [
+        0.5457,
+        0.2542,
+        0.1413
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_24": {
+      "id": "arch_24",
+      "label": "Arch 24",
+      "cropped_file": "arch_24.png",
+      "thumb_file": "arch_24.png",
+      "skin_hex": "#C89D6C",
+      "skin_rgb_srgb": [
+        200,
+        157,
+        108
+      ],
+      "skin_rgb_linear": [
+        0.5776,
+        0.3372,
+        0.15
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_25": {
+      "id": "arch_25",
+      "label": "Arch 25",
+      "cropped_file": "arch_25.png",
+      "thumb_file": "arch_25.png",
+      "skin_hex": "#C8936E",
+      "skin_rgb_srgb": [
+        200,
+        147,
+        110
+      ],
+      "skin_rgb_linear": [
+        0.5776,
+        0.2918,
+        0.1559
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_26": {
+      "id": "arch_26",
+      "label": "Arch 26",
+      "cropped_file": "arch_26.png",
+      "thumb_file": "arch_26.png",
+      "skin_hex": "#BC8462",
+      "skin_rgb_srgb": [
+        188,
+        132,
+        98
+      ],
+      "skin_rgb_linear": [
+        0.5029,
+        0.2307,
+        0.1221
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_27": {
+      "id": "arch_27",
+      "label": "Arch 27",
+      "cropped_file": "arch_27.png",
+      "thumb_file": "arch_27.png",
+      "skin_hex": "#9F6B58",
+      "skin_rgb_srgb": [
+        159,
+        107,
+        88
+      ],
+      "skin_rgb_linear": [
+        0.3467,
+        0.147,
+        0.0976
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_28": {
+      "id": "arch_28",
+      "label": "Arch 28",
+      "cropped_file": "arch_28.png",
+      "thumb_file": "arch_28.png",
+      "skin_hex": "#A7725B",
+      "skin_rgb_srgb": [
+        167,
+        114,
+        91
+      ],
+      "skin_rgb_linear": [
+        0.3864,
+        0.1683,
+        0.1046
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_29": {
+      "id": "arch_29",
+      "label": "Arch 29",
+      "cropped_file": "arch_29.png",
+      "thumb_file": "arch_29.png",
+      "skin_hex": "#6D4A40",
+      "skin_rgb_srgb": [
+        109,
+        74,
+        64
+      ],
+      "skin_rgb_linear": [
+        0.1529,
+        0.0685,
+        0.0513
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_30": {
+      "id": "arch_30",
+      "label": "Arch 30",
+      "cropped_file": "arch_30.png",
+      "thumb_file": "arch_30.png",
+      "skin_hex": "#7D584C",
+      "skin_rgb_srgb": [
+        125,
+        88,
+        76
+      ],
+      "skin_rgb_linear": [
+        0.2051,
+        0.0976,
+        0.0723
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    },
+    "arch_31": {
+      "id": "arch_31",
+      "label": "Arch 31",
+      "cropped_file": "arch_31.png",
+      "thumb_file": "arch_31.png",
+      "skin_hex": "#765444",
+      "skin_rgb_srgb": [
+        118,
+        84,
+        68
+      ],
+      "skin_rgb_linear": [
+        0.1812,
+        0.0887,
+        0.0578
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.002,
+      "min_confidence": 0.25
+    },
+    "arch_32": {
+      "id": "arch_32",
+      "label": "Arch 32",
+      "cropped_file": "arch_32.png",
+      "thumb_file": "arch_32.png",
+      "skin_hex": "#765446",
+      "skin_rgb_srgb": [
+        118,
+        84,
+        70
+      ],
+      "skin_rgb_linear": [
+        0.1812,
+        0.0887,
+        0.0612
+      ],
+      "align_method": "mediapipe_tps",
+      "detector": "mediapipe",
+      "active_anchors": 17,
+      "max_anchor_residual_px": 0.003,
+      "min_confidence": 0.25
+    }
+  }
 }

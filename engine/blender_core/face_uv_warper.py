@@ -174,7 +174,16 @@ def _detect_with_mediapipe(
     # Pfad A: Moderne MediaPipe Tasks API (mediapipe >= 0.10 / 1.x)
     if hasattr(mp, "tasks"):
         eff_model = Path(model_path) if model_path is not None else DEFAULT_MEDIAPIPE_MODEL
-        if eff_model.is_file():
+        if not eff_model.is_file():
+            warn_key = f"missing_model:{eff_model}"
+            if warn_key not in _MEDIAPIPE_LANDMARKER_CACHE:
+                _MEDIAPIPE_LANDMARKER_CACHE[warn_key] = True
+                print(
+                    f"   [WARPER][WARN] MediaPipe-Modell fehlt: {eff_model} — "
+                    "Fallback auf MTCNN (nur 7 Anker statt 17 MediaPipe-Anker). "
+                    "Modell-URL: https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+                )
+        else:
             try:
                 from mediapipe.tasks import python as mp_python
                 from mediapipe.tasks.python import vision

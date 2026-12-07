@@ -49,6 +49,8 @@ def get_face_archetypes_data(project_root: Optional[Path] = None) -> Dict[str, A
     data = load_face_archetypes(project_root=root)
     thumbs_rel = str(data.get("thumbs_dir") or DEFAULT_THUMBS_REL_DIR).strip().strip("/")
     cropped_rel = str(data.get("cropped_dir") or DEFAULT_CROPPED_REL_DIR).strip().strip("/")
+    raw_rel_dir = "assets/face_archetypes/raw"
+    raw_exts = (".jpg", ".jpeg", ".png", ".webp")
     items: List[Dict[str, Any]] = []
     for arch_id, entry in sorted((data.get("archetypes") or {}).items()):
         if not isinstance(entry, dict):
@@ -57,19 +59,33 @@ def get_face_archetypes_data(project_root: Optional[Path] = None) -> Dict[str, A
         cropped_file = str(entry.get("cropped_file") or f"{arch_id}.png").strip().lower()
         thumb_abs = root / thumbs_rel / thumb_file
         cropped_abs = root / cropped_rel / cropped_file
+
+        raw_url = None
+        for ext in raw_exts:
+            raw_cand = root / raw_rel_dir / f"{arch_id}{ext}"
+            if raw_cand.is_file():
+                raw_url = f"/{raw_rel_dir}/{arch_id}{ext}"
+                break
+
         items.append({
             "id": arch_id,
             "label": str(entry.get("label") or arch_id.replace("_", " ").title()),
             "skin_hex": str(entry.get("skin_hex") or "#D8B29C"),
             "skin_rgb_srgb": entry.get("skin_rgb_srgb"),
+            "detector": str(entry.get("detector") or ""),
+            "active_anchors": int(entry.get("active_anchors") or 0),
+            "raw_url": raw_url,
+            "raw_exists": raw_url is not None,
             "thumb_url": f"/{thumbs_rel}/{thumb_file}",
             "thumb_exists": thumb_abs.is_file(),
+            "cropped_url": f"/{cropped_rel}/{cropped_file}",
             "cropped_exists": cropped_abs.is_file(),
         })
     return {
         "schema_version": data.get("schema_version", "1.0"),
         "cropped_dir": cropped_rel,
         "thumbs_dir": thumbs_rel,
+        "raw_dir": raw_rel_dir,
         "items": items,
     }
 
@@ -133,19 +149,27 @@ def _resolve_player_config_targets(club_id: str, player_id: str) -> List[Path]:
     return dedup
 
 
-def find_raw_portrait(club_id: str, player_id: str) -> Optional[str]:
-    exts = [".jpg", ".jpeg", ".png", ".webp"]
-    if (ROOT_DIR / "leagues").exists():
-        for league_dir in (ROOT_DIR / "leagues").iterdir():
-            if league_dir.is_dir():
+def find_raw_portrait(club_id: str, player_id: str, project_root: Optional[Path] = None) -> Optional[str]:
+    root = project_root or ROOT_DIR
+    exts = (".jpg", ".jpeg", ".png", ".webp")
+    pid_lower = str(player_id or "").strip().lower()
+    leagues_dir = root / "leagues"
+    if leagues_dir.is_dir():
+        for league_dir in sorted(leagues_dir.iterdir()):
+            if not league_dir.is_dir():
+                continue
+            club_assets = league_dir / club_id / "assets"
+            # Check both leagues/<league>/<club>/assets/<player>.jpg and .../assets/raw/<player>.jpg
+            for sub in (club_assets, club_assets / "raw"):
                 for ext in exts:
-                    candidate = league_dir / club_id / "assets" / "raw" / f"{player_id}{ext}"
+                    candidate = sub / f"{pid_lower}{ext}"
                     if candidate.is_file():
-                        return str(candidate.relative_to(ROOT_DIR)).replace("\\", "/")
-    for ext in exts:
-        c2 = ROOT_DIR / "clubs" / club_id / f"{player_id}{ext}"
-        if c2.is_file():
-            return str(c2.relative_to(ROOT_DIR)).replace("\\", "/")
+                        return str(candidate.relative_to(root)).replace("\\", "/")
+    for legacy_base in (root / "assets" / "clubs" / club_id, root / "clubs" / club_id):
+        for ext in exts:
+            c2 = legacy_base / f"{pid_lower}{ext}"
+            if c2.is_file():
+                return str(c2.relative_to(root)).replace("\\", "/")
     return None
 
 
@@ -542,6 +566,7 @@ class HairPickerHandler(BaseHTTPRequestHandler):
             data = json.dumps(get_face_archetypes_data()).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             self.wfile.write(data)

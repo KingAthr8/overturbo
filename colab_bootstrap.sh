@@ -147,9 +147,16 @@ print('[GPU_SMOKE][OK] NVIDIA Hardware-OpenGL/EGL aktiv!')
 "
 
 # ------------------------------------------------------------------------------
-# 5. Python-Abhaengigkeiten (requirements_colab.txt) & FFmpeg + h264_nvenc pruefen
+# 5. Python-Abhaengigkeiten (requirements_colab.txt), MediaPipe-Modell & FFmpeg pruefen
 # ------------------------------------------------------------------------------
-echo "[5/5] Installiere requirements_colab.txt und pruefe FFmpeg / h264_nvenc..."
+echo "[5/5] Installiere requirements_colab.txt, pruefe MediaPipe-Modell & FFmpeg / h264_nvenc..."
+MP_MODEL="${REPO_ROOT}/assets/models/face_landmarker.task"
+if [ ! -f "${MP_MODEL}" ]; then
+    echo "      Lade MediaPipe face_landmarker.task nach ${MP_MODEL}..."
+    mkdir -p "$(dirname "${MP_MODEL}")"
+    curl -fL --retry 3 --retry-delay 2 -o "${MP_MODEL}" \
+        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+fi
 REQ_FILE="${REPO_ROOT}/requirements_colab.txt"
 if [ -f "${REQ_FILE}" ]; then
     "${OVERTURBO_PYTHON_EXE}" -m pip install -q --upgrade-strategy only-if-needed -r "${REQ_FILE}"

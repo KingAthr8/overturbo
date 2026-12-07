@@ -344,3 +344,81 @@ def test_archetypes_cropper_reports_failed_detection_explicitly_without_silent_s
     assert len(report["failed"]) == 1
     assert report["failed"][0]["arch_id"] == "arch_99"
     assert "no_face_detected" in report["failed"][0]["reason"]
+
+
+def test_archetypes_cropper_filters_out_grid_files_and_prunes_ghost_entries(tmp_path: Path, monkeypatch):
+    from engine.scripts import team_cropper as tc
+
+    raw_dir = tmp_path / "assets" / "face_archetypes" / "raw"
+    raw_dir.mkdir(parents=True)
+    Image.new("RGB", (256, 256), (120, 120, 120)).save(raw_dir / "archetypes_grid.png", "PNG")
+    Image.new("RGB", (256, 256), (120, 120, 120)).save(raw_dir / "random_note.jpg", "JPEG")
+
+    # Seed a stale ghost entry in config/face_archetypes.json
+    save_face_archetypes(
+        {
+            "schema_version": "1.0",
+            "cropped_dir": "assets/face_archetypes/cropped",
+            "thumbs_dir": "assets/ui/face_thumbs",
+            "grid_path": "assets/ui/face_archetypes_grid.png",
+            "archetypes": {"archetypes_grid": {"id": "archetypes_grid", "cropped_file": "archetypes_grid.png"}},
+        },
+        project_root=tmp_path,
+    )
+
+    report = tc.run_archetypes_cropper(raw_dir, min_confidence=0.25, force=True, project_root=tmp_path)
+    assert report["processed"] == 0
+    assert report["failed"] == []
+    cleaned = load_face_archetypes(project_root=tmp_path)
+    assert "archetypes_grid" not in cleaned["archetypes"]
+
+
+def test_picker_returns_raw_and_crop_urls_and_resolves_both_player_photo_layouts(tmp_path: Path):
+    from tools.hair_picker.server import find_raw_portrait, get_face_archetypes_data
+
+    # 1. Face archetype raw + cropped + thumb URLs
+    (tmp_path / "assets" / "face_archetypes" / "raw").mkdir(parents=True)
+    (tmp_path / "assets" / "face_archetypes" / "cropped").mkdir(parents=True)
+    (tmp_path / "assets" / "ui" / "face_thumbs").mkdir(parents=True)
+    Image.new("RGB", (64, 64), (180, 140, 120)).save(tmp_path / "assets" / "face_archetypes" / "raw" / "arch_01.jpg", "JPEG")
+    Image.new("RGBA", (64, 64), (180, 140, 120, 255)).save(tmp_path / "assets" / "face_archetypes" / "cropped" / "arch_01.png", "PNG")
+    Image.new("RGBA", (64, 64), (180, 140, 120, 255)).save(tmp_path / "assets" / "ui" / "face_thumbs" / "arch_01.png", "PNG")
+    save_face_archetypes(
+        {
+            "schema_version": "1.0",
+            "cropped_dir": "assets/face_archetypes/cropped",
+            "thumbs_dir": "assets/ui/face_thumbs",
+            "grid_path": "assets/ui/face_archetypes_grid.png",
+            "archetypes": {
+                "arch_01": {
+                    "id": "arch_01",
+                    "label": "Arch 01",
+                    "cropped_file": "arch_01.png",
+                    "thumb_file": "arch_01.png",
+                    "skin_hex": "#B48C78",
+                }
+            },
+        },
+        project_root=tmp_path,
+    )
+
+    face_data = get_face_archetypes_data(project_root=tmp_path)
+    assert len(face_data["items"]) == 1
+    item = face_data["items"][0]
+    assert item["raw_url"] == "/assets/face_archetypes/raw/arch_01.jpg"
+    assert item["raw_exists"] is True
+    assert item["thumb_url"] == "/assets/ui/face_thumbs/arch_01.png"
+    assert item["cropped_url"] == "/assets/face_archetypes/cropped/arch_01.png"
+
+    # 2. Real player photos: both assets/<player>.jpg AND assets/raw/<player>.jpg
+    direct_p = tmp_path / "leagues" / "bundesliga" / "bayer_leverkusen" / "assets" / "andrich.jpg"
+    raw_p = tmp_path / "leagues" / "bundesliga" / "bayer_leverkusen" / "assets" / "raw" / "wirtz.jpg"
+    direct_p.parent.mkdir(parents=True, exist_ok=True)
+    raw_p.parent.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (32, 32), (10, 20, 30)).save(direct_p, "JPEG")
+    Image.new("RGB", (32, 32), (40, 50, 60)).save(raw_p, "JPEG")
+
+    assert find_raw_portrait("bayer_leverkusen", "andrich", project_root=tmp_path) == "leagues/bundesliga/bayer_leverkusen/assets/andrich.jpg"
+    assert find_raw_portrait("bayer_leverkusen", "wirtz", project_root=tmp_path) == "leagues/bundesliga/bayer_leverkusen/assets/raw/wirtz.jpg"
+    assert find_raw_portrait("bayer_leverkusen", "nonexistent", project_root=tmp_path) is None
+

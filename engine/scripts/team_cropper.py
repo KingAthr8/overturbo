@@ -1539,10 +1539,20 @@ def run_archetypes_cropper(
     thumbs_dir.mkdir(parents=True, exist_ok=True)
 
     valid_exts = {".png", ".jpg", ".jpeg", ".webp"}
-    img_files = sorted(
+    arch_id_re = re.compile(r"^arch_\d+$")
+    ignored_tokens = ("grid", "overview", "sheet", "contact", "preview")
+
+    raw_candidates = sorted(
         [p for p in raw_dir.iterdir() if p.is_file() and p.suffix.lower() in valid_exts],
         key=lambda p: p.name.lower(),
     )
+    img_files = []
+    for p in raw_candidates:
+        norm_stem = normalize_archetype_id(p.stem)
+        if any(tok in norm_stem for tok in ignored_tokens) or not arch_id_re.match(norm_stem):
+            print(f"[ARCHETYPES][SKIP] Ignoriere Nicht-Archetyp-Datei: {p.name} (erwartet: arch_XX.jpg/.png)")
+            continue
+        img_files.append(p)
 
     print(f"\n======================================================================")
     print(f"[ARCHETYPES] Starte Pool-Cropper: {len(img_files)} Datei(en) in {raw_dir}")
@@ -1553,7 +1563,12 @@ def run_archetypes_cropper(
     ssot_payload["cropped_dir"] = DEFAULT_CROPPED_REL_DIR
     ssot_payload["thumbs_dir"] = DEFAULT_THUMBS_REL_DIR
     ssot_payload["grid_path"] = DEFAULT_GRID_REL_PATH
-    archetypes_map = ssot_payload.setdefault("archetypes", {})
+    archetypes_map = {
+        k: v
+        for k, v in (ssot_payload.get("archetypes") or {}).items()
+        if arch_id_re.match(str(k)) and not any(tok in str(k) for tok in ignored_tokens)
+    }
+    ssot_payload["archetypes"] = archetypes_map
 
     processed_items = []
     skipped_items = []
