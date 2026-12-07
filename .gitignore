@@ -67,17 +67,26 @@ scratch/
 debug/
 data/statsbomb_cache/
 
-# --- Assets: Binaer-Assets komplett raus, nur leichte Text-/Doku-Dateien erlauben ---
+# --- Assets: Binaer-Assets komplett raus, nur leichte Text-/Doku-Dateien & stilisierte Wappen erlauben ---
 assets/*
 !assets/audio/
 assets/audio/*
 !assets/audio/custom/
 assets/audio/custom/*
 !assets/audio/custom/README.txt
+!assets/badges/
+assets/badges/*
+!assets/badges/stylized/
+assets/badges/stylized/*
+!assets/badges/stylized/*.png
 
 # --- Leagues SSOT: Binaer-Assets (heads/raw) raus, aber configs/**/*.json EXPLIZIT in Git! ---
 leagues/**/assets/
 leagues/*/*/assets/
+!leagues/**/configs/
+!leagues/**/configs/club.json
+!leagues/**/configs/players/
+!leagues/**/configs/players/*.json
 
 # --- Secrets, Logs, Datenbanken & OS-Dateien ---
 .env
