@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import inspect
 import json
 import os
 import subprocess
@@ -44,7 +45,7 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from config.path_resolver import load_paths_config
+from config.path_resolver import load_paths_config, normalize_face_mode
 from engine.pipeline.core.action_library import (
     audit_player_action_library,
     get_actions_for_role,
@@ -436,6 +437,7 @@ def _plan_club_tasks(
     delta: bool,
     force: bool,
     root: Path,
+    face_mode: str = "photo",
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Audits one club and builds its pending player batch tasks + club stats."""
     club_data = resolve_club_roster(club_id, root)
@@ -451,9 +453,10 @@ def _plan_club_tasks(
     else:
         target_pids = available_pids
 
+    eff_face_mode = normalize_face_mode(face_mode)
     eff_kit_label = f"{kit_mode}" if (kit_mode and kit_mode != "auto") else kit_type
     tier_label = f" | Tier: {tier_filter}" if tier_filter else ""
-    print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({eff_kit_label}{tier_label})...")
+    print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({eff_kit_label}{tier_label} | face-mode: {eff_face_mode})...")
 
     audits: List[Dict[str, Any]] = []
     planned_jobs_by_player: Dict[str, List[str]] = {}
@@ -467,14 +470,22 @@ def _plan_club_tasks(
         p_kit = resolve_effective_kit_for_player(pcfg, kit_type=kit_type, kit_mode=kit_mode)
         target_kit_by_player[pid] = p_kit
 
-        p_audit = audit_player_action_library(
-            club=club_id,
-            kit=p_kit,
-            player_id=pid,
-            cameras=effective_cams,
-            project_root=root,
-            force=force,
-        )
+        audit_kwargs: Dict[str, Any] = {
+            "club": club_id,
+            "kit": p_kit,
+            "player_id": pid,
+            "cameras": effective_cams,
+            "project_root": root,
+            "force": force,
+        }
+        try:
+            sig_params = inspect.signature(audit_player_action_library).parameters
+            if "face_mode" in sig_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()):
+                audit_kwargs["face_mode"] = eff_face_mode
+        except (TypeError, ValueError):
+            pass
+
+        p_audit = audit_player_action_library(**audit_kwargs)
         audits.append(p_audit)
 
         eff_role = p_audit.get("role", "outfield")
@@ -579,6 +590,7 @@ def run_multi_club_prerender(
     gpu_backend: str = "vulkan",
     async_webp: bool = True,
     webp_method: int = 1,
+    face_mode: str = "photo",
     project_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -589,8 +601,9 @@ def run_multi_club_prerender(
     if not club_ids:
         raise ValueError("Mindestens ein Club muss über --club oder --clubs angegeben werden.")
 
+    eff_face_mode = normalize_face_mode(face_mode)
     root = project_root or PROJECT_ROOT
-    paths_cfg = load_paths_config(root / "config" / "paths_config.json")
+    paths_cfg = load_paths_config(root / "config" / "paths_config.json", face_mode=eff_face_mode)
     effective_cams = cameras or STANDARD_8_CAMERAS
 
     t_global_start = time.time()
@@ -610,6 +623,7 @@ def run_multi_club_prerender(
             delta=delta,
             force=force,
             root=root,
+            face_mode=eff_face_mode,
         )
         all_tasks.extend(c_tasks)
         club_stats[cid] = c_meta
@@ -698,6 +712,7 @@ def run_multi_club_prerender(
             "image_format": "webp",
             "async_webp": bool(async_webp),
             "webp_method": int(webp_method),
+            "face_mode": eff_face_mode,
         }
         job_file = jobs_dir / f"{cid}__{pid}_batch.json"
         with job_file.open("w", encoding="utf-8") as f:
@@ -722,6 +737,7 @@ def run_multi_club_prerender(
         )
         b_env = dict(os.environ)
         b_env["PYTHONIOENCODING"] = "utf-8"
+        b_env["OVERTURBO_FACE_MODE"] = eff_face_mode
         if eff_threads > 0:
             b_env["OMP_NUM_THREADS"] = str(eff_threads)
         if not async_webp:
@@ -796,6 +812,7 @@ def run_squad_prerender(
     gpu_backend: str = "vulkan",
     async_webp: bool = True,
     webp_method: int = 1,
+    face_mode: str = "photo",
     project_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -820,6 +837,7 @@ def run_squad_prerender(
         gpu_backend=gpu_backend,
         async_webp=async_webp,
         webp_method=webp_method,
+        face_mode=face_mode,
         project_root=project_root,
     )
     c_meta = multi["clubs"][club_id]
@@ -888,6 +906,12 @@ def main():
         choices=[0, 1, 2, 3, 4, 5, 6],
         help="libwebp compression effort for async Pillow WebP encoder (default: 1)",
     )
+    parser.add_argument(
+        "--face-mode",
+        default="photo",
+        choices=["photo", "stylized"],
+        help="Gesichts- & Dual-Cache-Modus: 'photo' (assets/actions, Default) oder 'stylized' (assets/actions_stylized)",
+    )
     parser.add_argument("--force", action="store_true", help="Force re-render even if cache is valid")
     parser.add_argument("--debug", action="store_true", help="Enable debug output in Blender")
 
@@ -928,6 +952,7 @@ def main():
                         cameras=cams,
                         project_root=PROJECT_ROOT,
                         force=args.force,
+                        face_mode=args.face_mode,
                     )
                 )
             print_audit_report(cid, args.kit_mode if args.kit_mode != "auto" else args.kit, audits, cams)
@@ -952,6 +977,7 @@ def main():
             gpu_backend=args.gpu_backend,
             async_webp=not args.no_async_webp,
             webp_method=args.webp_method,
+            face_mode=args.face_mode,
             project_root=PROJECT_ROOT,
         )
     else:
@@ -973,6 +999,7 @@ def main():
             gpu_backend=args.gpu_backend,
             async_webp=not args.no_async_webp,
             webp_method=args.webp_method,
+            face_mode=args.face_mode,
             project_root=PROJECT_ROOT,
         )
 

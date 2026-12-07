@@ -2052,6 +2052,7 @@ def main() -> int:
     ap.add_argument("--timeline", required=True)
     ap.add_argument("--paths", required=True)
     ap.add_argument("--comp_out", required=True)
+    ap.add_argument("--face-mode", choices=["photo", "stylized"], default=None)
     args = ap.parse_args()
 
     timeline_path = Path(args.timeline)
@@ -2070,9 +2071,10 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from config.path_resolver import load_paths_config
-    paths_cfg = load_paths_config(paths_path)
+    paths_cfg = load_paths_config(paths_path, face_mode=args.face_mode)
 
     job = generate_composite_job(timeline, paths_cfg)
+    job["face_mode"] = paths_cfg.get("face_mode", "photo")
 
     comp_out_path.parent.mkdir(parents=True, exist_ok=True)
     save_json(comp_out_path, job)

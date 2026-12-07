@@ -1,0 +1,70 @@
+{
+  "schema_version": "1.0",
+  "default_boot_color": "classic_black",
+  "colors": [
+    {
+      "id": "classic_black",
+      "label": "Classic Black",
+      "hex": "#14161A",
+      "rgb_linear": [0.0070, 0.0080, 0.0103],
+      "roughness": 0.38,
+      "metallic": 0.05
+    },
+    {
+      "id": "pure_white",
+      "label": "Pure White",
+      "hex": "#F2F4F7",
+      "rgb_linear": [0.8879, 0.9047, 0.9296],
+      "roughness": 0.34,
+      "metallic": 0.05
+    },
+    {
+      "id": "neon_volt",
+      "label": "Neon Volt",
+      "hex": "#CCFF00",
+      "rgb_linear": [0.6038, 1.0000, 0.0000],
+      "roughness": 0.32,
+      "metallic": 0.08
+    },
+    {
+      "id": "crimson_red",
+      "label": "Crimson Red",
+      "hex": "#DC143C",
+      "rgb_linear": [0.7157, 0.0070, 0.0452],
+      "roughness": 0.34,
+      "metallic": 0.08
+    },
+    {
+      "id": "electric_blue",
+      "label": "Electric Blue",
+      "hex": "#007BFF",
+      "rgb_linear": [0.0000, 0.1981, 1.0000],
+      "roughness": 0.32,
+      "metallic": 0.10
+    },
+    {
+      "id": "solar_orange",
+      "label": "Solar Orange",
+      "hex": "#FF5A00",
+      "rgb_linear": [1.0000, 0.1022, 0.0000],
+      "roughness": 0.34,
+      "metallic": 0.08
+    },
+    {
+      "id": "pink_blast",
+      "label": "Pink Blast",
+      "hex": "#FF1E8E",
+      "rgb_linear": [1.0000, 0.0130, 0.2705],
+      "roughness": 0.32,
+      "metallic": 0.08
+    },
+    {
+      "id": "metallic_gold",
+      "label": "Metallic Gold",
+      "hex": "#D4AF37",
+      "rgb_linear": [0.6584, 0.4287, 0.0382],
+      "roughness": 0.24,
+      "metallic": 0.85
+    }
+  ]
+}

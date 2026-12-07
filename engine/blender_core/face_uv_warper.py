@@ -159,6 +159,7 @@ def _extract_named_landmarks_from_mp(lm_seq: Sequence[Any], img_w: int, img_h: i
 def _detect_with_mediapipe(
     img_rgb: np.ndarray,
     model_path: Optional[Path | str] = None,
+    min_confidence: float = 0.35,
 ) -> Optional[Dict[str, Tuple[float, float]]]:
     """Erkennt 468/478 Landmarks via MediaPipe Tasks API (1.x) oder Legacy FaceMesh."""
     try:
@@ -168,6 +169,7 @@ def _detect_with_mediapipe(
 
     img_h, img_w = img_rgb.shape[:2]
     rgb_c = np.ascontiguousarray(img_rgb[:, :, :3], dtype=np.uint8)
+    eff_conf = max(0.05, min(0.95, float(min_confidence)))
 
     # Pfad A: Moderne MediaPipe Tasks API (mediapipe >= 0.10 / 1.x)
     if hasattr(mp, "tasks"):
@@ -177,14 +179,15 @@ def _detect_with_mediapipe(
                 from mediapipe.tasks import python as mp_python
                 from mediapipe.tasks.python import vision
 
-                cache_key = str(eff_model.resolve())
+                model_resolved = str(eff_model.resolve())
+                cache_key = f"{model_resolved}|conf={eff_conf:.3f}"
                 landmarker = _MEDIAPIPE_LANDMARKER_CACHE.get(cache_key)
                 if landmarker is None:
                     opts = vision.FaceLandmarkerOptions(
-                        base_options=mp_python.BaseOptions(model_asset_path=cache_key),
+                        base_options=mp_python.BaseOptions(model_asset_path=model_resolved),
                         num_faces=1,
-                        min_face_detection_confidence=0.35,
-                        min_face_presence_confidence=0.35,
+                        min_face_detection_confidence=eff_conf,
+                        min_face_presence_confidence=eff_conf,
                     )
                     landmarker = vision.FaceLandmarker.create_from_options(opts)
                     _MEDIAPIPE_LANDMARKER_CACHE[cache_key] = landmarker
@@ -193,6 +196,17 @@ def _detect_with_mediapipe(
                 res = landmarker.detect(mp_img)
                 if res and res.face_landmarks:
                     return _extract_named_landmarks_from_mp(res.face_landmarks[0], img_w, img_h)
+
+                # Stylized-3D-Haertung: falls glattes Shading die Erkennung erschwert,
+                # einmalig mit lokalem CLAHE-Kontrast-Boost auf dem L-Kanal erneut versuchen
+                if cv2 is not None and eff_conf <= 0.35:
+                    lab = cv2.cvtColor(rgb_c, cv2.COLOR_RGB2LAB)
+                    clahe = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+                    lab[:, :, 0] = clahe.apply(lab[:, :, 0])
+                    boosted = np.ascontiguousarray(cv2.cvtColor(lab, cv2.COLOR_LAB2RGB), dtype=np.uint8)
+                    res_boost = landmarker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=boosted))
+                    if res_boost and res_boost.face_landmarks:
+                        return _extract_named_landmarks_from_mp(res_boost.face_landmarks[0], img_w, img_h)
             except Exception as e:
                 print(f"   [WARPER][WARN] MediaPipe Tasks FaceLandmarker fehlgeschlagen ({e})")
 
@@ -203,7 +217,7 @@ def _detect_with_mediapipe(
                 static_image_mode=True,
                 max_num_faces=1,
                 refine_landmarks=True,
-                min_detection_confidence=0.4,
+                min_detection_confidence=eff_conf,
             ) as fm:
                 res = fm.process(rgb_c)
                 if res and res.multi_face_landmarks:
@@ -255,12 +269,13 @@ def detect_face_landmarks(
     img_rgb: np.ndarray,
     mtcnn_face_info: Optional[Dict[str, Any]] = None,
     model_path: Optional[Path | str] = None,
+    min_confidence: float = 0.35,
 ) -> Tuple[Optional[Dict[str, Tuple[float, float]]], str]:
     """
     Erkennt Gesichts-Landmarks mit MediaPipe (primaer) und MTCNN-5-Punkt als sauberem Fallback.
     Gibt `(landmarks_dict, source_tag)` zurueck (`'mediapipe'`, `'mtcnn_fallback'` oder `'none'`).
     """
-    mp_lms = _detect_with_mediapipe(img_rgb, model_path=model_path)
+    mp_lms = _detect_with_mediapipe(img_rgb, model_path=model_path, min_confidence=min_confidence)
     if mp_lms:
         return mp_lms, "mediapipe"
 
@@ -523,6 +538,7 @@ def align_face_elastic_to_uv(
     detected_landmarks: Optional[Dict[str, Tuple[float, float]]] = None,
     max_displacement_px: float = 85.0,
     smoothing: float = 0.5,
+    min_confidence: float = 0.35,
 ) -> Tuple[np.ndarray, Dict[str, Any]]:
     """
     Fuehrt die vollstaendige 2-Stufen-Ausrichtung (Globale Similarity + Lokaler TPS-Warp)
@@ -545,6 +561,7 @@ def align_face_elastic_to_uv(
             img_rgb,
             mtcnn_face_info=mtcnn_face_info,
             model_path=model_path,
+            min_confidence=min_confidence,
         )
 
     if not src_lms:

@@ -157,6 +157,7 @@ def assert_action_assets_available(
     action_id: str,
     view: str,
     project_root: Optional[Path | str] = None,
+    face_mode: Optional[str] = None,
 ) -> Path:
     """
     Read-only asset guard for the timeline & composite pipeline.
@@ -164,8 +165,10 @@ def assert_action_assets_available(
     If missing, raises ActionAssetMissingError immediately, preventing silent background renders.
     Returns the resolved camera directory containing the frame sequence.
     """
+    from config.path_resolver import resolve_actions_output_dir
+
     root = _resolve_project_root(project_root)
-    assets_actions = root / "assets" / "actions"
+    assets_actions = resolve_actions_output_dir(root, face_mode=face_mode)
 
     # Candidate directories to inspect in priority order
     candidates: List[Path] = [
@@ -189,7 +192,7 @@ def assert_action_assets_available(
     )
 
 
-_RENDERED_ACTION_CACHE: Dict[Tuple[str, str, str, str, str, str], bool] = {}
+_RENDERED_ACTION_CACHE: Dict[Tuple[str, str, str, str, str, str, str], bool] = {}
 
 
 def clear_rendered_action_cache() -> None:
@@ -204,13 +207,17 @@ def has_rendered_action_sprite(
     player_id: str,
     action_id: str,
     view: Optional[str] = None,
+    face_mode: Optional[str] = None,
 ) -> bool:
     """
     Fast, cached existence check for pre-rendered action sprites on disk.
     Used by resolvers to safely activate newly added actions (e.g. jog, jockey_defend,
     block_chest_turn_l/r) only when sprites exist, falling back cleanly otherwise.
     """
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
     root = _resolve_project_root(project_root)
+    eff_face_mode = normalize_face_mode(face_mode)
     c_id = str(club_id or "").strip()
     k_id = str(kit_id or "").strip()
     p_id = str(player_id or "").strip()
@@ -219,12 +226,12 @@ def has_rendered_action_sprite(
     if not p_id or not a_id:
         return False
 
-    cache_key = (str(root), c_id, k_id, p_id, a_id, v_id)
+    cache_key = (str(root), eff_face_mode, c_id, k_id, p_id, a_id, v_id)
     cached = _RENDERED_ACTION_CACHE.get(cache_key)
     if cached is not None:
         return cached
 
-    assets_actions = root / "assets" / "actions"
+    assets_actions = resolve_actions_output_dir(root, face_mode=eff_face_mode)
     kits_to_try: List[str] = []
     if k_id:
         kits_to_try.append(k_id)
@@ -280,30 +287,46 @@ def audit_player_action_library(
     cameras: Optional[List[str]] = None,
     project_root: Optional[Path | str] = None,
     force: bool = False,
+    face_mode: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Audits the completeness and freshness of pre-rendered actions for a given player.
+    Supports Dual-Cache isolation (`photo` -> assets/actions, `stylized` -> assets/actions_stylized).
     Checks:
       - All required actions for the player's role (outfield: 37, gk: 20)
-      - PNG frame completeness from frame_start to frame_end for each required camera
-      - Metadata freshness (face_texture, face_mtime, hair_type, frame boundaries)
+      - WebP/PNG frame completeness from frame_start to frame_end for each required camera
+      - Metadata freshness (face_mode, face_archetype, boot_color, face_texture, face_sha256, hair_type, frame boundaries)
     Returns:
       Dict with status counts ('ready', 'missing', 'stale') and exact frames to render.
     """
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+    from engine.blender_core.appearance_config import (
+        normalize_archetype_id,
+        resolve_stylized_face_asset,
+    )
+
     root = _resolve_project_root(project_root)
+    eff_face_mode = normalize_face_mode(face_mode)
     manifest = load_action_library_manifest(root / "config" / "engine" / "action_library.json")
 
-    # Load player config if available
+    # Load player config preferring SSOT leagues/**/<club>/configs/players/<player_id>.json
     players_dir = root / "config" / "players"
     player_cfg: Dict[str, Any] = {}
-    player_file = players_dir / club / f"{player_id}.json"
-    if not player_file.is_file():
-        # Fallback recursive search
-        matches = list(players_dir.rglob(f"{player_id}.json"))
-        if matches:
-            player_file = matches[0]
+    player_file: Optional[Path] = None
+    if club:
+        ssot_matches = list(root.glob(f"leagues/**/{club}/configs/players/{player_id}.json"))
+        if ssot_matches:
+            player_file = ssot_matches[0]
+    if player_file is None or not player_file.is_file():
+        cand = players_dir / club / f"{player_id}.json"
+        if cand.is_file():
+            player_file = cand
+        else:
+            matches = list(players_dir.rglob(f"{player_id}.json"))
+            if matches:
+                player_file = matches[0]
 
-    if player_file.is_file():
+    if player_file is not None and player_file.is_file():
         with player_file.open("r", encoding="utf-8-sig") as f:
             player_cfg = json.load(f)
 
@@ -338,7 +361,9 @@ def audit_player_action_library(
     # Required actions for role
     required_actions = get_actions_for_role(eff_role, manifest=manifest)
 
-    # Player texture & hair signatures
+    # Player texture, appearance & hair signatures
+    face_archetype = normalize_archetype_id(player_cfg.get("face_archetype"))
+    boot_color = str(player_cfg.get("boot_color") or "").strip().lower()
     face_texture = (
         player_cfg.get("face_texture")
         or player_cfg.get("face_texture_path")
@@ -347,7 +372,16 @@ def audit_player_action_library(
     )
     face_mtime: Optional[float] = None
     face_sha256: str = ""
-    if face_texture:
+    if eff_face_mode == "stylized" and face_archetype:
+        stylized_p, _ = resolve_stylized_face_asset(face_archetype, project_root=root)
+        if stylized_p is not None and stylized_p.is_file():
+            try:
+                face_texture = str(stylized_p.relative_to(root)).replace("\\", "/")
+            except ValueError:
+                face_texture = f"assets/face_archetypes/cropped/{stylized_p.name}"
+            face_mtime = stylized_p.stat().st_mtime
+            face_sha256 = compute_face_sha256(stylized_p)
+    if not face_sha256 and face_texture:
         face_candidates = [
             root / str(face_texture),
             root / "assets" / str(face_texture),
@@ -362,11 +396,12 @@ def audit_player_action_library(
     if not hair_type and isinstance(player_cfg.get("hair"), dict):
         hair_type = player_cfg["hair"].get("type")
 
-    # Base action assets folder
-    base_actions_dir = root / "assets" / "actions" / eff_club / eff_kit / player_id
+    # Base action assets folder (Dual-Cache isolated by face_mode)
+    actions_root_dir = resolve_actions_output_dir(root, face_mode=eff_face_mode)
+    base_actions_dir = actions_root_dir / eff_club / eff_kit / player_id
     if not base_actions_dir.is_dir():
         # If no folder exists for eff_kit, check if another kit directory exists for this player
-        club_dir = root / "assets" / "actions" / eff_club
+        club_dir = actions_root_dir / eff_club
         if club_dir.is_dir():
             for alt_kit in ("away", "home", "gk_away", "gk_home", "gk", "third"):
                 alt_dir = club_dir / alt_kit / player_id
@@ -443,6 +478,12 @@ def audit_player_action_library(
             if hair_type and cached_meta.get("hair_type") and cached_meta.get("hair_type") != hair_type:
                 is_stale = True
                 stale_reason = f"hair_type changed ({cached_meta.get('hair_type')} != {hair_type})"
+            if eff_face_mode == "stylized" and face_archetype and cached_meta.get("face_archetype") not in (None, face_archetype):
+                is_stale = True
+                stale_reason = f"face_archetype changed ({cached_meta.get('face_archetype')} != {face_archetype})"
+            if boot_color and cached_meta.get("boot_color") is not None and cached_meta.get("boot_color") != boot_color:
+                is_stale = True
+                stale_reason = f"boot_color changed ({cached_meta.get('boot_color')} != {boot_color})"
             if cached_meta.get("frame_start") is not None and cached_meta["frame_start"] != f_start:
                 is_stale = True
                 stale_reason = f"frame_start trim changed ({cached_meta['frame_start']} != {f_start})"

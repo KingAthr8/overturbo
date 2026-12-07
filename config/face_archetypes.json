@@ -1,0 +1,7 @@
+{
+  "schema_version": "1.0",
+  "cropped_dir": "assets/face_archetypes/cropped",
+  "thumbs_dir": "assets/ui/face_thumbs",
+  "grid_path": "assets/ui/face_archetypes_grid.png",
+  "archetypes": {}
+}

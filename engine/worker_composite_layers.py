@@ -1447,6 +1447,12 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         else:
             raise KeyError("Layer missing png or src")
 
+        # Dual-Cache Remapping ('photo' -> assets/actions, 'stylized' -> assets/actions_stylized)
+        eff_face_mode = (paths or {}).get("face_mode") or job.get("face_mode")
+        if eff_face_mode:
+            from config.path_resolver import remap_action_sprite_path_for_face_mode
+            png = remap_action_sprite_path_for_face_mode(png, eff_face_mode)
+
         if "%04d" in png:
             test = png.replace("%04d", f"{start:04d}")
         else:
@@ -2081,14 +2087,16 @@ def main() -> None:
     ap.add_argument("--debug", action="store_true")
     ap.add_argument("--preview_png", action="store_true", help="Rendert nur ein einziges PNG-Vorschaubild statt eines MP4-Videos")
     ap.add_argument("--preview_sec", type=float, default=0.0, help="Zeitstempel in Sekunden fuer das Vorschau-PNG (z.B. 2.5)")
+    ap.add_argument("--face-mode", choices=["photo", "stylized"], default=None, help="Dual-Cache Modus fuer Action-Sprites ('photo' oder 'stylized')")
     a = ap.parse_args()
 
     job = load_json(a.job)
     # SSOT: resolve slim config
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-    from config.path_resolver import load_paths_config
-    paths = load_paths_config(a.paths)
+    from config.path_resolver import load_paths_config, normalize_face_mode
+    eff_face_mode = normalize_face_mode(a.face_mode if a.face_mode is not None else job.get("face_mode"))
+    paths = load_paths_config(a.paths, face_mode=eff_face_mode)
 
     import shutil
     ffmpeg_raw = paths.get("ffmpeg", "ffmpeg")

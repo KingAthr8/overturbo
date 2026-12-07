@@ -3,8 +3,9 @@
 # OverTurbo — Google Colab L4 1-Spieler Haertetest (8-Way Batch Pre-Render)
 # ==============================================================================
 # Verwendung:
-#   bash colab_test_1player.sh                         # Default: werder_bremen / friedl / home_plus_gk
-#   bash colab_test_1player.sh bayern_muenchen kane    # Beliebiger Club & Spieler
+#   bash colab_test_1player.sh                                           # Default: werder_bremen / friedl / home_plus_gk / photo
+#   bash colab_test_1player.sh bayer_leverkusen wirtz --face-mode photo
+#   bash colab_test_1player.sh bayer_leverkusen wirtz --face-mode stylized
 #   WORKERS=6 GPU_BACKEND=opengl bash colab_test_1player.sh werder_bremen friedl
 # ==============================================================================
 
@@ -24,13 +25,59 @@ export OVERTURBO_BLENDER_EXE="${OVERTURBO_BLENDER_EXE:-/content/blender/blender}
 export OVERTURBO_PYTHON_EXE="${OVERTURBO_PYTHON_EXE:-/usr/bin/python3}"
 export __EGL_VENDOR_LIBRARY_FILENAMES="${__EGL_VENDOR_LIBRARY_FILENAMES:-/usr/share/glvnd/egl_vendor.d/10_nvidia.json}"
 
-CLUB="${1:-werder_bremen}"
-PLAYER="${2:-friedl}"
-KIT_MODE="${3:-home_plus_gk}"
+CLUB="werder_bremen"
+PLAYER="friedl"
+KIT_MODE="home_plus_gk"
+FACE_MODE="${FACE_MODE:-photo}"
 WORKERS="${WORKERS:-4}"
 GPU_BACKEND="${GPU_BACKEND:-opengl}"
 CAMERAS="${CAMERAS:-8way}"
 FORCE_FLAG="${FORCE_FLAG:---force}"
+
+POS_ARGS=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --face-mode)
+            FACE_MODE="${2:?Fehlender Wert fuer --face-mode (photo|stylized)}"
+            shift 2
+            ;;
+        --face-mode=*)
+            FACE_MODE="${1#*=}"
+            shift
+            ;;
+        --workers)
+            WORKERS="${2:?Fehlender Wert fuer --workers}"
+            shift 2
+            ;;
+        --gpu-backend)
+            GPU_BACKEND="${2:?Fehlender Wert fuer --gpu-backend}"
+            shift 2
+            ;;
+        --kit-mode)
+            KIT_MODE="${2:?Fehlender Wert fuer --kit-mode}"
+            shift 2
+            ;;
+        *)
+            POS_ARGS+=("$1")
+            shift
+            ;;
+    esac
+done
+
+if [ "${#POS_ARGS[@]}" -ge 1 ]; then CLUB="${POS_ARGS[0]}"; fi
+if [ "${#POS_ARGS[@]}" -ge 2 ]; then PLAYER="${POS_ARGS[1]}"; fi
+if [ "${#POS_ARGS[@]}" -ge 3 ]; then KIT_MODE="${POS_ARGS[2]}"; fi
+if [ "${#POS_ARGS[@]}" -ge 4 ]; then FACE_MODE="${POS_ARGS[3]}"; fi
+
+if [ "${FACE_MODE}" != "photo" ] && [ "${FACE_MODE}" != "stylized" ]; then
+    echo "[ERROR] Ungueltiger --face-mode '${FACE_MODE}'. Erlaubt: photo | stylized" >&2
+    exit 1
+fi
+
+ACTIONS_SUBDIR="actions"
+if [ "${FACE_MODE}" = "stylized" ]; then
+    ACTIONS_SUBDIR="actions_stylized"
+fi
 
 cd "${REPO_ROOT}"
 
@@ -40,6 +87,7 @@ echo "  Repo:        ${REPO_ROOT}"
 echo "  Club:        ${CLUB}"
 echo "  Player:      ${PLAYER}"
 echo "  Kit-Mode:    ${KIT_MODE}"
+echo "  Face-Mode:   ${FACE_MODE} (Cache: assets/${ACTIONS_SUBDIR})"
 echo "  Cameras:     ${CAMERAS}"
 echo "  GPU-Backend: ${GPU_BACKEND}"
 echo "  Workers:     ${WORKERS}"
@@ -68,6 +116,7 @@ START_TS="$(date +%s)"
     --club "${CLUB}" \
     --player "${PLAYER}" \
     --kit-mode "${KIT_MODE}" \
+    --face-mode "${FACE_MODE}" \
     --cameras "${CAMERAS}" \
     --gpu-backend "${GPU_BACKEND}" \
     --workers "${WORKERS}" \
@@ -82,17 +131,19 @@ echo ""
 echo "========================================================================"
 echo "[OverTurbo 1-Player L4 Stress-Test — ERGEBNIS]"
 echo "  Club / Spieler: ${CLUB} / ${PLAYER}"
+echo "  Face-Mode:      ${FACE_MODE} (assets/${ACTIONS_SUBDIR})"
 echo "  Gesamtlaufzeit: ${ELAPSED}s (${MINS}m ${SECS}s)"
-"${OVERTURBO_PYTHON_EXE}" - "${REPO_ROOT}" "${CLUB}" "${PLAYER}" "${ELAPSED}" <<'PY'
+"${OVERTURBO_PYTHON_EXE}" - "${REPO_ROOT}" "${ACTIONS_SUBDIR}" "${CLUB}" "${PLAYER}" "${ELAPSED}" <<'PY'
 import sys
 from pathlib import Path
 
 repo_root = Path(sys.argv[1])
-club = sys.argv[2]
-player = sys.argv[3]
-elapsed = max(1, int(sys.argv[4]))
+actions_subdir = sys.argv[2]
+club = sys.argv[3]
+player = sys.argv[4]
+elapsed = max(1, int(sys.argv[5]))
 
-base = repo_root / "assets" / "actions" / club
+base = repo_root / "assets" / actions_subdir / club
 webps = []
 actions = set()
 if base.is_dir():
@@ -101,7 +152,6 @@ if base.is_dir():
         if p_dir.is_dir():
             for f in p_dir.rglob("*.webp"):
                 webps.append(f)
-                # assets/actions/<club>/<kit>/<player>/<action>/<cam>/0001.webp
                 rel = f.relative_to(p_dir)
                 if len(rel.parts) >= 2:
                     actions.add(rel.parts[0])

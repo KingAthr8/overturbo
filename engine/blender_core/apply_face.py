@@ -13,8 +13,83 @@ except ImportError:  # pragma: no cover - environment dependent
     bpy = None
 
 from engine.blender_core.color_utils import hex_to_rgba01
+from engine.blender_core.appearance_config import (
+    get_boot_color_entry,
+    normalize_archetype_id,
+    resolve_stylized_face_asset,
+)
+from config.path_resolver import normalize_face_mode
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def apply_boot_color(
+    player_cfg: Optional[Dict[str, Any]],
+    project_root: Optional[Path | str] = None,
+    debug: bool = False,
+) -> Optional[str]:
+    """
+    Dynamically overrides MAT_shoes in Blender using config/boot_colors.json when
+    `player_cfg["boot_color"]` is configured (e.g. "neon_volt", "metallic_gold").
+    Sets both the `shoes` RGB node (rgb_linear) and Principled BSDF Roughness/Metallic.
+    Returns the applied boot_color ID, or None if not set / bpy unavailable.
+    """
+    if not isinstance(player_cfg, dict):
+        return None
+    boot_id = str(player_cfg.get("boot_color") or "").strip().lower()
+    if not boot_id:
+        return None
+
+    eff_root = Path(project_root).resolve() if project_root else _REPO_ROOT
+    entry = get_boot_color_entry(boot_id, project_root=eff_root)
+    if entry is None:
+        print(f"[BOOTS][WARN] Unknown boot_color '{boot_id}' (not in config/boot_colors.json) — keeping fallback.", flush=True)
+        return None
+
+    if bpy is None:
+        return boot_id
+
+    rgb_lin = entry.get("rgb_linear")
+    if isinstance(rgb_lin, (list, tuple)) and len(rgb_lin) >= 3:
+        rgba = (float(rgb_lin[0]), float(rgb_lin[1]), float(rgb_lin[2]), 1.0)
+    else:
+        rgba = hex_to_rgba01(str(entry.get("hex") or "#14161A"))
+
+    roughness = float(entry.get("roughness", 0.38))
+    metallic = float(entry.get("metallic", 0.05))
+
+    shoe_mats = _find_materials_by_name("MAT_shoes")
+    if not shoe_mats:
+        print("[BOOTS][WARN] Material 'MAT_shoes' not found in Blender scene!", flush=True)
+        return None
+
+    for mat in shoe_mats:
+        if not mat.use_nodes or not mat.node_tree:
+            continue
+        rgb_updated = False
+        for node in mat.node_tree.nodes:
+            if node.type == "RGB" and (node.name == "shoes" or node.label == "shoes"):
+                if hasattr(node, "outputs") and len(node.outputs) > 0:
+                    node.outputs[0].default_value = rgba
+                    rgb_updated = True
+            elif node.type == "BSDF_PRINCIPLED":
+                r_inp = node.inputs.get("Roughness")
+                m_inp = node.inputs.get("Metallic")
+                bc_inp = node.inputs.get("Base Color")
+                if r_inp is not None and not r_inp.is_linked:
+                    r_inp.default_value = roughness
+                if m_inp is not None and not m_inp.is_linked:
+                    m_inp.default_value = metallic
+                if bc_inp is not None and not bc_inp.is_linked and not rgb_updated:
+                    bc_inp.default_value = rgba
+        if debug:
+            print(
+                f"[BOOTS][OK] Applied boot_color '{boot_id}' ({entry.get('hex')}) to '{mat.name}' "
+                f"(rgb_linear={rgba[:3]}, roughness={roughness}, metallic={metallic})",
+                flush=True,
+            )
+
+    return boot_id
 
 
 def _find_materials_by_name(material_name: str) -> List[Any]:
@@ -135,6 +210,42 @@ def apply_modular_head(
     # ---------------------------------------------------------
     # 2. Texture Swap on HRN_Master_MASK (TEX_IMAGE / face_png)
     # ---------------------------------------------------------
+    eff_face_mode = normalize_face_mode(kwargs.get("face_mode"))
+    stylized_skin_hex: Optional[str] = None
+    stylized_skin_linear: Optional[Tuple[float, float, float, float]] = None
+    resolved_face_path = None
+
+    if eff_face_mode == "stylized":
+        arch_id = normalize_archetype_id(player_cfg.get("face_archetype"))
+        if not arch_id:
+            print(
+                f"[FACE][WARN] [STYLIZED] Spieler '{player_id}' hat noch kein 'face_archetype' zugewiesen "
+                "(config/players oder Appearance-Picker pruefen) — Fallback auf Photo-Textur.",
+                flush=True,
+            )
+        else:
+            stylized_path, arch_entry = resolve_stylized_face_asset(arch_id, project_root=eff_project_root)
+            if stylized_path is not None and stylized_path.is_file():
+                resolved_face_path = str(stylized_path.resolve())
+                if isinstance(arch_entry, dict):
+                    if arch_entry.get("skin_hex"):
+                        stylized_skin_hex = str(arch_entry["skin_hex"]).strip()
+                    lin = arch_entry.get("skin_rgb_linear")
+                    if isinstance(lin, (list, tuple)) and len(lin) >= 3:
+                        stylized_skin_linear = (float(lin[0]), float(lin[1]), float(lin[2]), 1.0)
+                print(
+                    f"[FACE][OK] [STYLIZED] Nutze Archetyp '{arch_id}' ({stylized_path.name}, "
+                    f"skin={stylized_skin_hex or 'player_fallback'}) fuer '{player_id}'.",
+                    flush=True,
+                )
+            else:
+                print(
+                    f"[FACE][WARN] [STYLIZED] Gecroppte Archetyp-Textur fuer '{arch_id}' "
+                    f"(Spieler '{player_id}') fehlt unter assets/face_archetypes/cropped/{arch_id}.png "
+                    "— Fallback auf Photo-Textur.",
+                    flush=True,
+                )
+
     face_tex_rel = (
         player_cfg.get("face_texture")
         or player_cfg.get("face_texture_path")
@@ -143,36 +254,36 @@ def apply_modular_head(
     )
     club_id = str(player_cfg.get("club_id") or "").strip()
 
-    candidate_paths: List[str] = []
-    if face_tex_rel:
-        candidate_paths.append(str(face_tex_rel))
-        candidate_paths.append(str(eff_project_root / str(face_tex_rel)))
-        candidate_paths.append(os.path.join(assets_root, str(face_tex_rel)))
+    if not resolved_face_path:
+        candidate_paths: List[str] = []
+        if face_tex_rel:
+            candidate_paths.append(str(face_tex_rel))
+            candidate_paths.append(str(eff_project_root / str(face_tex_rel)))
+            candidate_paths.append(os.path.join(assets_root, str(face_tex_rel)))
 
-    if club_id and player_id:
-        # Prioritize compact leagues/ structure: leagues/<league>/<club>/assets/heads/<player>.png
-        try:
-            for head_match in eff_project_root.glob(f"leagues/**/{club_id}/assets/heads/{player_id}.png"):
-                candidate_paths.append(str(head_match))
-        except Exception:
-            pass
-        candidate_paths.append(str(eff_project_root / "assets" / "heads" / club_id / f"{player_id}.png"))
-        candidate_paths.append(os.path.join(assets_root, "heads", club_id, f"{player_id}.png"))
+        if club_id and player_id:
+            # Prioritize compact leagues/ structure: leagues/<league>/<club>/assets/heads/<player>.png
+            try:
+                for head_match in eff_project_root.glob(f"leagues/**/{club_id}/assets/heads/{player_id}.png"):
+                    candidate_paths.append(str(head_match))
+            except Exception:
+                pass
+            candidate_paths.append(str(eff_project_root / "assets" / "heads" / club_id / f"{player_id}.png"))
+            candidate_paths.append(os.path.join(assets_root, "heads", club_id, f"{player_id}.png"))
 
-    if player_id:
-        try:
-            for head_match in eff_project_root.glob(f"leagues/**/assets/heads/{player_id}.png"):
-                candidate_paths.append(str(head_match))
-        except Exception:
-            pass
-        candidate_paths.append(str(eff_project_root / "assets" / "heads" / f"{player_id}.png"))
-        candidate_paths.append(os.path.join(assets_root, "heads", f"{player_id}.png"))
+        if player_id:
+            try:
+                for head_match in eff_project_root.glob(f"leagues/**/assets/heads/{player_id}.png"):
+                    candidate_paths.append(str(head_match))
+            except Exception:
+                pass
+            candidate_paths.append(str(eff_project_root / "assets" / "heads" / f"{player_id}.png"))
+            candidate_paths.append(os.path.join(assets_root, "heads", f"{player_id}.png"))
 
-    resolved_face_path = None
-    for p in candidate_paths:
-        if p and os.path.isfile(p):
-            resolved_face_path = os.path.abspath(p)
-            break
+        for p in candidate_paths:
+            if p and os.path.isfile(p):
+                resolved_face_path = os.path.abspath(p)
+                break
 
     mask_mats = _find_materials_by_name("HRN_Master_MASK")
     if not mask_mats and player_mesh:
@@ -251,9 +362,13 @@ def apply_modular_head(
     if not skin_hex:
         skin_hex = player_cfg.get("skin_tint_hex") or player_cfg.get("skin_hex")
 
-    if skin_hex:
+    # Im stylized-Modus hat der gesampelte Archetyp-Hautton Prioritaet (nahtloser Kopf-zu-Hals/Arme-Uebergang)
+    if eff_face_mode == "stylized" and stylized_skin_hex:
+        skin_hex = stylized_skin_hex
+
+    if skin_hex or stylized_skin_linear is not None:
         try:
-            rgba_skin = hex_to_rgba01(skin_hex)
+            rgba_skin = stylized_skin_linear if (eff_face_mode == "stylized" and stylized_skin_linear is not None) else hex_to_rgba01(skin_hex)
             skin_materials = ["HRN_Master_MASK", "MAT_skin_head", "MAT_skin", "MAT_hair"]
             for smat in skin_materials:
                 hits = _set_rgb_node_in_material(smat, "skin", rgba_skin, debug=debug)
@@ -551,7 +666,14 @@ def apply_modular_head(
         except Exception as e:
             print(f"[FACE][ERROR] Failed to apply hair color '{hair_hex}': {e}", flush=True)
 
-    print(f"[FACE][SUCCESS] Modular head configured on Player_01 for '{player_id}' (hair: {hair_type or 'none'}).", flush=True)
+    # 5. Dynamic Boot Color Override (MAT_shoes via config/boot_colors.json)
+    applied_boot = apply_boot_color(player_cfg, project_root=eff_project_root, debug=debug)
+
+    print(
+        f"[FACE][SUCCESS] Modular head configured on Player_01 for '{player_id}' "
+        f"(mode: {eff_face_mode}, hair: {hair_type or 'none'}, boot: {applied_boot or 'default'}).",
+        flush=True,
+    )
 
 
 def apply_face(

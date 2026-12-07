@@ -15,7 +15,13 @@ except ImportError:  # pragma: no cover
 
 from engine.blender_core.io_json import read_json
 from engine.blender_core.color_utils import resolve_kit_hexes_v2
-from engine.blender_core.apply_face import apply_face
+from engine.blender_core.apply_face import apply_boot_color, apply_face
+from engine.blender_core.appearance_config import (
+    get_boot_color_entry,
+    normalize_archetype_id,
+    resolve_stylized_face_asset,
+)
+from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
 from engine.blender_core.render_frames import (
     configure_fast_render_scene,
     render_frames_all_cams,
@@ -382,15 +388,18 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
 
     project_root = str(paths_cfg.get("project_root") or PROJECT_ROOT_FALLBACK)
     assets_root = paths_cfg.get("assets_root")
-    actions_output_dir = paths_cfg.get("actions_output_dir")
+    face_mode = normalize_face_mode(job_cfg.get("face_mode") or paths_cfg.get("face_mode"))
+    raw_actions_output_dir = paths_cfg.get("actions_output_dir")
     players_dir = paths_cfg.get("players_dir")
     clubs_dir = paths_cfg.get("clubs_dir")
     actions_dir = paths_cfg.get("actions_dir")
 
-    if not assets_root or not actions_output_dir:
+    if not assets_root or not raw_actions_output_dir:
         raise RuntimeError("paths_config missing assets_root/actions_output_dir")
     if not players_dir or not clubs_dir or not actions_dir:
         raise RuntimeError("paths_config missing players_dir/clubs_dir/actions_dir")
+
+    actions_output_dir = str(resolve_actions_output_dir(paths_cfg, face_mode=face_mode))
 
     players = load_dir_map(players_dir, "player_id")
     clubs = load_dir_map(clubs_dir, "club_id")
@@ -419,7 +428,31 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
 
     force_render = bool(job_cfg.get("force", False)) or os.environ.get("OVERTURBO_FORCE", "0") == "1"
 
+    # SSOT overlay from leagues/**/<club>/configs/players/<player>.json if present
+    if club_id:
+        for ssot_p in Path(project_root).glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+            if ssot_p.is_file():
+                try:
+                    ssot_player = read_json(str(ssot_p))
+                    for k in ("face_archetype", "boot_color"):
+                        if ssot_player.get(k) and not player.get(k):
+                            player[k] = ssot_player[k]
+                except Exception:
+                    pass
+                break
+
+    # Appearance: face_mode ('photo' vs 'stylized'), face_archetype & boot_color
+    face_archetype_id = normalize_archetype_id(player.get("face_archetype"))
+    boot_color_id = str(player.get("boot_color") or "").strip().lower()
+    boot_entry = get_boot_color_entry(boot_color_id, project_root=project_root) if boot_color_id else None
+    effective_shoes_hex = (
+        str(boot_entry.get("hex"))
+        if isinstance(boot_entry, dict) and boot_entry.get("hex")
+        else (player.get("shoes") or {}).get("tint_hex")
+    )
+
     # Portable Face Content-Hash (face_sha256) + Legacy face_mtime
+    effective_skin_hex = (player.get("skin") or {}).get("tint_hex")
     face_tex_rel = (
         player.get("face_texture")
         or player.get("face_texture_path")
@@ -428,7 +461,29 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
     )
     face_mtime = 0.0
     face_sha256 = ""
-    if face_tex_rel:
+
+    if face_mode == "stylized":
+        stylized_path, arch_entry = resolve_stylized_face_asset(face_archetype_id, project_root=project_root)
+        if stylized_path is not None and stylized_path.is_file():
+            try:
+                face_tex_rel = str(stylized_path.relative_to(Path(project_root).resolve())).replace("\\", "/")
+            except ValueError:
+                face_tex_rel = f"assets/face_archetypes/cropped/{stylized_path.name}"
+            try:
+                face_mtime = os.path.getmtime(str(stylized_path))
+                face_sha256 = compute_file_sha256_short(str(stylized_path))
+            except Exception:
+                pass
+            if isinstance(arch_entry, dict) and arch_entry.get("skin_hex"):
+                effective_skin_hex = str(arch_entry["skin_hex"]).strip()
+        else:
+            print(
+                f"[ACTION][WARN] [STYLIZED] Spieler '{player_id}' (face_archetype={face_archetype_id!r}) "
+                "hat keine gecroppte Archetyp-Textur — Fallback auf Photo-Textur.",
+                flush=True,
+            )
+
+    if not face_sha256 and face_tex_rel:
         for base in [project_root, assets_root, "."]:
             c_p = os.path.join(str(base), str(face_tex_rel))
             if os.path.isfile(c_p):
@@ -497,12 +552,15 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
                 "shorts": kit_hex.get("shorts"),
                 "socks": kit_hex.get("socks"),
                 "captain_armband": kit_hex.get("captain_armband") if is_captain else None,
-                "skin": (player.get("skin") or {}).get("tint_hex"),
-                "shoes": (player.get("shoes") or {}).get("tint_hex"),
+                "skin": effective_skin_hex,
+                "shoes": effective_shoes_hex,
                 "hair": (player.get("hair") or {}).get("tint_hex"),
                 "gloves": (player.get("hands") or player.get("gloves") or {}).get("tint_hex"),
                 "hands": (player.get("hands") or player.get("gloves") or {}).get("tint_hex"),
             },
+            "face_mode": face_mode,
+            "face_archetype": face_archetype_id if face_mode == "stylized" else "",
+            "boot_color": boot_color_id,
             "kit_pattern": {
                 "shirt_pattern": kit_hex.get("shirt_pattern", "solid"),
                 "shirt_secondary": kit_hex.get("shirt_secondary"),
@@ -566,14 +624,21 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
         flush=True,
     )
 
-    skin_tint = (player.get("skin") or {}).get("tint_hex")
+    skin_tint = effective_skin_hex
     apply_material_color(scene_cfg, "MAT_skin", skin_tint, debug=debug)
     apply_material_color(scene_cfg, "MAT_skin_head", skin_tint, debug=debug)
-    apply_material_color(scene_cfg, "MAT_shoes", (player.get("shoes") or {}).get("tint_hex"), debug=debug)
+    if boot_entry is not None:
+        apply_boot_color(player, project_root=project_root, debug=debug)
+    else:
+        apply_material_color(scene_cfg, "MAT_shoes", (player.get("shoes") or {}).get("tint_hex"), debug=debug)
     apply_material_color(scene_cfg, "MAT_hair", (player.get("hair") or {}).get("tint_hex"), debug=debug)
     gloves_tint = (player.get("hands") or player.get("gloves") or {}).get("tint_hex")
-    if not gloves_tint and is_keeper_player:
-        gloves_tint = "#000000"
+    if is_keeper_player:
+        if not gloves_tint:
+            gloves_tint = "#000000"
+    elif face_mode == "stylized" and skin_tint:
+        # Outfielders: sync hands to stylized skin tone for seamless arms-to-hands transition
+        gloves_tint = skin_tint
     apply_material_color(scene_cfg, "MAT_gloves", gloves_tint, debug=debug)
     configure_gloves_shading(role=player.get("role"), debug=debug)
 
@@ -582,6 +647,7 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
         player_cfg=player,
         assets_root=assets_root,
         project_root=project_root,
+        face_mode=face_mode,
         debug=debug,
     )
 

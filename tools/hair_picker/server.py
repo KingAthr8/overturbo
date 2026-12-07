@@ -26,10 +26,52 @@ from engine.blender_core.hair_catalog import (
     get_hair_entry,
     resolve_to_short_id,
 )
+from engine.blender_core.appearance_config import (
+    DEFAULT_CROPPED_REL_DIR,
+    DEFAULT_THUMBS_REL_DIR,
+    get_boot_color_entry,
+    load_boot_colors,
+    load_face_archetypes,
+    normalize_archetype_id,
+)
 
 CONFIG_PLAYERS_DIR = ROOT_DIR / "config" / "players"
 ASSETS_DIR = ROOT_DIR / "assets"
 HTML_FILE = Path(__file__).parent / "index.html"
+
+
+def get_boot_colors_data(project_root: Optional[Path] = None) -> Dict[str, Any]:
+    return load_boot_colors(project_root=project_root or ROOT_DIR)
+
+
+def get_face_archetypes_data(project_root: Optional[Path] = None) -> Dict[str, Any]:
+    root = project_root or ROOT_DIR
+    data = load_face_archetypes(project_root=root)
+    thumbs_rel = str(data.get("thumbs_dir") or DEFAULT_THUMBS_REL_DIR).strip().strip("/")
+    cropped_rel = str(data.get("cropped_dir") or DEFAULT_CROPPED_REL_DIR).strip().strip("/")
+    items: List[Dict[str, Any]] = []
+    for arch_id, entry in sorted((data.get("archetypes") or {}).items()):
+        if not isinstance(entry, dict):
+            continue
+        thumb_file = str(entry.get("thumb_file") or f"{arch_id}.png").strip().lower()
+        cropped_file = str(entry.get("cropped_file") or f"{arch_id}.png").strip().lower()
+        thumb_abs = root / thumbs_rel / thumb_file
+        cropped_abs = root / cropped_rel / cropped_file
+        items.append({
+            "id": arch_id,
+            "label": str(entry.get("label") or arch_id.replace("_", " ").title()),
+            "skin_hex": str(entry.get("skin_hex") or "#D8B29C"),
+            "skin_rgb_srgb": entry.get("skin_rgb_srgb"),
+            "thumb_url": f"/{thumbs_rel}/{thumb_file}",
+            "thumb_exists": thumb_abs.is_file(),
+            "cropped_exists": cropped_abs.is_file(),
+        })
+    return {
+        "schema_version": data.get("schema_version", "1.0"),
+        "cropped_dir": cropped_rel,
+        "thumbs_dir": thumbs_rel,
+        "items": items,
+    }
 
 
 def get_catalog_data() -> Dict[str, Any]:
@@ -165,6 +207,8 @@ def get_players_data(club_id: str) -> List[Dict[str, Any]]:
 
         is_gk = _is_gk_player_data(data)
         render_tier = _normalize_render_tier(data.get("render_tier"))
+        face_archetype = normalize_archetype_id(data.get("face_archetype"))
+        boot_color = str(data.get("boot_color") or "").strip().lower()
 
         players.append({
             "player_id": p_id,
@@ -178,6 +222,8 @@ def get_players_data(club_id: str) -> List[Dict[str, Any]]:
             "hair_type": short_id,
             "hair_name": catalog_entry["name"] if catalog_entry else short_id,
             "hair_tint_hex": hair_hex,
+            "face_archetype": face_archetype,
+            "boot_color": boot_color,
             "skin_tint_hex": data.get("skin", {}).get("tint_hex", "#D8B29C"),
             "raw_url": raw_url,
             "face_url": face_url,
@@ -288,6 +334,129 @@ def update_player_render_tier(club_id: str, player_id: str, render_tier: Any) ->
     }
 
 
+def update_player_appearance(
+    club_id: str,
+    player_id: str,
+    hair_type: Optional[str] = None,
+    hair_tint_hex: Optional[str] = None,
+    face_archetype: Any = ...,
+    boot_color: Any = ...,
+    body_type: Optional[str] = None,
+    render_tier: Any = ...,
+    project_root: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """
+    Zentrale SSOT-Speicherfunktion fuer das komplette Appearance-Tool.
+    Schreibt ausschliesslich kurze IDs (`face_archetype`, `boot_color`, `hair.type`)
+    in alle synchronisierten Spieler-JSONs (`config/players/` & `leagues/.../configs/players/`),
+    ohne andere bestehende Felder zu zerstoeren.
+    """
+    eff_root = Path(project_root).resolve() if project_root else ROOT_DIR
+    if project_root is not None:
+        candidates: List[Path] = [
+            eff_root / "config" / "players" / club_id / f"{player_id}.json",
+            eff_root / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{player_id}.json",
+        ]
+        for lg in eff_root.glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+            candidates.append(lg)
+        dedup: List[Path] = []
+        seen = set()
+        for p in candidates:
+            key = str(p.resolve())
+            if key not in seen:
+                seen.add(key)
+                dedup.append(p)
+        cfg_targets = dedup
+    else:
+        cfg_targets = _resolve_player_config_targets(club_id, player_id)
+
+    norm_hair = resolve_to_short_id(hair_type) if hair_type else None
+    norm_arch = normalize_archetype_id(face_archetype) if face_archetype is not ... else ...
+
+    norm_boot: Any = ...
+    if boot_color is not ...:
+        raw_boot = str(boot_color or "").strip().lower()
+        if not raw_boot or raw_boot in ("none", "null", "default"):
+            norm_boot = ""
+        else:
+            entry = get_boot_color_entry(raw_boot, project_root=eff_root)
+            if entry is None:
+                raise ValueError(f"Unbekannte Schuhfarbe '{raw_boot}' (nicht in config/boot_colors.json)")
+            norm_boot = str(entry["id"]).strip().lower()
+
+    norm_body = None
+    if body_type is not None:
+        b = str(body_type).strip().lower()
+        if b == "athletic" or b not in ("standard", "slim", "muscular", "stocky"):
+            b = "standard"
+        norm_body = b
+
+    norm_tier = _normalize_render_tier(render_tier) if render_tier is not ... else ...
+
+    updated_files: List[str] = []
+    for cfg_path in cfg_targets:
+        if not cfg_path.is_file():
+            continue
+        with cfg_path.open("r", encoding="utf-8-sig") as f:
+            data = json.load(f)
+
+        if norm_hair is not None or hair_tint_hex:
+            if not isinstance(data.get("hair"), dict):
+                data["hair"] = {}
+            if norm_hair is not None:
+                data["hair"]["type"] = norm_hair
+            if hair_tint_hex:
+                data["hair"]["tint_hex"] = str(hair_tint_hex).strip()
+
+        if norm_arch is not ...:
+            if norm_arch:
+                data["face_archetype"] = norm_arch
+            else:
+                data.pop("face_archetype", None)
+
+        if norm_boot is not ...:
+            if norm_boot:
+                data["boot_color"] = norm_boot
+            else:
+                data.pop("boot_color", None)
+
+        if norm_body is not None:
+            data["body_type"] = norm_body
+
+        if norm_tier is not ...:
+            data["render_tier"] = norm_tier
+
+        with cfg_path.open("w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        updated_files.append(str(cfg_path))
+
+    if not updated_files:
+        raise FileNotFoundError(f"Player config for '{player_id}' in club '{club_id}' not found")
+
+    res: Dict[str, Any] = {
+        "status": "ok",
+        "player_id": player_id,
+        "club_id": club_id,
+        "updated_files": updated_files,
+    }
+    if norm_hair is not None:
+        cat_entry = get_hair_entry(norm_hair)
+        res["hair_type"] = norm_hair
+        res["hair_name"] = cat_entry["name"] if cat_entry else norm_hair
+    if hair_tint_hex:
+        res["hair_tint_hex"] = hair_tint_hex
+    if norm_arch is not ...:
+        res["face_archetype"] = norm_arch
+    if norm_boot is not ...:
+        res["boot_color"] = norm_boot
+    if norm_body is not None:
+        res["body_type"] = norm_body
+    if norm_tier is not ...:
+        res["render_tier"] = norm_tier
+    return res
+
+
 class HairPickerHandler(BaseHTTPRequestHandler):
     def end_headers(self):
         # Enable CORS for local tools
@@ -353,6 +522,24 @@ class HairPickerHandler(BaseHTTPRequestHandler):
 
         if path == "/api/catalog":
             data = json.dumps(get_catalog_data()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/boot_colors":
+            data = json.dumps(get_boot_colors_data()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/api/face_archetypes":
+            data = json.dumps(get_face_archetypes_data()).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
@@ -480,6 +667,47 @@ class HairPickerHandler(BaseHTTPRequestHandler):
                 self.send_header("Content-Length", str(len(out)))
                 self.end_headers()
                 self.wfile.write(out)
+                return
+            except Exception as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+
+        if path == "/api/player/update_appearance":
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len)
+                payload = json.loads(body.decode("utf-8"))
+
+                res = update_player_appearance(
+                    club_id=payload["club_id"],
+                    player_id=payload["player_id"],
+                    hair_type=payload.get("hair_type"),
+                    hair_tint_hex=payload.get("hair_tint_hex"),
+                    face_archetype=payload["face_archetype"] if "face_archetype" in payload else ...,
+                    boot_color=payload["boot_color"] if "boot_color" in payload else ...,
+                    body_type=payload.get("body_type"),
+                    render_tier=payload["render_tier"] if "render_tier" in payload else ...,
+                )
+
+                out = json.dumps(res).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            except ValueError as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
                 return
             except Exception as e:
                 err_data = json.dumps({"error": str(e)}).encode("utf-8")

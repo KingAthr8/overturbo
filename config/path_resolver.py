@@ -28,6 +28,83 @@ _LINUX_SYSTEM_FONTS = (
     "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
 )
 
+VALID_FACE_MODES = ("photo", "stylized")
+
+
+def normalize_face_mode(face_mode: Optional[str] = None) -> str:
+    """
+    Normalizes the render/compositing face mode ('photo' or 'stylized').
+    Priority: explicit argument -> OVERTURBO_FACE_MODE env var -> 'photo'.
+    """
+    raw = face_mode if face_mode is not None else os.environ.get("OVERTURBO_FACE_MODE", "")
+    norm = str(raw or "").strip().lower()
+    if not norm:
+        return "photo"
+    if norm not in VALID_FACE_MODES:
+        raise ValueError(f"Invalid face_mode '{face_mode}'. Expected one of: {VALID_FACE_MODES}")
+    return norm
+
+
+def resolve_actions_output_dir(
+    paths_or_root: Any,
+    face_mode: Optional[str] = None,
+) -> Path:
+    """
+    Dual-Cache SSOT Resolver for pre-rendered 8-way action sprites:
+      - 'photo'    -> <root>/assets/actions
+      - 'stylized' -> <root>/assets/actions_stylized
+    Accepts either a resolved paths_cfg dict or a project_root Path/str.
+    """
+    eff_mode = normalize_face_mode(face_mode)
+    if isinstance(paths_or_root, dict):
+        if eff_mode == "stylized":
+            if paths_or_root.get("actions_output_dir_stylized"):
+                return Path(paths_or_root["actions_output_dir_stylized"])
+            base = paths_or_root.get("actions_output_dir_photo") or paths_or_root.get("actions_output_dir")
+            if base:
+                bp = Path(base)
+                return bp if bp.name == "actions_stylized" else bp.with_name("actions_stylized")
+        else:
+            if paths_or_root.get("actions_output_dir_photo"):
+                return Path(paths_or_root["actions_output_dir_photo"])
+            if paths_or_root.get("actions_output_dir"):
+                bp = Path(paths_or_root["actions_output_dir"])
+                return bp.with_name("actions") if bp.name == "actions_stylized" else bp
+        root = Path(paths_or_root.get("project_root") or REPO_ROOT).resolve()
+    else:
+        root = Path(paths_or_root).resolve() if paths_or_root else REPO_ROOT
+
+    subdir = "actions_stylized" if eff_mode == "stylized" else "actions"
+    return root / "assets" / subdir
+
+
+def remap_action_sprite_path_for_face_mode(
+    path_str: str,
+    face_mode: Optional[str] = None,
+) -> str:
+    """
+    Idempotently remaps pre-rendered action sprite paths between Dual-Cache roots
+    ('/assets/actions/' <-> '/assets/actions_stylized/') for FFmpeg compositing.
+    Safe on both Windows and Linux paths.
+    """
+    if not path_str:
+        return path_str
+    eff_mode = normalize_face_mode(face_mode)
+    norm = str(path_str).replace("\\", "/")
+    if eff_mode == "stylized":
+        if "/assets/actions_stylized/" in norm or norm.endswith("/assets/actions_stylized"):
+            return norm
+        if "/assets/actions/" in norm:
+            return norm.replace("/assets/actions/", "/assets/actions_stylized/", 1)
+        if norm.startswith("assets/actions/"):
+            return "assets/actions_stylized/" + norm[len("assets/actions/"):]
+    else:
+        if "/assets/actions_stylized/" in norm:
+            return norm.replace("/assets/actions_stylized/", "/assets/actions/", 1)
+        if norm.startswith("assets/actions_stylized/"):
+            return "assets/actions/" + norm[len("assets/actions_stylized/"):]
+    return norm
+
 
 def _resolve_root(raw_root: str | None, base_dir: Path | None = None) -> Path:
     """
@@ -193,14 +270,16 @@ def load_ui_font(
     return ImageFont.load_default()
 
 
-def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
+def resolve_paths(cfg: dict, base_dir: Path | None = None, face_mode: Optional[str] = None) -> dict:
     """
     Nimmt das JSON-Adressbuch und erstellt daraus ein Wörterbuch 
     mit allen absoluten Pfaden für Overturbo.
     """
     root = _resolve_root(cfg.get("project_root"), base_dir=base_dir)
+    eff_face_mode = normalize_face_mode(face_mode if face_mode is not None else cfg.get("face_mode"))
     resolved = {}
     resolved["project_root"] = str(root)
+    resolved["face_mode"] = eff_face_mode
 
     # --- 1. Externe Programme ---
     ext = cfg.get("external", {})
@@ -251,6 +330,19 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
     for key, folder_path in directories.items():
         resolved[key] = _p(root / folder_path)
 
+    # Dual-Cache fuer Action-Sprites ('photo' -> assets/actions, 'stylized' -> assets/actions_stylized)
+    photo_actions_dir = Path(resolved.get("actions_output_dir") or (root / "assets" / "actions"))
+    if photo_actions_dir.name == "actions_stylized":
+        photo_actions_dir = photo_actions_dir.with_name("actions")
+    stylized_actions_dir = photo_actions_dir.with_name("actions_stylized")
+    resolved["actions_output_dir_photo"] = _p(photo_actions_dir)
+    resolved["actions_output_dir_stylized"] = _p(stylized_actions_dir)
+    resolved["actions_output_dir"] = (
+        resolved["actions_output_dir_stylized"]
+        if eff_face_mode == "stylized"
+        else resolved["actions_output_dir_photo"]
+    )
+
     # --- 5. Einzelne Dateien automatisch auslesen ---
     files = cfg.get("files", {})
     for key, file_path in files.items():
@@ -265,14 +357,14 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
     return resolved
 
 
-def load_paths_config(config_path) -> dict:
+def load_paths_config(config_path, face_mode: Optional[str] = None) -> dict:
     """Lädt die JSON-Datei und führt direkt die Pfad-Auflösung durch."""
     path = Path(config_path).resolve()
     with open(path, "r", encoding="utf-8-sig") as f:
         raw = json.load(f)
     # config/paths_config.json liegt unter <repo>/config/paths_config.json -> parent.parent ist <repo>
     inferred_root = path.parent.parent if path.parent.name.lower() == "config" else path.parent
-    return resolve_paths(raw, base_dir=inferred_root)
+    return resolve_paths(raw, base_dir=inferred_root, face_mode=face_mode)
 
 
 def _p(path: Path) -> str:
