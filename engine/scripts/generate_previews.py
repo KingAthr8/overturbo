@@ -161,13 +161,12 @@ def build_preview_contact_sheet(
     canvas = Image.new("RGBA", (cols * cell_w + margin * 2, rows * cell_h + hdr_h + margin), (18, 22, 28, 255))
     draw = ImageDraw.Draw(canvas)
 
-    try:
-        font_title = ImageFont.truetype("arialbd.ttf", 26)
-        font_sub = ImageFont.truetype("arial.ttf", 14)
-        font_name = ImageFont.truetype("arialbd.ttf", 15)
-        font_meta = ImageFont.truetype("arial.ttf", 12)
-    except Exception:
-        font_title = font_sub = font_name = font_meta = ImageFont.load_default()
+    from config.path_resolver import load_ui_font
+
+    font_title = load_ui_font(26, project_root=BASE_DIR)
+    font_sub = load_ui_font(14, project_root=BASE_DIR)
+    font_name = load_ui_font(15, project_root=BASE_DIR)
+    font_meta = load_ui_font(12, project_root=BASE_DIR)
 
     gk_cnt = sum(
         1 for _, pcfg in club_players

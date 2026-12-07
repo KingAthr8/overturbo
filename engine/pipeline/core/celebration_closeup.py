@@ -100,17 +100,9 @@ def resolve_club_palette(club_id: str, project_root: Path) -> Dict[str, Any]:
 
 
 def _load_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
-    for cand in (
-        "C:/Windows/Fonts/bahnschrift.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf",
-    ):
-        if Path(cand).is_file():
-            try:
-                return ImageFont.truetype(cand, size)
-            except Exception:
-                pass
-    return ImageFont.load_default()
+    from config.path_resolver import load_ui_font
+
+    return load_ui_font(size)
 
 
 def _detect_sequence_info(cam_dir: Path) -> Optional[Dict[str, Any]]:

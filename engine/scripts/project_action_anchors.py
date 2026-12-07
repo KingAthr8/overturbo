@@ -34,27 +34,38 @@ if hasattr(sys.stdout, "reconfigure"):
 
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from config.path_resolver import load_paths_config, resolve_blender_exe
+
 BLEND_FILE = PROJECT_ROOT / "blender" / "player.blend"
 ACTIONS_DIR = PROJECT_ROOT / "config" / "actions"
 
-CANDIDATE_BLENDERS = [
-    Path("C:/Program Files/Blender Foundation/Blender 5.3/blender.exe"),
-    Path("C:/Program Files/Blender Foundation/Blender 5.0/blender.exe"),
-    Path("C:/tools/Blender Foundation/Blender 5.0/blender.exe"),
-]
-
 
 def find_blender() -> Path:
-    env_blender = os.environ.get("BLENDER_EXE")
-    if env_blender and Path(env_blender).exists():
-        return Path(env_blender)
-    for p in CANDIDATE_BLENDERS:
-        if p.exists():
-            return p
+    """Resolves Blender executable portably via path_resolver / env / PATH / paths_config.json."""
+    paths_cfg_file = PROJECT_ROOT / "config" / "paths_config.json"
+    configured_blender: Optional[str] = None
+    if paths_cfg_file.is_file():
+        try:
+            paths_cfg = load_paths_config(paths_cfg_file)
+            configured_blender = paths_cfg.get("blender_exe") or None
+        except Exception:
+            configured_blender = None
+
+    resolved = resolve_blender_exe(configured=configured_blender, project_root=PROJECT_ROOT)
+    if resolved and Path(resolved).is_file():
+        return Path(resolved)
+
     which = shutil.which("blender")
     if which:
         return Path(which)
-    raise FileNotFoundError("Blender executable not found. Please verify C:/Program Files/Blender Foundation/Blender 5.3/blender.exe.")
+
+    raise FileNotFoundError(
+        "Blender executable not found. Set OVERTURBO_BLENDER_EXE, install 'blender' on PATH, "
+        "or configure external.blender_exe in config/paths_config.json."
+    )
 
 
 def resolve_action_files(category: Optional[str] = None, action_id: Optional[str] = None) -> List[Path]:

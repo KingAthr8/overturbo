@@ -190,24 +190,11 @@ def get_or_create_name_badge(
     if club_color is None:
         club_color = (27, 127, 73)
 
-    font_candidates = [
-        "C:/Windows/Fonts/bahnschrift.ttf",
-        "C:/Windows/Fonts/segoeuib.ttf",
-        "C:/Windows/Fonts/arialbd.ttf"
-    ]
-    font_file = None
-    for fc in font_candidates:
-        if Path(fc).exists():
-            font_file = fc
-            break
+    from config.path_resolver import load_ui_font
 
     scale = 2
-    try:
-        font_main = ImageFont.truetype(font_file, int(28 * scale)) if font_file else ImageFont.load_default()
-        font_num = ImageFont.truetype(font_file, int(22 * scale)) if font_file else ImageFont.load_default()
-    except Exception:
-        font_main = ImageFont.load_default()
-        font_num = font_main
+    font_main = load_ui_font(int(28 * scale))
+    font_num = load_ui_font(int(22 * scale))
 
     bbox = font_main.getbbox(clean_name)
     tw = bbox[2] - bbox[0]

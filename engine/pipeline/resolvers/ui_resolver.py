@@ -3,6 +3,7 @@ import math
 import re
 from pathlib import Path
 from typing import Any
+from config.path_resolver import load_ui_font, resolve_ui_font
 from pipeline.core.common import normalize_view_id, resolve_club_logo_path
 
 def load_ui_config(config_name: str, base_dir: Path) -> dict:
@@ -48,9 +49,9 @@ def get_fitted_fontsize(text: str, font_path: str, max_w: int, base_fontsize: in
     breiter als max_w Pixel wäre.
     """
     try:
-        from PIL import ImageFont
+        eff_font_path = resolve_ui_font(preferred=font_path) or font_path
         for sz in range(base_fontsize, min_fontsize - 1, -1):
-            font = ImageFont.truetype(font_path, sz)
+            font = load_ui_font(sz, preferred=eff_font_path)
             bbox = font.getbbox(text)
             if (bbox[2] - bbox[0]) <= max_w:
                 return sz
@@ -330,13 +331,7 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     code_h = _code(clean_h)
     code_a = _code(clean_a)
 
-    font_path = "C:/Windows/Fonts/bahnschrift.ttf"
-    if not Path(font_path).exists():
-        font_path = "C:/Windows/Fonts/arialbd.ttf"
-    try:
-        f_team = ImageFont.truetype(font_path, 28)
-    except Exception:
-        f_team = ImageFont.load_default()
+    f_team = load_ui_font(28, project_root=assets_root.parent)
 
     for i in range(1, 91):
         bf = ui_pack / "scorebug" / "base_loop" / f"{i:04d}.webp"
@@ -405,21 +400,11 @@ def get_or_create_creator_lower_third_seq(
     crest_mini = Image.open(crest_p).convert("RGBA").resize((36, 36), Image.Resampling.LANCZOS) if (crest_p and crest_p.exists()) else None
     crest_big = Image.open(crest_p).convert("RGBA").resize((100, 100), Image.Resampling.LANCZOS) if (crest_p and crest_p.exists() and not head_img) else None
 
-    font_path = "C:/Windows/Fonts/bahnschrift.ttf"
-    if not Path(font_path).exists():
-        font_path = "C:/Windows/Fonts/arialbd.ttf"
-    try:
-        f_gold = ImageFont.truetype(font_path, 22)
-        f_name = ImageFont.truetype(font_path, 36)
-        f_score = ImageFont.truetype(font_path, 40)
-        f_dist = ImageFont.truetype(font_path, 20)
-        f_creator = ImageFont.truetype(font_path, 19)
-    except Exception:
-        f_gold = ImageFont.load_default()
-        f_name = f_gold
-        f_score = f_gold
-        f_dist = f_gold
-        f_creator = f_gold
+    f_gold = load_ui_font(22, project_root=base_dir)
+    f_name = load_ui_font(36, project_root=base_dir)
+    f_score = load_ui_font(40, project_root=base_dir)
+    f_dist = load_ui_font(20, project_root=base_dir)
+    f_creator = load_ui_font(19, project_root=base_dir)
 
     time_clean = time_str.split(":")[0].strip()
     if not time_clean.endswith("'"):
@@ -499,8 +484,8 @@ def build_creator_broadcast_elements(
     """
     ui_elements: list[dict[str, Any]] = []
     mc = render_cfg.get("match_context") or {}
-    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
     base_dir = assets_root.parent
+    font_path = resolve_ui_font(preferred=paths_cfg.get("ui_font"), project_root=base_dir) or paths_cfg.get("ui_font") or ""
     ui_pack = assets_root / "ui" / "broadcast_pack"
 
     out_w = bg_ctx.get("canvas", {}).get("w", 2560)
@@ -867,8 +852,8 @@ def build_goal_lower_third(
         return []
 
     enable_str = f"between(t,{t_lt_start},{t_lt_end})"
-    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
     base_dir = assets_root.parent
+    font_path = resolve_ui_font(preferred=paths_cfg.get("ui_font"), project_root=base_dir) or paths_cfg.get("ui_font") or ""
 
     mc = render_cfg.get("match_context") or {}
     scoring_team = str(goal_event.get("scoring_team") or render_cfg.get("scoring_team") or render_cfg.get("attacking_team") or mc.get("home_team") or "werder_bremen").strip()
@@ -1077,20 +1062,10 @@ def get_or_create_hero_start_card(
     img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    font_file = "C:/Windows/Fonts/bahnschrift.ttf"
-    if not Path(font_file).exists():
-        font_file = "C:/Windows/Fonts/arialbd.ttf"
-
-    try:
-        font_club = ImageFont.truetype(font_file, int(52 * scale))
-        font_sub = ImageFont.truetype(font_file, int(20 * scale))
-        font_badge = ImageFont.truetype(font_file, int(24 * scale))
-        font_detail = ImageFont.truetype(font_file, int(18 * scale))
-    except Exception:
-        font_club = ImageFont.load_default()
-        font_sub = font_club
-        font_badge = font_club
-        font_detail = font_club
+    font_club = load_ui_font(int(52 * scale), project_root=assets_root.parent)
+    font_sub = load_ui_font(int(20 * scale), project_root=assets_root.parent)
+    font_badge = load_ui_font(int(24 * scale), project_root=assets_root.parent)
+    font_detail = load_ui_font(int(18 * scale), project_root=assets_root.parent)
 
     # 1. Dark Slate Frosted Glass Panel
     draw.rectangle([0, 0, sw, sh - int(10 * scale)], fill=(10, 15, 26, 240))
@@ -1201,18 +1176,9 @@ def get_or_create_formation_intro_card(
     img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
-    font_file = "C:/Windows/Fonts/bahnschrift.ttf"
-    if not Path(font_file).exists():
-        font_file = "C:/Windows/Fonts/arialbd.ttf"
-
-    try:
-        font_title = ImageFont.truetype(font_file, int(36 * scale))
-        font_sub = ImageFont.truetype(font_file, int(18 * scale))
-        font_badge = ImageFont.truetype(font_file, int(22 * scale))
-    except Exception:
-        font_title = ImageFont.load_default()
-        font_sub = font_title
-        font_badge = font_title
+    font_title = load_ui_font(int(36 * scale), project_root=assets_root.parent)
+    font_sub = load_ui_font(int(18 * scale), project_root=assets_root.parent)
+    font_badge = load_ui_font(int(22 * scale), project_root=assets_root.parent)
 
     # 1. Full-Width Frosted Dark Glass Bar (Edge-to-Edge)
     draw.rectangle(
@@ -1286,7 +1252,7 @@ def get_or_create_formation_intro_card(
 def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], assets_root: Path, bg_ctx: dict[str, Any]) -> list[dict[str, Any]]:
     ui_elements = []
     mc = render_cfg.get("match_context") or {}
-    font_path = paths_cfg.get("ui_font", "C:/Windows/Fonts/bahnschrift.ttf")
+    font_path = resolve_ui_font(preferred=paths_cfg.get("ui_font"), project_root=assets_root.parent) or paths_cfg.get("ui_font") or ""
     playbook_type = render_cfg.get("playbook_type", "")
     bg_view = normalize_view_id(str(render_cfg.get("view_id") or render_cfg.get("view") or bg_ctx.get("view_id") or bg_ctx.get("original_view_id") or ""))
     out_w = bg_ctx.get("canvas", {}).get("w", 2560)

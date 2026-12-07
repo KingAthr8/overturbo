@@ -1,14 +1,32 @@
 # config/path_resolver.py
 """
-SSOT Path Resolver â€” Liest die paths_config.json aus und baut fertige,
-funktionierende Pfade fÃ¼r das gesamte Projekt zusammen.
+SSOT Path Resolver — Liest die paths_config.json aus und baut fertige,
+plattformunabhängige Pfade (Windows, Linux, Google Colab) für OverTurbo zusammen.
 """
+from __future__ import annotations
+
 from pathlib import Path
 import json
 import os
 import shutil
+import sys
+from typing import Any, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
+
+_WINDOWS_SYSTEM_FONTS = (
+    "C:/Windows/Fonts/bahnschrift.ttf",
+    "C:/Windows/Fonts/segoeuib.ttf",
+    "C:/Windows/Fonts/arialbd.ttf",
+    "C:/Windows/Fonts/arial.ttf",
+)
+
+_LINUX_SYSTEM_FONTS = (
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+    "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+    "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf",
+)
 
 
 def _resolve_root(raw_root: str | None, base_dir: Path | None = None) -> Path:
@@ -34,6 +52,147 @@ def _resolve_root(raw_root: str | None, base_dir: Path | None = None) -> Path:
     return candidate
 
 
+def resolve_blender_exe(
+    configured: str | Path | None = None,
+    project_root: Path | None = None,
+) -> str:
+    """
+    Resolves the Blender executable portably with strict priority:
+      1) Environment variable OVERTURBO_BLENDER_EXE (or legacy BLENDER_EXE)
+      2) Auto-detection via shutil.which('blender') (and /content/blender/blender on Linux/Colab)
+      3) Fallback to configured value from paths_config.json
+    """
+    for env_key in ("OVERTURBO_BLENDER_EXE", "BLENDER_EXE"):
+        env_val = os.environ.get(env_key, "").strip()
+        if env_val:
+            return _p(Path(env_val))
+
+    found = shutil.which("blender")
+    if found:
+        return _p(Path(found))
+
+    if sys.platform != "win32":
+        for linux_cand in ("/content/blender/blender", "/opt/blender/blender", "/usr/local/bin/blender"):
+            if os.path.isfile(linux_cand):
+                return _p(Path(linux_cand))
+
+    if configured:
+        return _p(Path(str(configured))) if os.path.isabs(str(configured)) else str(configured)
+    return ""
+
+
+def resolve_python_exe(
+    configured: str | Path | None = None,
+    project_root: Path | None = None,
+) -> str:
+    """
+    Resolves a Python executable portably with strict priority:
+      1) Environment variable OVERTURBO_PYTHON_EXE
+      2) Auto-detection: current sys.executable (if not Blender's bundled binary),
+         or project .venv Python, or PATH python3/python
+      3) Fallback to configured value from paths_config.json
+    """
+    env_val = os.environ.get("OVERTURBO_PYTHON_EXE", "").strip()
+    if env_val:
+        return _p(Path(env_val))
+
+    root = (project_root.resolve() if project_root else REPO_ROOT)
+
+    # Prefer active non-Blender sys.executable (works in local .venv, Linux venv, and Colab /usr/bin/python3)
+    exe_str = str(sys.executable or "").strip()
+    if exe_str and "blender" not in Path(exe_str).name.lower() and os.path.isfile(exe_str):
+        return _p(Path(exe_str))
+
+    # When invoked from inside Blender's embedded Python, search project .venv then system python
+    venv_candidates = (
+        root / ".venv" / "Scripts" / "python.exe",
+        root / ".venv" / "bin" / "python",
+    )
+    for cand in venv_candidates:
+        if cand.is_file():
+            return _p(cand)
+
+    for py_name in ("python3", "python"):
+        which_py = shutil.which(py_name)
+        if which_py:
+            return _p(Path(which_py))
+
+    if configured:
+        cfg_p = Path(str(configured))
+        return _p(cfg_p if cfg_p.is_absolute() else (root / cfg_p))
+    return ""
+
+
+def resolve_ui_font(
+    preferred: str | Path | None = None,
+    project_root: Path | None = None,
+) -> Optional[str]:
+    """
+    Central OS-independent font path resolver.
+    Search order:
+      1) OVERTURBO_UI_FONT environment variable
+      2) Project-bundled fonts: assets/fonts/bahnschrift.ttf -> assets/fonts/arialbd.ttf
+      3) Windows system fonts (bahnschrift, segoeuib, arialbd, arial)
+      4) Linux system fonts (DejaVuSans-Bold, DejaVuSans, LiberationSans-Bold, FreeSansBold)
+      5) Explicit `preferred` fallback if it exists on disk
+    Returns a forward-slash font path string, or None if no TrueType font is found.
+    """
+    env_font = os.environ.get("OVERTURBO_UI_FONT", "").strip()
+    if env_font and os.path.isfile(env_font):
+        return _p(Path(env_font))
+
+    root = (project_root.resolve() if project_root else REPO_ROOT)
+
+    candidates: list[str] = [
+        _p(root / "assets" / "fonts" / "bahnschrift.ttf"),
+        _p(root / "assets" / "fonts" / "arialbd.ttf"),
+    ]
+    if sys.platform == "win32":
+        candidates.extend(_WINDOWS_SYSTEM_FONTS)
+        candidates.extend(_LINUX_SYSTEM_FONTS)
+    else:
+        candidates.extend(_LINUX_SYSTEM_FONTS)
+        candidates.extend(_WINDOWS_SYSTEM_FONTS)
+
+    if preferred:
+        pref_str = str(preferred).strip()
+        if pref_str:
+            candidates.append(pref_str)
+
+    seen: set[str] = set()
+    for cand in candidates:
+        if not cand or cand in seen:
+            continue
+        seen.add(cand)
+        try:
+            if os.path.isfile(cand):
+                return _p(Path(cand))
+        except OSError:
+            continue
+
+    return None
+
+
+def load_ui_font(
+    size: int,
+    preferred: str | Path | None = None,
+    project_root: Path | None = None,
+) -> Any:
+    """
+    Loads a Pillow TrueType font using `resolve_ui_font()` with a guaranteed
+    non-crashing fallback to `ImageFont.load_default()` on any OS.
+    """
+    from PIL import ImageFont
+
+    font_path = resolve_ui_font(preferred=preferred, project_root=project_root)
+    if font_path:
+        try:
+            return ImageFont.truetype(font_path, size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
 def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
     """
     Nimmt das JSON-Adressbuch und erstellt daraus ein Wörterbuch 
@@ -45,14 +204,17 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
 
     # --- 1. Externe Programme ---
     ext = cfg.get("external", {})
-    resolved["blender_exe"] = ext.get("blender_exe", "")
-    
+    resolved["blender_exe"] = resolve_blender_exe(
+        configured=ext.get("blender_exe", ""),
+        project_root=root,
+    )
+
     ffmpeg_val = ext.get("ffmpeg", "") or "ffmpeg"
     if ffmpeg_val == "ffmpeg" or not os.path.isabs(ffmpeg_val):
         found = shutil.which(ffmpeg_val)
         if found:
             ffmpeg_val = _p(Path(found))
-        else:
+        elif sys.platform == "win32":
             local_app = os.environ.get("LOCALAPPDATA", "")
             candidates = []
             if local_app:
@@ -63,8 +225,16 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
             if candidates:
                 candidates.sort(key=lambda p: ("full_build" in str(p), str(p)), reverse=True)
                 ffmpeg_val = _p(candidates[0])
-    resolved["ffmpeg"]      = ffmpeg_val
-    resolved["ui_font"]     = ext.get("ui_font", "")
+    resolved["ffmpeg"] = ffmpeg_val
+
+    env_font_raw = os.environ.get("OVERTURBO_UI_FONT", "").strip()
+    if env_font_raw:
+        resolved["ui_font"] = _p(Path(env_font_raw))
+    else:
+        resolved["ui_font"] = (
+            resolve_ui_font(preferred=ext.get("ui_font", ""), project_root=root)
+            or ext.get("ui_font", "")
+        )
 
     # --- 2. Blender-Dateien (Pfade komplettieren) ---
     blend = cfg.get("blend_files", {})
@@ -72,7 +242,7 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
         k: _p(root / v) for k, v in blend.items()
     }
 
-    # --- 3. Allgemeine Einstellungen Ã¼bernehmen ---
+    # --- 3. Allgemeine Einstellungen übernehmen ---
     resolved["render_profiles"]   = cfg.get("render_profiles", {})
     resolved["default_blend_key"] = cfg.get("default_blend_key", "action")
 
@@ -86,7 +256,14 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None) -> dict:
     for key, file_path in files.items():
         resolved[key] = _p(root / file_path)
 
+    # OS-unabhängige Python-Auflösung (Env -> Auto -> Config-Fallback)
+    resolved["python_exe"] = resolve_python_exe(
+        configured=files.get("python_exe", ""),
+        project_root=root,
+    )
+
     return resolved
+
 
 def load_paths_config(config_path) -> dict:
     """Lädt die JSON-Datei und führt direkt die Pfad-Auflösung durch."""
@@ -97,6 +274,7 @@ def load_paths_config(config_path) -> dict:
     inferred_root = path.parent.parent if path.parent.name.lower() == "config" else path.parent
     return resolve_paths(raw, base_dir=inferred_root)
 
+
 def _p(path: Path) -> str:
-    """Macht aus Windows-Pfaden saubere Pfade fÃ¼r Blender und FFmpeg."""
+    """Macht aus Windows-Pfaden saubere Pfade für Blender und FFmpeg."""
     return str(path).replace("\\", "/")

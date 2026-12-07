@@ -1,0 +1,28 @@
+# ==============================================================================
+# OverTurbo — Minimal Linux / Google Colab (NVIDIA L4) Runtime Requirements
+# ==============================================================================
+# Nur echte Runtime-Abhaengigkeiten fuer:
+#   - Headless Blender Batch Pre-Rendering & Async RGBA-WebP Encoding
+#   - FFmpeg Video-Compositing & Broadcast-Overlays
+#   - team_cropper.py / face_uv_warper.py (478-Point Face Mesh + Cutout)
+#
+# Keine Windows-only-Pakete (kein colorama, kein sounddevice, kein tensorflow-cpu,
+# das Colabs vorinstalliertes GPU-TensorFlow ueberschreiben wuerde).
+# ==============================================================================
+
+# --- Core Imaging, Async WebP & Compositing ---
+pillow>=10.4.0
+numpy>=1.26.0
+opencv-python-headless>=4.10.0
+scipy>=1.13.0
+
+# --- Config, CLI & HTTP Helpers ---
+python-dotenv>=1.0.0
+requests>=2.31.0
+tqdm>=4.66.0
+
+# --- Face Cropping & UV Warping (team_cropper.py / face_uv_warper.py) ---
+mediapipe>=0.10.14
+mtcnn>=1.0.0
+rembg>=2.0.59
+onnxruntime>=1.19.0

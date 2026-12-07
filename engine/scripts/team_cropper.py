@@ -809,13 +809,12 @@ def generate_squad_overview(output_dir: str, club_name: str, squad_items: list, 
     canvas = Image.new("RGBA", (total_w, total_h), (22, 24, 28, 255))
     draw = ImageDraw.Draw(canvas)
 
-    try:
-        font_title = ImageFont.truetype("arial.ttf", 36)
-        font_name = ImageFont.truetype("arialbd.ttf", 16)
-        font_meta = ImageFont.truetype("arial.ttf", 13)
-        font_code = ImageFont.truetype("consola.ttf", 12)
-    except IOError:
-        font_title = font_name = font_meta = font_code = ImageFont.load_default()
+    from config.path_resolver import load_ui_font
+
+    font_title = load_ui_font(36, project_root=ROOT_DIR)
+    font_name = load_ui_font(16, project_root=ROOT_DIR)
+    font_meta = load_ui_font(13, project_root=ROOT_DIR)
+    font_code = load_ui_font(12, project_root=ROOT_DIR)
 
     club_title = club_name.replace("_", " ").upper()
     draw.text((margin, margin), f"OVERTURBO SQUAD SCOUT -- {club_title}", fill=(240, 240, 240, 255), font=font_title)
