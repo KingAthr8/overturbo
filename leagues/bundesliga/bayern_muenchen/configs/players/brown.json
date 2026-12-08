@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 11,
   "height_cm": 176,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/bayern_muenchen/assets/heads/brown.png",
@@ -26,5 +26,7 @@
   "shoes": {
     "tint_hex": "#000000"
   },
-  "render_tier": "core_15"
+  "render_tier": "core_15",
+  "face_archetype": "arch_16",
+  "boot_color": "pink_blast"
 }
