@@ -138,16 +138,34 @@ def filter_matched_players_by_tier(matched_players: List[Tuple], tier_filter: Op
     ]
 
 
+def _parse_hex_rgba(hex_str: Optional[str], fallback: Tuple[int, int, int, int] = (128, 128, 128, 255)) -> Tuple[int, int, int, int]:
+    """Parses a CSS hex color (`#RRGGBB` or `RRGGBB`) safely to an RGBA tuple."""
+    s = str(hex_str or "").strip().lstrip("#")
+    if len(s) == 6:
+        try:
+            return (int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16), 255)
+        except ValueError:
+            pass
+    elif len(s) == 3:
+        try:
+            return (int(s[0] * 2, 16), int(s[1] * 2, 16), int(s[2] * 2, 16), 255)
+        except ValueError:
+            pass
+    return fallback
+
+
 def build_preview_contact_sheet(
     club_id: str,
     club_players: List[Tuple[str, Dict]],
     club_preview_dir: Path,
     kit_mode: str = "home_plus_gk",
     output_name: str = "_preview_core15.png",
+    face_mode: str = "stylized",
+    club_display_name: Optional[str] = None,
 ) -> Optional[Path]:
     """
-    Erzeugt ein kompaktes 5-Spalten-Kontaktraster (`_preview_core15.png`) aller gewaehlten Spieler
-    unter `assets/actions/<club_id>/preview/_preview_core15.png` zur blitzschnellen Sichtkontrolle.
+    Erzeugt ein kompaktes 5-Spalten-Kontaktraster (`_preview_core15.png`) im dunklen
+    Squad-Scout-Stil unter `assets/actions[_stylized]/<club_id>/preview/_preview_core15.png`.
     """
     if not club_players:
         return None
@@ -155,32 +173,52 @@ def build_preview_contact_sheet(
     club_preview_dir.mkdir(parents=True, exist_ok=True)
     cols = min(5, max(1, len(club_players)))
     rows = (len(club_players) + cols - 1) // cols
-    cell_w, cell_h = 280, 355
-    margin = 20
-    hdr_h = 74
-    canvas = Image.new("RGBA", (cols * cell_w + margin * 2, rows * cell_h + hdr_h + margin), (18, 22, 28, 255))
+    cell_w, cell_h = 300, 382
+    margin = 24
+    hdr_h = 84
+    canvas = Image.new("RGBA", (cols * cell_w + margin * 2, rows * cell_h + hdr_h + margin), (18, 21, 27, 255))
     draw = ImageDraw.Draw(canvas)
 
     from config.path_resolver import load_ui_font
 
+    archetypes_map: Dict[str, Dict] = {}
+    boot_colors_map: Dict[str, Dict] = {}
+    try:
+        from engine.blender_core.appearance_config import load_boot_colors, load_face_archetypes, normalize_archetype_id
+
+        archetypes_map = (load_face_archetypes(project_root=BASE_DIR) or {}).get("archetypes") or {}
+        raw_boots = (load_boot_colors(project_root=BASE_DIR) or {}).get("colors")
+        if isinstance(raw_boots, dict):
+            boot_colors_map = {str(k).lower(): v for k, v in raw_boots.items() if isinstance(v, dict)}
+        elif isinstance(raw_boots, list):
+            boot_colors_map = {
+                str(c.get("id") or "").strip().lower(): c
+                for c in raw_boots
+                if isinstance(c, dict) and c.get("id")
+            }
+    except Exception:
+        normalize_archetype_id = lambda x: str(x or "").strip().lower()  # type: ignore[assignment]
+
     font_title = load_ui_font(26, project_root=BASE_DIR)
     font_sub = load_ui_font(14, project_root=BASE_DIR)
-    font_name = load_ui_font(15, project_root=BASE_DIR)
-    font_meta = load_ui_font(12, project_root=BASE_DIR)
+    font_name = load_ui_font(16, project_root=BASE_DIR)
+    font_accent = load_ui_font(12, project_root=BASE_DIR)
+    font_meta = load_ui_font(11, project_root=BASE_DIR)
 
     gk_cnt = sum(
         1 for _, pcfg in club_players
         if str(pcfg.get("role") or pcfg.get("position") or "").strip().lower() in ("keeper", "goalkeeper", "gk", "tw", "torwart")
     )
+    disp_title = (club_display_name or KNOWN_CLUB_NAMES.get(club_id) or club_id.replace("_", " ")).upper()
     draw.text(
-        (margin, 14),
-        f"CORE-15 PREVIEW KONTAKTRASTER: {club_id.upper()} ({len(club_players)} Spieler, {gk_cnt} GK)",
+        (margin, 16),
+        f"OVERTURBO SQUAD PREVIEW -- {disp_title}",
         fill=(245, 248, 252, 255),
         font=font_title,
     )
     draw.text(
-        (margin, 46),
-        f"Kit-Mode: {kit_mode} | Feldspieler -> home, Torhueter -> gk_home",
+        (margin, 50),
+        f"3D Stylized Preview ({len(club_players)} Spieler, {gk_cnt} GK) | Kit-Mode: {kit_mode} | Face-Mode: {face_mode}",
         fill=(148, 163, 184, 255),
         font=font_sub,
     )
@@ -193,8 +231,8 @@ def build_preview_contact_sheet(
         draw.rounded_rectangle(
             (x0 + 6, y0 + 6, x0 + cell_w - 6, y0 + cell_h - 6),
             radius=10,
-            fill=(28, 34, 44, 255),
-            outline=(52, 64, 84, 255),
+            fill=(26, 30, 38, 255),
+            outline=(48, 56, 70, 255),
             width=1,
         )
 
@@ -210,35 +248,75 @@ def build_preview_contact_sheet(
             try:
                 with Image.open(img_src) as im:
                     rgba = im.convert("RGBA")
-                    rgba.thumbnail((248, 248), Image.Resampling.LANCZOS)
+                    rgba.thumbnail((250, 250), Image.Resampling.LANCZOS)
                     px = x0 + (cell_w - rgba.width) // 2
-                    py = y0 + 14 + (248 - rgba.height) // 2
+                    py = y0 + 18 + (250 - rgba.height) // 2
                     canvas.alpha_composite(rgba, (px, py))
             except Exception:
                 pass
         else:
-            draw.text((x0 + 82, y0 + 125), "NO PREVIEW", fill=(180, 90, 90, 255), font=font_meta)
+            draw.text((x0 + 96, y0 + 135), "NO PREVIEW", fill=(180, 90, 90, 255), font=font_accent)
 
+        # Top-right kit badge pill
         eff_kit = resolve_preview_kit_id(pcfg, kit_mode=kit_mode)
-        is_gk = eff_kit.startswith("gk")
-        pill_col = (245, 158, 11, 255) if is_gk else (16, 185, 129, 255)
-        draw.rounded_rectangle((x0 + 14, y0 + 272, x0 + 82, y0 + 292), radius=5, fill=pill_col)
-        draw.text((x0 + 20, y0 + 275), eff_kit.upper(), fill=(12, 16, 22, 255), font=font_meta)
+        kit_upper = eff_kit.upper()
+        pill_map = {
+            "HOME": (16, 185, 129, 255),
+            "GK_HOME": (245, 158, 11, 255),
+            "AWAY": (56, 189, 248, 255),
+            "GK_AWAY": (132, 204, 22, 255),
+        }
+        pill_col = pill_map.get(kit_upper, (148, 163, 184, 255))
+        pill_w = max(58, len(kit_upper) * 8 + 16)
+        pill_x1 = x0 + cell_w - 16
+        pill_x0 = pill_x1 - pill_w
+        draw.rounded_rectangle((pill_x0, y0 + 14, pill_x1, y0 + 34), radius=6, fill=pill_col)
+        draw.text((pill_x0 + 8, y0 + 18), kit_upper, fill=(12, 16, 22, 255), font=font_meta)
 
+        # Bold white uppercase player name + number
         num = pcfg.get("number", "-")
-        name = str(pcfg.get("name") or pcfg.get("display_name") or pid.replace("_", " ").title())
-        draw.text((x0 + 90, y0 + 273), f"#{num} {name[:16]}", fill=(248, 250, 252, 255), font=font_name)
+        raw_name = str(pcfg.get("name") or pcfg.get("display_name") or pid.replace("_", " ")).strip().upper()
+        title_str = f"#{num} {raw_name}" if str(num) not in ("", "-", "None") else raw_name
+        draw.text((x0 + 16, y0 + 278), title_str[:22], fill=(248, 250, 252, 255), font=font_name)
 
+        # Cyan accent metadata line
+        height_cm = pcfg.get("height_cm", "-")
         hair_d = pcfg.get("hair") if isinstance(pcfg.get("hair"), dict) else {}
         h_type = hair_d.get("type") or "-"
         b_type = pcfg.get("body_type") or "standard"
-        draw.text(
-            (x0 + 14, y0 + 302),
-            f"hair: {h_type} | body: {b_type}",
-            fill=(160, 175, 195, 255),
-            font=font_meta,
+        arch_id = normalize_archetype_id(pcfg.get("face_archetype")) or "-"
+        accent_line = f"{height_cm} cm | {h_type} | {b_type} | {arch_id}"
+        draw.text((x0 + 16, y0 + 302), accent_line, fill=(56, 189, 248, 255), font=font_accent)
+
+        # Bottom swatch row: Skin | Hair | Boot
+        arch_entry = archetypes_map.get(arch_id) if isinstance(archetypes_map, dict) else None
+        raw_skin_hex = (
+            str(arch_entry.get("skin_hex")).strip()
+            if (face_mode == "stylized" and isinstance(arch_entry, dict) and arch_entry.get("skin_hex"))
+            else str((pcfg.get("skin") or {}).get("tint_hex") or "#D8B29C").strip()
         )
-        draw.text((x0 + 14, y0 + 322), f"id: {pid}", fill=(100, 116, 139, 255), font=font_meta)
+        raw_hair_hex = str(hair_d.get("tint_hex") or "#1A1A1A").strip()
+        boot_id = str(pcfg.get("boot_color") or "").strip().lower()
+        boot_entry = boot_colors_map.get(boot_id) if isinstance(boot_colors_map, dict) else None
+        raw_boot_hex = (
+            str(boot_entry.get("hex")).strip()
+            if (isinstance(boot_entry, dict) and boot_entry.get("hex"))
+            else str((pcfg.get("shoes") or {}).get("tint_hex") or "#14161A").strip()
+        )
+
+        # Row 1 of swatches: Skin & Hair
+        sw_y1 = y0 + 326
+        draw.rectangle((x0 + 16, sw_y1, x0 + 27, sw_y1 + 11), fill=_parse_hex_rgba(raw_skin_hex), outline=(90, 102, 122, 255))
+        draw.text((x0 + 32, sw_y1 - 1), f"Skin {raw_skin_hex.upper()}", fill=(160, 175, 195, 255), font=font_meta)
+
+        draw.rectangle((x0 + 150, sw_y1, x0 + 161, sw_y1 + 11), fill=_parse_hex_rgba(raw_hair_hex), outline=(90, 102, 122, 255))
+        draw.text((x0 + 166, sw_y1 - 1), f"Hair {raw_hair_hex.upper()}", fill=(160, 175, 195, 255), font=font_meta)
+
+        # Row 2 of swatches: Boot color
+        sw_y2 = y0 + 346
+        draw.rectangle((x0 + 16, sw_y2, x0 + 27, sw_y2 + 11), fill=_parse_hex_rgba(raw_boot_hex), outline=(90, 102, 122, 255))
+        boot_label = boot_id or raw_boot_hex.upper()
+        draw.text((x0 + 32, sw_y2 - 1), f"Boot: {boot_label} ({raw_boot_hex.upper()})", fill=(140, 155, 175, 255), font=font_meta)
 
     out_path = club_preview_dir / output_name
     canvas.save(out_path, "PNG")
@@ -303,6 +381,13 @@ def parse_args():
         default="photo",
         choices=["photo", "stylized"],
         help="Gesichts- & Dual-Cache-Modus: 'photo' (assets/actions, Default) oder 'stylized' (assets/actions_stylized)",
+    )
+    parser.add_argument(
+        "--gpu-backend",
+        type=str,
+        default="auto",
+        choices=["auto", "opengl", "vulkan"],
+        help="Blender GPU-Backend (z.B. 'opengl' auf Colab L4)",
     )
     parser.add_argument(
         "--force",
@@ -620,11 +705,18 @@ def main():
         blender_env["PYTHONIOENCODING"] = "utf-8"
         blender_env["OVERTURBO_FACE_MODE"] = args.face_mode
 
-        res = subprocess.run([
-            str(blender_exe), str(blend_file), "--background", "--factory-startup",
+        blender_cmd = [str(blender_exe), str(blend_file), "--background", "--factory-startup"]
+        eff_backend = str(args.gpu_backend or "auto").strip().lower()
+        if eff_backend == "auto" and sys.platform.startswith("linux") and os.environ.get("__EGL_VENDOR_LIBRARY_FILENAMES"):
+            eff_backend = "opengl"
+        if eff_backend in ("opengl", "vulkan"):
+            blender_cmd.extend(["--gpu-backend", eff_backend])
+        blender_cmd.extend([
             "--python", str(run_job_py), "--",
             "--job", str(job_path), "--paths", str(paths_json), "--scene", str(scene_map)
-        ], capture_output=True, text=True, encoding="utf-8", errors="replace", env=blender_env)
+        ])
+
+        res = subprocess.run(blender_cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", env=blender_env)
 
         # Temp-Job aufraeumen
         if job_path.exists():
@@ -695,12 +787,15 @@ def main():
             by_club.setdefault(cid, []).append((pid, pcfg))
         for cid, c_players in by_club.items():
             c_preview_dir = (actions_output_dir / cid / "preview") if cid else (actions_output_dir / "preview")
+            c_disp = (clubs_data.get(cid) or {}).get("display_name") if cid else None
             build_preview_contact_sheet(
                 club_id=cid or "club",
                 club_players=c_players,
                 club_preview_dir=c_preview_dir,
                 kit_mode=args.kit_mode,
                 output_name="_preview_core15.png",
+                face_mode=args.face_mode,
+                club_display_name=c_disp,
             )
 
     # Temporaeren Job-Ordner aufraeumen
