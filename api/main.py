@@ -683,7 +683,7 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
         run_job_py = Path(paths_cfg["engine_run_py"])
         scene_map = Path(paths_cfg["scene_map_json"])
         
-        actions_dir = Path(paths_cfg.get("actions_assets_dir", BASE_DIR / "assets" / "actions"))
+        actions_dir = Path(paths_cfg.get("actions_output_dir") or paths_cfg.get("actions_assets_dir") or (BASE_DIR / "assets" / "actions"))
         force_blender = os.environ.get("OVERTURBO_FORCE", "0") == "1"
         action_files = list(action_out.glob("*.json"))
 

@@ -1555,16 +1555,35 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     entity_segments: dict[str, list[dict[str, Any]]] = {}
     event_times: dict[str, float] = {}
 
+    project_root_dir = Path(paths_cfg.get("project_root") or Path(__file__).resolve().parent.parent.parent)
+    leagues_dir = project_root_dir / "leagues"
+
     for entity in entities:
         entity_id = require(entity, "entity_id", "timeline.entity")
         player_id = require(entity, "player_id", "timeline.entity")
-        
-        player_cfg_path = players_dir / f"{player_id}.json"
-        if not player_cfg_path.exists():
-            matches = list(players_dir.glob(f"**/{player_id}.json"))
-            if matches:
-                player_cfg_path = matches[0]
-        player_cfg = load_json(player_cfg_path) if player_cfg_path.exists() else {}
+        entity_club_id = str(entity.get("club_id") or "").strip()
+
+        player_cfg_path: Path | None = None
+        if leagues_dir.is_dir():
+            if entity_club_id:
+                ssot_matches = sorted(leagues_dir.glob(f"*/{entity_club_id}/configs/players/{player_id}.json"))
+                if ssot_matches:
+                    player_cfg_path = ssot_matches[0]
+            if player_cfg_path is None:
+                ssot_any = sorted(leagues_dir.glob(f"*/*/configs/players/{player_id}.json"))
+                if ssot_any:
+                    player_cfg_path = ssot_any[0]
+        if player_cfg_path is None:
+            cand_club = (players_dir / entity_club_id / f"{player_id}.json") if entity_club_id else None
+            if cand_club and cand_club.exists():
+                player_cfg_path = cand_club
+            elif (players_dir / f"{player_id}.json").exists():
+                player_cfg_path = players_dir / f"{player_id}.json"
+            else:
+                matches = sorted(players_dir.glob(f"**/{player_id}.json"))
+                if matches:
+                    player_cfg_path = matches[0]
+        player_cfg = load_json(player_cfg_path) if (player_cfg_path and player_cfg_path.exists()) else {}
 
         if not entity.get("actions"):
             raise ValueError(f"Entity '{entity_id}' is missing inline 'actions' in timeline.")

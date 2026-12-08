@@ -12,8 +12,43 @@ from typing import Any, Dict, List
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))  # Project root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))         # engine/
-from config.path_resolver import load_paths_config
+from config.path_resolver import load_paths_config, normalize_face_mode
 from pipeline.core.common import require, resolve_action_path
+
+
+def resolve_ssot_player_cfg_path(
+    project_root: Path,
+    players_dir: Path,
+    player_id: str,
+    club_id: str = "",
+) -> Path:
+    """
+    Resolves player JSON preferring SSOT `leagues/**/<club_id>/configs/players/<player_id>.json`
+    before falling back to legacy `config/players/`.
+    """
+    pid = str(player_id or "").strip()
+    cid = str(club_id or "").strip()
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        if cid:
+            exact = sorted(leagues_dir.glob(f"*/{cid}/configs/players/{pid}.json"))
+            if exact:
+                return exact[0]
+        any_league = sorted(leagues_dir.glob(f"*/*/configs/players/{pid}.json"))
+        if any_league:
+            return any_league[0]
+
+    if cid:
+        cand_club = players_dir / cid / f"{pid}.json"
+        if cand_club.is_file():
+            return cand_club
+    direct = players_dir / f"{pid}.json"
+    if direct.is_file():
+        return direct
+    matches = sorted(players_dir.glob(f"**/{pid}.json"))
+    if matches:
+        return matches[0]
+    return direct
 
 
 def load_json(path: Path) -> Dict[str, Any]:
@@ -65,6 +100,7 @@ def build_action_job(
     timeline_id: str,
     sequence_index: int,
     entities: List[Dict[str, Any]],
+    face_mode: str | None = None,
 ) -> Dict[str, Any]:
     """
     Builds a SLIM action render job.
@@ -92,6 +128,7 @@ def build_action_job(
     job["out_name"] = out_name
     job["key"] = "action"
     job["action_name"] = blender_action
+    job["face_mode"] = normalize_face_mode(face_mode)
 
     # NEU: Sammle exakt die Kameras, die dieser Spieler für diese Action in der Timeline wirklich braucht!
     needed_views = set()
@@ -119,6 +156,7 @@ def main() -> int:
     ap.add_argument("--timeline", required=True, help="Path to timeline json")
     ap.add_argument("--paths", required=True, help="Path to paths_config.json")
     ap.add_argument("--out_dir", required=True, help="Directory for generated action jobs")
+    ap.add_argument("--face-mode", choices=["photo", "stylized"], default=None, help="Gesichts- & Dual-Cache-Modus")
     args = ap.parse_args()
 
     timeline_path = Path(args.timeline)
@@ -131,8 +169,10 @@ def main() -> int:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from config.path_resolver import load_paths_config
-    paths_cfg = load_paths_config(paths_path)
+    paths_cfg = load_paths_config(paths_path, face_mode=args.face_mode)
+    eff_face_mode = normalize_face_mode(args.face_mode or paths_cfg.get("face_mode"))
 
+    project_root = Path(paths_cfg.get("project_root") or Path(__file__).resolve().parents[2])
     players_dir = Path(require(paths_cfg, "players_dir", "paths_config"))
     actions_dir = Path(require(paths_cfg, "actions_dir", "paths_config"))
 
@@ -149,11 +189,13 @@ def main() -> int:
             continue
 
         player_id = require(entity, "player_id", "timeline.entity")
-        player_cfg_path = players_dir / f"{player_id}.json"
-        if not player_cfg_path.exists():
-            matches = list(players_dir.glob(f"**/{player_id}.json"))
-            if matches:
-                player_cfg_path = matches[0]
+        entity_club_id = str(entity.get("club_id") or "").strip()
+        player_cfg_path = resolve_ssot_player_cfg_path(
+            project_root=project_root,
+            players_dir=players_dir,
+            player_id=player_id,
+            club_id=entity_club_id,
+        )
         
         if player_cfg_path.exists():
             player_cfg = load_json(player_cfg_path)
@@ -185,6 +227,7 @@ def main() -> int:
                 timeline_id=timeline_id,
                 sequence_index=idx,
                 entities=entities,
+                face_mode=eff_face_mode,
             )
 
             out_path = out_dir / f"{action_job['out_name']}.json"

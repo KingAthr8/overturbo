@@ -145,27 +145,36 @@ def resolve_player_full_name(
     if pid in KNOWN_PLAYER_NAMES:
         return KNOWN_PLAYER_NAMES[pid]
     if base_dir and club_id:
-        club_file = base_dir / "config" / "clubs" / f"{club_id}.json"
-        if club_file.exists():
-            try:
-                with open(club_file, "r", encoding="utf-8-sig") as f:
-                    cdata = json.load(f)
-                names_map = cdata.get("player_names") or cdata.get("display_names") or {}
-                if pid in names_map:
-                    return str(names_map[pid]).upper()
-            except Exception:
-                pass
-        p_file = base_dir / "config" / "players" / club_id / f"{pid}.json"
-        if p_file.exists():
-            try:
-                with open(p_file, "r", encoding="utf-8-sig") as f:
-                    pdata = json.load(f)
-                if "full_name" in pdata:
-                    return str(pdata["full_name"]).upper()
-                if "display_name" in pdata:
-                    return str(pdata["display_name"]).upper()
-            except Exception:
-                pass
+        leagues_dir = base_dir / "leagues"
+        club_candidates = []
+        player_candidates = []
+        if leagues_dir.is_dir():
+            club_candidates.extend(sorted(leagues_dir.glob(f"*/{club_id}/configs/club.json")))
+            player_candidates.extend(sorted(leagues_dir.glob(f"*/{club_id}/configs/players/{pid}.json")))
+        club_candidates.append(base_dir / "config" / "clubs" / f"{club_id}.json")
+        player_candidates.append(base_dir / "config" / "players" / club_id / f"{pid}.json")
+
+        for club_file in club_candidates:
+            if club_file.exists():
+                try:
+                    with open(club_file, "r", encoding="utf-8-sig") as f:
+                        cdata = json.load(f)
+                    names_map = cdata.get("player_names") or cdata.get("display_names") or {}
+                    if pid in names_map:
+                        return str(names_map[pid]).upper()
+                except Exception:
+                    pass
+        for p_file in player_candidates:
+            if p_file.exists():
+                try:
+                    with open(p_file, "r", encoding="utf-8-sig") as f:
+                        pdata = json.load(f)
+                    if pdata.get("full_name"):
+                        return str(pdata["full_name"]).upper()
+                    if pdata.get("display_name"):
+                        return str(pdata["display_name"]).upper()
+                except Exception:
+                    pass
     return pid.replace("_", " ").upper()
 
 

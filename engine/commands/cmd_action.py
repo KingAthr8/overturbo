@@ -428,15 +428,34 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
 
     force_render = bool(job_cfg.get("force", False)) or os.environ.get("OVERTURBO_FORCE", "0") == "1"
 
-    # SSOT overlay from leagues/**/<club>/configs/players/<player>.json if present
+    # Authoritative SSOT overlay from leagues/**/<club>/configs/players/<player>.json
+    # (prevents cross-club player_id collisions and ensures latest Picker/SSOT fields always win)
     if club_id:
-        for ssot_p in Path(project_root).glob(f"leagues/**/{club_id}/configs/players/{player_id}.json"):
+        for ssot_p in sorted(Path(project_root).glob(f"leagues/**/{club_id}/configs/players/{player_id}.json")):
             if ssot_p.is_file():
                 try:
                     ssot_player = read_json(str(ssot_p))
-                    for k in ("face_archetype", "boot_color"):
-                        if ssot_player.get(k) and not player.get(k):
-                            player[k] = ssot_player[k]
+                    if isinstance(ssot_player, dict):
+                        player = {**player, **ssot_player}
+                except Exception:
+                    pass
+                break
+        # Also ensure club_obj comes authoritatively from leagues/**/<club>/configs/club.json if present
+        for ssot_c in sorted(Path(project_root).glob(f"leagues/**/{club_id}/configs/club.json")):
+            if ssot_c.is_file():
+                try:
+                    ssot_club = read_json(str(ssot_c))
+                    if isinstance(ssot_club, dict):
+                        club_obj = {**club_obj, **ssot_club}
+                        clubs[club_id] = club_obj
+                        clubs[club_id.lower()] = club_obj
+                        club_captain = str(
+                            club_obj.get("captain")
+                            or (club_obj.get("roster") or {}).get("captain")
+                            or ""
+                        ).strip().lower()
+                        if is_captain_job is None and club_captain:
+                            is_captain = player_id.lower() == club_captain
                 except Exception:
                     pass
                 break
@@ -527,10 +546,13 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
         action_cfg = read_json(action_path)
         rig_name = (action_cfg.get("rig_obj") or "").strip() or None
         single_job_view = {**job_cfg, "action_id": action_id}
+        views_by_action = job_cfg.get("views_by_action")
+        if isinstance(views_by_action, dict) and views_by_action.get(action_id):
+            single_job_view["views"] = views_by_action[action_id]
         action_name = resolve_action_name(single_job_view, action_cfg)
 
         fps, frame_start, frame_end = resolve_action_timing(action_cfg)
-        cameras = resolve_cameras(job_cfg, scene_cfg, action_cfg=action_cfg)
+        cameras = resolve_cameras(single_job_view, scene_cfg, action_cfg=action_cfg)
 
         effective_kit = kit_id or "home"
         if club_id:

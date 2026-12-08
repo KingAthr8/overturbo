@@ -134,29 +134,33 @@ def _png_pattern(
     club_id: str = "",
     kit_id: str = "",
 ) -> str:
-    # 1. Neue saubere Struktur mit Kit: assets/actions/<club_id>/<kit_id>/<player_id>/<action_id>/<view>/0001.png
+    is_stylized_cache = action_out_dir.name == "actions_stylized"
+    project_root = (
+        action_out_dir.parent.parent
+        if action_out_dir.name in ("actions", "actions_stylized")
+        else Path(__file__).resolve().parents[3]
+    )
+    search_bases = (action_out_dir,) if is_stylized_cache else (action_out_dir, project_root / "assets" / "actions")
+
+    # 1. Neue saubere Struktur mit Kit: assets/actions[_stylized]/<club_id>/<kit_id>/<player_id>/<action_id>/<view>/0001.webp
     if club_id and kit_id:
         if kit_id in ("gk", "gk_home", "gk_away"):
             fallback_order = (kit_id, "gk_away", "gk_home", "gk")
         else:
             fallback_order = (kit_id, "away", "home", "gk_away", "gk_home", "gk")
         kit_candidates = list(dict.fromkeys(k for k in fallback_order if k))
-        project_root = action_out_dir.parent.parent if action_out_dir.name == "actions" else Path(__file__).resolve().parents[3]
         for cand in kit_candidates:
-            for base in (action_out_dir, project_root / "assets" / "actions"):
+            for base in search_bases:
                 p_kit = base / club_id / cand / player_id / action_id / view
                 if p_kit.exists() and (any(p_kit.glob("*.webp")) or any(p_kit.glob("*.png"))):
                     return _pattern_for_dir(p_kit)
 
-    # 2. Struktur mit club_id ohne kit_id: assets/actions/<club_id>/<player_id>/<action_id>/<view>/0001.png
+    # 2. Struktur mit club_id ohne kit_id: assets/actions[_stylized]/<club_id>/<player_id>/<action_id>/<view>/0001.webp
     if club_id:
-        p_club = action_out_dir / club_id / player_id / action_id / view
-        if p_club.exists():
-            return _pattern_for_dir(p_club)
-        project_root = action_out_dir.parent.parent if action_out_dir.name == "actions" else Path(__file__).resolve().parents[3]
-        p_club2 = project_root / "assets" / "actions" / club_id / player_id / action_id / view
-        if p_club2.exists():
-            return _pattern_for_dir(p_club2)
+        for base in search_bases:
+            p_club = base / club_id / player_id / action_id / view
+            if p_club.exists():
+                return _pattern_for_dir(p_club)
     
     # 3. Flache Struktur: assets/actions/<player_id>/<action_id>/<view>/0001.png
     if (action_out_dir / player_id / action_id / view).exists():

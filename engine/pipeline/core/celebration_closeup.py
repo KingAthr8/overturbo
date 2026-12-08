@@ -52,7 +52,14 @@ def resolve_club_palette(club_id: str, project_root: Path) -> Dict[str, Any]:
     secondary_hex = "#FFFFFF"
     display_name = clean.replace("_", " ").upper()
 
-    cfile = project_root / "config" / "clubs" / f"{clean}.json"
+    cfile: Optional[Path] = None
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        ssot_matches = sorted(leagues_dir.glob(f"*/{clean}/configs/club.json"))
+        if ssot_matches:
+            cfile = ssot_matches[0]
+    if cfile is None:
+        cfile = project_root / "config" / "clubs" / f"{clean}.json"
     if cfile.is_file():
         try:
             data = json.loads(cfile.read_text(encoding="utf-8-sig"))
@@ -137,6 +144,7 @@ def resolve_scorer_closeup_sprite(
     kit_id: str,
     player_id: str,
     preferred_actions: Tuple[str, ...] = ("silly_jump_celebrate", "celebrate", "raise_arms"),
+    actions_root: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Auto-detects the best frontal celebration sprite sequence for a scorer:
@@ -144,8 +152,8 @@ def resolve_scorer_closeup_sprite(
       2. Falls back cleanly to `CAM_front` if `CAM_closeup` is not yet rendered.
       3. Checks requested kit first, then other non-GK kits for the same club/player.
     """
-    actions_root = assets_root / "actions"
-    club_dir = actions_root / str(club_id)
+    eff_actions_root = Path(actions_root) if actions_root is not None else (assets_root / "actions")
+    club_dir = eff_actions_root / str(club_id)
 
     kits_to_try: List[str] = []
     if kit_id:
@@ -997,8 +1005,12 @@ def apply_celebration_closeup_postpass(
     scorer_id = str(cc_cfg.get("scorer_id") or "fuehrich")
     badge_mode = str(cc_cfg.get("badge_mode") or "stylized")
 
-    # 1. Resolve Scorer Sprite (CAM_closeup slot -> CAM_front fallback)
-    sprite_info = resolve_scorer_closeup_sprite(assets_root, club_id, kit_id, scorer_id)
+    # 1. Resolve Scorer Sprite (CAM_closeup slot -> CAM_front fallback, respecting Dual-Cache face_mode)
+    from config.path_resolver import resolve_actions_output_dir
+    eff_actions_root = resolve_actions_output_dir(paths, face_mode=job.get("face_mode"))
+    sprite_info = resolve_scorer_closeup_sprite(
+        assets_root, club_id, kit_id, scorer_id, actions_root=eff_actions_root
+    )
     if sprite_info is None:
         print(f"[Closeup] WARN: Kein Frontal-Jubel-Sprite für '{club_id}/{kit_id}/{scorer_id}' gefunden -> übersprungen.", flush=True)
         return {"applied": False, "reason": "missing_sprite"}

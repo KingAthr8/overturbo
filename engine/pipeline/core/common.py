@@ -85,13 +85,15 @@ def _normalize_club_lookup_key(value: str) -> str:
 
 
 def _get_club_name_index(assets_root: Path) -> dict[str, str]:
-    """Erstellt einen gecachten Index von normalisierten display_name/club_id auf kanonische club_id."""
-    clubs_dir = assets_root.parent / "config" / "clubs"
+    """Erstellt einen gecachten Index von normalisierten display_name/club_id auf kanonische club_id (SSOT leagues/ + config/clubs/)."""
+    project_root = assets_root.parent
+    clubs_dir = project_root / "config" / "clubs"
     if not clubs_dir.is_dir():
-        fallback_dir = Path(__file__).resolve().parents[3] / "config" / "clubs"
-        if fallback_dir.is_dir():
-            clubs_dir = fallback_dir
-    cache_key = clubs_dir.resolve()
+        fallback_root = Path(__file__).resolve().parents[3]
+        if (fallback_root / "config" / "clubs").is_dir() or (fallback_root / "leagues").is_dir():
+            project_root = fallback_root
+            clubs_dir = project_root / "config" / "clubs"
+    cache_key = project_root.resolve()
     cached = _CLUB_NAME_INDEX_CACHE.get(cache_key)
     if cached is not None:
         return cached
@@ -109,6 +111,22 @@ def _get_club_name_index(assets_root: Path) -> dict[str, str]:
                 pass
             index[_normalize_club_lookup_key(cid)] = cid
             index[_normalize_club_lookup_key(cfg_file.stem)] = cid
+            if disp:
+                index[_normalize_club_lookup_key(disp)] = cid
+
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        for cfg_file in sorted(leagues_dir.glob("*/*/configs/club.json")):
+            cid = cfg_file.parent.parent.name
+            disp = ""
+            try:
+                data = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
+                cid = str(data.get("club_id") or cid).strip()
+                disp = str(data.get("display_name") or "").strip()
+            except Exception:
+                pass
+            index[_normalize_club_lookup_key(cid)] = cid
+            index[_normalize_club_lookup_key(cfg_file.parent.parent.name)] = cid
             if disp:
                 index[_normalize_club_lookup_key(disp)] = cid
 

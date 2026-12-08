@@ -391,34 +391,44 @@ def load_dir_map(dir_path: str, id_key: str) -> Dict[str, Any]:
                 except ValueError as e:
                     print(f"[WARNING] Skipping file {fn}: {e}", flush=True)
 
-    # 2. Check leagues/ directory for additional or primary clubs/players
+    # 2. Check leagues/ directory for authoritative SSOT clubs/players (takes precedence over legacy config/)
     leagues_dir = Path(__file__).resolve().parents[2] / "leagues"
     if not leagues_dir.exists():
         leagues_dir = Path("leagues").resolve()
 
     if leagues_dir.exists():
         if id_key in ("player_id", "player_ident", "player"):
-            for p_file in leagues_dir.rglob("*.json"):
+            for p_file in sorted(leagues_dir.rglob("*.json")):
                 if p_file.name == "club.json" or "players" not in p_file.parts:
                     continue
                 try:
                     cfg = read_json(str(p_file))
                     if isinstance(cfg, dict):
                         pid = str(cfg.get("player_id", p_file.stem))
-                        if pid not in out:
-                            out[pid] = cfg
-                            out[pid.lower()] = cfg
+                        # Infer club_id from leagues/<league>/<club_id>/configs/players/<pid>.json if missing
+                        if not cfg.get("club_id") and len(p_file.parts) >= 4:
+                            try:
+                                players_idx = p_file.parts.index("players")
+                                if players_idx >= 2 and p_file.parts[players_idx - 1] == "configs":
+                                    cfg["club_id"] = p_file.parts[players_idx - 2]
+                            except ValueError:
+                                pass
+                        existing = out.get(pid) or out.get(pid.lower())
+                        merged = {**existing, **cfg} if isinstance(existing, dict) else cfg
+                        out[pid] = merged
+                        out[pid.lower()] = merged
                 except Exception:
                     pass
         elif id_key in ("club_id", "club"):
-            for c_file in leagues_dir.rglob("club.json"):
+            for c_file in sorted(leagues_dir.rglob("club.json")):
                 try:
                     cfg = read_json(str(c_file))
                     if isinstance(cfg, dict):
                         cid = str(cfg.get("club_id", c_file.parent.parent.name))
-                        if cid not in out:
-                            out[cid] = cfg
-                            out[cid.lower()] = cfg
+                        existing = out.get(cid) or out.get(cid.lower())
+                        merged = {**existing, **cfg} if isinstance(existing, dict) else cfg
+                        out[cid] = merged
+                        out[cid.lower()] = merged
                 except Exception:
                     pass
 

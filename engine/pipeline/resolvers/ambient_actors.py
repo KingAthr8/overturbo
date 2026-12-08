@@ -54,25 +54,65 @@ def _get_ready_outfield_players(
     role: str = "attacker"
 ) -> List[Tuple[str, str, str]]:
     """
-    Ermittelt verfuegbare, fertig vorgerenderte Feldspieler aus assets/actions.
-    Beachtet bevorzugtes Kit und den 'away'-Fallback.
+    Ermittelt verfuegbare Feldspieler fuer Ambient-Slots:
+      1. Bevorzugt bereits vorgerenderte Sprites im aktiven Dual-Cache (`actions_stylized` bzw. `actions`).
+      2. Nutzt SSOT-Kaderdaten aus `leagues/**/<club_id>/configs/{club.json,players/*.json}` (Prioritaet: core_15),
+         damit auf einem frischen Colab-Cache echte Club-Spieler statt Dummy-IDs (`ambient_defender_1`) gespawnt werden.
+      3. Nur wenn weder vorgerenderte Sprites noch SSOT-Spieler fuer `club_id` existieren, greift der Legacy-Fallback.
     Gibt (player_id, resolved_club, resolved_kit) zurueck.
-    Sortiert Spieler nach ihrer taktischen Rolle (Defenders fuer defender, Attackers fuer attacker).
     """
-    actions_root = project_root / "assets" / "actions"
-    club_actions_dir = actions_root / club_id
-    club_json = project_root / "config" / "clubs" / f"{club_id}.json"
+    from config.path_resolver import normalize_face_mode
+
+    face_mode = normalize_face_mode(None)
+    actions_subdir = "actions_stylized" if face_mode == "stylized" else "actions"
+    actions_root = project_root / "assets" / actions_subdir
+
+    # SSOT club.json lookup (leagues/ first, then config/clubs/)
+    club_json: Optional[Path] = None
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        ssot_clubs = sorted(leagues_dir.glob(f"*/{club_id}/configs/club.json"))
+        if ssot_clubs:
+            club_json = ssot_clubs[0]
+    if club_json is None:
+        legacy_club = project_root / "config" / "clubs" / f"{club_id}.json"
+        if legacy_club.is_file():
+            club_json = legacy_club
 
     roster_role_order: List[str] = []
-    if club_json.is_file():
+    known_gks = {"hein", "bredlow", "schlager", "kolke", "kobel", "neuer", "flekken", "hradecky", "blaswich"}
+    if club_json is not None and club_json.is_file():
         try:
             with open(club_json, "r", encoding="utf-8-sig") as f:
                 cdata = json.load(f)
-                roster = cdata.get("roster", {})
+                roster = cdata.get("roster") or {}
+                squad = cdata.get("squad") or {}
+                for gk_key in ("gk",):
+                    if squad.get(gk_key):
+                        known_gks.add(str(squad[gk_key]).strip().lower())
+                    if roster.get(gk_key):
+                        known_gks.add(str(roster[gk_key]).strip().lower())
+                for g in (roster.get("match_squad_gk") or []) + (roster.get("goalkeepers") or []):
+                    if g:
+                        known_gks.add(str(g).strip().lower())
+
                 if role == "defender":
-                    roster_role_order = roster.get("defenders", []) + roster.get("midfielders", []) + roster.get("field_players", [])
+                    raw_order = (
+                        list(squad.get("defense") or [])
+                        + list(roster.get("defenders") or [])
+                        + list(squad.get("midfield") or [])
+                        + list(roster.get("midfielders") or [])
+                        + list(roster.get("field_players") or [])
+                    )
                 else:
-                    roster_role_order = roster.get("attackers", []) + roster.get("midfielders", []) + roster.get("field_players", [])
+                    raw_order = (
+                        list(squad.get("attack") or [])
+                        + list(roster.get("attackers") or [])
+                        + list(squad.get("midfield") or [])
+                        + list(roster.get("midfielders") or [])
+                        + list(roster.get("field_players") or [])
+                    )
+                roster_role_order = list(dict.fromkeys(str(p).strip() for p in raw_order if p))
         except Exception:
             pass
 
@@ -81,41 +121,75 @@ def _get_ready_outfield_players(
     def _scan_kit_dir(c_id: str, kit_name: str):
         kdir = actions_root / c_id / kit_name
         if kdir.is_dir():
-            for pdir in kdir.iterdir():
+            for pdir in sorted(kdir.iterdir()):
                 if pdir.is_dir() and (pdir / "idle").is_dir():
                     pid = pdir.name
-                    # Filter out goalkeepers if known
-                    if pid.startswith("gk_") or pid in ("hein", "bredlow", "schlager", "kolke", "kobel", "neuer"):
+                    if pid.startswith("gk_") or pid.lower() in known_gks:
                         continue
                     if pid not in found_players:
                         found_players[pid] = (c_id, kit_name)
 
-    # 1. Preferred club and kit
+    # 1. Preferred club and kit (already rendered in active Dual-Cache)
     if preferred_kit:
         _scan_kit_dir(club_id, preferred_kit)
-    # 2. Away fallback
+    # 2. Away / Home fallbacks for the SAME club
     _scan_kit_dir(club_id, "away")
-    # 3. Home fallback
     _scan_kit_dir(club_id, "home")
 
-    # If club has no ready actions on disk, fallback to known clubs (werder_bremen, vfb_stuttgart)
+    # 3. SSOT configured outfield players for `club_id` (core_15 prioritized first)
+    #    Ensures fresh Colab/stylized runs spawn real configured squad players instead of dummy IDs!
+    ssot_kit = preferred_kit or "home"
+    cached_pids = set(found_players.keys())
+    core15_set: set[str] = set()
+    if leagues_dir.is_dir():
+        ssot_pdirs = sorted(leagues_dir.glob(f"*/{club_id}/configs/players"))
+        core15_pids: List[str] = []
+        other_pids: List[str] = []
+        for pdir in ssot_pdirs:
+            for pf in sorted(pdir.glob("*.json")):
+                pid = pf.stem
+                if pid.startswith("gk_") or pid.lower() in known_gks:
+                    continue
+                try:
+                    pcfg = json.loads(pf.read_text(encoding="utf-8-sig"))
+                    prole = str(pcfg.get("role") or pcfg.get("position") or "").strip().lower()
+                    if prole in ("gk", "keeper", "goalkeeper", "tw", "torwart"):
+                        known_gks.add(pid.lower())
+                        continue
+                    if str(pcfg.get("render_tier") or "").strip().lower() == "core_15":
+                        core15_pids.append(pid)
+                        core15_set.add(pid)
+                    else:
+                        other_pids.append(pid)
+                except Exception:
+                    other_pids.append(pid)
+        for pid in core15_pids + other_pids:
+            if pid not in found_players:
+                found_players[pid] = (club_id, ssot_kit)
+
+    # 4. Legacy fallback ONLY if club has neither rendered sprites nor SSOT player configs
     if not found_players:
         for fallback_club in ("vfb_stuttgart", "werder_bremen"):
             _scan_kit_dir(fallback_club, "away")
             _scan_kit_dir(fallback_club, "home")
 
-    # Order candidates by tactical role preferences
-    ordered: List[Tuple[str, str, str]] = []
-    for pid in roster_role_order:
-        if pid in found_players:
-            c_id, k_id = found_players[pid]
-            if (pid, c_id, k_id) not in ordered:
-                ordered.append((pid, c_id, k_id))
-
-    # Add remaining found players
-    for pid, (c_id, k_id) in found_players.items():
-        if (pid, c_id, k_id) not in ordered:
-            ordered.append((pid, c_id, k_id))
+    # Order candidates: cached on disk first, then core_15 SSOT players, then remaining;
+    # within each priority tier, honor tactical roster_role_order.
+    role_rank = {pid: idx for idx, pid in enumerate(roster_role_order)}
+    fallback_rank = len(roster_role_order) + 1000
+    ordered_pids = sorted(
+        found_players.keys(),
+        key=lambda pid: (
+            0 if pid in cached_pids else 1,
+            0 if pid in core15_set else 1,
+            role_rank.get(pid, fallback_rank),
+            pid,
+        ),
+    )
+    ordered: List[Tuple[str, str, str]] = [
+        (pid, found_players[pid][0], found_players[pid][1])
+        for pid in ordered_pids
+    ]
 
     return ordered
 

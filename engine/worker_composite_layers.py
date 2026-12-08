@@ -148,16 +148,33 @@ def resolve_club_stadium_colors(
         return safe_club, prim, sec
 
     clubs_dir = _resolve_clubs_dir(paths)
-    club_file = clubs_dir / f"{safe_club}.json"
-    if not club_file.is_file() and clubs_dir.is_dir():
-        for cand in sorted(clubs_dir.glob("*.json")):
-            stem_norm = cand.stem.lower()
-            if safe_club in stem_norm or stem_norm in safe_club:
-                club_file = cand
-                safe_club = stem_norm
-                break
+    proj_root = Path(paths.get("project_root") or Path(__file__).resolve().parent.parent)
+    leagues_dir = proj_root / "leagues"
 
-    if club_file.is_file():
+    club_file: Optional[Path] = None
+    if leagues_dir.is_dir():
+        ssot_exact = sorted(leagues_dir.glob(f"*/{safe_club}/configs/club.json"))
+        if ssot_exact:
+            club_file = ssot_exact[0]
+        else:
+            for cand in sorted(leagues_dir.glob("*/*/configs/club.json")):
+                stem_norm = cand.parent.parent.name.lower()
+                if safe_club in stem_norm or stem_norm in safe_club:
+                    club_file = cand
+                    safe_club = stem_norm
+                    break
+
+    if club_file is None:
+        club_file = clubs_dir / f"{safe_club}.json"
+        if not club_file.is_file() and clubs_dir.is_dir():
+            for cand in sorted(clubs_dir.glob("*.json")):
+                stem_norm = cand.stem.lower()
+                if safe_club in stem_norm or stem_norm in safe_club:
+                    club_file = cand
+                    safe_club = stem_norm
+                    break
+
+    if club_file and club_file.is_file():
         try:
             club_cfg = load_json(str(club_file))
             sc = club_cfg.get("stadium_colors")
