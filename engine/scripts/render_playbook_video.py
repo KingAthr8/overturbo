@@ -65,11 +65,15 @@ from engine.scripts.batch_prerender_squad import build_blender_worker_command
 
 
 def _collect_input_jsons(input_path: Path) -> List[Path]:
-    """Returns sorted list of Playbook JSON files from a single file or directory."""
+    """Returns sorted list of Playbook JSON files from a single file or directory.
+
+    When scanning a directory, non-playbook JSONs (e.g. player preview configs without
+    a 'playbook_type' key) are skipped gracefully instead of aborting the batch.
+    """
     if input_path.is_file():
         return [input_path]
     if input_path.is_dir():
-        return sorted(
+        candidates = sorted(
             p
             for p in input_path.iterdir()
             if p.is_file()
@@ -77,6 +81,17 @@ def _collect_input_jsons(input_path: Path) -> List[Path]:
             and not p.name.startswith(".")
             and not p.name.startswith("_")
         )
+        playbooks: List[Path] = []
+        for p in candidates:
+            try:
+                data = json.loads(p.read_text(encoding="utf-8-sig"))
+                if isinstance(data, dict) and data.get("playbook_type"):
+                    playbooks.append(p)
+                else:
+                    print(f"[SKIP] '{p.name}' ist kein Playbook (kein 'playbook_type') — übersprungen.", flush=True)
+            except Exception as exc:
+                print(f"[SKIP] '{p.name}' konnte nicht als JSON gelesen werden ({exc}) — übersprungen.", flush=True)
+        return playbooks
     raise FileNotFoundError(f"Input path not found: {input_path}")
 
 

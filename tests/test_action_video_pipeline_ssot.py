@@ -202,3 +202,14 @@ def test_group_action_jobs_and_leverkusen_demo_dry_run():
         "assets/badges/stylized/bayer_leverkusen.png" in str(layer.get("png") or "")
         for layer in comp_job.get("layers", [])
     )
+
+
+def test_collect_input_jsons_skips_non_playbook_files_in_dir(tmp_path: Path):
+    """Directory scan skips player/preview JSONs lacking 'playbook_type' instead of crashing."""
+    from engine.scripts.render_playbook_video import _collect_input_jsons
+
+    (tmp_path / "andrich.json").write_text(json.dumps({"player_id": "andrich", "club_id": "bayer_leverkusen"}), encoding="utf-8")
+    (tmp_path / "demo_action.json").write_text(json.dumps({"playbook_type": "freekick", "out_name": "demo"}), encoding="utf-8")
+
+    found = _collect_input_jsons(tmp_path)
+    assert [p.name for p in found] == ["demo_action.json"]
