@@ -64,11 +64,54 @@ from engine.pipeline.timeline_to_action import resolve_ssot_player_cfg_path
 from engine.scripts.batch_prerender_squad import build_blender_worker_command
 
 
-def _collect_input_jsons(input_path: Path) -> List[Path]:
-    """Returns sorted list of Playbook JSON files from a single file or directory.
+def compile_input_to_playbook(
+    input_path: Path,
+    project_root: Path = PROJECT_ROOT,
+) -> Tuple[Dict[str, Any], str]:
+    """
+    Loads an input JSON and supports BOTH:
+      1. Direct Playbook JSONs (`playbook_type` present).
+      2. MatchEventPayload / Scenario JSONs (`event_type` present, e.g. `config/scenarios/*.json`,
+         Sportmonks/StatsBomb/Live-Spotter exports) — automatically compiled via `event_ingest`.
+    Returns `(playbook_dict, source_kind)` where `source_kind` is `'playbook'` or `'match_event'`.
+    """
+    raw = json.loads(input_path.read_text(encoding="utf-8-sig"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"Input JSON must be a JSON object: {input_path}")
 
-    When scanning a directory, non-playbook JSONs (e.g. player preview configs without
-    a 'playbook_type' key) are skipped gracefully instead of aborting the batch.
+    if raw.get("playbook_type"):
+        return raw, "playbook"
+
+    if raw.get("event_type"):
+        from engine.pipeline.core.event_ingest import (
+            MatchEventPayload,
+            convert_match_event_to_playbook,
+        )
+
+        payload = MatchEventPayload(**raw)
+        pb_dict = convert_match_event_to_playbook(payload, project_root=project_root)
+        if not pb_dict.get("out_name"):
+            pb_dict["out_name"] = str(raw.get("scenario_id") or raw.get("out_name") or input_path.stem)
+        elif raw.get("scenario_id") and pb_dict.get("out_name") in (
+            "open_play_demo",
+            "freekick_demo",
+            "penalty_demo",
+            "corner_demo",
+            "finesse_demo",
+        ):
+            pb_dict["out_name"] = str(raw["scenario_id"])
+        return pb_dict, "match_event"
+
+    raise ValueError(
+        f"Unbekanntes JSON-Format in '{input_path.name}': weder 'playbook_type' noch 'event_type' gefunden."
+    )
+
+
+def _collect_input_jsons(input_path: Path) -> List[Path]:
+    """Returns sorted list of Playbook or MatchEvent JSON files from a single file or directory.
+
+    When scanning a directory, non-video JSONs (e.g. player preview configs lacking both
+    'playbook_type' and 'event_type') are skipped gracefully instead of aborting the batch.
     """
     if input_path.is_file():
         return [input_path]
@@ -85,10 +128,13 @@ def _collect_input_jsons(input_path: Path) -> List[Path]:
         for p in candidates:
             try:
                 data = json.loads(p.read_text(encoding="utf-8-sig"))
-                if isinstance(data, dict) and data.get("playbook_type"):
+                if isinstance(data, dict) and (data.get("playbook_type") or data.get("event_type")):
                     playbooks.append(p)
                 else:
-                    print(f"[SKIP] '{p.name}' ist kein Playbook (kein 'playbook_type') — übersprungen.", flush=True)
+                    print(
+                        f"[SKIP] '{p.name}' ist weder Playbook noch MatchEvent (kein 'playbook_type'/'event_type') — übersprungen.",
+                        flush=True,
+                    )
             except Exception as exc:
                 print(f"[SKIP] '{p.name}' konnte nicht als JSON gelesen werden ({exc}) — übersprungen.", flush=True)
         return playbooks
@@ -348,14 +394,36 @@ def process_playbook_file(
     print(f"  Badge-Mode:  {badge_mode} | GPU-Backend: {gpu_backend} | Workers: {workers}", flush=True)
     print("=" * 78, flush=True)
 
-    # ── Stage 1: Playbook -> Timeline ─────────────────────────────────────────
+    # ── Stage 0/1: MatchEvent (optional) -> Playbook -> Timeline ──────────────
+    prev_face_env = os.environ.get("OVERTURBO_FACE_MODE")
+    os.environ["OVERTURBO_FACE_MODE"] = eff_face_mode
+    try:
+        compiled_pb, source_kind = compile_input_to_playbook(playbook_path, project_root=PROJECT_ROOT)
+    finally:
+        if prev_face_env is None:
+            os.environ.pop("OVERTURBO_FACE_MODE", None)
+        else:
+            os.environ["OVERTURBO_FACE_MODE"] = prev_face_env
+
+    effective_playbook_path = playbook_path
+    if source_kind == "match_event":
+        effective_playbook_path = work_dir / f"{playbook_path.stem}_compiled_playbook.json"
+        effective_playbook_path.write_text(
+            json.dumps(compiled_pb, indent=2, ensure_ascii=False), encoding="utf-8"
+        )
+        print(
+            f"[0/4] MatchEventPayload ('{compiled_pb.get('playbook_type')}') -> Playbook kompiliert: "
+            f"{effective_playbook_path.name}",
+            flush=True,
+        )
+
     print("[1/4] Playbook -> Timeline...", flush=True)
     _run_subprocess(
         [
             py_exe,
             str(PROJECT_ROOT / "engine" / "pipeline" / "playbook_to_timeline.py"),
             "--playbook",
-            str(playbook_path),
+            str(effective_playbook_path),
             "--out_timeline",
             str(timeline_path),
         ],

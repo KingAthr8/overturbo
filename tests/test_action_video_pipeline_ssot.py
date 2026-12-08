@@ -205,11 +205,92 @@ def test_group_action_jobs_and_leverkusen_demo_dry_run():
 
 
 def test_collect_input_jsons_skips_non_playbook_files_in_dir(tmp_path: Path):
-    """Directory scan skips player/preview JSONs lacking 'playbook_type' instead of crashing."""
+    """Directory scan accepts both Playbook and MatchEvent JSONs while skipping plain player JSONs."""
     from engine.scripts.render_playbook_video import _collect_input_jsons
 
     (tmp_path / "andrich.json").write_text(json.dumps({"player_id": "andrich", "club_id": "bayer_leverkusen"}), encoding="utf-8")
     (tmp_path / "demo_action.json").write_text(json.dumps({"playbook_type": "freekick", "out_name": "demo"}), encoding="utf-8")
+    (tmp_path / "scenario_event.json").write_text(json.dumps({"event_type": "open_play", "shooter_id": "schick"}), encoding="utf-8")
 
     found = _collect_input_jsons(tmp_path)
-    assert [p.name for p in found] == ["demo_action.json"]
+    assert [p.name for p in found] == ["demo_action.json", "scenario_event.json"]
+
+
+def test_event_ingest_and_sportmonks_use_ssot_and_actions_stylized(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    """event_ingest and sportmonks_connector respect leagues/ SSOT club configs and actions_stylized Dual-Cache."""
+    from engine.pipeline.core.event_ingest import _discover_ready_team_players, _load_club_roster_dict
+    from engine.pipeline.core.sportmonks_connector import (
+        _discover_available_ready_clubs,
+        _match_config_club_id,
+    )
+
+    # 1. SSOT leagues/ override over legacy config/clubs/
+    legacy_club = tmp_path / "config" / "clubs" / "bayer_leverkusen.json"
+    legacy_club.parent.mkdir(parents=True)
+    legacy_club.write_text(json.dumps({"club_id": "bayer_leverkusen", "display_name": "LEGACY B04", "captain": "none"}), encoding="utf-8")
+
+    ssot_club = tmp_path / "leagues" / "bundesliga" / "bayer_leverkusen" / "configs" / "club.json"
+    ssot_club.parent.mkdir(parents=True)
+    ssot_club.write_text(json.dumps({"club_id": "bayer_leverkusen", "display_name": "Bayer 04 Leverkusen", "captain": "andrich"}), encoding="utf-8")
+
+    roster_dict = _load_club_roster_dict("bayer_leverkusen", tmp_path)
+    assert roster_dict["display_name"] == "Bayer 04 Leverkusen"
+    assert roster_dict["captain"] == "andrich"
+
+    # Club only present in leagues/ (no legacy config/clubs/ file) still matches by display_name
+    ssot_only = tmp_path / "leagues" / "bundesliga" / "fc_st_pauli" / "configs" / "club.json"
+    ssot_only.parent.mkdir(parents=True)
+    ssot_only.write_text(json.dumps({"club_id": "fc_st_pauli", "display_name": "FC St. Pauli"}), encoding="utf-8")
+    assert _match_config_club_id("FC St. Pauli", tmp_path) == "fc_st_pauli"
+
+    # 2. Dual-Cache: when OVERTURBO_FACE_MODE=stylized, scan assets/actions_stylized (not assets/actions)
+    for act in ("idle", "fast_run"):
+        (tmp_path / "assets" / "actions" / "werder_bremen" / "home" / "photo_only" / act).mkdir(parents=True)
+        (tmp_path / "assets" / "actions_stylized" / "bayer_leverkusen" / "home" / "schick" / act).mkdir(parents=True)
+    (tmp_path / "assets" / "actions_stylized" / "bayer_leverkusen" / "gk_home" / "flekken" / "gk_idle").mkdir(parents=True)
+
+    monkeypatch.setenv("OVERTURBO_FACE_MODE", "stylized")
+    ready_b04 = _discover_ready_team_players("bayer_leverkusen", tmp_path)
+    assert ready_b04["outfield"] == ["schick"]
+    assert ready_b04["gk"] == ["flekken"]
+
+    ready_clubs = _discover_available_ready_clubs(tmp_path)
+    assert ready_clubs == ["bayer_leverkusen"]
+
+
+_SCENARIO_FILES = sorted((PROJECT_ROOT / "config" / "scenarios").glob("*.json"))
+
+
+@pytest.mark.parametrize("scenario_path", _SCENARIO_FILES, ids=lambda p: p.stem)
+def test_all_scenario_jsons_compile_and_route_to_stylized_cache(
+    scenario_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Every config/scenarios/*.json compiles via render_playbook_video into a stylized Composite Job."""
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+    from engine.scripts.render_playbook_video import compile_input_to_playbook
+
+    monkeypatch.setenv("OVERTURBO_FACE_MODE", "stylized")
+
+    pb_dict, source_kind = compile_input_to_playbook(scenario_path, project_root=PROJECT_ROOT)
+    assert source_kind == "match_event"
+    assert pb_dict.get("playbook_type")
+
+    timeline = generate_timeline_from_playbook(pb_dict)
+    assert timeline.get("entities"), f"No entities produced for scenario {scenario_path.name}"
+
+    paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json", face_mode="stylized")
+    comp_job = generate_composite_job(timeline, paths_cfg)
+
+    player_layers = [
+        layer
+        for layer in comp_job.get("layers", [])
+        if str(layer.get("entity_id") or "").startswith("player_")
+    ]
+    assert player_layers, f"No player layers produced for scenario {scenario_path.name}"
+    for layer in player_layers:
+        png_pat = str(layer.get("png") or "")
+        assert "/actions_stylized/" in png_pat, f"{scenario_path.name}: expected actions_stylized in {png_pat}"
+        assert "/assets/actions/" not in png_pat, f"{scenario_path.name}: leaked photo cache path {png_pat}"

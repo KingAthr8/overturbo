@@ -35,27 +35,52 @@ def _resolve_project_root(project_root: Optional[Path | str] = None) -> Path:
 
 
 def _load_club_roster_dict(team_id: str, project_root: Path) -> Dict[str, Any]:
-    club_path = project_root / "config" / "clubs" / f"{team_id}.json"
-    if not club_path.is_file():
-        return {}
-    try:
-        with club_path.open("r", encoding="utf-8-sig") as f:
-            return json.load(f)
-    except Exception:
-        return {}
+    """Loads club config preferring SSOT `leagues/*/<team_id>/configs/club.json` over `config/clubs/<team_id>.json`."""
+    merged: Dict[str, Any] = {}
+    legacy_path = project_root / "config" / "clubs" / f"{team_id}.json"
+    if legacy_path.is_file():
+        try:
+            with legacy_path.open("r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    merged.update(data)
+        except Exception:
+            pass
+
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        for ssot_path in sorted(leagues_dir.glob(f"*/{team_id}/configs/club.json")):
+            if ssot_path.is_file():
+                try:
+                    with ssot_path.open("r", encoding="utf-8-sig") as f:
+                        data = json.load(f)
+                        if isinstance(data, dict):
+                            merged.update(data)
+                except Exception:
+                    pass
+                break
+    return merged
 
 
-def _discover_ready_team_players(team_id: str, project_root: Path) -> Dict[str, Any]:
+def _discover_ready_team_players(
+    team_id: str,
+    project_root: Path,
+    face_mode: Optional[str] = None,
+) -> Dict[str, Any]:
     """
-    Scans assets/actions/<team_id>/<kit>/<player>/ to find actually rendered Ready-Pool
-    outfield players (having idle + fast_run) and goalkeepers (having gk_idle).
+    Scans the active Dual-Cache actions root (`assets/actions_stylized` or `assets/actions`)
+    for `<team_id>/<kit>/<player>/` to find actually rendered Ready-Pool outfield players
+    (having idle + fast_run) and goalkeepers (having gk_idle).
     """
+    from config.path_resolver import resolve_actions_output_dir
+
     outfield: List[str] = []
     gks: List[str] = []
     outfield_kits: Dict[str, str] = {}
     gk_kits: Dict[str, str] = {}
 
-    team_dir = project_root / "assets" / "actions" / str(team_id)
+    actions_root = resolve_actions_output_dir(project_root, face_mode=face_mode)
+    team_dir = actions_root / str(team_id)
     if team_dir.is_dir():
         for kit_dir in sorted(team_dir.iterdir()):
             if not kit_dir.is_dir() or kit_dir.name == "preview":
@@ -197,8 +222,11 @@ def _resolve_open_play_finish_action(
             return fallback, "left"
         ready = _discover_ready_team_players(atk_team, project_root)
         if shooter in ready["outfield_kits"]:
+            from config.path_resolver import resolve_actions_output_dir
+
             kit = ready["outfield_kits"][shooter]
-            asset_ok = (project_root / "assets" / "actions" / atk_team / kit / shooter / candidate).is_dir()
+            actions_root = resolve_actions_output_dir(project_root)
+            asset_ok = (actions_root / atk_team / kit / shooter / candidate).is_dir()
             return (candidate if asset_ok else fallback), "left"
         return candidate, "left"
 

@@ -245,15 +245,17 @@ def _slugify(text: str) -> str:
     return _normalize_text(text).replace(" ", "_")
 
 
-def _discover_available_ready_clubs(project_root: Path) -> List[str]:
-    actions_root = project_root / "assets" / "actions"
+def _discover_available_ready_clubs(project_root: Path, face_mode: Optional[str] = None) -> List[str]:
+    from config.path_resolver import resolve_actions_output_dir
+
+    actions_root = resolve_actions_output_dir(project_root, face_mode=face_mode)
     if not actions_root.is_dir():
         return []
     ready_clubs: List[str] = []
     for d in sorted(actions_root.iterdir()):
         if not d.is_dir():
             continue
-        info = _discover_ready_team_players(d.name, project_root)
+        info = _discover_ready_team_players(d.name, project_root, face_mode=face_mode)
         if info.get("has_rendered_pool"):
             ready_clubs.append(d.name)
     return ready_clubs
@@ -264,20 +266,39 @@ def _match_config_club_id(team_name: str, project_root: Path) -> Optional[str]:
     slug_target = _slugify(team_name)
     if not norm_target:
         return None
+
+    club_files: List[Tuple[str, Path]] = []
+    seen_cids: set[str] = set()
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        for cp in sorted(leagues_dir.glob("*/*/configs/club.json")):
+            cid = cp.parent.parent.name
+            if cid not in seen_cids:
+                club_files.append((cid, cp))
+                seen_cids.add(cid)
     clubs_dir = project_root / "config" / "clubs"
-    if not clubs_dir.is_dir():
+    if clubs_dir.is_dir():
+        for cp in sorted(clubs_dir.glob("*.json")):
+            cid = cp.stem
+            if cid not in seen_cids:
+                club_files.append((cid, cp))
+                seen_cids.add(cid)
+
+    if not club_files:
         return None
 
     best_partial: Optional[str] = None
-    for cp in sorted(clubs_dir.glob("*.json")):
-        cid = cp.stem
+    for cid, cp in club_files:
         if cid == slug_target:
             return cid
         try:
             data = json.loads(cp.read_text(encoding="utf-8-sig"))
         except Exception:
             continue
-        candidates = [cid.replace("_", " ")]
+        cid_eff = str(data.get("club_id") or cid).strip()
+        if cid_eff == slug_target:
+            return cid_eff
+        candidates = [cid_eff.replace("_", " ")]
         for k in ("name", "display_name", "short_name", "club_name"):
             if data.get(k):
                 candidates.append(str(data[k]))
@@ -289,9 +310,9 @@ def _match_config_club_id(team_name: str, project_root: Path) -> Optional[str]:
             if not nc:
                 continue
             if nc == norm_target:
-                return cid
+                return cid_eff
             if len(nc) >= 5 and (nc in norm_target or norm_target in nc):
-                best_partial = best_partial or cid
+                best_partial = best_partial or cid_eff
     return best_partial
 
 
