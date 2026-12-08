@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 187,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/borussia_dortmund/bensebaini.png",
@@ -26,5 +26,7 @@
   "shoes": {
     "tint_hex": "#000000"
   },
-  "render_tier": "core_15"
+  "render_tier": "core_15",
+  "face_archetype": "arch_23",
+  "boot_color": "pure_white"
 }
