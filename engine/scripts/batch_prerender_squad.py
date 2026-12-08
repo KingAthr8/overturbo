@@ -24,6 +24,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import inspect
 import json
+import math
 import os
 import subprocess
 import sys
@@ -160,10 +161,94 @@ def build_blender_worker_command(
     return cmd
 
 
+def split_tasks_into_action_chunks(
+    tasks: List[Dict[str, Any]],
+    max_actions_per_chunk: int = 0,
+    workers: int = 1,
+) -> List[Dict[str, Any]]:
+    """
+    Splits large per-player action batches into frame-balanced LPT action chunks so
+    all parallel Blender workers stay saturated through the tail (e.g. a single
+    remaining goalkeeper with 15-20 actions uses all 6 workers concurrently).
+    Zero overlap: every action stays exclusively inside one chunk.
+    """
+    cap = int(max_actions_per_chunk or 0)
+    if cap <= 0 or not tasks:
+        return list(tasks)
+
+    eff_workers = max(1, int(workers or 1))
+    chunk_counts = [max(1, math.ceil(len(t.get("actions") or []) / cap)) for t in tasks]
+    total_acts = sum(len(t.get("actions") or []) for t in tasks)
+    target_total_chunks = min(total_acts, eff_workers)
+
+    # If fewer total chunks than parallel workers, split the heaviest tasks further so all workers run concurrently
+    while sum(chunk_counts) < target_total_chunks:
+        expandable = [
+            i for i, t in enumerate(tasks)
+            if len(t.get("actions") or []) > chunk_counts[i]
+        ]
+        if not expandable:
+            break
+        best_idx = max(
+            expandable,
+            key=lambda i: (
+                int(tasks[i].get("est_frames", 0)) / chunk_counts[i],
+                len(tasks[i].get("actions") or []) / chunk_counts[i],
+            ),
+        )
+        chunk_counts[best_idx] += 1
+
+    chunked: List[Dict[str, Any]] = []
+    for t_idx, task in enumerate(tasks):
+        acts = list(task.get("actions") or [])
+        num_chunks = min(len(acts), chunk_counts[t_idx])
+        if num_chunks <= 1:
+            item = dict(task)
+            item.setdefault("chunk_index", 1)
+            item.setdefault("chunk_total", 1)
+            chunked.append(item)
+            continue
+
+        bucket_cap = math.ceil(len(acts) / num_chunks)
+        af_map = task.get("action_frames") or {}
+        default_f = max(1, int(task.get("est_frames", 1)) // max(1, len(acts)))
+
+        orig_pos = {aid: idx for idx, aid in enumerate(acts)}
+        scored = sorted(
+            acts,
+            key=lambda aid: (-int(af_map.get(aid, default_f)), orig_pos[aid]),
+        )
+
+        buckets: List[List[str]] = [[] for _ in range(num_chunks)]
+        bucket_frames = [0 for _ in range(num_chunks)]
+        for aid in scored:
+            f_cnt = max(1, int(af_map.get(aid, default_f)))
+            eligible = [i for i in range(num_chunks) if len(buckets[i]) < bucket_cap]
+            best_i = min(eligible, key=lambda i: (bucket_frames[i], len(buckets[i]), i))
+            buckets[best_i].append(aid)
+            bucket_frames[best_i] += f_cnt
+
+        non_empty = [
+            (sorted(b, key=lambda a: orig_pos[a]), bucket_frames[i])
+            for i, b in enumerate(buckets)
+            if b
+        ]
+        total_chunks = len(non_empty)
+        for c_idx, (b_acts, b_frames) in enumerate(non_empty, 1):
+            chunk_item = dict(task)
+            chunk_item["actions"] = b_acts
+            chunk_item["est_frames"] = max(1, int(b_frames))
+            chunk_item["chunk_index"] = c_idx
+            chunk_item["chunk_total"] = total_chunks
+            chunked.append(chunk_item)
+
+    return chunked
+
+
 def sort_tasks_ljf(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
     """
     Sorts unified multi-club player batch tasks using Longest-Job-First (LJF):
-    largest remaining frame workload first, tie-broken by action count and IDs.
+    largest remaining frame workload first, tie-broken by action count, IDs, and chunk index.
     """
     return sorted(
         tasks,
@@ -172,6 +257,7 @@ def sort_tasks_ljf(tasks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             -len(t.get("actions", [])),
             str(t.get("club_id", "")),
             str(t.get("player_id", "")),
+            int(t.get("chunk_index", 0)),
         ),
     )
 
@@ -438,6 +524,7 @@ def _plan_club_tasks(
     force: bool,
     root: Path,
     face_mode: str = "photo",
+    allow_unmatched_player_filter: bool = True,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, Any]]:
     """Audits one club and builds its pending player batch tasks + club stats."""
     club_data = resolve_club_roster(club_id, root)
@@ -448,7 +535,7 @@ def _plan_club_tasks(
 
     if player_filter:
         target_pids = [p for p in player_filter if p in available_pids]
-        if not target_pids:
+        if not target_pids and allow_unmatched_player_filter:
             target_pids = list(player_filter)
     else:
         target_pids = available_pids
@@ -511,11 +598,21 @@ def _plan_club_tasks(
                 num_cameras=len(effective_cams),
                 action_filter=action_filter,
             )
+            per_action = p_audit.get("actions") if isinstance(p_audit.get("actions"), dict) else {}
+            fallback_f = max(1, est_frames // max(1, len(act_jobs)))
+            action_frames: Dict[str, int] = {}
+            for aid in act_jobs:
+                info = per_action.get(aid) if isinstance(per_action, dict) else None
+                f_val = 0
+                if isinstance(info, dict):
+                    f_val = int(info.get("frames_to_render") or info.get("frames_required") or 0)
+                action_frames[aid] = f_val if f_val > 0 else fallback_f
             tasks.append(
                 {
                     "club_id": club_id,
                     "player_id": pid,
                     "actions": act_jobs,
+                    "action_frames": action_frames,
                     "kit_id": p_kit,
                     "est_frames": est_frames,
                 }
@@ -591,6 +688,7 @@ def run_multi_club_prerender(
     async_webp: bool = True,
     webp_method: int = 1,
     face_mode: str = "photo",
+    chunk_size: int = 0,
     project_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -624,20 +722,27 @@ def run_multi_club_prerender(
             force=force,
             root=root,
             face_mode=eff_face_mode,
+            allow_unmatched_player_filter=(len(club_ids) == 1),
         )
         all_tasks.extend(c_tasks)
         club_stats[cid] = c_meta
 
-    # Longest-Job-First (LJF) across ALL clubs in ONE shared queue
-    ordered_tasks = sort_tasks_ljf(all_tasks)
+    # Split into balanced action chunks (when chunk_size > 0) and sort Longest-Job-First (LJF)
+    chunked_tasks = split_tasks_into_action_chunks(
+        all_tasks,
+        max_actions_per_chunk=chunk_size,
+        workers=workers,
+    )
+    ordered_tasks = sort_tasks_ljf(chunked_tasks)
     total_actions_to_render = sum(len(t["actions"]) for t in ordered_tasks)
     eff_threads = compute_threads_per_worker(workers=workers, threads_per_worker=threads_per_worker)
     threads_label = f"-t {eff_threads}" if eff_threads > 0 else "AUTO"
+    chunk_label = f", Chunk<={chunk_size}" if int(chunk_size or 0) > 0 else ""
 
     print(
         f"\n📦 Geplante Render-Aufträge ({len(club_ids)} Club(s)): "
-        f"{len(ordered_tasks)} Spieler, {total_actions_to_render} Action-Pakete "
-        f"(LJF-Queue, GPU={gpu_backend}, Threads={threads_label})."
+        f"{len(all_tasks)} Spieler -> {len(ordered_tasks)} Worker-Job(s), {total_actions_to_render} Action-Pakete "
+        f"(LJF-Queue, GPU={gpu_backend}, Threads={threads_label}{chunk_label})."
     )
 
     if total_actions_to_render == 0:
@@ -657,8 +762,11 @@ def run_multi_club_prerender(
         print("\n[DRY-RUN] Keine Renders ausgeführt. LJF-Job-Plan:")
         for idx, t in enumerate(ordered_tasks, 1):
             acts = t["actions"]
+            c_tot = int(t.get("chunk_total", 1))
+            c_idx = int(t.get("chunk_index", 1))
+            c_tag = f" [Chunk {c_idx}/{c_tot}]" if c_tot > 1 else ""
             print(
-                f"   {idx:>2}. {t['club_id']}/{t['player_id']} [{t['kit_id']}]: "
+                f"   {idx:>2}. {t['club_id']}/{t['player_id']} [{t['kit_id']}]{c_tag}: "
                 f"{len(acts)} Actions (~{t['est_frames']} Frames) "
                 f"({', '.join(acts[:5])}{'...' if len(acts) > 5 else ''})"
             )
@@ -701,6 +809,9 @@ def run_multi_club_prerender(
         pid = task["player_id"]
         p_actions = task["actions"]
         target_kit = task["kit_id"]
+        chunk_idx = int(task.get("chunk_index", 1))
+        chunk_tot = int(task.get("chunk_total", 1))
+        chunk_tag = f" [Chunk {chunk_idx}/{chunk_tot}]" if chunk_tot > 1 else ""
 
         job_cfg = {
             "player_id": pid,
@@ -714,7 +825,8 @@ def run_multi_club_prerender(
             "webp_method": int(webp_method),
             "face_mode": eff_face_mode,
         }
-        job_file = jobs_dir / f"{cid}__{pid}_batch.json"
+        job_stem = f"{cid}__{pid}__c{chunk_idx:02d}" if chunk_tot > 1 else f"{cid}__{pid}"
+        job_file = jobs_dir / f"{job_stem}_batch.json"
         with job_file.open("w", encoding="utf-8") as f:
             json.dump(job_cfg, f, indent=2)
 
@@ -731,7 +843,7 @@ def run_multi_club_prerender(
         )
 
         print(
-            f"\n[Worker {idx}/{total_players}] 🎬 Starte {cid}/{pid} "
+            f"\n[Worker {idx}/{total_players}] 🎬 Starte {cid}/{pid}{chunk_tag} "
             f"({len(p_actions)} Actions, ~{task['est_frames']} Frames, GPU={gpu_backend}, Threads={threads_label})...",
             flush=True,
         )
@@ -749,9 +861,9 @@ def run_multi_club_prerender(
         elapsed = round(t1 - t0, 2)
         ok = (ret.returncode == 0)
         if not ok:
-            print(f"❌ Fehler bei Blender-Render für {cid}/{pid} (Exit-Code: {ret.returncode}, {elapsed}s)", flush=True)
+            print(f"❌ Fehler bei Blender-Render für {cid}/{pid}{chunk_tag} (Exit-Code: {ret.returncode}, {elapsed}s)", flush=True)
         else:
-            print(f"✅ {cid}/{pid} erfolgreich in {elapsed}s gerendert!", flush=True)
+            print(f"✅ {cid}/{pid}{chunk_tag} erfolgreich in {elapsed}s gerendert!", flush=True)
         return {
             "club_id": cid,
             "player_id": pid,
@@ -762,20 +874,25 @@ def run_multi_club_prerender(
         }
 
     worker_items = list(enumerate(ordered_tasks, 1))
+    player_outcomes: Dict[Tuple[str, str], List[bool]] = {}
     with ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = [executor.submit(_render_worker, item) for item in worker_items]
         for fut in as_completed(futures):
             res = fut.result()
+            player_outcomes.setdefault((res["club_id"], res["player_id"]), []).append(bool(res["ok"]))
             st = club_stats[res["club_id"]]
-            if res["ok"]:
-                st["rendered_players"] += 1
-            else:
-                st["failed_players"] += 1
             st["worker_seconds"] = round(st["worker_seconds"] + res["elapsed_s"], 2)
             if st["first_start_ts"] is None or res["start_ts"] < st["first_start_ts"]:
                 st["first_start_ts"] = res["start_ts"]
             if st["last_end_ts"] is None or res["end_ts"] > st["last_end_ts"]:
                 st["last_end_ts"] = res["end_ts"]
+
+    for (cid, _pid), outcomes in player_outcomes.items():
+        st = club_stats[cid]
+        if all(outcomes):
+            st["rendered_players"] += 1
+        else:
+            st["failed_players"] += 1
 
     total_wall_s = round(time.time() - t_global_start, 2)
     _print_multi_club_summary(club_ids, club_stats, total_wall_s)
@@ -813,6 +930,7 @@ def run_squad_prerender(
     async_webp: bool = True,
     webp_method: int = 1,
     face_mode: str = "photo",
+    chunk_size: int = 0,
     project_root: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
@@ -838,6 +956,7 @@ def run_squad_prerender(
         async_webp=async_webp,
         webp_method=webp_method,
         face_mode=face_mode,
+        chunk_size=chunk_size,
         project_root=project_root,
     )
     c_meta = multi["clubs"][club_id]
@@ -912,6 +1031,12 @@ def main():
         choices=["photo", "stylized"],
         help="Gesichts- & Dual-Cache-Modus: 'photo' (assets/actions, Default) oder 'stylized' (assets/actions_stylized)",
     )
+    parser.add_argument(
+        "--chunk-size",
+        type=int,
+        default=0,
+        help="Max Actions pro Worker-Job (>0 aktiviert Frame-balanciertes Action-Chunking fuer 100%% Worker-Auslastung bis zum Ende)",
+    )
     parser.add_argument("--force", action="store_true", help="Force re-render even if cache is valid")
     parser.add_argument("--debug", action="store_true", help="Enable debug output in Blender")
 
@@ -978,6 +1103,7 @@ def main():
             async_webp=not args.no_async_webp,
             webp_method=args.webp_method,
             face_mode=args.face_mode,
+            chunk_size=args.chunk_size,
             project_root=PROJECT_ROOT,
         )
     else:
@@ -1000,6 +1126,7 @@ def main():
             async_webp=not args.no_async_webp,
             webp_method=args.webp_method,
             face_mode=args.face_mode,
+            chunk_size=args.chunk_size,
             project_root=PROJECT_ROOT,
         )
 

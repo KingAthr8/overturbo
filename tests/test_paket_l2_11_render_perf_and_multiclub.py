@@ -464,3 +464,117 @@ def test_l2_11_multi_club_shared_pool_resume_skip_and_summary(tmp_path: Path, mo
     assert res["clubs"]["club_alpha"]["skipped_players"] == 1
     assert res["clubs"]["club_beta"]["rendered_players"] == 1
     assert res["clubs"]["club_beta"]["skipped_players"] == 0
+
+
+def test_action_chunking_splits_single_and_squad_jobs_frame_balanced(tmp_path: Path):
+    """
+    `split_tasks_into_action_chunks` distributes a single remaining player (e.g. flekken
+    with 15 GK actions) across all `workers` AND splits full 42-action outfield squads into
+    <=max_actions_per_chunk buckets without dropping or duplicating any actions.
+    """
+    from engine.scripts import batch_prerender_squad as bps
+
+    # 1. Backward compatible when chunk_size=0
+    single_gk = [
+        {
+            "club_id": "bayer_leverkusen",
+            "player_id": "flekken",
+            "kit_id": "gk_home",
+            "actions": [f"gk_act_{i:02d}" for i in range(15)],
+            "action_frames": {f"gk_act_{i:02d}": (i + 1) * 40 for i in range(15)},
+            "est_frames": sum((i + 1) * 40 for i in range(15)),
+        }
+    ]
+    assert bps.split_tasks_into_action_chunks(single_gk, max_actions_per_chunk=0, workers=6) == single_gk
+
+    # 2. Single player with 15 actions on 6 workers -> splits into 6 balanced chunks (2-3 actions each)
+    gk_chunks = bps.split_tasks_into_action_chunks(single_gk, max_actions_per_chunk=6, workers=6)
+    assert len(gk_chunks) == 6
+    all_gk_acts = [a for c in gk_chunks for a in c["actions"]]
+    assert sorted(all_gk_acts) == single_gk[0]["actions"]
+    assert all(1 <= len(c["actions"]) <= 3 for c in gk_chunks)
+    assert {c["chunk_total"] for c in gk_chunks} == {6}
+    assert sorted(c["chunk_index"] for c in gk_chunks) == [1, 2, 3, 4, 5, 6]
+
+    # 3. Full 42-action outfield player -> 7 chunks of 6 actions each
+    outfield = [
+        {
+            "club_id": "bayern_muenchen",
+            "player_id": "kane",
+            "kit_id": "home",
+            "actions": [f"act_{i:02d}" for i in range(42)],
+            "action_frames": {f"act_{i:02d}": 240 for i in range(42)},
+            "est_frames": 42 * 240,
+        }
+    ]
+    of_chunks = bps.split_tasks_into_action_chunks(outfield, max_actions_per_chunk=6, workers=6)
+    assert len(of_chunks) == 7
+    assert all(len(c["actions"]) == 6 for c in of_chunks)
+    assert sorted(a for c in of_chunks for a in c["actions"]) == outfield[0]["actions"]
+
+
+def test_run_multi_club_prerender_with_chunk_size_and_player_guard(tmp_path: Path):
+    """
+    Multi-club dry-run with `chunk_size=6` and `--player flekken,kane` plans ONLY matching
+    players per club (no cross-club leaking) and chunks their action lists cleanly.
+    """
+    import shutil
+    from engine.scripts import batch_prerender_squad as bps
+
+    (tmp_path / "config" / "engine").mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "config" / "engine" / "action_library.json", tmp_path / "config" / "engine" / "action_library.json")
+    _write_json(
+        tmp_path / "config" / "paths_config.json",
+        {
+            "project_root": str(tmp_path),
+            "external": {"blender_exe": "blender"},
+            "blend_files": {"action": "blender/player.blend"},
+            "directories": {"assets_root": "assets", "actions_output_dir": "assets/actions"},
+            "files": {"engine_run_py": "engine/run_job.py", "scene_map_json": "config/scene_map.json"},
+        },
+    )
+    _write_json(
+        tmp_path / "leagues" / "bundesliga" / "club_a" / "configs" / "club.json",
+        {"club_id": "club_a", "display_name": "Club A", "squad": {"gk": "flekken", "attack": ["other_a"]}},
+    )
+    _write_json(
+        tmp_path / "leagues" / "bundesliga" / "club_a" / "configs" / "players" / "flekken.json",
+        {"player_id": "flekken", "club_id": "club_a", "role": "gk", "render_tier": "core_15"},
+    )
+    _write_json(
+        tmp_path / "leagues" / "bundesliga" / "club_b" / "configs" / "club.json",
+        {"club_id": "club_b", "display_name": "Club B", "squad": {"attack": ["kane"]}},
+    )
+    _write_json(
+        tmp_path / "leagues" / "bundesliga" / "club_b" / "configs" / "players" / "kane.json",
+        {"player_id": "kane", "club_id": "club_b", "role": "outfield", "render_tier": "core_15"},
+    )
+
+    res = bps.run_multi_club_prerender(
+        club_ids=["club_a", "club_b"],
+        player_filter=["flekken", "kane"],
+        kit_mode="home_plus_gk",
+        tier_filter="core_15",
+        action_filter=[
+            "gk_idle", "gk_jump_l", "gk_jump_r", "gk_falling", "gk_sidestep_l",
+            "gk_sidestep_r", "gk_grab_down_l", "gk_grab_down_r",
+            "idle", "fast_run", "pass_l", "pass_r", "powershot_l", "powershot_r",
+            "celebrate", "raise_arms",
+        ],
+        cameras=["CAM_front"],
+        workers=6,
+        chunk_size=4,
+        dry_run=True,
+        project_root=tmp_path,
+    )
+    assert res["status"] == "dry_run"
+    assert list(res["clubs"]["club_a"]["jobs"].keys()) == ["flekken"]
+    assert list(res["clubs"]["club_b"]["jobs"].keys()) == ["kane"]
+    assert len(res["queue"]) == 6  # Saturates all 6 workers concurrently with zero cross-club player leak
+    assert sorted(a for q in res["queue"] if q["player_id"] == "flekken" for a in q["actions"]) == sorted(
+        res["clubs"]["club_a"]["jobs"]["flekken"]
+    )
+    assert sorted(a for q in res["queue"] if q["player_id"] == "kane" for a in q["actions"]) == sorted(
+        res["clubs"]["club_b"]["jobs"]["kane"]
+    )
+    assert all((q["club_id"], q["player_id"]) in {("club_a", "flekken"), ("club_b", "kane")} for q in res["queue"])
