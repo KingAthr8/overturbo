@@ -171,6 +171,7 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
         player_id=player_id,
         player_cfg=player,
         assets_root=assets_root,
+        face_mode=job_cfg.get("face_mode"),
         debug=debug,
     )
 

@@ -638,6 +638,11 @@ def main():
             error_count += 1
             continue
 
+        # Wichtige Blender-Warnungen/Fehler (z.B. [FACE][WARN], [HAIR-POLISH]) sichtbar durchreichen!
+        for _ln in ((res.stdout or "") + "\n" + (res.stderr or "")).splitlines():
+            if any(tok in _ln for tok in ("[FACE][WARN]", "[FACE][ERROR]", "[HAIR-POLISH][WARN]", "[FACE-SEAM][WARN]")):
+                print(f"   {_ln.strip()}")
+
         effective_kit = kit_id or "home"
         copied_any = False
         for cam in views:
