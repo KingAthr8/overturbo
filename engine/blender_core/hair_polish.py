@@ -1634,11 +1634,23 @@ def _wire_beard_bridge_in_mask_material(
     if sock_a is None:
         return
 
+    edge_mix = N.get("FM_EdgeColorMix")
+    edge_sock_a = (
+        (edge_mix.inputs[6] if len(edge_mix.inputs) > 6 else edge_mix.inputs.get("A"))
+        if edge_mix is not None
+        else None
+    )
+
     for lk in list(sock_a.links):
         L.remove(lk)
+    if edge_sock_a is not None:
+        for lk in list(edge_sock_a.links):
+            L.remove(lk)
 
     if not has_beard or rgba_beard is None:
         L.new(skin_node.outputs["Color"], sock_a)
+        if edge_sock_a is not None:
+            L.new(skin_node.outputs["Color"], edge_sock_a)
         return
 
     attr_b = N.new("ShaderNodeAttribute")
@@ -1691,6 +1703,8 @@ def _wire_beard_bridge_in_mask_material(
     L.new(skin_node.outputs["Color"], mix_b.inputs[6])
     L.new(rgb_b.outputs["Color"], mix_b.inputs[7])
     L.new(mix_b.outputs[2], sock_a)
+    if edge_sock_a is not None:
+        L.new(mix_b.outputs[2], edge_sock_a)
 
 
 # ---------------------------------------------------------------------------
@@ -1870,8 +1884,12 @@ def apply_seamless_face_mask_polish(
         N = mat.node_tree.nodes
         bsdf = next((n for n in N if n.type == "BSDF_PRINCIPLED"), None)
         if bsdf:
-            if "Roughness" in bsdf.inputs and not bsdf.inputs["Roughness"].is_linked:
-                bsdf.inputs["Roughness"].default_value = 0.58
+            if "Roughness" in bsdf.inputs:
+                if mname == "HRN_Master_MASK":
+                    for lk in list(bsdf.inputs["Roughness"].links):
+                        mat.node_tree.links.remove(lk)
+                if not bsdf.inputs["Roughness"].is_linked:
+                    bsdf.inputs["Roughness"].default_value = 0.58
             if "Specular IOR Level" in bsdf.inputs:
                 bsdf.inputs["Specular IOR Level"].default_value = 0.35
             if "IOR" in bsdf.inputs:
@@ -2001,7 +2019,7 @@ def apply_seamless_face_mask_polish(
             mr.clamp = True
             mr.location = (1380, -490)
             L.new(r_val, mr.inputs["Value"])
-            mr.inputs["From Min"].default_value = 0.72
+            mr.inputs["From Min"].default_value = 0.68
             mr.inputs["From Max"].default_value = 0.995
             mr.inputs["To Min"].default_value = 1.0
             mr.inputs["To Max"].default_value = 0.0
@@ -2010,6 +2028,87 @@ def apply_seamless_face_mask_polish(
             for lk in list(mul_node.inputs[0].links):
                 L.remove(lk)
             L.new(mr.outputs["Result"], mul_node.inputs[0])
+
+            # 3b. Rand-Farbangleichung (RGB -> skin_hex) vor dem Alpha-Fade:
+            #     Blendet eingebackene 2D-Randhelligkeiten/-schatten an Stirn & Wangen ueber
+            #     Map Range [0.15 .. 0.85] weich auf den exakten Linear-Skin-Ton von MAT_skin ab,
+            #     ohne Augen, Brauen, Nase oder Bartmitte zu veraendern!
+            mix_node = N.get("Skin_Face_Mix")
+            skin_node = next((n for n in N if n.type == "RGB" and (n.name == "skin" or n.label == "skin")), None)
+            tex_node = N.get("Bildtexturen") or next((n for n in N if n.type == "TEX_IMAGE"), None)
+            mask_bsdf = next((n for n in N if n.type == "BSDF_PRINCIPLED"), None)
+            if mix_node is not None and skin_node is not None and tex_node is not None:
+                sock_b = mix_node.inputs[7] if len(mix_node.inputs) > 7 else mix_node.inputs.get("B")
+                if sock_b is not None:
+                    edge_map = N.new("ShaderNodeMapRange")
+                    edge_map.name = "FM_EdgeColorMap"
+                    edge_map.interpolation_type = "SMOOTHSTEP"
+                    edge_map.clamp = True
+                    edge_map.location = (1540, -140)
+                    L.new(mul_node.outputs["Value"], edge_map.inputs["Value"])
+                    edge_map.inputs["From Min"].default_value = 0.15
+                    edge_map.inputs["From Max"].default_value = 0.85
+                    edge_map.inputs["To Min"].default_value = 0.0
+                    edge_map.inputs["To Max"].default_value = 1.0
+
+                    edge_mix = N.new("ShaderNodeMix")
+                    edge_mix.name = "FM_EdgeColorMix"
+                    edge_mix.data_type = "RGBA"
+                    edge_mix.blend_type = "MIX"
+                    edge_mix.clamp_factor = True
+                    edge_mix.location = (1560, 420)
+                    L.new(edge_map.outputs["Result"], edge_mix.inputs["Factor"])
+                    L.new(skin_node.outputs["Color"], edge_mix.inputs[6])   # A = exakter MAT_skin Linear-Ton
+                    L.new(tex_node.outputs["Color"], edge_mix.inputs[7])    # B = 2D-Gesichtstextur
+
+                    for lk in list(sock_b.links):
+                        L.remove(lk)
+                    L.new(edge_mix.outputs[2], sock_b)
+
+            # 3c. Warmes AO-Paritaets-Shading am aeusseren Maskenrand (identisch zu MAT_skin SF_SkinAO!)
+            if mix_node is not None and mask_bsdf is not None:
+                ao_m = N.new("ShaderNodeAmbientOcclusion")
+                ao_m.name = "FM_SkinAO"
+                ao_m.samples = 8
+                ao_m.location = (1620, 740)
+                if "Distance" in ao_m.inputs:
+                    ao_m.inputs["Distance"].default_value = 0.048
+
+                ao_tint_m = N.new("ShaderNodeMix")
+                ao_tint_m.name = "FM_AOWarmTint"
+                ao_tint_m.data_type = "RGBA"
+                ao_tint_m.blend_type = "MIX"
+                ao_tint_m.clamp_factor = True
+                ao_tint_m.location = (1780, 740)
+                L.new(ao_m.outputs["AO"], ao_tint_m.inputs["Factor"])
+                ao_tint_m.inputs[6].default_value = (0.72, 0.50, 0.42, 1.0)
+                ao_tint_m.inputs[7].default_value = (1.0, 1.0, 1.0, 1.0)
+
+                # Volles AO-Gewicht (0.52) am Maskenrand (100% Paritaet zu MAT_skin), dezent (0.18) im Kerngesicht
+                ao_fac_m = N.new("ShaderNodeMapRange")
+                ao_fac_m.name = "FM_AOEdgeFac"
+                ao_fac_m.interpolation_type = "SMOOTHSTEP"
+                ao_fac_m.clamp = True
+                ao_fac_m.location = (1760, 560)
+                L.new(mul_node.outputs["Value"], ao_fac_m.inputs["Value"])
+                ao_fac_m.inputs["From Min"].default_value = 0.0
+                ao_fac_m.inputs["From Max"].default_value = 0.85
+                ao_fac_m.inputs["To Min"].default_value = 0.52
+                ao_fac_m.inputs["To Max"].default_value = 0.18
+
+                ao_mul_m = N.new("ShaderNodeMix")
+                ao_mul_m.name = "FM_AOMultiply"
+                ao_mul_m.data_type = "RGBA"
+                ao_mul_m.blend_type = "MULTIPLY"
+                ao_mul_m.clamp_factor = True
+                ao_mul_m.location = (1960, 520)
+                L.new(ao_fac_m.outputs["Result"], ao_mul_m.inputs["Factor"])
+                L.new(mix_node.outputs[2], ao_mul_m.inputs[6])
+                L.new(ao_tint_m.outputs[2], ao_mul_m.inputs[7])
+
+                for lk in list(mask_bsdf.inputs["Base Color"].links):
+                    L.remove(lk)
+                L.new(ao_mul_m.outputs[2], mask_bsdf.inputs["Base Color"])
 
     # 4. Paket L2.6: Durchgaengiges Smooth-Shading + vollstaendige Eliminierung der Stirnkerbe
     #    (a) Die in `player.blend` vorstehende, umgeklappte MAT_skin-Aussparungslippe bei Z=1.900..1.923
