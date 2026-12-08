@@ -79,6 +79,14 @@ assets/badges/*
 !assets/badges/stylized/
 assets/badges/stylized/*
 !assets/badges/stylized/*.png
+!assets/numbers/
+assets/numbers/*
+!assets/numbers/black/
+assets/numbers/black/*
+!assets/numbers/black/*.png
+!assets/numbers/white/
+assets/numbers/white/*
+!assets/numbers/white/*.png
 
 # --- Leagues SSOT: Binaer-Assets (heads/raw) raus, aber configs/**/*.json EXPLIZIT in Git! ---
 leagues/**/assets/
