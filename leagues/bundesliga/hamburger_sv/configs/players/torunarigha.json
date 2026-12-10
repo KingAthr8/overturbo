@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 191,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/hamburger_sv/assets/heads/torunarigha.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#5C4D46"
   },
   "hair": {
-    "type": "short_3",
+    "type": "dreads_1",
     "tint_hex": "#151718"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "boot_color": "classic_black",
+  "face_archetype": "arch_31",
+  "render_tier": "core_15"
 }

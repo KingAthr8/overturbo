@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 11,
   "height_cm": 193,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/fc_augsburg/gregoritsch.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E3B8A4"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_4",
     "tint_hex": "#1B1613"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "boot_color": "classic_black",
+  "face_archetype": "arch_06"
 }

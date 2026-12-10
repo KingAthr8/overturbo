@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_23",
+  "boot_color": "classic_black",
+  "render_tier": "core_15"
 }

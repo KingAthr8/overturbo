@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 20,
   "height_cm": 187,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/elversberg/kristof.png",
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_14",
+  "boot_color": "classic_black",
+  "render_tier": "core_15"
 }

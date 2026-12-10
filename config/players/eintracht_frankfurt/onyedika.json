@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 25,
   "height_cm": 184,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/onyedika.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#8E614B"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_1",
     "tint_hex": "#121214"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_32",
+  "render_tier": "core_15",
+  "boot_color": "pure_white"
 }

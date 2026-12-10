@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 14,
   "height_cm": 186,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "both",
   "strong_foot": "both",
   "face_texture": "assets/heads/fc_augsburg/keitel.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E6BA8F"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#3B2A1C"
   },
   "gloves": {
@@ -25,5 +25,7 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_05",
+  "render_tier": "core_15"
 }

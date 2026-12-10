@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 8,
   "height_cm": 183,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/chaibi.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#A77F66"
   },
   "hair": {
-    "type": "part_3",
+    "type": "mid_3",
     "tint_hex": "#141212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_19",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }

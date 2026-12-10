@@ -14,7 +14,7 @@
     "tint_hex": "#65524E"
   },
   "hair": {
-    "type": "short_1",
+    "type": "bald",
     "tint_hex": "#787E77"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "boot_color": "classic_black",
+  "face_archetype": "arch_29"
 }

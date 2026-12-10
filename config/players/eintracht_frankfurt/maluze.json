@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 37,
   "height_cm": 193,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/maluze.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#B58665"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_26",
+  "boot_color": "classic_black",
+  "render_tier": "core_15"
 }

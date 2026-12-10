@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 40,
   "height_cm": 186,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/elversberg/assets/heads/onyeka.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#AA7C57"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_26",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }

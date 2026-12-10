@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 196,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/brackelmann.png",
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "boot_color": "classic_black",
+  "render_tier": "core_15",
+  "face_archetype": "arch_09"
 }

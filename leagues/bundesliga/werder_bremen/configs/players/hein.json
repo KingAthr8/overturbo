@@ -6,7 +6,7 @@
   "kit_id": "gk_home",
   "number": 35,
   "height_cm": 193,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/werder_bremen/assets/heads/hein.png",
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "face_archetype": "arch_05",
+  "boot_color": "classic_black"
 }

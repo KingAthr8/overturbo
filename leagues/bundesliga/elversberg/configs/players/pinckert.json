@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 19,
   "height_cm": 185,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/elversberg/assets/heads/pinckert.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E6B796"
   },
   "hair": {
-    "type": "part_3",
+    "type": "short_1",
     "tint_hex": "#2C221C"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "face_archetype": "arch_04",
+  "boot_color": "classic_black"
 }

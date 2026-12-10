@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 23,
   "height_cm": 175,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/eintracht_frankfurt/assets/heads/ilicevic.png",
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_03",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }

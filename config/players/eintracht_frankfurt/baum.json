@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 2,
   "height_cm": 180,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/baum.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E2B49D"
   },
   "hair": {
-    "type": "part_3",
+    "type": "short_3",
     "tint_hex": "#433429"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_04",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }

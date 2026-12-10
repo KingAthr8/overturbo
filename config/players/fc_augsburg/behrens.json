@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 16,
   "height_cm": 175,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/fc_augsburg/behrens.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#B3886A"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_3",
     "tint_hex": "#4E3725"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "boot_color": "classic_black",
+  "render_tier": "core_15",
+  "face_archetype": "arch_04"
 }

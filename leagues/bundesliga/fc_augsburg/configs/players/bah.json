@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 35,
   "height_cm": 195,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/bah.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#685042"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "face_archetype": "arch_30",
+  "boot_color": "classic_black"
 }

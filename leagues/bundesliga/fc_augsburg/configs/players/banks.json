@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 40,
   "height_cm": 193,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/fc_augsburg/assets/heads/banks.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#B68765"
   },
   "hair": {
-    "type": "short_3",
+    "type": "mid_1",
     "tint_hex": "#121212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_28",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }

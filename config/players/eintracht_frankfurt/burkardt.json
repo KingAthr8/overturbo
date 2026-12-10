@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 9,
   "height_cm": 181,
-  "body_type": "standard",
+  "body_type": "muscular",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/eintracht_frankfurt/burkardt.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E9BEAC"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_3",
     "tint_hex": "#6F5841"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_03",
+  "render_tier": "core_15",
+  "boot_color": "classic_black"
 }
