@@ -6,6 +6,129 @@ from typing import Any
 from config.path_resolver import load_ui_font, resolve_ui_font
 from pipeline.core.common import normalize_view_id, resolve_club_logo_path
 
+_CLUB_SHORT_CODES: dict[str, str] = {
+    "fc_augsburg": "FCA",
+    "koeln": "KOE",
+    "bayern_muenchen": "FCB",
+    "bayer_leverkusen": "B04",
+    "borussia_dortmund": "BVB",
+    "borussia_moenchengladbach": "BMG",
+    "eintracht_frankfurt": "SGE",
+    "elversberg": "SVE",
+    "hamburger_sv": "HSV",
+    "mainz_05": "M05",
+    "paderborn": "SCP",
+    "rb_leipzig": "RBL",
+    "sc_freiburg": "SCF",
+    "schalke_04": "S04",
+    "tsg_hoffenheim": "TSG",
+    "union_berlin": "FCU",
+    "vfb_stuttgart": "VFB",
+    "werder_bremen": "SVW",
+}
+
+
+def resolve_club_short_code(club_id: str, project_root: Path | None = None) -> str:
+    """Resolves canonical 3-letter club code (e.g. fc_augsburg -> FCA) from SSOT club config or alias map."""
+    raw = str(club_id or "").strip()
+    if not raw:
+        return "CLB"
+    root = project_root or Path(__file__).resolve().parents[3]
+    try:
+        from pipeline.core.event_ingest import normalize_club_id
+        cid = normalize_club_id(raw, root) or raw.lower()
+    except Exception:
+        cid = raw.lower()
+
+    candidates: list[Path] = []
+    leagues_dir = root / "leagues"
+    if leagues_dir.is_dir():
+        candidates.extend(sorted(leagues_dir.glob(f"*/{cid}/configs/club.json")))
+    candidates.append(root / "config" / "clubs" / f"{cid}.json")
+    for cfg_path in candidates:
+        if cfg_path.is_file():
+            try:
+                cdata = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+                for key in ("badge_code", "short_code", "short_name", "tla"):
+                    val = str(cdata.get(key) or "").strip()
+                    if 2 <= len(val) <= 4 and val.isalnum():
+                        return val.upper()
+            except Exception:
+                pass
+
+    if cid in _CLUB_SHORT_CODES:
+        return _CLUB_SHORT_CODES[cid]
+
+    stripped = re.sub(
+        r"^(?:1_fsv_|1_fc_|fc_|sv_|sc_|vfb_|tsg_|rb_|fsv_|bayer_|borussia_|eintracht_)",
+        "",
+        cid,
+    )
+    alnum = re.sub(r"[^a-z0-9]", "", stripped or cid)
+    return (alnum[:3] or "CLB").upper()
+
+
+def _is_away_scorer(render_cfg: dict[str, Any], goal_event: dict[str, Any] | None = None) -> bool:
+    """Determines whether the scoring team is the away team across match_context, render_cfg, and test_mode aliases."""
+    ge = goal_event if isinstance(goal_event, dict) else {}
+    if ge.get("is_away_scorer") is not None:
+        return bool(ge.get("is_away_scorer"))
+
+    mc = render_cfg.get("match_context") or {}
+    scoring_raw = str(
+        ge.get("scoring_team")
+        or render_cfg.get("scoring_team")
+        or render_cfg.get("attacking_team")
+        or ""
+    ).strip().lower()
+    if not scoring_raw:
+        return False
+    if scoring_raw in ("away", "away_team", "awayteam"):
+        return True
+    if scoring_raw in ("home", "home_team", "hometeam"):
+        return False
+
+    def _norm(val: Any) -> str:
+        return re.sub(r"[^a-z0-9]", "", str(val or "").lower())
+
+    def _aliases(val: Any) -> set[str]:
+        out: set[str] = set()
+        n = _norm(val)
+        if n:
+            out.add(n)
+        try:
+            from pipeline.core.event_ingest import normalize_club_id
+            cn = _norm(normalize_club_id(str(val or "")))
+            if cn:
+                out.add(cn)
+        except Exception:
+            pass
+        return out
+
+    st_aliases = _aliases(scoring_raw)
+    away_aliases: set[str] = set()
+    for a_val in (mc.get("away_team"), render_cfg.get("away_team")):
+        if a_val:
+            away_aliases |= _aliases(a_val)
+    home_aliases: set[str] = set()
+    for h_val in (mc.get("home_team"), render_cfg.get("home_team")):
+        if h_val:
+            home_aliases |= _aliases(h_val)
+
+    def _matches(pool: set[str]) -> bool:
+        for st_n in st_aliases:
+            if any(st_n == p or (len(st_n) >= 4 and len(p) >= 4 and (p in st_n or st_n in p)) for p in pool):
+                return True
+        return False
+
+    in_away = _matches(away_aliases)
+    in_home = _matches(home_aliases)
+    if in_away and not in_home:
+        return True
+    if in_home and not in_away:
+        return False
+    return in_away
+
 def load_ui_config(config_name: str, base_dir: Path) -> dict:
     cfg_path = base_dir / "config" / "ui" / f"{config_name}.json"
     if cfg_path.exists():
@@ -178,6 +301,33 @@ def resolve_player_full_name(
     return pid.replace("_", " ").upper()
 
 
+def resolve_player_number(
+    player_id: str,
+    club_id: str = "",
+    base_dir: Path | None = None,
+    display_overrides: dict[str, Any] | None = None,
+) -> int | None:
+    pid = str(player_id or "").lower().strip()
+    if display_overrides:
+        from pipeline.core.live_ingest_helpers import normalize_display_overrides
+        _ov_key = pid[len("player_"):] if pid.startswith("player_") else pid
+        _ov = normalize_display_overrides(display_overrides).get(_ov_key)
+        if _ov and _ov.get("number") is not None:
+            return int(_ov["number"])
+
+    if base_dir and club_id:
+        player_file = base_dir / "config" / "players" / club_id / f"{pid}.json"
+        if player_file.exists():
+            try:
+                with open(player_file, "r", encoding="utf-8-sig") as f:
+                    number = json.load(f).get("number")
+                if number is not None:
+                    return int(number)
+            except (OSError, ValueError, TypeError, json.JSONDecodeError):
+                pass
+    return None
+
+
 def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root: Path | None = None, base_dir: Path | None = None) -> Path | None:
     """
     Ermittelt den Pfad zum freigestellten Spieler-Portraet (Cutout-Head/Avatar).
@@ -234,6 +384,39 @@ def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root:
     return None
 
 
+def _derive_finish_label(render_cfg: dict[str, Any]) -> str:
+    goal_event = render_cfg.get("goal_event") or {}
+    finish_type = str(
+        render_cfg.get("finish_type")
+        or goal_event.get("finish_type")
+        or ""
+    ).strip().lower()
+    body_part = str(
+        render_cfg.get("body_part")
+        or goal_event.get("body_part")
+        or ""
+    ).strip().lower()
+
+    if body_part == "head":
+        return "KOPFBALL"
+    if body_part in ("right_foot", "left_foot", "foot") and finish_type == "header":
+        return "TORSCHUSS"
+
+    finish_labels = {
+        "header": "KOPFBALL",
+        "powershot": "POWERSHOT",
+        "power": "POWERSHOT",
+        "finesse": "SCHLENZER",
+        "curveshoot": "SCHLENZER",
+        "volley": "VOLLEY",
+        "tap_in": "ABSTAUBER",
+        "tapin": "ABSTAUBER",
+        "chip": "LUPFER",
+        "lob": "LUPFER",
+    }
+    return finish_labels.get(finish_type, "")
+
+
 def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_dir: Path | None = None) -> tuple[float, str]:
     """
     Ermittelt die exakte Tordistanz in Metern (distance_m) und das Abschluss-Label (finish_label).
@@ -242,12 +425,13 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
     goal_event = render_cfg.get("goal_event") or {}
     dist = goal_event.get("distance_m")
     finish = goal_event.get("finish_label")
+    explicit_finish = _derive_finish_label(render_cfg)
 
     if dist is not None:
         try:
             d_val = float(dist)
             if d_val > 0.0:
-                f_val = str(finish or "").strip().upper()
+                f_val = explicit_finish or str(finish or "").strip().upper()
                 is_reb = bool(goal_event.get("is_rebound"))
                 # Paket I2.5: Kein veraltetes "ABSTAUBER"-Label nach manueller Distanz-Änderung > 7.5m ohne Rebound
                 if f_val == "ABSTAUBER" and d_val > 7.5 and not is_reb:
@@ -258,20 +442,20 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
 
     pb_type = str(render_cfg.get("playbook_type") or "").lower()
     if "penalty" in pb_type:
-        return 11.0, "ELFMETER"
+        return 11.0, explicit_finish or "ELFMETER"
     elif "freekick" in pb_type:
         is_cross = bool(render_cfg.get("is_cross") or render_cfg.get("freekick_action") == "cross")
         if is_cross:
-            lbl = "KOPFBALL" if render_cfg.get("cross_finish") == "header" else "DIREKTABNAHME"
+            lbl = explicit_finish or ("KOPFBALL" if render_cfg.get("cross_finish") == "header" else "DIREKTABNAHME")
             return 9.8, lbl
-        return 24.5, "FREISTOSS"
+        return 24.5, explicit_finish or "FREISTOSS"
     elif "corner" in pb_type:
-        lbl = "KOPFBALL" if render_cfg.get("finish_type") == "header" else "DIREKTABNAHME"
+        lbl = explicit_finish or ("KOPFBALL" if render_cfg.get("finish_type") == "header" else "DIREKTABNAHME")
         return 8.5, lbl
     elif "finesse" in pb_type:
         return 18.5, "SCHLENZER"
 
-    return 19.0, "TORSCHUSS"
+    return 19.0, explicit_finish or "TORSCHUSS"
 
 
 def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
@@ -282,7 +466,9 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     from PIL import Image, ImageDraw, ImageFont
     clean_h = str(home_team).lower().strip()
     clean_a = str(away_team).lower().strip()
-    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_{clean_h}_{clean_a}_{badge_mode}"
+    code_h = resolve_club_short_code(clean_h, project_root=base_dir)
+    code_a = resolve_club_short_code(clean_a, project_root=base_dir)
+    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_{clean_h}_{code_h}_{clean_a}_{code_a}_{badge_mode}"
     target_pattern = cache_dir / "%04d.png"
     if (cache_dir / "0090.png").exists():
         return target_pattern
@@ -330,15 +516,7 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     lh = Image.open(logo_h_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_h_p and logo_h_p.exists()) else None
     la = Image.open(logo_a_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_a_p and logo_a_p.exists()) else None
 
-    def _code(t):
-        if "stuttgart" in t: return "VFB"
-        if "bremen" in t: return "SVW"
-        if "dortmund" in t: return "BVB"
-        if "bayern" in t: return "FCB"
-        if "leverkusen" in t: return "B04"
-        return t[:3].upper()
-    code_h = _code(clean_h)
-    code_a = _code(clean_a)
+    # Resolved above via resolve_club_short_code
 
     f_team = load_ui_font(28, project_root=assets_root.parent)
 
@@ -372,6 +550,7 @@ def get_or_create_creator_lower_third_seq(
     scoring_team: str,
     club_accent_color: str,
     player_id: str,
+    player_number: int | None,
     score_display: str,
     time_str: str,
     distance_m: float,
@@ -390,7 +569,7 @@ def get_or_create_creator_lower_third_seq(
     s_score = score_display.replace(" ", "")
     s_tag = (creator_brand_tag or "")
     s_name = re.sub(r"[^a-zA-Z0-9_-]", "", str(scorer_full_name or ""))[:28]
-    slug = f"lt_{scoring_team}_{player_id}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
+    slug = f"lt_v2_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
     cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
     target_pattern = cache_dir / "%04d.png"
@@ -411,6 +590,7 @@ def get_or_create_creator_lower_third_seq(
 
     f_gold = load_ui_font(22, project_root=base_dir)
     f_name = load_ui_font(36, project_root=base_dir)
+    f_number = load_ui_font(28, project_root=base_dir)
     f_score = load_ui_font(40, project_root=base_dir)
     f_dist = load_ui_font(20, project_root=base_dir)
     f_creator = load_ui_font(19, project_root=base_dir)
@@ -435,6 +615,7 @@ def get_or_create_creator_lower_third_seq(
         tint_layer = Image.new("RGBA", (W, H), tint_rgb)
         im.paste(tint_layer, (0, 0), mask=am)
 
+        out_alpha = 1.0
         if frame_idx <= 12:
             p = frame_idx / 12.0
             ext_factor = 1.0 - math.pow(1.0 - p, 3)
@@ -443,9 +624,12 @@ def get_or_create_creator_lower_third_seq(
             ext_factor = 1.0
             shield_scale = 1.0
         else:
-            p = (105 - frame_idx) / 12.0
-            ext_factor = math.pow(max(0.0, p), 2)
-            shield_scale = max(0.0, p)
+            # Synchrones Ausblenden: Box, Akzent, Wappen & Text faden gemeinsam ueber
+            # den gesamten Alpha-Kanal aus -> kein leerer Hintergrundbalken in den letzten 0.3s!
+            ext_factor = 1.0
+            shield_scale = 1.0
+            p_out = max(0.0, (105 - frame_idx) / 12.0)
+            out_alpha = p_out * p_out
 
         if shield_scale > 0.15:
             sc_w = int(115 * shield_scale)
@@ -469,8 +653,16 @@ def get_or_create_creator_lower_third_seq(
                 d.text((860, 35), tag_txt, fill=(210, 220, 235, alpha_text), font=f_creator, anchor="ra")
 
             d.text((170, 78), line1_txt, fill=(250, 204, 21, alpha_text), font=f_gold)
-            d.text((170, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
+            if player_number:
+                d.text((170, 108), f"#{player_number}", fill=(0, 229, 255, alpha_text), font=f_number)
+                d.text((225, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
+            else:
+                d.text((170, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
             d.text((790, 96), score_display, fill=(255, 255, 255, alpha_text), font=f_score)
+
+        if out_alpha < 0.999:
+            alpha_ch = im.getchannel("A").point(lambda a: int(a * out_alpha))
+            im.putalpha(alpha_ch)
 
         im.save(cache_dir / f"{frame_idx:04d}.png", "PNG", compress_level=1)
 
@@ -505,8 +697,13 @@ def build_creator_broadcast_elements(
 
     overlay_cfg = render_cfg.get("overlay") or {}
     badge_mode = overlay_cfg.get("badge_mode") or render_cfg.get("badge_mode", "stylized")
-    show_clock = overlay_cfg.get("show_clock", True)
-    show_score = overlay_cfg.get("show_score", True)
+    hide_scorebug = bool(
+        render_cfg.get("hide_scorebug", False)
+        or overlay_cfg.get("hide_scorebug", False)
+        or (render_cfg.get("is_replay", False) and render_cfg.get("suppress_scorebug_in_replay", False))
+    )
+    show_clock = False if hide_scorebug else overlay_cfg.get("show_clock", True)
+    show_score = False if hide_scorebug else overlay_cfg.get("show_score", True)
     show_dist = overlay_cfg.get("show_goal_distance", True) if "show_goal_distance" in overlay_cfg else render_cfg.get("show_goal_distance", True)
     creator_tag = overlay_cfg.get("creator_brand_tag") or render_cfg.get("creator_brand_tag") or "@BUNDESLIGA_CREATOR"
 
@@ -538,18 +735,19 @@ def build_creator_broadcast_elements(
         lt_x = int(80 * s)
         lt_y = out_h - lt_h - int(90 * s)
 
-    # 1. Base Scorebug Looping Sequence
-    sb_pattern = get_or_create_creator_scorebug_loop(home_team, away_team, assets_root, base_dir, badge_mode=badge_mode)
-    ui_elements.append({
-        "type": "overlay",
-        "sub_type": "creator_scorebug_base",
-        "src": sb_pattern.as_posix(),
-        "x": str(sb_x),
-        "y": str(sb_y),
-        "scale_w": str(sb_w),
-        "scale_h": str(sb_h),
-        "loop": True,
-    })
+    # 1. Base Scorebug Looping Sequence (nur wenn nicht explizit im Replay ausgeblendet)
+    if not hide_scorebug:
+        sb_pattern = get_or_create_creator_scorebug_loop(home_team, away_team, assets_root, base_dir, badge_mode=badge_mode)
+        ui_elements.append({
+            "type": "overlay",
+            "sub_type": "creator_scorebug_base",
+            "src": sb_pattern.as_posix(),
+            "x": str(sb_x),
+            "y": str(sb_y),
+            "scale_w": str(sb_w),
+            "scale_h": str(sb_h),
+            "loop": True,
+        })
 
     # 2. Dynamic Clock (inkl. Live-API-Formate "53'", "53", "53:00", "90+2'", "45+1'")
     if show_clock:
@@ -578,19 +776,7 @@ def build_creator_broadcast_elements(
     base_h = int(mc.get("home_score", 0))
     base_a = int(mc.get("away_score", 0))
 
-    scoring_team = str(
-        goal_event.get("scoring_team")
-        or render_cfg.get("scoring_team")
-        or render_cfg.get("attacking_team")
-        or home_team
-    ).strip().lower()
-
-    st_n = scoring_team.replace("_", "").replace(" ", "").replace("-", "")
-    at_n = away_team.lower().replace("_", "").replace(" ", "").replace("-", "")
-    is_away_scorer = (
-        st_n in ("away", "awayteam")
-        or (at_n and (st_n == at_n or at_n in st_n or st_n in at_n))
-    )
+    is_away_scorer = _is_away_scorer(render_cfg, goal_event)
 
     score_h_cx = sb_x + int(395 * s)
     score_sep_cx = sb_x + int(420 * s)
@@ -752,6 +938,9 @@ def build_creator_broadcast_elements(
             scorer_full_name = resolve_player_full_name(
                 actual_pid, team_for_scorer, base_dir, display_overrides=display_overrides
             )
+            player_number = resolve_player_number(
+                actual_pid, team_for_scorer, base_dir, display_overrides=display_overrides
+            )
 
             club_accent_color = "#E32219" if "stuttgart" in team_for_scorer else "#1B7F49"
             cfile = base_dir / "config" / "clubs" / f"{team_for_scorer}.json"
@@ -775,6 +964,7 @@ def build_creator_broadcast_elements(
                 scoring_team=team_for_scorer,
                 club_accent_color=club_accent_color,
                 player_id=actual_pid,
+                player_number=player_number,
                 score_display=score_disp,
                 time_str=time_str,
                 distance_m=dist_m,
@@ -894,6 +1084,9 @@ def build_goal_lower_third(
     scorer_full_name = resolve_player_full_name(
         scorer_id, scoring_team, base_dir, display_overrides=display_overrides
     )
+    scorer_number = resolve_player_number(
+        scorer_id, scoring_team, base_dir, display_overrides=display_overrides
+    )
 
     # Spielminute (z.B. aus match_context.time_str "46'")
     time_str = mc.get("time_str") or mc.get("minute") or "46'"
@@ -904,12 +1097,7 @@ def build_goal_lower_third(
     # Neuer Spielstand berechnen
     base_h = int(mc.get("home_score", 0))
     base_a = int(mc.get("away_score", 0))
-    st_lower = scoring_team.lower().replace("_", "").replace(" ", "").replace("-", "")
-    a_team_clean = str(mc.get("away_team", "")).lower().replace("_", "").replace(" ", "").replace("-", "")
-    is_away_scorer = (
-        st_lower in ("away", "awayteam")
-        or (a_team_clean and (st_lower == a_team_clean or a_team_clean in st_lower or st_lower in a_team_clean))
-    )
+    is_away_scorer = _is_away_scorer(render_cfg, goal_event)
     if is_away_scorer:
         score_display = f"{base_h} : {base_a + 1}"
     else:
@@ -1007,7 +1195,8 @@ def build_goal_lower_third(
     })
 
     # 5. Textzeile 2: Vollständiger Name des Torschützen + neuer Spielstand
-    line2_text = f"{scorer_full_name}   {score_display}"
+    number_prefix = f"#{scorer_number}  " if scorer_number is not None else ""
+    line2_text = f"{number_prefix}{scorer_full_name}   {score_display}"
     elements.append({
         "type": "drawtext",
         "sub_type": "goal_lower_third",
@@ -1657,24 +1846,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             except (ValueError, TypeError):
                 is_goal_scored = False
 
-        away_scored = False
-        if is_goal_scored:
-            st = str(goal_ev.get("scoring_team") or render_cfg.get("attacking_team") or "").lower().strip()
-            def _norm(s: str) -> str:
-                return s.lower().replace("_", "").replace(" ", "").replace("-", "")
-            st_n = _norm(st)
-            a_names = [_norm(str(x)) for x in (mc.get("away_team", ""), render_cfg.get("away_team", "")) if x]
-            h_names = [_norm(str(x)) for x in (mc.get("home_team", ""), render_cfg.get("home_team", "")) if x]
-            if st in ("away", "away_team"):
-                away_scored = True
-            elif st in ("home", "home_team"):
-                away_scored = False
-            elif st_n and any(st_n == a or a in st_n or st_n in a for a in a_names):
-                away_scored = True
-            elif st_n and any(st_n == h or h in st_n or st_n in h for h in h_names):
-                away_scored = False
-            else:
-                away_scored = False
+        away_scored = _is_away_scorer(render_cfg, goal_ev) if is_goal_scored else False
 
         try:
             home_base_score = int(mc.get("home_score", 0))

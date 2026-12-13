@@ -904,16 +904,22 @@ def extract_audio_cues_from_timeline(
                 except Exception:
                     cfg = {}
 
-            if act.get("start_frame") is not None:
-                f_start = int(act["start_frame"])
-            elif cfg.get("timing", {}).get("frame_start") is not None:
-                f_start = int(cfg["timing"]["frame_start"])
-            else:
+            trim_start = cfg.get("timing", {}).get("frame_start")
+            if trim_start is None:
                 try:
                     from .action_library import get_action_render_trim
-                    f_start = get_action_render_trim(aid, project_root=root)[0]
+                    trim_start = get_action_render_trim(aid, project_root=root)[0]
                 except Exception:
-                    f_start = 1
+                    trim_start = 1
+            trim_start = int(trim_start)
+
+            if act.get("start_frame") is not None:
+                # Respektiere den physischen Action-Trim (analog zu player_segments.py:
+                # start_number = max(f_start, first_frame)), damit getrimmte Actions wie
+                # pass_r (frame_start=8) keinen +(trim_start - 1)/fps Audio-Versatz erzeugen.
+                f_start = max(int(act["start_frame"]), trim_start)
+            else:
+                f_start = trim_start
 
             # Kick / pass / strike contact events
             contact_f = None

@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 5,
   "height_cm": 182,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/koeln/krauss.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#ECBF9C"
   },
   "hair": {
-    "type": "part_3",
+    "type": "short_3",
     "tint_hex": "#352C27"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "face_archetype": "arch_14",
+  "boot_color": "pure_white",
+  "render_tier": "core_15"
 }

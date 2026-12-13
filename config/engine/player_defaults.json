@@ -32,18 +32,22 @@
     "defender_logical_px_per_sec": 115.0
   },
   "height_reference_cm": 180.0,
+  "reference_figure_height_px": {
+    "idle": 412.0,
+    "gk_idle": 348.0
+  },
   "default_projection": {
     "front_view": {
-      "y_far": 707.0,
+      "y_far": 706.5,
       "y_near": 1296.0,
-      "scale_far": 0.2489,
-      "scale_near": 0.4587
+      "scale_far": 0.284,
+      "scale_near": 0.523
     },
     "side_view": {
       "y_far": 681.0,
       "y_near": 1210.0,
-      "scale_far": 0.1778,
-      "scale_near": 0.2844
+      "scale_far": 0.224,
+      "scale_near": 0.358
     }
   }
 }

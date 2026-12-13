@@ -13,7 +13,7 @@ import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .pitch import get_pitch_for_view
+from .pitch import get_pitch_for_view, resolve_physical_source_view
 from .sportmonks_connector import (
     _extract_participants_map,
     _pick_default_kits_for_club,
@@ -154,24 +154,52 @@ def build_sequencer_tracks_from_playbook(
     if not steps:
         return {}
 
-    view_id = str(pb_dict.get("view") or "front_view")
+    view_id = resolve_physical_source_view(pb_dict)
     goal_side = str(pb_dict.get("goal_side") or ("away" if pb_dict.get("is_away_goal") else "home"))
     pitch = get_pitch_for_view(view_id, goal_side)
     overrides = pb_dict.get("player_display_overrides") or {}
+    cast = pb_dict.get("cast") or {}
+    offense_actors = {
+        str(cast.get(k) or "")
+        for k in ("passer", "striker", "shooter", "attacker", "receiver")
+        if cast.get(k)
+    }
+    defender_actor = str(cast.get("defender") or "")
+    passer_actor = str(cast.get("passer") or "")
 
     tracks: Dict[str, Dict[str, Any]] = {}
     actor_to_key: Dict[str, str] = {}
 
-    def _ensure_track(actor_id: str, spawn_px: Dict[str, int]) -> str:
+    def _ensure_track(
+        actor_id: str,
+        spawn_px: Dict[str, int],
+        team_role: str = "attack",
+        role: Optional[str] = None,
+    ) -> str:
+        eff_team_role = "defense" if team_role == "defense" else "attack"
         if actor_id in actor_to_key:
-            return actor_to_key[actor_id]
+            key = actor_to_key[actor_id]
+            if eff_team_role == "attack" and tracks[key].get("team_role") != "attack":
+                tracks[key]["team_role"] = "attack"
+                if role:
+                    tracks[key]["role"] = role
+                elif tracks[key].get("role") == "defender":
+                    tracks[key]["role"] = "passer" if actor_id == passer_actor else "striker"
+            return key
         key = f"p{len(tracks) + 1}"
         color = TRACK_COLORS[(len(tracks)) % len(TRACK_COLORS)]
         actor_to_key[actor_id] = key
+        eff_role = role or (
+            "defender"
+            if eff_team_role == "defense"
+            else ("passer" if actor_id == passer_actor else "striker")
+        )
         tracks[key] = {
             "player_id": actor_id,
             "label": _format_actor_label(actor_id, overrides),
             "color": color,
+            "team_role": eff_team_role,
+            "role": eff_role,
             "spawn_pos": dict(spawn_px),
             "actions": [],
         }
@@ -180,9 +208,24 @@ def build_sequencer_tracks_from_playbook(
     for step in steps:
         s_type = str(step.get("step_type") or "").lower()
         actor = str(step.get("actor") or "striker")
+        step_team_role = (
+            "defense"
+            if (
+                str(step.get("team_role") or "").lower() == "defense"
+                or (s_type == "tackle" and actor == defender_actor and actor not in offense_actors)
+            )
+            else "attack"
+        )
         start_px = _to_canvas_px(step.get("start_pos"), pitch)
         target_px = _to_canvas_px(step.get("target_pos") or step.get("start_pos"), pitch, fallback=(start_px["x"], start_px["y"]))
-        k = _ensure_track(actor, start_px)
+        if s_type in ("pass", "cross", "flank"):
+            k = _ensure_track(actor, start_px, team_role="attack", role="passer")
+        elif s_type == "finish":
+            k = _ensure_track(actor, start_px, team_role="attack", role="striker")
+            tracks[k]["team_role"] = "attack"
+            tracks[k]["role"] = "striker"
+        else:
+            k = _ensure_track(actor, start_px, team_role=step_team_role)
 
         if s_type == "carry":
             act: Dict[str, Any] = {
@@ -210,7 +253,7 @@ def build_sequencer_tracks_from_playbook(
                 pitch,
                 fallback=(target_px["x"], target_px["y"]),
             )
-            sec_key = _ensure_track(sec_actor, rec_spawn_px) if sec_actor else "p2"
+            sec_key = _ensure_track(sec_actor, rec_spawn_px, team_role="attack", role="striker") if sec_actor else "p2"
             pass_style = str(step.get("pass_style") or ("cross" if s_type in ("cross", "flank") else "flat"))
             is_flank = s_type in ("cross", "flank") or pass_style == "cross"
             act = {
@@ -267,19 +310,93 @@ def build_sequencer_tracks_from_playbook(
     return tracks
 
 
+def _project_deadball_anchor_px(
+    pos: Any,
+    view_id: str,
+    goal_side: str,
+    pitch: Any,
+) -> Dict[str, int]:
+    """Projiziert Deadball-Koordinaten (Meter oder Pixel) ins 2560x1440 Canvas-Format."""
+    if (
+        pos is not None
+        and view_id in ("front_view", "goal_review")
+        and goal_side == "away"
+    ):
+        if isinstance(pos, dict) and "x" in pos and "y" in pos:
+            xv, yv = float(pos["x"]), float(pos["y"])
+            if abs(xv) <= 60.0 and abs(yv) <= 45.0 and xv > 0.0:
+                return _to_canvas_px([-xv, -yv], get_pitch_for_view(view_id, "home"))
+        elif isinstance(pos, (list, tuple)) and len(pos) >= 2:
+            xv, yv = float(pos[0]), float(pos[1])
+            if abs(xv) <= 60.0 and abs(yv) <= 45.0 and xv > 0.0:
+                return _to_canvas_px([-xv, -yv], get_pitch_for_view(view_id, "home"))
+        return _to_canvas_px(pos, get_pitch_for_view(view_id, "home"))
+    return _to_canvas_px(pos, pitch)
+
+
 def _build_canvas_anchors(pb_dict: Dict[str, Any]) -> Dict[str, Any]:
-    """Konvertiert ggf. vorhandene Anchor-Punkte (Corner/Freekick) ins Canvas-Pixel-Format."""
+    """Konvertiert ggf. vorhandene Anchor-Punkte (Corner/Freekick/Penalty) ins Canvas-Pixel-Format."""
     pb_type = str(pb_dict.get("playbook_type") or "")
     anchors: Dict[str, Any] = {}
-    if pb_type == "corner":
-        view_id = str(pb_dict.get("view") or "front_view")
+    if pb_type in ("corner", "freekick", "penalty"):
+        view_id = resolve_physical_source_view(pb_dict)
         goal_side = str(pb_dict.get("goal_side") or ("away" if pb_dict.get("is_away_goal") else "home"))
         pitch = get_pitch_for_view(view_id, goal_side)
-        if pb_dict.get("corner_anchor_target"):
-            anchors["corner_anchor_target"] = _to_canvas_px(pb_dict["corner_anchor_target"], pitch)
-        if pb_dict.get("rebound_anchor"):
-            anchors["rebound_anchor"] = _to_canvas_px(pb_dict["rebound_anchor"], pitch)
+        if pb_type == "corner":
+            if pb_dict.get("corner_anchor_target"):
+                anchors["corner_anchor_target"] = _project_deadball_anchor_px(
+                    pb_dict["corner_anchor_target"], view_id, goal_side, pitch
+                )
+            if pb_dict.get("short_anchor"):
+                anchors["short_anchor"] = _project_deadball_anchor_px(
+                    pb_dict["short_anchor"], view_id, goal_side, pitch
+                )
+            if pb_dict.get("rebound_anchor"):
+                anchors["rebound_anchor"] = _project_deadball_anchor_px(
+                    pb_dict["rebound_anchor"], view_id, goal_side, pitch
+                )
+        elif pb_type == "freekick":
+            if pb_dict.get("spot_pos"):
+                anchors["spot_pos"] = _project_deadball_anchor_px(
+                    pb_dict["spot_pos"], view_id, goal_side, pitch
+                )
+            cross_raw = pb_dict.get("freekick_cross_anchor_target") or pb_dict.get("cross_target")
+            if cross_raw:
+                anchors["cross_target"] = _project_deadball_anchor_px(
+                    cross_raw, view_id, goal_side, pitch
+                )
+            if pb_dict.get("rebound_anchor"):
+                anchors["rebound_anchor"] = _project_deadball_anchor_px(
+                    pb_dict["rebound_anchor"], view_id, goal_side, pitch
+                )
+        elif pb_type == "penalty":
+            if pb_dict.get("rebound_anchor"):
+                anchors["rebound_anchor"] = _project_deadball_anchor_px(
+                    pb_dict["rebound_anchor"], view_id, goal_side, pitch
+                )
     return anchors
+
+
+def ensure_distinct_corner_cast(
+    pb_dict: Dict[str, Any],
+    project_root: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """Defensiver Klon-Schutz: stellt sicher, dass `cast.kicker` != `cast.striker` bei Eckbällen."""
+    if not isinstance(pb_dict, dict) or str(pb_dict.get("playbook_type") or "") != "corner":
+        return pb_dict
+    cast = pb_dict.get("cast")
+    if not isinstance(cast, dict):
+        return pb_dict
+    kicker = str(cast.get("kicker") or "").strip()
+    striker = str(cast.get("striker") or "").strip()
+    gk = str(cast.get("gk") or "").strip()
+    if striker and (not kicker or kicker.lower() == striker.lower()):
+        from .event_ingest import _ensure_distinct_corner_kicker
+
+        root = _resolve_project_root(project_root)
+        atk_team = str(pb_dict.get("attacking_team") or pb_dict.get("home_team") or "werder_bremen")
+        cast["kicker"] = _ensure_distinct_corner_kicker(kicker, striker, gk, atk_team, root)
+    return pb_dict
 
 
 def _pattern_badge(ev_type: str, play_pattern: str, is_rebound: bool) -> str:
@@ -355,6 +472,7 @@ def build_director_hydration_payload(
     for rec in goal_records:
         ev_payload = rec["event_payload"]
         pb_dict = convert_sportmonks_goal_to_playbook(ev_payload, project_root=root)
+        ensure_distinct_corner_cast(pb_dict, project_root=root)
         # Stelle sicher, dass GK-Kits konsistent für beide Teams gesetzt sind
         pb_dict.setdefault("home_gk_kit", h_gk_kit)
         pb_dict.setdefault("away_gk_kit", a_gk_kit)

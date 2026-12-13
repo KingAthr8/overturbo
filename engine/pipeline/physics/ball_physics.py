@@ -326,18 +326,30 @@ def get_ball_scale(y_ground: float, bg_ctx: Dict[str, Any], target_y_far: float 
     y_far = float(proj.get("y_far", 707.0 if is_front else 987.3))
     y_near = float(proj.get("y_near", 1296.0 if is_front else 1440.0))
 
-    # Synchron zur Prop-/Ball-Projektion (SSOT aus ball_and_shots.json)
+    # Synchron zur Prop-/Ball-Projektion (3D-Kamera fuer front_view / goal_review, unclamped hinter 16m)
+    from pipeline.core.common import normalize_view_id
+    norm_v = normalize_view_id(view_id)
+    if norm_v in ("front_view", "goal_review"):
+        try:
+            from pipeline.core.pitch import get_camera_px_per_meter_at_screen_y
+            ppm = get_camera_px_per_meter_at_screen_y(norm_v, float(y_ground))
+            ppm_near = get_camera_px_per_meter_at_screen_y(norm_v, float(y_near))
+            if ppm is not None and ppm_near is not None and ppm_near > 1e-5:
+                return round(max(0.20, min(2.50, float(ppm) / float(ppm_near))), 4)
+        except Exception:
+            pass
+
     scale_far = float(proj.get("scale_far", 0.2489 if is_front else 0.1778))
     scale_near = float(proj.get("scale_near", 0.4587 if is_front else 0.2844))
 
     if y_ground <= y_far:
         return round(scale_far / scale_near, 4)
-    if y_ground >= y_near:
+    if y_ground >= y_near and not proj.get("unclamped_near"):
         return 1.0
 
     p = (y_ground - y_far) / max(1e-5, y_near - y_far)
     base_depth_p = (scale_far + p * (scale_near - scale_far)) / scale_near
-    return round(base_depth_p, 4)
+    return round(max(0.20, min(2.50, base_depth_p)), 4)
 
 
 def generate_ball_dribble_keys(

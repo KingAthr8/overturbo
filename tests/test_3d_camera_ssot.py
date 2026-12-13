@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Tests fuer Schritt 2 des 3D-Kamera-SSOT-Umbaus:
+  1. 3D-Kameraprojektion (`front_view`, `goal_review` via `config/cameras.json`) vs. `side_view` (Homographie)
+  2. Unclamped Perspektiv-Scale hinter der 16m-Linie in `goal_review`
+  3. Cross-View-Konsistenz zwischen Akt 1 (`front_view`) und Akt 3 (`goal_review`) beim Freistoss:
+     - identische Welt-Meter-Positionen (Ball, Schuetze, 4er-Mauer bei 9.15 m, Ambients)
+     - identischer 3D-Ballzielpunkt & view-invariante 3D-Flugbahn
+     - `t_trim_start <= t_kick - 0.30`
+"""
+
+import copy
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "engine"))
+sys.path.insert(0, str(ROOT))
+
+
+def test_3d_camera_pitch_roundtrip_and_side_view_untouched():
+    from pipeline.core.pitch import get_pitch_for_view
+
+    for view_id in ("front_view", "goal_review"):
+        pitch = get_pitch_for_view(view_id, "home")
+        assert pitch.use_3d_camera is True
+        assert pitch.goal_mesh is not None
+
+        for lx, ly in [(-52.5, 0.0), (-47.0, 9.16), (-41.5, 0.0), (-36.0, -5.0), (-30.0, 3.5)]:
+            sx, sy, ppm = pitch.project_world_to_screen(lx, ly, 0.0)
+            assert ppm > 40.0
+            rx, ry = pitch.screen_to_logical(sx, sy)
+            assert abs(rx - lx) < 1e-3
+            assert abs(ry - ly) < 1e-3
+
+    side_pitch = get_pitch_for_view("side_view", "home")
+    assert side_pitch.use_3d_camera is False
+
+
+def test_unclamped_perspective_scale_behind_16m_in_goal_review():
+    from pipeline.core.background import resolve_background
+    from pipeline.physics.player_physics import get_player_scale
+    from pipeline.physics.ball_physics import get_ball_scale
+    from ffmpeg_expr import build_scale_from_y_expr
+    from config.path_resolver import load_paths_config
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_ctx = resolve_background({"view_id": "goal_review", "goal_side": "away"}, paths_cfg)
+    bg_ctx["paths_cfg"] = paths_cfg
+
+    # 16m-Linie liegt bei ~1014 px, 20m hinter der 16er-Linie bei ~1220 px
+    scale_16m = get_player_scale(1006.5, bg_ctx)
+    scale_20m = get_player_scale(1220.0, bg_ctx)
+    assert scale_20m > scale_16m, f"Expected scale_20m > scale_16m, got {scale_20m} <= {scale_16m}"
+
+    ball_16m = get_ball_scale(1006.5, bg_ctx)
+    ball_20m = get_ball_scale(1220.0, bg_ctx)
+    assert ball_20m > ball_16m, f"Expected ball_20m > ball_16m, got {ball_20m} <= {ball_16m}"
+
+    # Auch FFmpeg scale_from_y darf hinter y=1006.5 nicht clampen
+    proj_cfg = bg_ctx["player_projection"]
+    assert proj_cfg.get("unclamped_near") is True
+    expr_16m = float(build_scale_from_y_expr("1006.5", proj_cfg, "1.0"))
+    expr_20m = float(build_scale_from_y_expr("1220.0", proj_cfg, "1.0"))
+    assert expr_20m > expr_16m
+
+
+def test_freekick_act1_vs_act3_world_parity_and_trim():
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.pitch import get_pitch_for_view
+
+    pb = {
+        "playbook_type": "freekick",
+        "delivery_type": "direct_shot",
+        "view": "front_to_closeup_to_goal_replay",
+        "source_view": "front_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "click_x": 1443.0,
+        "click_y": 848.0,
+        "target": "goal_right_corner",
+        "ball_trajectory": "curveshoot",
+        "shooter_foot": "left",
+        "is_goal": True,
+        "ambient_crowd": "full",
+        "home_team": "werder_bremen",
+        "away_team": "hamburger_sv",
+        "attacking_team": "hamburger_sv",
+        "defending_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "home",
+        "gk_kit": "gk_home",
+        "cast": {
+            "shooter": "daka",
+            "gk": "hein",
+            "wall": ["bornauw", "omari", "ouahdi", "adeline"],
+        },
+        "match_context": {
+            "home_team": "bayern_muenchen",
+            "away_team": "bayer_leverkusen",
+            "home_score": 1,
+            "away_score": 0,
+            "time_str": "24:00",
+        },
+    }
+
+    tl12, tl3, meta = build_deadball_3act_timelines(copy.deepcopy(pb), "test_fk_ssot", "stylized")
+
+    wp1 = tl12["world_positions"]
+    wp3 = tl3["world_positions"]
+
+    # 1. Identische Welt-Meter-Positionen fuer Ball, Schuetze und 4er-Mauer
+    assert abs(wp1["ball"][0] - wp3["ball"][0]) < 1e-2
+    assert abs(wp1["ball"][1] - wp3["ball"][1]) < 1e-2
+    assert abs(wp1["shooter"][0] - wp3["shooter"][0]) < 1e-2
+    assert abs(wp1["shooter"][1] - wp3["shooter"][1]) < 1e-2
+    assert len(wp1["wall"]) == 4 and len(wp3["wall"]) == 4
+
+    bx, by = wp1["ball"]
+    for w1, w3 in zip(wp1["wall"], wp3["wall"]):
+        assert abs(w1[0] - w3[0]) < 1e-3
+        assert abs(w1[1] - w3[1]) < 1e-3
+        # Jeder Mauerspieler steht ~9.15m vor dem Ball (kein Doppel-Halbierungs-Bug!)
+        dist_wall = math.hypot(w1[0] - bx, w1[1] - by)
+        assert 8.8 <= dist_wall <= 9.6, f"Unexpected wall distance {dist_wall:.2f}m"
+
+    # 2. Identischer 3D-Ballzielpunkt (auf der Torebene ~ -52.5m, kein getrenntes Random-Wuerfeln)
+    t1 = tl12["shared_shot_target_world"]
+    t3 = tl3["shared_shot_target_world"]
+    assert t1 == t3
+    assert -53.5 <= t1[0] <= -52.0
+    assert t1[2] > 1.0
+
+    # 3. Act-3-Trim schuetzt t_kick (Ball liegt vor Abgabe am Boden)
+    t_kick = float(wp3["t_kick"])
+    assert meta["act3_trim_start_sec"] <= t_kick - 0.30, (
+        f"act3_trim_start_sec={meta['act3_trim_start_sec']} cuts t_kick={t_kick}"
+    )
+
+    # 4. Geteilte Ambients behalten exakt dieselben Weltkoordinaten (und nur sichtbare ueberleben)
+    amb1 = {a["pid"]: (a["lx"], a["ly"]) for a in tl12.get("ambient_world_plan", [])}
+    amb3 = {a["pid"]: (a["lx"], a["ly"]) for a in tl3.get("ambient_world_plan", [])}
+    assert len(amb1) > 0 and len(amb3) > 0
+    for pid, pos3 in amb3.items():
+        assert pid in amb1
+        assert abs(pos3[0] - amb1[pid][0]) < 1e-3
+        assert abs(pos3[1] - amb1[pid][1]) < 1e-3
+
+    # 5. Mauer steht in goal_review auf dem kurzen Pfosten (nicht links ins Tor verschoben) mit ~0.88m Abstand
+    for idx in range(len(wp3["wall"]) - 1):
+        step_m = math.hypot(
+            wp3["wall"][idx + 1][0] - wp3["wall"][idx][0],
+            wp3["wall"][idx + 1][1] - wp3["wall"][idx][1],
+        )
+        assert 0.82 <= step_m <= 0.94, f"Unexpected wall spacing {step_m:.3f}m"
+
+    p3 = get_pitch_for_view("goal_review", "away")
+    rp_sx, _, _ = p3.project_world_to_screen(-52.5, -5.22, 0.0)
+    wall_sxs = [
+        e["spawn_offset"]["x"] for e in tl3["entities"] if str(e.get("entity_id", "")).startswith("player_wall_")
+    ]
+    assert max(wall_sxs) >= rp_sx - 20.0
+
+    # 6. Act-3-Start-Framing schwenkt bei halbrechtem Freistoss leicht Richtung Schuetze/Mauer (> 1276.8)
+    cam_start_x = float(tl3["camera_track"][0]["x"])
+    assert 1276.8 < cam_start_x <= 1422.0, f"Expected right-biased start_cx, got {cam_start_x}"

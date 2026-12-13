@@ -529,8 +529,8 @@ def build_unified_ambient_world_plan(
     # Harte Welt-Entflechtung:
     # - Open Play unverändert >= 2.6 m (kein Klumpen)
     # - Konter-Korridor >= 2.2 m für ballnahes Jockey-Verteidigen (Schusslinie bleibt frei!)
-    # - Ecke gezielt engere Manndeckung (1.50 m, garantiert >= 1.25 m -> kein Stapeln/Clipping!)
-    min_player_sep = 1.50 if playbook_type == "corner" else 2.6
+    # - Ecke: saubere Tiefenstaffelung + >= 2.1m Mindestabstand (verhindert Klumpen in der Box!)
+    min_player_sep = 2.15 if playbook_type == "corner" else 2.6
     min_corr_sep = (2.2 if is_counter else 3.2) if playbook_type == "open_play" else (2.9 if is_deflected else 1.50)
     occupied_world: List[Tuple[float, float]] = list(hero_pts)
     resolved_slots: List[Dict[str, Any]] = []
@@ -542,8 +542,8 @@ def build_unified_ambient_world_plan(
 
     for sl in raw_slots:
         is_challenger = bool(sl.get("is_aerial_challenger", False))
-        slot_p_sep = 1.32 if is_challenger else min_player_sep
-        slot_c_sep = 1.10 if is_challenger else min_corr_sep
+        slot_p_sep = 1.90 if is_challenger else min_player_sep
+        slot_c_sep = 1.25 if is_challenger else min_corr_sep
         slot_min_gd = sl.get("min_goal_dist_m")
         safe_lx, safe_ly = enforce_world_anti_clumping(
             lx=sl["lx"],

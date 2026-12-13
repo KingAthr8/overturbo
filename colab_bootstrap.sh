@@ -20,8 +20,10 @@ BLENDER_MAJOR_MINOR="5.3"
 BLENDER_DIR="/content/blender"
 BLENDER_BIN="${BLENDER_DIR}/blender"
 BLENDER_TARBALL="/tmp/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
+BLENDER_CACHE="${OVERTURBO_BLENDER_CACHE:-/content/drive/MyDrive/overturbo_colab_test/cache/blender-${BLENDER_VERSION}-linux-x64.tar.xz}"
 BLENDER_URL="https://download.blender.org/release/Blender${BLENDER_MAJOR_MINOR}/blender-${BLENDER_VERSION}-linux-x64.tar.xz"
 ENV_FILE="/content/overturbo_colab_env.sh"
+INSTALL_PHOTO_DEPS="${OVERTURBO_INSTALL_PHOTO_DEPS:-0}"
 
 echo "========================================================================"
 echo "[OverTurbo Colab Bootstrap] Repo:    ${REPO_ROOT}"
@@ -44,14 +46,23 @@ if [ "${#MISSING_PKGS[@]}" -gt 0 ]; then
 fi
 
 # ------------------------------------------------------------------------------
-# 2. Blender 5.3.0 Linux x64 herunterladen & nach /content/blender entpacken
+# 2. Blender 5.3.0 Linux x64 aus Drive-Cache oder Download -> /content/blender
 # ------------------------------------------------------------------------------
 if [ -x "${BLENDER_BIN}" ]; then
     echo "[2/5] Blender bereits unter ${BLENDER_BIN} vorhanden — ueberspringe Download."
+elif [ -f "${BLENDER_CACHE}" ]; then
+    echo "[2/5] Entpacke Blender ${BLENDER_VERSION} aus Drive-Cache (${BLENDER_CACHE})..."
+    mkdir -p "${BLENDER_DIR}"
+    tar -xf "${BLENDER_CACHE}" --strip-components=1 -C "${BLENDER_DIR}"
 else
     echo "[2/5] Lade Blender ${BLENDER_VERSION} Linux x64..."
     mkdir -p "${BLENDER_DIR}"
     curl -fL --retry 3 --retry-delay 2 -o "${BLENDER_TARBALL}" "${BLENDER_URL}"
+    if [ -d "/content/drive/MyDrive/overturbo_colab_test" ]; then
+        mkdir -p "$(dirname "${BLENDER_CACHE}")" || true
+        cp -f "${BLENDER_TARBALL}" "${BLENDER_CACHE}.tmp" && mv -f "${BLENDER_CACHE}.tmp" "${BLENDER_CACHE}" || true
+        echo "      Blender-Tarball im Drive-Cache gesichert: ${BLENDER_CACHE}"
+    fi
     echo "      Entpacke nach ${BLENDER_DIR}..."
     tar -xf "${BLENDER_TARBALL}" --strip-components=1 -C "${BLENDER_DIR}"
     rm -f "${BLENDER_TARBALL}"
@@ -147,21 +158,50 @@ print('[GPU_SMOKE][OK] NVIDIA Hardware-OpenGL/EGL aktiv!')
 "
 
 # ------------------------------------------------------------------------------
-# 5. Python-Abhaengigkeiten (requirements_colab.txt), MediaPipe-Modell & FFmpeg pruefen
+# 5. Python-Abhaengigkeiten, optionales MediaPipe-Modell (nur photo) & FFmpeg
 # ------------------------------------------------------------------------------
-echo "[5/5] Installiere requirements_colab.txt, pruefe MediaPipe-Modell & FFmpeg / h264_nvenc..."
-MP_MODEL="${REPO_ROOT}/assets/models/face_landmarker.task"
-if [ ! -f "${MP_MODEL}" ]; then
-    echo "      Lade MediaPipe face_landmarker.task nach ${MP_MODEL}..."
-    mkdir -p "$(dirname "${MP_MODEL}")"
-    curl -fL --retry 3 --retry-delay 2 -o "${MP_MODEL}" \
-        "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
-fi
-REQ_FILE="${REPO_ROOT}/requirements_colab.txt"
-if [ -f "${REQ_FILE}" ]; then
-    "${OVERTURBO_PYTHON_EXE}" -m pip install -q --upgrade-strategy only-if-needed -r "${REQ_FILE}"
+echo "[5/5] Pruefe Python-Abhaengigkeiten (INSTALL_PHOTO_DEPS=${INSTALL_PHOTO_DEPS}) & FFmpeg..."
+if [ "${INSTALL_PHOTO_DEPS}" = "1" ]; then
+    MP_MODEL="${REPO_ROOT}/assets/models/face_landmarker.task"
+    if [ ! -f "${MP_MODEL}" ]; then
+        echo "      Lade MediaPipe face_landmarker.task nach ${MP_MODEL}..."
+        mkdir -p "$(dirname "${MP_MODEL}")"
+        curl -fL --retry 3 --retry-delay 2 -o "${MP_MODEL}" \
+            "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task"
+    fi
+    REQ_FILE="${REPO_ROOT}/requirements_colab.txt"
+    if [ -f "${REQ_FILE}" ]; then
+        "${OVERTURBO_PYTHON_EXE}" -m pip install -q --upgrade-strategy only-if-needed -r "${REQ_FILE}"
+    else
+        echo "[WARN] ${REQ_FILE} nicht gefunden — ueberspringe pip install." >&2
+    fi
 else
-    echo "[WARN] ${REQ_FILE} nicht gefunden — ueberspringe pip install." >&2
+    MISSING_PY=$("${OVERTURBO_PYTHON_EXE}" - <<'PY'
+import importlib
+reqs = [
+    ("PIL", "pillow>=10.4.0"),
+    ("numpy", "numpy>=1.26.0"),
+    ("cv2", "opencv-python-headless>=4.10.0"),
+    ("scipy", "scipy>=1.13.0"),
+    ("dotenv", "python-dotenv>=1.0.0"),
+    ("requests", "requests>=2.31.0"),
+    ("tqdm", "tqdm>=4.66.0"),
+]
+missing = []
+for mod, pkg in reqs:
+    try:
+        importlib.import_module(mod)
+    except Exception:
+        missing.append(pkg)
+print(" ".join(missing))
+PY
+)
+    if [ -n "${MISSING_PY}" ]; then
+        echo "      Installiere fehlende Core-Pakete: ${MISSING_PY}"
+        "${OVERTURBO_PYTHON_EXE}" -m pip install -q --upgrade-strategy only-if-needed ${MISSING_PY}
+    else
+        echo "      Core-Python-Pakete bereits vorhanden — ueberspringe pip install."
+    fi
 fi
 
 if ! command -v ffmpeg >/dev/null 2>&1; then

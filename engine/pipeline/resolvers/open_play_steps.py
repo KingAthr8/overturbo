@@ -60,6 +60,8 @@ def resolve_pos_to_screen(pos_val: Any, pitch: Pitch, default_pos: Tuple[float, 
         lx, ly = float(pos_val[0]), float(pos_val[1])
         # Bei typischen Meter-Werten (Absolutwert <= 60m) per Homographie umrechnen
         if abs(lx) <= 60.0 and abs(ly) <= 40.0:
+            if getattr(pitch, "is_front", False) and getattr(pitch, "is_away", False) and lx > 0.0:
+                return pitch.logical_to_screen(-lx, -ly)
             return pitch.logical_to_screen(lx, ly)
         return (lx, ly)
     return default_pos
@@ -2043,15 +2045,29 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             is_goal=is_goal,
             gk_base_x=goal_mid_x,
         )
-        target_shot_view = resolve_actor_view_from_vectors(
-            shot_pos,
-            (bt_temp["ball_tx"], bt_temp["ball_ty"]),
-            camera_view=ctx.view_id_str,
-            fallback_view=prev_shooter_view,
-            use_eight_way=is_eight_way_active(ctx),
-        )
-        oct_d = get_octant_distance(prev_shooter_view, target_shot_view)
-        shooter_view = target_shot_view if oct_d <= 1 else prev_shooter_view
+        if ctx.is_front:
+            # In front_view zeigt ein Abschluss immer torwärts (Rücken zur Kamera):
+            # Starke Y-Tiefen-Stauchung & oct_d-Lock würden seitliche Einläufer sonst auf CAM_side_* einfrieren.
+            dx_goal = float(bt_temp["ball_tx"]) - float(shot_pos[0])
+            if is_eight_way_active(ctx):
+                if dx_goal < -110.0:
+                    shooter_view = "CAM_back_left"
+                elif dx_goal > 110.0:
+                    shooter_view = "CAM_back_right"
+                else:
+                    shooter_view = "CAM_back"
+            else:
+                shooter_view = "CAM_back"
+        else:
+            target_shot_view = resolve_actor_view_from_vectors(
+                shot_pos,
+                (bt_temp["ball_tx"], bt_temp["ball_ty"]),
+                camera_view=ctx.view_id_str,
+                fallback_view=prev_shooter_view,
+                use_eight_way=is_eight_way_active(ctx),
+            )
+            oct_d = get_octant_distance(prev_shooter_view, target_shot_view)
+            shooter_view = target_shot_view if oct_d <= 1 else prev_shooter_view
 
     state.entity_views[shooter] = shooter_view
 
@@ -2220,9 +2236,18 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         gk_base_x=goal_mid_x,
     )
 
-    # Dynamische Flugzeit über Ball-Distanz zum Tor
+    # Dynamische Flugzeit über Ball-Distanz zum Tor (+ optionaler shot_speed_factor aus xG/xGOT)
     dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
-    flight_dur = round(max(0.50, min(1.05, dist_px / 650.0)), 3)
+    try:
+        _raw_sf = float(getattr(ctx.playbook, "shot_speed_factor", 1.0) or 1.0)
+    except (TypeError, ValueError):
+        _raw_sf = 1.0
+    _speed_factor = max(0.80, min(1.25, _raw_sf))
+    _base_flight_dur = max(0.50, min(1.05, dist_px / 650.0))
+    if abs(_speed_factor - 1.0) <= 1e-6:
+        flight_dur = round(_base_flight_dur, 3)
+    else:
+        flight_dur = round(max(0.40, min(1.20, _base_flight_dur / _speed_factor)), 3)
     t_goal = t_kick + flight_dur
 
     # SSOT Trajektorien-Parameter aus ball_and_shots.json laden
@@ -4206,9 +4231,11 @@ def execute_play_sequence(
         # Fallback, falls erster Passgeber direkt aus dem frühesten Pass/Flank-Step stammt
         first_pass_step = next((s for s in steps if s.step_type in ("pass", "flank")), None)
         passer_spawn_x: Optional[float] = None
+        passer_spawn_y: Optional[float] = None
         if first_pass_step is not None and first_pass_step.start_pos is not None:
-            p_sx, _ = resolve_pos_to_screen(first_pass_step.start_pos, pitch, (pass_origin_x or 1280.0, 900.0))
+            p_sx, p_sy = resolve_pos_to_screen(first_pass_step.start_pos, pitch, (pass_origin_x or 1280.0, 900.0))
             passer_spawn_x = float(p_sx)
+            passer_spawn_y = float(p_sy)
         else:
             passer_actor = getattr(playbook.cast, "passer", None) if hasattr(playbook, "cast") else None
             for e in tl.get("entities", []):
@@ -4297,16 +4324,33 @@ def execute_play_sequence(
                     pass_origin_x,
                     pass_origin_y,
                     buildup_zoom,
-                    look_x=kick_bx_ref if is_long_buildup else goal_x_side,
-                    look_y=kick_by_ref if is_long_buildup else goal_y_side,
+                    look_x=(
+                        passer_spawn_x
+                        if passer_spawn_x is not None and not is_long_buildup
+                        else (kick_bx_ref if is_long_buildup else goal_x_side)
+                    ),
+                    look_y=(
+                        passer_spawn_y
+                        if passer_spawn_y is not None and not is_long_buildup
+                        else (kick_by_ref if is_long_buildup else goal_y_side)
+                    ),
                     margin_px=130.0,
                 )
+                if passer_spawn_x is not None and passer_spawn_y is not None:
+                    sx0, sy0 = clamp_camera_center_to_canvas(
+                        passer_spawn_x,
+                        passer_spawn_y,
+                        buildup_zoom,
+                        aspect_ratio=aspect_ratio_val,
+                        canvas_w=canvas_w,
+                        canvas_h=canvas_h,
+                    )
                 cam_track.append({
                     "t": 0.0,
                     "x": sx0,
                     "y": sy0,
                     "zoom": buildup_zoom,
-                    "ease": "linear",
+                    "ease": "ease_in_out",
                     "pin_camera": True,
                 })
                 if first_flight_t is not None and 0.05 < first_flight_t < ((t_k_val - 0.05) if t_k_val is not None else 999.0):
@@ -4315,7 +4359,7 @@ def execute_play_sequence(
                         "x": sx0,
                         "y": sy0,
                         "zoom": buildup_zoom,
-                        "ease": "linear",
+                        "ease": "ease_in_out",
                         "pin_camera": True,
                     })
             else:
@@ -4325,7 +4369,7 @@ def execute_play_sequence(
                     "x": fx0,
                     "y": fy0,
                     "zoom": buildup_zoom,
-                    "ease": "linear",
+                    "ease": "ease_in_out",
                     "pin_camera": True,
                 })
 
@@ -4352,7 +4396,12 @@ def execute_play_sequence(
                     if t_k_val is not None and t_kf >= t_k_val - 0.04:
                         continue
                     bx, by = float(kf_p["x"]), float(kf_p["y"])
-                    z_interp = round(buildup_zoom + (user_zoom - buildup_zoom) * (frac * 0.55), 2)
+                    zoom_progress = (
+                        max(0.0, min(1.0, t_kf / t_k_val))
+                        if t_k_val is not None and t_k_val > 0.0
+                        else frac
+                    )
+                    z_interp = round(buildup_zoom + (user_zoom - buildup_zoom) * zoom_progress, 2)
                     if is_side_view:
                         cx_f, cy_f = _compute_side_ball_first_cam(bx, by, z_interp, goal_x_side, goal_y_side, margin_px=115.0)
                         cam_track.append({
@@ -4360,7 +4409,7 @@ def execute_play_sequence(
                             "x": cx_f,
                             "y": cy_f,
                             "zoom": z_interp,
-                            "ease": "linear",
+                            "ease": "ease_in_out",
                             "continuous_follow": True,
                         })
                     else:
@@ -4370,7 +4419,7 @@ def execute_play_sequence(
                             "x": cx_f,
                             "y": cy_f,
                             "zoom": z_interp,
-                            "ease": "linear",
+                            "ease": "ease_in_out",
                             "continuous_follow": True,
                         })
                 continue
@@ -4386,7 +4435,7 @@ def execute_play_sequence(
                     "x": cx_s,
                     "y": cy_s,
                     "zoom": buildup_zoom,
-                    "ease": "linear",
+                    "ease": "ease_in_out",
                     "continuous_follow": True,
                 })
             else:
@@ -4396,7 +4445,7 @@ def execute_play_sequence(
                     "x": cx_s,
                     "y": cy_s,
                     "zoom": buildup_zoom,
-                    "ease": "linear",
+                    "ease": "ease_in_out",
                     "continuous_follow": True,
                 })
 
@@ -4494,7 +4543,7 @@ def execute_play_sequence(
                 "x": kx_clamped,
                 "y": ky_clamped,
                 "zoom": round(user_zoom, 2),
-                "ease": "linear",
+                "ease": "ease_in_out",
                 **({"pin_camera": True} if (is_side_view or is_wide_front_shot) else {}),
             })
 
@@ -4514,7 +4563,7 @@ def execute_play_sequence(
                     "x": ea_cx,
                     "y": ea_cy,
                     "zoom": round(impact_zoom, 2),
-                    "ease": "linear",
+                    "ease": "ease_in_out",
                     "pin_camera": True,
                 })
 

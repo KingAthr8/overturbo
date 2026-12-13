@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 24,
   "height_cm": 192,
-  "body_type": "standard",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "assets/heads/koeln/lochoshvili.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#DEBAA6"
   },
   "hair": {
-    "type": "part_3",
+    "type": "short_1",
     "tint_hex": "#121212"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "boot_color": "classic_black",
+  "face_archetype": "arch_14",
+  "render_tier": "core_15"
 }

@@ -1,0 +1,376 @@
+"""
+SSOT 3-Akt-Deadball-Broadcast-Cut (`front_to_closeup_to_goal_replay`):
+- Akt 1 (`front_view`): Live-Schuss, Einschlag, Score-Flip, kurzes Loslaufen (`0.0s -> t_goal + 1.4s`)
+- Akt 2 (`celebration_closeup`): Club-Wipe + Halbnahe Jubel + Lower Third (`~2.5s`)
+- Akt 3 (`goal_review` Slow-Mo-Replay): White-Flash + `REPLAY`-Badge, startet `~0.6s` vor `t_goal`
+  in 0.7x Slow-Mo (`~3.0s` Ausgabedauer), zentriert aufs volle Tor (`zoom 1.0 -> 1.12` Push-in
+  Richtung Einschlag-Ecke), alle Akteure von Frame 1 an aktiv, Scorebug flippt beim Einschlag erneut hoch.
+"""
+
+from __future__ import annotations
+
+import copy
+from typing import Any, Dict, List, Tuple
+
+
+DEFAULT_ACT1_CUT_OFFSET_SEC = 1.40
+DEFAULT_ACT2_CLOSEUP_DURATION_SEC = 2.50
+DEFAULT_ACT3_PRE_GOAL_SEC = 0.85
+DEFAULT_ACT3_POST_GOAL_SEC = 1.35
+DEFAULT_ACT3_SLOWMO_SPEED = 0.55
+DEFAULT_ACT3_PUSHIN_ZOOM = 1.15
+
+
+def _resolve_impact_corner_xy(tl_gr: Dict[str, Any]) -> Tuple[float, float]:
+    """Leitet die Ziel-Ecke für den sanften Push-in-Zoom in `goal_review` ab."""
+    goal_evt = tl_gr.get("goal_event") or {}
+    target = str(goal_evt.get("target") or "").lower()
+    # Kalibrierte goal_review-Torpunkte (2560x1440):
+    # Tor-Mitte (1276.8, 500), Pfosten 911.5..1642.0, Latte 337.0, Linie 639.5
+    if "left" in target:
+        tx = 1140.0
+    elif "right" in target:
+        tx = 1415.0
+    else:
+        tx = 1276.8
+
+    if any(k in target for k in ("corner", "high", "top", "crossbar", "oben")):
+        ty = 505.0
+    else:
+        ty = 565.0
+    return tx, ty
+
+
+def build_goal_review_replay_camera_track(
+    t_goal_rel: float,
+    replay_src_duration: float,
+    tl_gr: Dict[str, Any],
+    start_zoom: float = 1.0,
+    end_zoom: float = DEFAULT_ACT3_PUSHIN_ZOOM,
+) -> List[Dict[str, Any]]:
+    """
+    Erzeugt den `goal_review` Replay-Kamerapfad:
+    - Start zentriert auf das volle Tor (`zoom = 1.0` in 9:16 = beide Pfosten + Netzstangen voll im Bild)
+    - Push-in-Zoom (`1.0 -> 1.15`) zeitlich exakt auf den Einschlag synchronisiert:
+      Start bei `t_goal_rel - 0.45s`, Ziel-Zoom bei `t_goal_rel + 0.25s`, danach ruhiges Halten (kein Drift).
+    """
+    center_x = 1276.8
+    center_y = 560.0
+    start_cx = center_x
+
+    # Bei seitlichen Freistoessen das Start-Framing leicht Richtung Schuetze/Mauer verschieben,
+    # damit Schuetze (#27) und aeusserer Mauerspieler beim Kick im 9:16-Bild bleiben.
+    entities = tl_gr.get("entities") or []
+    is_freekick = (
+        str((tl_gr.get("playbook") or {}).get("playbook_type") or "").lower() == "freekick"
+        or any(str(e.get("entity_id", "")).startswith("player_wall_") for e in entities)
+    )
+    if is_freekick:
+        ref_x = None
+        for ent in entities:
+            if str(ent.get("entity_id", "")) == "player_shooter":
+                sp = ent.get("spawn_offset") or {}
+                if "x" in sp:
+                    ref_x = float(sp["x"])
+                break
+        if ref_x is None:
+            for prop in tl_gr.get("props") or []:
+                if prop.get("prop_entity_id") == "ball" or "ball" in str(prop.get("prop_id", "")).lower():
+                    for m in prop.get("mode_timeline") or []:
+                        pos = (m.get("anim") or {}).get("pos") or []
+                        if pos and "x" in pos[0]:
+                            ref_x = float(pos[0]["x"])
+                            break
+                    if ref_x is not None:
+                        break
+        if ref_x is not None:
+            shift = max(-145.0, min(145.0, (ref_x - center_x) * 0.35))
+            start_cx = round(center_x + shift, 1)
+
+    tx, ty = _resolve_impact_corner_xy(tl_gr)
+    t_push_start = round(max(0.05, t_goal_rel - 0.45), 3)
+    t_push_end = round(min(max(t_push_start + 0.35, t_goal_rel + 0.25), max(t_push_start + 0.4, replay_src_duration - 0.05)), 3)
+    t_end = round(max(t_push_end + 0.05, replay_src_duration), 3)
+
+    return [
+        {
+            "t": 0.0,
+            "x": start_cx,
+            "y": center_y,
+            "zoom": float(start_zoom),
+            "ease": "linear",
+            "pin_camera": True,
+        },
+        {
+            "t": t_push_start,
+            "x": start_cx,
+            "y": center_y,
+            "zoom": float(start_zoom),
+            "ease": "ease_in_out",
+            "pin_camera": True,
+        },
+        {
+            "t": t_push_end,
+            "x": round(tx, 1),
+            "y": round(ty, 1),
+            "zoom": float(end_zoom),
+            "ease": "ease_out",
+            "pin_camera": True,
+        },
+        {
+            "t": t_end,
+            "x": round(tx, 1),
+            "y": round(ty, 1),
+            "zoom": float(end_zoom),
+            "ease": "linear",
+            "pin_camera": True,
+        },
+    ]
+
+
+def build_deadball_3act_timelines(
+    playbook_data: Dict[str, Any],
+    base_out_name: str,
+    eff_face_mode: str = "stylized",
+) -> Tuple[Dict[str, Any], Dict[str, Any], Dict[str, Any]]:
+    """
+    Baut die beiden Timelines für den 3-Akt-Deadball-Broadcast-Cut:
+    1. `tl_act12`: Akt 1 (`front_view`, `0.0s -> t_goal + 1.4s`) + Akt 2 (`celebration_closeup`, `2.5s`)
+    2. `tl_act3`:  Akt 3 (`goal_review` Replay, getrimmt auf `[t_goal - 0.6s, t_goal + 1.5s]`,
+                   mit `REPLAY`-Badge, Scorebug Vor-Tor-Stand -> Flip bei Einschlag,
+                   Push-in-Zoom `1.0 -> 1.12` und 0.7x Slow-Mo-Metadata).
+    """
+    from pipeline.core.pitch import resolve_physical_source_view, transform_playbook_between_views
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.playbook_helpers import trim_timeline_for_replay
+
+    preserved_fields = (
+        "shooter_id", "passer_id", "receiver_id", "target_player_id",
+        "attacking_players",
+        "run_mode",
+        "goalkeeper_id", "defender_id", "initial_shooter_id",
+        "second_shooter_id", "rebound_shooter_id", "body_part",
+        "finish_type", "gk_fake_side_step", "gk_speculate_side",
+    )
+
+    goal_side = playbook_data.get("goal_side")
+    if not goal_side:
+        raw_v = str(playbook_data.get("view") or playbook_data.get("view_id") or "").lower()
+        goal_side = "away" if (playbook_data.get("is_away_goal") or "away" in raw_v) else "home"
+
+    cut_offset = float(playbook_data.get("celebration_cut_offset_sec") or DEFAULT_ACT1_CUT_OFFSET_SEC)
+    closeup_dur = float(playbook_data.get("celebration_closeup_duration_sec") or DEFAULT_ACT2_CLOSEUP_DURATION_SEC)
+    slowmo_speed = float(playbook_data.get("goal_replay_slowmo_speed") or DEFAULT_ACT3_SLOWMO_SPEED)
+    pre_goal_sec = float(playbook_data.get("goal_replay_pre_goal_sec") or DEFAULT_ACT3_PRE_GOAL_SEC)
+    post_goal_sec = float(playbook_data.get("goal_replay_post_goal_sec") or DEFAULT_ACT3_POST_GOAL_SEC)
+
+    # ── Akt 1 + Akt 2: Live (Corner=side_view, Penalty/Freekick=front_view) -> Club-Wipe -> celebration_closeup ──
+    pb_type = str(playbook_data.get("playbook_type") or playbook_data.get("type") or "").lower()
+    src_view = resolve_physical_source_view(playbook_data)
+    act1_view_id = "side_view" if pb_type == "corner" else "front_view"
+
+    pb_act12 = copy.deepcopy(playbook_data)
+    for field in preserved_fields:
+        if field in playbook_data:
+            pb_act12[field] = playbook_data[field]
+    pb_act12["view"] = src_view
+    pb_act12["view_id"] = src_view
+    pb_act12["source_view"] = src_view
+    if isinstance(pb_act12.get("camera"), dict):
+        pb_act12["camera"]["view"] = src_view
+
+    if src_view != act1_view_id:
+        pb_act12 = transform_playbook_between_views(pb_act12, act1_view_id, goal_side)
+
+    pb_act12["view"] = f"{act1_view_id}:{goal_side}"
+    pb_act12["view_id"] = act1_view_id
+    if isinstance(pb_act12.get("camera"), dict):
+        pb_act12["camera"]["view"] = act1_view_id
+    pb_act12["goal_side"] = goal_side
+    pb_act12["is_away_goal"] = (goal_side == "away")
+    pb_act12["face_mode"] = eff_face_mode
+    pb_act12["out_name"] = f"{base_out_name}_act12_director"
+    pb_act12["celebration_closeup"] = True
+    pb_act12["celebration_transition"] = str(playbook_data.get("celebration_transition") or "wipe")
+    pb_act12["celebration_cut_offset_sec"] = cut_offset
+    pb_act12["celebration_closeup_duration_sec"] = closeup_dur
+    pb_act12["use_animated_lower_third"] = True
+    pb_act12["keep_scorebug_in_closeup"] = True
+
+    tl_act12 = generate_timeline_from_playbook(pb_act12)
+    tl_act12.setdefault("render", {})
+    tl_act12["render"]["celebration_closeup"] = True
+    tl_act12["render"]["celebration_transition"] = pb_act12["celebration_transition"]
+    tl_act12["render"]["celebration_cut_offset_sec"] = cut_offset
+    tl_act12["render"]["celebration_closeup_duration_sec"] = closeup_dur
+    tl_act12["render"]["use_animated_lower_third"] = True
+    tl_act12["render"]["keep_scorebug_in_closeup"] = True
+    tl_act12["face_mode"] = eff_face_mode
+
+    # ── Akt 3: goal_review Slow-Mo Replay ────────────────────────────────────
+    pb_gr = copy.deepcopy(playbook_data)
+    for field in preserved_fields:
+        if field in playbook_data:
+            pb_gr[field] = playbook_data[field]
+    pb_gr["view"] = src_view
+    pb_gr["view_id"] = src_view
+    pb_gr["source_view"] = src_view
+    pb_gr["goal_side"] = goal_side
+    pb_gr["is_away_goal"] = (goal_side == "away")
+    if isinstance(pb_gr.get("camera"), dict):
+        pb_gr["camera"]["view"] = src_view
+    if src_view != "goal_review":
+        pb_gr = transform_playbook_between_views(pb_gr, "goal_review", goal_side)
+    pb_gr["view"] = "goal_review"
+    pb_gr["view_id"] = "goal_review"
+    pb_gr["source_view"] = "goal_review"
+    if isinstance(pb_gr.get("camera"), dict):
+        pb_gr["camera"]["view"] = "goal_review"
+    pb_gr["goal_side"] = goal_side
+    pb_gr["is_away_goal"] = (goal_side == "away")
+    pb_gr["face_mode"] = eff_face_mode
+    pb_gr["out_name"] = f"{base_out_name}_act3_goal_review"
+    pb_gr["celebration_closeup"] = False
+    pb_gr["use_animated_lower_third"] = False
+    pb_gr["is_replay"] = True
+    pb_gr["replay_badge"] = True
+    pb_gr["hide_scorebug"] = True
+    pb_gr["suppress_scorebug_in_replay"] = True
+    if tl_act12.get("shared_shot_target_world"):
+        pb_gr["shared_shot_target_world"] = list(tl_act12["shared_shot_target_world"])
+    if tl_act12.get("ambient_world_plan"):
+        pb_gr["shared_ambient_world_plan"] = copy.deepcopy(tl_act12["ambient_world_plan"])
+
+    tl_gr_full = generate_timeline_from_playbook(pb_gr)
+    goal_evt_full = tl_gr_full.get("goal_event") or {}
+    t_goal_full = float(goal_evt_full.get("t_goal") or 2.4)
+    full_dur = float(tl_gr_full.get("duration_sec") or tl_gr_full.get("render", {}).get("duration_sec") or (t_goal_full + 2.0))
+
+    t_kick_full = (tl_gr_full.get("world_positions") or {}).get("t_kick")
+    if t_kick_full is None:
+        _flight_starts = []
+        for _bp in tl_gr_full.get("props", []):
+            if _bp.get("prop_entity_id") == "ball" or "ball" in str(_bp.get("prop_id", "")).lower():
+                for _m in _bp.get("mode_timeline", []):
+                    _pm = str(_m.get("prop_mode_id", ""))
+                    if _pm in ("ball_flight", "ball_curl", "ball_shot") or "flight" in _pm:
+                        if "t_start" in _m:
+                            _flight_starts.append(float(_m["t_start"]))
+        if _flight_starts:
+            _shots = [t for t in sorted(_flight_starts) if t <= t_goal_full + 0.1]
+            if _shots:
+                t_kick_full = _shots[-1]
+
+    t_trim_start = round(max(0.0, t_goal_full - pre_goal_sec), 3)
+    if t_kick_full is not None and float(t_kick_full) > 0.0:
+        t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - 0.35)), 3)
+    t_trim_end = round(min(full_dur, t_goal_full + post_goal_sec), 3)
+    if t_trim_end - t_trim_start < 1.6:
+        t_trim_end = round(t_trim_start + 2.1, 3)
+
+    tl_act3 = trim_timeline_for_replay(tl_gr_full, t_trim_start, t_trim_end)
+    replay_src_dur = round(float(t_trim_end - t_trim_start), 3)
+    t_goal_rel = round(max(0.1, t_goal_full - t_trim_start), 3)
+
+    tl_act3.setdefault("render", {})
+    tl_act3["render"]["is_replay"] = True
+    tl_act3["render"]["replay_badge"] = True
+    tl_act3["render"]["hide_scorebug"] = True
+    tl_act3["render"]["suppress_scorebug_in_replay"] = True
+    tl_act3["render"]["celebration_closeup"] = False
+    # Vorab generierte Scorebug-/Uhr-UI-Elemente im Replay sauber entfernen (nur REPLAY-Badge bleibt)
+    if isinstance(tl_act3.get("ui_elements"), list):
+        _sb_types = {"creator_scorebug_base", "creator_clock", "creator_score_sep", "home_score", "away_score", "creator_goal_flash"}
+        tl_act3["ui_elements"] = [
+            u for u in tl_act3["ui_elements"]
+            if str(u.get("sub_type", "")) not in _sb_types
+        ]
+    tl_act3["render"]["out_name"] = pb_gr["out_name"]
+    tl_act3["render"]["duration_sec"] = replay_src_dur
+    tl_act3["duration_sec"] = replay_src_dur
+    tl_act3["duration"] = replay_src_dur
+    tl_act3["face_mode"] = eff_face_mode
+
+    # Scorebug im Replay: Vor-Tor-Stand bis t_goal_rel, dann erneuter Flip beim Einschlag
+    if tl_act3.get("goal_event"):
+        tl_act3["goal_event"]["t_goal"] = t_goal_rel
+
+    # Zentrierte Tor-Kamera (zoom 1.0 = beide Pfosten + Netzstangen) mit sanftem Push-in (1.0 -> 1.12)
+    tl_act3["camera_track"] = build_goal_review_replay_camera_track(
+        t_goal_rel=t_goal_rel,
+        replay_src_duration=replay_src_dur,
+        tl_gr=tl_act3,
+        start_zoom=1.0,
+        end_zoom=DEFAULT_ACT3_PUSHIN_ZOOM,
+    )
+
+    act1_t_goal = float((tl_act12.get("goal_event") or {}).get("t_goal") or t_goal_full)
+    meta = {
+        "goal_side": goal_side,
+        "act1_t_cut_sec": round(act1_t_goal + cut_offset, 3),
+        "act2_closeup_dur_sec": closeup_dur,
+        "act12_est_dur_sec": round(act1_t_goal + cut_offset + closeup_dur, 3),
+        "act3_trim_start_sec": t_trim_start,
+        "act3_trim_end_sec": t_trim_end,
+        "act3_src_dur_sec": replay_src_dur,
+        "act3_t_goal_rel_sec": t_goal_rel,
+        "act3_slowmo_speed": slowmo_speed,
+        "act3_out_dur_sec": round(replay_src_dur / max(0.25, slowmo_speed), 3),
+    }
+    return tl_act12, tl_act3, meta
+
+
+def build_3act_stitch_ffmpeg_cmd(
+    ffmpeg_exe: str,
+    act12_mp4: str,
+    act3_mp4: str,
+    final_mp4: str,
+    dur_act12: float,
+    slowmo_speed: float = DEFAULT_ACT3_SLOWMO_SPEED,
+    trans_dur: float = 0.20,
+    with_audio: bool = True,
+    dur_act3_out: float | None = None,
+) -> List[str]:
+    """
+    Erzeugt den FFmpeg-Befehl zum Zusammenführen von Akt 1+2 und Akt 3 (`goal_review` in 0.55x Slow-Mo)
+    per 0.20s White-Flash (`xfade=transition=fadewhite`) und garantiert endlichem Audio-Crossfade (`acrossfade`).
+    """
+    spd = max(0.5, min(1.0, float(slowmo_speed)))
+    pts_mul = round(1.0 / spd, 4)
+    offset = round(max(0.1, float(dur_act12) - float(trans_dur)), 3)
+    eff_dur_act12 = round(max(0.2, float(dur_act12)), 3)
+    eff_dur_act3_out = round(
+        max(trans_dur + 0.2, float(dur_act3_out) if dur_act3_out is not None else (2.2 / spd)),
+        3,
+    )
+
+    cmd = [
+        str(ffmpeg_exe), "-y",
+        "-i", str(act12_mp4),
+        "-i", str(act3_mp4),
+    ]
+    if with_audio:
+        # Strikt endliche Audiokette: act3-Audio auf Zieldauer auffüllen & hart begrenzen
+        # (kein unbegrenztes aloop -> verhindert Deadlock/Hang nach COMPOSITE OK).
+        fc = (
+            f"[0:v]fps=30,format=yuv420p[v0];"
+            f"[1:v]setpts={pts_mul}*PTS,fps=30,format=yuv420p[v1];"
+            f"[v0][v1]xfade=transition=fadewhite:duration={trans_dur:.3f}:offset={offset:.3f},format=yuv420p[v];"
+            f"[0:a]atrim=0:{eff_dur_act12:.3f},asetpts=PTS-STARTPTS[a0];"
+            f"[1:a]apad=whole_dur={eff_dur_act3_out:.3f},atrim=0:{eff_dur_act3_out:.3f},asetpts=PTS-STARTPTS[a1];"
+            f"[a0][a1]acrossfade=d={trans_dur:.3f}[a]"
+        )
+        cmd.extend(["-filter_complex", fc, "-map", "[v]", "-map", "[a]"])
+    else:
+        fc = (
+            f"[0:v]fps=30,format=yuv420p[v0];"
+            f"[1:v]setpts={pts_mul}*PTS,fps=30,format=yuv420p[v1];"
+            f"[v0][v1]xfade=transition=fadewhite:duration={trans_dur:.3f}:offset={offset:.3f},format=yuv420p[v]"
+        )
+        cmd.extend(["-filter_complex", fc, "-map", "[v]"])
+
+    cmd.extend([
+        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        str(final_mp4),
+    ])
+    return cmd

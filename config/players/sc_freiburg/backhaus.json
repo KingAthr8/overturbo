@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 1,
   "height_cm": 194,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "assets/heads/sc_freiburg/backhaus.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#D8A986"
   },
   "hair": {
-    "type": "short_3",
+    "type": "short_1",
     "tint_hex": "#25221F"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "face_archetype": "arch_17",
+  "boot_color": "classic_black"
 }

@@ -8,6 +8,7 @@ import argparse
 import json
 import mimetypes
 import os
+import shutil
 import sys
 import urllib.parse
 import webbrowser
@@ -38,6 +39,96 @@ from engine.blender_core.appearance_config import (
 CONFIG_PLAYERS_DIR = ROOT_DIR / "config" / "players"
 ASSETS_DIR = ROOT_DIR / "assets"
 HTML_FILE = Path(__file__).parent / "index.html"
+DEFAULT_DRIVE_INPUT_DIR = Path(
+    os.environ.get("OVERTURBO_DRIVE_INPUT_DIR", r"G:\Meine Ablage\Overturbo_Input")
+)
+
+
+def _find_club_players_source_dir(club_id: str, project_root: Optional[Path] = None) -> Optional[Path]:
+    """Findet den SSOT-Spielerordner für einen Club (bevorzugt leagues/.../configs/players, Fallback config/players)."""
+    root = project_root or ROOT_DIR
+    league_dirs = sorted(root.glob(f"leagues/**/{club_id}/configs/players"))
+    for d in league_dirs:
+        if d.is_dir():
+            return d
+    fallback = root / "config" / "players" / club_id
+    if fallback.is_dir():
+        return fallback
+    return None
+
+
+def export_core15_to_drive(
+    club_id: str,
+    drive_input_dir: Optional[Path] = None,
+    project_root: Optional[Path] = None,
+    clean_existing: bool = True,
+) -> Dict[str, Any]:
+    """
+    Kopiert alle als `core_15` markierten Spieler-JSONs eines Clubs direkt nach
+    `<drive_input_dir>/<club_id>/<player_id>.json` (Default: `G:\\Meine Ablage\\Overturbo_Input\\<club_id>`).
+    """
+    cid = str(club_id or "").strip()
+    if not cid or "/" in cid or "\\" in cid or ".." in cid:
+        raise ValueError(f"Ungültige club_id: {club_id!r}")
+
+    base_drive = Path(drive_input_dir) if drive_input_dir is not None else DEFAULT_DRIVE_INPUT_DIR
+    if not base_drive.exists():
+        raise FileNotFoundError(
+            f"Google Drive Input-Ordner nicht gefunden: {base_drive} (ist Google Drive gemountet?)"
+        )
+
+    src_dir = _find_club_players_source_dir(cid, project_root=project_root)
+    if src_dir is None:
+        raise FileNotFoundError(f"Kein Spieler-Config-Ordner für Club '{cid}' gefunden.")
+
+    core_files: List[tuple[str, bool, Path]] = []
+    for jf in sorted(src_dir.glob("*.json")):
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8-sig"))
+        except Exception:
+            continue
+        if not isinstance(data, dict):
+            continue
+        if _normalize_render_tier(data.get("render_tier")) == "core_15":
+            pid = str(data.get("player_id") or jf.stem).strip()
+            core_files.append((pid, _is_gk_player_data(data), jf))
+
+    if not core_files:
+        raise ValueError(f"Club '{cid}' hat keine als Core-15 markierten Spieler.")
+
+    target_dir = base_drive / cid
+    target_dir.mkdir(parents=True, exist_ok=True)
+
+    removed_stale = 0
+    if clean_existing:
+        keep_names = {jf.name for _, _, jf in core_files}
+        for existing in target_dir.glob("*.json"):
+            if existing.name not in keep_names:
+                try:
+                    existing.unlink()
+                    removed_stale += 1
+                except OSError:
+                    pass
+
+    copied_players: List[str] = []
+    gk_count = 0
+    for pid, is_gk, jf in core_files:
+        shutil.copy2(jf, target_dir / jf.name)
+        copied_players.append(pid)
+        if is_gk:
+            gk_count += 1
+
+    return {
+        "status": "ok",
+        "club_id": cid,
+        "source_dir": str(src_dir),
+        "target_dir": str(target_dir),
+        "count": len(copied_players),
+        "gk_count": gk_count,
+        "outfield_count": len(copied_players) - gk_count,
+        "removed_stale": removed_stale,
+        "players": copied_players,
+    }
 
 
 def get_boot_colors_data(project_root: Optional[Path] = None) -> Dict[str, Any]:
@@ -174,19 +265,14 @@ def find_raw_portrait(club_id: str, player_id: str, project_root: Optional[Path]
 
 
 def get_players_data(club_id: str) -> List[Dict[str, Any]]:
-    club_dir = CONFIG_PLAYERS_DIR / club_id
-    if not club_dir.exists():
-        # Fallback auf leagues/
-        found_dirs = list(ROOT_DIR.glob(f"leagues/**/{club_id}/configs/players"))
-        if found_dirs:
-            club_dir = found_dirs[0]
-        else:
-            return []
+    club_dir = _find_club_players_source_dir(club_id)
+    if club_dir is None or not club_dir.exists():
+        return []
 
     players = []
     for f in sorted(club_dir.glob("*.json")):
         try:
-            with open(f, "r", encoding="utf-8") as jf:
+            with open(f, "r", encoding="utf-8-sig") as jf:
                 data = json.load(jf)
         except Exception:
             continue
@@ -607,6 +693,61 @@ class HairPickerHandler(BaseHTTPRequestHandler):
             self.wfile.write(data)
             return
 
+        if path == "/api/club/export_core15":
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len)
+                payload = json.loads(body.decode("utf-8"))
+                club_id = payload.get("club_id", "")
+                clean_existing = bool(payload.get("clean_existing", True))
+
+                if club_id == "__all__":
+                    clubs = get_clubs_data()
+                    exported = []
+                    skipped = []
+                    for c in clubs:
+                        try:
+                            exported.append(
+                                export_core15_to_drive(c["id"], clean_existing=clean_existing)
+                            )
+                        except ValueError:
+                            skipped.append(c["id"])
+                    res = {
+                        "status": "ok",
+                        "mode": "all",
+                        "clubs_exported": len(exported),
+                        "total_players": sum(e["count"] for e in exported),
+                        "target_root": str(DEFAULT_DRIVE_INPUT_DIR),
+                        "results": exported,
+                        "skipped_without_core15": skipped,
+                    }
+                else:
+                    res = export_core15_to_drive(club_id, clean_existing=clean_existing)
+
+                out = json.dumps(res).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            except (ValueError, FileNotFoundError) as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+            except Exception as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+
         self.send_error(404, "Not Found")
 
     def do_POST(self):
@@ -727,6 +868,61 @@ class HairPickerHandler(BaseHTTPRequestHandler):
                 self.wfile.write(out)
                 return
             except ValueError as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(400)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+            except Exception as e:
+                err_data = json.dumps({"error": str(e)}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(err_data)))
+                self.end_headers()
+                self.wfile.write(err_data)
+                return
+
+        if path == "/api/club/export_core15":
+            try:
+                content_len = int(self.headers.get("Content-Length", 0))
+                body = self.rfile.read(content_len)
+                payload = json.loads(body.decode("utf-8"))
+                club_id = payload.get("club_id", "")
+                clean_existing = bool(payload.get("clean_existing", True))
+
+                if club_id == "__all__":
+                    clubs = get_clubs_data()
+                    exported = []
+                    skipped = []
+                    for c in clubs:
+                        try:
+                            exported.append(
+                                export_core15_to_drive(c["id"], clean_existing=clean_existing)
+                            )
+                        except ValueError:
+                            skipped.append(c["id"])
+                    res = {
+                        "status": "ok",
+                        "mode": "all",
+                        "clubs_exported": len(exported),
+                        "total_players": sum(e["count"] for e in exported),
+                        "target_root": str(DEFAULT_DRIVE_INPUT_DIR),
+                        "results": exported,
+                        "skipped_without_core15": skipped,
+                    }
+                else:
+                    res = export_core15_to_drive(club_id, clean_existing=clean_existing)
+
+                out = json.dumps(res).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+                return
+            except (ValueError, FileNotFoundError) as e:
                 err_data = json.dumps({"error": str(e)}).encode("utf-8")
                 self.send_response(400)
                 self.send_header("Content-Type", "application/json; charset=utf-8")

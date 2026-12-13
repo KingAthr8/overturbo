@@ -74,11 +74,20 @@
         sel.dataset.manual = '1';
     }
 
-    function mapViewOption(viewId, goalSide) {
-        const raw = String(viewId || 'front_view').toLowerCase();
-        const side = (String(goalSide || '').toLowerCase() === 'away' || raw.includes('away')) ? 'away' : 'home';
-        if (raw.includes('side')) return `side_view:${side}`;
-        return `front_view:${side}`;
+    function mapViewOption(viewId, goalSide, replayMode) {
+        const rawView = String(viewId || '').trim().toLowerCase();
+        const rawReplay = String(replayMode || '').trim().toLowerCase();
+        const candidates = [rawView, rawReplay];
+        for (const cand of candidates) {
+            if (!cand) continue;
+            if (cand === 'side_to_front_replay') return 'side_to_front_replay';
+            if (cand === 'front_to_closeup_to_goal_replay') return 'front_to_closeup_to_goal_replay';
+            if (cand === 'front_to_side_celeb' || cand === 'front_to_closeup_celeb') return 'front_to_side_celeb';
+            if (cand === 'goal_review') return 'goal_review';
+        }
+        const raw = rawView || 'front_view';
+        if (raw.includes('side')) return 'side_view';
+        return 'front_view';
     }
 
     function slugify(text) {
@@ -123,6 +132,7 @@
             <div id="sm_chips_goals" style="display:flex; flex-direction:column; gap:5px; margin-bottom:8px;"></div>
             <div id="sm_chips_lineups" style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;"></div>
             <div id="sm_commentary_box" style="display:none; padding:8px; margin-bottom:8px; border-radius:6px; background:rgba(0,0,0,0.32); border-left:3px solid var(--accent); font-size:11px; line-height:1.4; color:#dbeafe;"></div>
+            <div id="sm_ingest_warnings_box" style="display:none; padding:8px; margin-bottom:8px; border-radius:6px; background:rgba(245,158,11,0.14); border:1px solid #f59e0b; border-left:3px solid #f59e0b; font-size:11px; line-height:1.4; color:#fde68a;"></div>
             <div id="sm_overrides_box" style="display:none; padding:8px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); font-size:11px;"></div>
         `;
 
@@ -275,6 +285,25 @@
         `;
     }
 
+    function renderIngestWarnings(warnings) {
+        const box = document.getElementById('sm_ingest_warnings_box');
+        if (!box) return;
+        const list = Array.isArray(warnings) ? warnings.filter(Boolean) : [];
+        if (list.length === 0) {
+            box.style.display = 'none';
+            box.innerHTML = '';
+            return;
+        }
+        const itemsHtml = list.map(w => `<div style="margin-top:3px;">• ${escapeHtml(String(w))}</div>`).join('');
+        box.style.display = 'block';
+        box.innerHTML = `
+            <div style="font-size:10px; text-transform:uppercase; letter-spacing:0.5px; color:#fbbf24; font-weight:700; margin-bottom:2px;">
+                ⚠️ Ingest-Warnungen (${list.length})
+            </div>
+            ${itemsHtml}
+        `;
+    }
+
     function renderOverridesEditor() {
         const box = document.getElementById('sm_overrides_box');
         const clearBtn = document.getElementById('sm_btn_clear_meta');
@@ -344,32 +373,64 @@
         const pbTypeSel = document.getElementById('playbookType');
         if (pbTypeSel && pb.playbook_type) {
             pbTypeSel.value = pb.playbook_type;
-            if (typeof renderForm === 'function') renderForm();
+            if (typeof renderForm === 'function') renderForm({ skipViewChange: true });
         }
 
         // View, Aspect & Crowd
         if (pb.aspect_ratio) setSelectValue('c_aspect', pb.aspect_ratio);
         if (pb.ambient_crowd) setSelectValue('f_ambient_crowd', pb.ambient_crowd);
-        const viewOpt = mapViewOption(pb.view, pb.goal_side);
+        const viewOpt = mapViewOption(pb.view, pb.goal_side, pb.replay_mode);
         const viewSel = document.getElementById('c_view');
         if (viewSel && Array.from(viewSel.options).some(o => o.value === viewOpt)) {
+            if (typeof isViewManuallyChanged !== 'undefined') isViewManuallyChanged = true;
             viewSel.value = viewOpt;
-            if (typeof onViewChange === 'function') onViewChange();
+            if (typeof syncQuickSwitchBar === 'function') syncQuickSwitchBar(viewOpt);
+            if (typeof onViewChange === 'function') onViewChange({ skipReproject: true });
         }
 
-        // Match Context
+        // Match Context & Celebration Optionen
         const mc = pb.match_context || {};
         const mcHome = document.getElementById('mc_home_team');
         const mcAway = document.getElementById('mc_away_team');
         const mcHS = document.getElementById('mc_home_score');
         const mcAS = document.getElementById('mc_away_score');
         const mcTime = document.getElementById('mc_time');
-        if (mcHome) mcHome.value = mc.home_team || pb.home_team || '';
-        if (mcAway) mcAway.value = mc.away_team || pb.away_team || '';
+        if (mcHome) {
+            mcHome.value = mc.home_team || pb.home_team || '';
+            mcHome.dataset.manual = '1';
+        }
+        if (mcAway) {
+            mcAway.value = mc.away_team || pb.away_team || '';
+            mcAway.dataset.manual = '1';
+        }
         if (mcHS && mc.home_score != null) mcHS.value = String(mc.home_score);
         if (mcAS && mc.away_score != null) mcAS.value = String(mc.away_score);
-        if (mcTime && (mc.time_str || pb.match_minute)) {
-            mcTime.value = mc.time_str || pb.match_minute;
+        if (mcTime && (mc.time_str || pb.match_minute != null)) {
+            let timeStr = mc.time_str != null ? String(mc.time_str) : String(pb.match_minute || '').trim();
+            if (timeStr && !timeStr.includes(':') && !timeStr.includes("'")) {
+                timeStr = `${timeStr}:00`;
+            }
+            if (timeStr) mcTime.value = timeStr;
+        }
+        if (pb.broadcast_overlay_style) setSelectValue('f_broadcast_overlay_style', pb.broadcast_overlay_style);
+        const brandTagEl = document.getElementById('f_creator_brand_tag');
+        if (brandTagEl && pb.creator_brand_tag) brandTagEl.value = pb.creator_brand_tag;
+        const comEnabledEl = document.getElementById('f_commentary_enabled');
+        if (comEnabledEl && pb.commentary_enabled !== undefined) {
+            comEnabledEl.checked = Boolean(pb.commentary_enabled);
+        }
+        const comVolEl = document.getElementById('f_commentary_vol');
+        if (comVolEl && pb.commentary_volume != null) {
+            comVolEl.value = String(pb.commentary_volume);
+            const comVolVal = document.getElementById('commentary_vol_val');
+            if (comVolVal) comVolVal.textContent = Number(pb.commentary_volume).toFixed(2);
+        }
+        const celCloseEl = document.getElementById('f_celebration_closeup');
+        if (celCloseEl && pb.celebration_closeup !== undefined) {
+            celCloseEl.checked = Boolean(pb.celebration_closeup);
+        }
+        if (pb.celebration_transition) {
+            setSelectValue('f_celebration_transition', pb.celebration_transition);
         }
     }
 
@@ -400,12 +461,37 @@
         hydrateCommonTeamsAndContext(pb);
 
         if (pbType === 'penalty') {
-            setSelectValue('f_trajectory', pb.ball_trajectory || 'power');
+            const penTraj = pb.shot_style === 'panenka' ? 'panenka' : (pb.ball_trajectory || 'power');
+            setSelectValue('f_trajectory', penTraj);
             setSelectValue('f_target', pb.target || 'goal_right_down');
-            setSelectValue('f_outcome', pb.is_goal === false ? (pb.gk_behavior || 'block') : 'goal');
-            if (typeof onOutcomeChange === 'function') onOutcomeChange();
-            setSelectValue('f_gk_dive', pb.gk_dive || 'auto');
             setSelectValue('f_shooter_foot', pb.shooter_foot || 'auto');
+            const caPen = goal.canvas_anchors || {};
+            if (pb.has_followup) {
+                setSelectValue('f_outcome', 'block');
+                if (typeof onOutcomeChange === 'function') onOutcomeChange();
+                setSelectValue('f_block_direction', pb.block_direction || 'ins_feld');
+                if (typeof onBlockDirectionChange === 'function') onBlockDirectionChange();
+                const penFuCheck = document.getElementById('f_has_followup');
+                if (penFuCheck) penFuCheck.checked = true;
+                if (typeof onHasFollowupChange === 'function') onHasFollowupChange();
+                setSelectValue('f_followup_actor', pb.followup_actor || 'shooter');
+                if (typeof onFollowupActorChange === 'function') onFollowupActorChange();
+                if (pb.followup_player) setPlayerDropdownValue('p_followup_player', pb.followup_player);
+                setSelectValue('f_followup_action', pb.followup_action || 'volley');
+                if (typeof onFollowupActionChange === 'function') onFollowupActionChange();
+                setSelectValue('f_followup_target', pb.followup_target || 'goal_right_corner');
+                if (typeof penaltyReboundAnchor !== 'undefined') {
+                    penaltyReboundAnchor = caPen.rebound_anchor ? deepClone(caPen.rebound_anchor) : null;
+                }
+            } else {
+                setSelectValue('f_outcome', pb.is_goal === false ? (pb.gk_behavior || 'block') : 'goal');
+                if (typeof onOutcomeChange === 'function') onOutcomeChange();
+                setSelectValue('f_gk_dive', pb.gk_dive || 'auto');
+                const penFuCheck = document.getElementById('f_has_followup');
+                if (penFuCheck) penFuCheck.checked = false;
+                if (typeof penaltyReboundAnchor !== 'undefined') penaltyReboundAnchor = null;
+            }
+            if (typeof _updatePenaltyReboundAnchorUI === 'function') _updatePenaltyReboundAnchorUI();
             if (pb.cast) {
                 setPlayerDropdownValue('p_shooter', pb.cast.shooter);
                 setPlayerDropdownValue('p_gk', pb.cast.gk);
@@ -413,12 +499,24 @@
             if (typeof drawPenaltyOverlay === 'function') drawPenaltyOverlay();
         } else if (pbType === 'corner') {
             setSelectValue('f_corner_delivery_type', pb.delivery_type || 'cross');
-            if (typeof onCornerDeliveryTypeChange === 'function') onCornerDeliveryTypeChange();
+            const shortVar = pb.short_variant || pb.short_action || 'short_cross';
+            setSelectValue('f_corner_short_action', shortVar);
+            if (typeof _updateCornerModeUI === 'function') {
+                _updateCornerModeUI();
+            } else if (typeof onCornerDeliveryTypeChange === 'function') {
+                onCornerDeliveryTypeChange();
+            }
             setSelectValue('f_corner_side', pb.corner_side || 'left');
+            if (typeof onCornerSideChange === 'function') onCornerSideChange();
             setSelectValue('f_finish_type', pb.finish_type || 'header');
+            if (typeof onCornerFinishTypeChange === 'function') onCornerFinishTypeChange();
             setSelectValue('f_kicker_foot', pb.kicker_foot || 'auto');
             setSelectValue('f_striker_foot', pb.striker_foot || 'right');
             setSelectValue('f_target', pb.target || 'goal_right_down');
+            const cornerGkBeh = (pb.gk_behavior === 'stay_on_line' || pb.gk_behavior === 'claim_cross')
+                ? pb.gk_behavior
+                : 'stay_on_line';
+            setSelectValue('f_corner_gk_behavior', cornerGkBeh);
 
             if (pb.has_followup) {
                 setSelectValue('f_outcome', 'block');
@@ -445,31 +543,140 @@
                 setPlayerDropdownValue('p_kicker', pb.cast.kicker);
                 setPlayerDropdownValue('p_striker', pb.cast.striker);
                 setPlayerDropdownValue('p_gk', pb.cast.gk);
+                const srecId = pb.short_receiver || pb.cast.short_receiver;
+                if (srecId) setPlayerDropdownValue('p_short_receiver', srecId);
+                const kEl = document.getElementById('p_kicker');
+                const sEl = document.getElementById('p_striker');
+                if (kEl && sEl && kEl.value && kEl.value === sEl.value && kEl.value !== '__custom__') {
+                    const altOpt = Array.from(kEl.options).find(o => o.value && o.value !== '__custom__' && o.value !== sEl.value);
+                    if (altOpt) kEl.value = altOpt.value;
+                }
+            } else if (pb.short_receiver) {
+                setPlayerDropdownValue('p_short_receiver', pb.short_receiver);
             }
 
             const ca = goal.canvas_anchors || {};
-            if (typeof cornerAnchors !== 'undefined' && cornerAnchors && ca.corner_anchor_target) {
-                cornerAnchors.target = deepClone(ca.corner_anchor_target);
-                cornerAnchors.presetKey = null;
+            if (typeof cornerAnchors !== 'undefined' && cornerAnchors) {
+                cornerAnchors.short_anchor = ca.short_anchor ? deepClone(ca.short_anchor) : null;
+                cornerAnchors.shortPresetKey = null;
+                if (ca.corner_anchor_target) {
+                    cornerAnchors.target = deepClone(ca.corner_anchor_target);
+                    cornerAnchors.presetKey = null;
+                }
             }
-            if (typeof cornerReboundAnchor !== 'undefined' && ca.rebound_anchor) {
-                cornerReboundAnchor = deepClone(ca.rebound_anchor);
+            if (typeof cornerReboundAnchor !== 'undefined') {
+                cornerReboundAnchor = ca.rebound_anchor ? deepClone(ca.rebound_anchor) : null;
             }
+            if (typeof _updateCornerReboundAnchorUI === 'function') _updateCornerReboundAnchorUI();
+            if (typeof _updateCornerAnchorUI === 'function') _updateCornerAnchorUI();
+            if (typeof _updateCornerShortAnchorUI === 'function') _updateCornerShortAnchorUI();
             if (typeof drawCornerRoute === 'function') drawCornerRoute();
         } else if (pbType === 'freekick') {
-            setSelectValue('f_delivery_type', pb.delivery_type || 'direct_shot');
-            if (typeof onDeliveryTypeChange === 'function') onDeliveryTypeChange();
+            const fkDelivery = pb.delivery_type || 'direct_shot';
+            setSelectValue('f_delivery_type', fkDelivery);
+            if (typeof onFreekickDeliveryChange === 'function') onFreekickDeliveryChange();
+            if (pb.layoff_direction) setSelectValue('f_layoff_direction', pb.layoff_direction);
+            if (pb.layoff_offset_x != null) setSelectValue('f_layoff_offset_x', String(pb.layoff_offset_x));
+            if (pb.layoff_offset_y != null) setSelectValue('f_layoff_offset_y', String(pb.layoff_offset_y));
             setSelectValue('f_trajectory', pb.ball_trajectory || 'curveshoot');
-            setSelectValue('f_target', pb.target || 'goal_right_corner');
-            setSelectValue('f_outcome', pb.is_goal === false ? (pb.gk_behavior || 'block') : 'goal');
+            if (pb.finish_type) {
+                setSelectValue('f_finish_type', pb.finish_type);
+                if (typeof onFreekickFinishTypeChange === 'function') onFreekickFinishTypeChange();
+            }
+            if (pb.striker_foot) setSelectValue('f_striker_foot', pb.striker_foot);
             setSelectValue('f_shooter_foot', pb.shooter_foot || 'auto');
+            const wallJumpEl = document.getElementById('f_wall_jump');
+            if (wallJumpEl && pb.wall_jump != null) {
+                wallJumpEl.checked = Boolean(pb.wall_jump);
+            }
+
+            const fkOutVal = pb.is_goal === false ? (pb.gk_behavior || 'block') : 'goal';
+            if (fkDelivery === 'cross') {
+                setSelectValue('f_cross_target', pb.target || 'goal_right_corner');
+                setSelectValue('f_target', pb.target || 'goal_right_corner');
+                if (pb.has_followup) {
+                    setSelectValue('f_cross_outcome', 'block');
+                    if (typeof onFreekickCrossOutcomeChange === 'function') onFreekickCrossOutcomeChange();
+                    setSelectValue('f_fk_cross_block_direction', pb.block_direction || 'ins_feld');
+                    if (typeof onFreekickCrossBlockDirectionChange === 'function') onFreekickCrossBlockDirectionChange();
+                    const fkCrossFu = document.getElementById('f_fk_cross_has_followup');
+                    if (fkCrossFu) fkCrossFu.checked = true;
+                    if (typeof onFreekickCrossHasFollowupChange === 'function') onFreekickCrossHasFollowupChange();
+                    setSelectValue('f_fk_cross_followup_actor', pb.followup_actor || 'striker');
+                    if (typeof onFreekickCrossFollowupActorChange === 'function') onFreekickCrossFollowupActorChange();
+                    if (pb.followup_player) setPlayerDropdownValue('p_fk_cross_followup_player', pb.followup_player);
+                    setSelectValue('f_fk_cross_followup_action', pb.followup_action || 'volley');
+                    if (typeof onFreekickCrossFollowupActionChange === 'function') onFreekickCrossFollowupActionChange();
+                    setSelectValue('f_fk_cross_followup_target', pb.followup_target || 'goal_right_corner');
+                } else {
+                    setSelectValue('f_cross_outcome', fkOutVal);
+                    if (typeof onFreekickCrossOutcomeChange === 'function') onFreekickCrossOutcomeChange();
+                    const fkCrossFu = document.getElementById('f_fk_cross_has_followup');
+                    if (fkCrossFu) fkCrossFu.checked = false;
+                }
+            } else {
+                setSelectValue('f_target', pb.target || 'goal_right_corner');
+                if (pb.has_followup) {
+                    setSelectValue('f_outcome', 'block');
+                    if (typeof onFreekickOutcomeChange === 'function') onFreekickOutcomeChange();
+                    setSelectValue('f_fk_block_direction', pb.block_direction || 'ins_feld');
+                    if (typeof onFreekickBlockDirectionChange === 'function') onFreekickBlockDirectionChange();
+                    const fkFu = document.getElementById('f_fk_has_followup');
+                    if (fkFu) fkFu.checked = true;
+                    if (typeof onFreekickHasFollowupChange === 'function') onFreekickHasFollowupChange();
+                    setSelectValue('f_fk_followup_actor', pb.followup_actor || 'attacker');
+                    if (typeof onFreekickFollowupActorChange === 'function') onFreekickFollowupActorChange();
+                    if (pb.followup_player) setPlayerDropdownValue('p_fk_followup_player', pb.followup_player);
+                    setSelectValue('f_fk_followup_action', pb.followup_action || 'volley');
+                    if (typeof onFreekickFollowupActionChange === 'function') onFreekickFollowupActionChange();
+                    setSelectValue('f_fk_followup_target', pb.followup_target || 'goal_right_corner');
+                } else {
+                    setSelectValue('f_outcome', fkOutVal);
+                    if (typeof onFreekickOutcomeChange === 'function') onFreekickOutcomeChange();
+                    const fkFu = document.getElementById('f_fk_has_followup');
+                    if (fkFu) fkFu.checked = false;
+                }
+            }
+
             if (pb.cast) {
                 setPlayerDropdownValue('p_shooter', pb.cast.shooter);
                 setPlayerDropdownValue('p_gk', pb.cast.gk);
+                if (pb.cast.passer) setPlayerDropdownValue('p_fk_passer', pb.cast.passer);
+                if (pb.cast.striker) setPlayerDropdownValue('p_striker', pb.cast.striker);
             }
+
+            const caFk = goal.canvas_anchors || {};
+            if (typeof currentClickX !== 'undefined') {
+                if (caFk.spot_pos && caFk.spot_pos.x != null && caFk.spot_pos.y != null) {
+                    currentClickX = Number(caFk.spot_pos.x);
+                    currentClickY = Number(caFk.spot_pos.y);
+                } else if (pb.click_x != null && pb.click_y != null) {
+                    currentClickX = Number(pb.click_x);
+                    currentClickY = Number(pb.click_y);
+                }
+            }
+            if (typeof freekickCrossAnchors !== 'undefined' && freekickCrossAnchors) {
+                freekickCrossAnchors.target = caFk.cross_target ? deepClone(caFk.cross_target) : null;
+            }
+            if (typeof freekickReboundAnchor !== 'undefined') {
+                freekickReboundAnchor = caFk.rebound_anchor ? deepClone(caFk.rebound_anchor) : null;
+            }
+            if (typeof _updateFreekickCrossAnchorUI === 'function') _updateFreekickCrossAnchorUI();
+            if (typeof _updateFreekickReboundAnchorUI === 'function') _updateFreekickReboundAnchorUI();
+            if (typeof _updateFreekickPositionUI === 'function') _updateFreekickPositionUI();
+            if (typeof drawMarker === 'function') drawMarker(currentClickX, currentClickY);
         } else if (pbType === 'open_play') {
+            const useEightWayEl = document.getElementById('f_use_eight_way');
+            if (useEightWayEl && pb.use_eight_way !== undefined) {
+                useEightWayEl.checked = Boolean(pb.use_eight_way);
+            }
             const tracks = deepClone(goal.sequencer_tracks || {});
             const trackKeys = Object.keys(tracks);
+            trackKeys.forEach(k => {
+                if (tracks[k]) {
+                    tracks[k].team_role = (tracks[k].team_role === 'defense') ? 'defense' : 'attack';
+                }
+            });
             if (typeof playerTracks !== 'undefined') {
                 playerTracks = tracks;
                 activePlayerTrackId = trackKeys.length > 0 ? trackKeys[0] : null;
@@ -488,12 +695,20 @@
             if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
         }
 
+        const ingestWarnings = Array.isArray(goal.ingest_warnings)
+            ? goal.ingest_warnings
+            : (Array.isArray(pb.ingest_warnings) ? pb.ingest_warnings : []);
         renderFixtureChips();
         renderCommentaryBox(goal.commentary, goal.pre_context_comments, goal.label);
+        renderIngestWarnings(ingestWarnings);
         renderOverridesEditor();
 
         if (typeof updateJsonPreview === 'function') updateJsonPreview();
-        setStatus(`✅ Szene geladen: ${goal.label}`, false);
+        if (ingestWarnings.length > 0) {
+            setStatus(`⚠️ Szene geladen (${ingestWarnings.length} Ingest-Hinweis): ${goal.label}`, false);
+        } else {
+            setStatus(`✅ Szene geladen: ${goal.label}`, false);
+        }
     }
 
     function hydrateGoal(index) {
@@ -588,6 +803,7 @@
         state.activeSelection = null;
         renderFixtureChips();
         renderCommentaryBox('', [], '');
+        renderIngestWarnings([]);
         renderOverridesEditor();
         if (typeof updateJsonPreview === 'function') updateJsonPreview();
         setStatus('Sportmonks-Metadaten gelöst (manueller Modus).', false);
@@ -633,6 +849,7 @@
         hydrateLineup,
         clearActiveMetadata,
         applyMetadataToPayload,
+        getActiveMeta: () => state.activeMeta,
         getState: () => state,
     };
 

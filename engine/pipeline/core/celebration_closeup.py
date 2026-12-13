@@ -33,6 +33,7 @@ WIPE_NUM_FRAMES = 11
 WIPE_PEAK_FRAME_IDX = 5  # 0-based index 5 = frame 0006 (exact 100% opaque coverage)
 WIPE_HALF_SEC = WIPE_PEAK_FRAME_IDX / 30.0  # ~0.167s before cut
 CLOSEUP_DURATION_SEC = 2.20
+DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 
 
 def _hex_to_rgb(hex_str: str, default: Tuple[int, int, int] = (227, 6, 19)) -> Tuple[int, int, int]:
@@ -259,37 +260,43 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by1 + 12)
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        target_h = int(out_h * (0.62 if is_portrait else 0.80))
+        target_h = int(out_h * (0.50 if is_portrait else 0.80))
         scale = min(1.45, target_h / float(crop_h))
     else:
-        # Moderate waist/upper-thigh-up crop (78% standard; 86% + extra top headroom for jump apex!)
-        pad_x = max(36, int(bw * (0.18 if is_jump_act else 0.16)))
-        pad_top = max(32, int(bh * 0.10)) if is_jump_act else max(22, int(bh * 0.08))
-        bottom_frac = 0.86 if is_jump_act else 0.78
+        # Vertikal zentriertes 9:16 Closeup-Framing (Kopf/Haende bis Knie/Schuhe)
+        # sauber im freien Fenster zwischen Top-Scoreboard (~15%) und unterer Tor-Card (~75%).
+        pad_x = max(24, int(bw * (0.10 if is_jump_act else 0.12)))
+        if is_portrait:
+            pad_top = max(14, int(bh * 0.04))
+            bottom_frac = 0.86
+            desired_h = int(out_h * (0.51 if is_jump_act else 0.49))
+        else:
+            pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
+            bottom_frac = 0.66 if is_jump_act else 0.68
+            desired_h = int(out_h * (0.84 if is_jump_act else 0.80))
         crop_x0 = max(0, bx0 - pad_x)
         crop_x1 = min(img_w, bx1 + pad_x)
         crop_y0 = max(0, by0 - pad_top)
         crop_y1 = min(img_h, by0 + int(bh * bottom_frac))
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        # Moderate scale cap to prevent facial pixelation on 1024x1080 CAM_front sprites
-        desired_h = int(out_h * ((0.56 if is_jump_act else 0.50) if is_portrait else (0.78 if is_jump_act else 0.72)))
-        max_scale = 3.15 if is_portrait else 2.65
+        max_scale = 4.20 if is_portrait else 3.40
         scale = min(max_scale, desired_h / float(crop_h))
-        # Also ensure width stays comfortably inside output frame
-        if crop_w * scale > out_w * 0.92:
-            scale = (out_w * 0.92) / float(crop_w)
+        if crop_w * scale > out_w * 0.96:
+            scale = (out_w * 0.96) / float(crop_w)
 
     scaled_w = max(2, int(round(crop_w * scale)) & ~1)
     scaled_h = max(2, int(round(crop_h * scale)) & ~1)
 
-    # Position waist/bottom cleanly behind the top edge of the Broadcast Scorer Card
     overlay_x = int((out_w - scaled_w) / 2)
     if is_portrait:
-        anchor_bottom_y = int(out_h * 0.722)  # ~1848px (card starts at 1810px -> crisp tuck, zero leg ghosting!)
-        overlay_y = max(int(out_h * 0.12), anchor_bottom_y - scaled_h)
+        # Im 9:16-Format vertikal mittig ins freie Fenster (~20%..72%, Mitte ~45.5%) setzen
+        free_top_y = int(out_h * 0.20)
+        free_bottom_y = int(out_h * 0.72)
+        free_center_y = int(out_h * 0.455)
+        overlay_y = max(free_top_y, min(free_bottom_y - scaled_h, free_center_y - (scaled_h // 2)))
     else:
-        anchor_bottom_y = int(out_h * 0.86)
+        anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)
 
     return {
@@ -862,8 +869,27 @@ def build_celebration_closeup_job_config(
         return None
 
     full_dur = float(timeline.get("duration_sec") or render.get("duration_sec") or 6.0)
-    t_cut = round(min(max(t_goal + 0.65, full_dur - 0.15), t_goal + 1.50), 3)
-    transition = str(render.get("celebration_transition") or (timeline.get("playbook") or {}).get("celebration_transition") or "wipe").lower()
+    pb_dict = timeline.get("playbook") or {}
+    cut_offset = float(
+        render.get("celebration_cut_offset_sec")
+        or pb_dict.get("celebration_cut_offset_sec")
+        or 1.50
+    )
+    t_cut = round(min(max(t_goal + 0.65, full_dur - 0.15), t_goal + cut_offset), 3)
+    closeup_dur_val = float(
+        render.get("celebration_closeup_duration_sec")
+        or pb_dict.get("celebration_closeup_duration_sec")
+        or CLOSEUP_DURATION_SEC
+    )
+    use_animated_lt = bool(
+        render.get("use_animated_lower_third")
+        or pb_dict.get("use_animated_lower_third")
+        or False
+    )
+    keep_scorebug = bool(
+        render.get("keep_scorebug_in_closeup", pb_dict.get("keep_scorebug_in_closeup", True))
+    )
+    transition = str(render.get("celebration_transition") or pb_dict.get("celebration_transition") or "wipe").lower()
     if transition not in ("wipe", "hard_cut"):
         transition = "wipe"
 
@@ -877,12 +903,8 @@ def build_celebration_closeup_job_config(
         or home_team
     ).strip()
 
-    st_n = scoring_team.lower().replace("_", "").replace(" ", "").replace("-", "")
-    at_n = away_team.lower().replace("_", "").replace(" ", "").replace("-", "")
-    is_away_scorer = (
-        st_n in ("away", "awayteam")
-        or (at_n and (st_n == at_n or at_n in st_n or st_n in at_n))
-    )
+    from pipeline.resolvers.ui_resolver import _is_away_scorer
+    is_away_scorer = _is_away_scorer(render, goal_event)
     team_for_scorer = away_team if is_away_scorer else home_team
 
     scorer_raw = str(
@@ -953,7 +975,9 @@ def build_celebration_closeup_job_config(
         "transition": transition,
         "t_goal": round(t_goal, 3),
         "t_cut": t_cut,
-        "closeup_duration_sec": CLOSEUP_DURATION_SEC,
+        "closeup_duration_sec": round(closeup_dur_val, 3),
+        "use_animated_lower_third": use_animated_lt,
+        "keep_scorebug_in_closeup": keep_scorebug,
         "wipe_duration_sec": round(WIPE_NUM_FRAMES / 30.0, 3),
         "scorer_id": scorer_id,
         "scorer_name": scorer_full_name,
@@ -1030,22 +1054,61 @@ def apply_celebration_closeup_postpass(
         aspect_ratio=aspect_ratio,
     )
 
-    # 3. Render Broadcast Scorer Card PNG
-    card_path, card_x, card_y = render_closeup_scorer_card(
-        assets_root=assets_root,
-        project_root=project_root,
-        scorer_name=str(cc_cfg.get("scorer_name") or scorer_id),
-        number=cc_cfg.get("number"),
-        club_id=club_id,
-        club_display_name=cc_cfg.get("club_display_name"),
-        score_display=str(cc_cfg.get("score_display") or "1 : 0"),
-        minute_str=str(cc_cfg.get("minute_str") or "46'"),
-        distance_m=float(cc_cfg.get("distance_m") or 0.0),
-        finish_label=str(cc_cfg.get("finish_label") or "TOR"),
-        brand_tag=str(cc_cfg.get("brand_tag") or "@OVERTURBO"),
-        aspect_ratio=aspect_ratio,
-        badge_mode=badge_mode,
-    )
+    # 3. Render Broadcast Scorer Card PNG OR Animated 105-frame Creator Lower Third (synchronized out-fade!)
+    use_animated_lt = bool(cc_cfg.get("use_animated_lower_third", False))
+    lt_seq_pattern: Optional[Path] = None
+    card_path: Optional[Path] = None
+    card_scale_w: Optional[int] = None
+    card_scale_h: Optional[int] = None
+
+    if use_animated_lt:
+        from pipeline.resolvers.ui_resolver import get_or_create_creator_lower_third_seq
+
+        palette = resolve_club_palette(club_id, project_root)
+        lt_seq_pattern = get_or_create_creator_lower_third_seq(
+            scorer_full_name=str(cc_cfg.get("scorer_name") or scorer_id),
+            scoring_team=club_id,
+            club_accent_color=str(palette.get("primary_hex") or "#DC052D"),
+            player_id=scorer_id,
+            player_number=cc_cfg.get("number"),
+            score_display=str(cc_cfg.get("score_display") or "1 : 0"),
+            time_str=str(cc_cfg.get("minute_str") or "46'"),
+            distance_m=float(cc_cfg.get("distance_m") or 0.0),
+            finish_label=str(cc_cfg.get("finish_label") or "TOR"),
+            creator_brand_tag=str(cc_cfg.get("brand_tag") or "@OVERTURBO"),
+            show_goal_distance=bool(float(cc_cfg.get("distance_m") or 0.0) > 0.0),
+            assets_root=assets_root,
+            base_dir=project_root,
+            badge_mode=badge_mode,
+        )
+        if out_h > out_w:
+            scale_w = out_w / 1080.0
+            scale_h = out_h / 1920.0
+            card_scale_w = int(860 * scale_w)
+            card_scale_h = int(200 * (860.0 / 920.0) * scale_h)
+            card_x = int((out_w - card_scale_w) / 2)
+            card_y = int(1460 * scale_h)
+        else:
+            card_scale_w = 920
+            card_scale_h = 200
+            card_x = int((out_w - card_scale_w) / 2)
+            card_y = int(out_h * 0.80)
+    else:
+        card_path, card_x, card_y = render_closeup_scorer_card(
+            assets_root=assets_root,
+            project_root=project_root,
+            scorer_name=str(cc_cfg.get("scorer_name") or scorer_id),
+            number=cc_cfg.get("number"),
+            club_id=club_id,
+            club_display_name=cc_cfg.get("club_display_name"),
+            score_display=str(cc_cfg.get("score_display") or "1 : 0"),
+            minute_str=str(cc_cfg.get("minute_str") or "46'"),
+            distance_m=float(cc_cfg.get("distance_m") or 0.0),
+            finish_label=str(cc_cfg.get("finish_label") or "TOR"),
+            brand_tag=str(cc_cfg.get("brand_tag") or "@OVERTURBO"),
+            aspect_ratio=aspect_ratio,
+            badge_mode=badge_mode,
+        )
 
     # 4. Broadcast Wipe Sequence (11 frames @ 30fps, cached per club)
     wipe_pattern: Optional[Path] = None
@@ -1058,32 +1121,83 @@ def apply_celebration_closeup_postpass(
             badge_mode=badge_mode,
         )
 
+    # 4b. Collect continuous top scorebug & clock from job['ui_elements'] for Act 3
+    keep_scorebug = bool(cc_cfg.get("keep_scorebug_in_closeup", True))
+    sb_overlay_elem: Optional[Dict[str, Any]] = None
+    sb_drawtexts: List[Dict[str, Any]] = []
+    if keep_scorebug:
+        for ue in job.get("ui_elements", []):
+            st = str(ue.get("sub_type") or "")
+            if st == "creator_scorebug_base" and ue.get("type") == "overlay" and ue.get("src"):
+                sb_overlay_elem = dict(ue)
+            elif ue.get("type") == "drawtext" and st in ("creator_clock", "creator_score_sep", "home_score", "away_score"):
+                # Bei dynamischem Score (lt(t, t_goal) vs gte(t, t_goal)): in Akt 3 nur den Nach-Tor-Stand behalten!
+                en = str(ue.get("enable") or "")
+                if "lt(t" in en:
+                    continue
+                dt = dict(ue)
+                dt.pop("enable", None)
+                if st == "creator_clock" and isinstance(dt.get("text"), str):
+                    # Spieluhr nahtlos ab t_cut weiterlaufen lassen (kein Zurueckspringen auf 45:00!)
+                    def _shift_clock_cu(m):
+                        shifted = round(float(m.group(1)) + t_cut, 3)
+                        return f"{int(round(shifted))}+t" if abs(shifted - round(shifted)) < 1e-3 else f"{shifted}+t"
+                    dt["text"] = re.sub(r"(\d+(?:\.\d+)?)\+t", _shift_clock_cu, dt["text"])
+                sb_drawtexts.append(dt)
+
     # 5. Build single-pass fast FFmpeg filtergraph:
     #    [0:v] Part 1 trimmed to [0..t_cut]
     #    [1:v] closeup_bg with cinematic 1.00x -> 1.06x push-in over closeup_dur
     #    [2:v] scorer sprite sequence (cropped waist-up, crisp lanczos + gentle unsharp + eq)
-    #    [3:v] Broadcast Scorer Card overlay
+    #    [3:v] Broadcast Scorer Card PNG OR Animated 105-frame Lower Third
     #    [4:v] (optional) 11-frame diagonal Wipe centered EXACTLY at t_cut
+    #    [5:v] (optional) Scorebug base overlay for continuous clock & score in Act 3
     n_closeup_frames = max(1, int(round(closeup_dur * fps)))
-    # Start celebrate/raise_arms right as the arms pump upward so the close-up opens with instant energy!
+    # Kein Doppel-Sprung-Loop und kein Mid-Air-Cut:
+    # - Einmalige Action-Wiedergabe (ohne -stream_loop -1!) mit leichtem cineastischem 0.85x Slow-Mo-Hauch.
+    # - Am Ende der Action wird der gelandete Standframe via tpad=stop_mode=clone sauber bis closeup_dur gehalten.
     start_num = int(sprite_info["start_number"])
-    if sprite_info["frame_count"] >= 75:
+    is_jump_act = "jump" in str(sprite_info.get("action_id", "")).lower()
+    if (not is_jump_act) and sprite_info["frame_count"] >= 75 and closeup_dur <= 2.5:
         eff_start_num = start_num + 24
     else:
         eff_start_num = start_num
+
+    slowmo_factor = 0.85  # Leichter TV-Slow-Mo-Hauch fuer Gewicht (66f -> 2.59s, 90f -> 3.53s)
+    avail_frames = max(1, int(sprite_info["frame_count"]) - (eff_start_num - start_num))
+    played_dur = (avail_frames / float(fps)) / slowmo_factor
+    pad_dur = max(0.0, round(closeup_dur - played_dur + 0.15, 3))
 
     cmd: List[str] = [
         ffmpeg_cmd, "-y", "-nostdin", "-v", "warning",
         "-i", str(part1_mp4_path),
         "-i", str(bg_path),
-        "-stream_loop", "-1", "-framerate", str(fps), "-start_number", str(eff_start_num), "-i", str(sprite_info["pattern"]),
-        "-loop", "1", "-framerate", str(fps), "-t", f"{closeup_dur:.3f}", "-i", str(card_path),
+        "-framerate", str(fps), "-start_number", str(eff_start_num), "-i", str(sprite_info["pattern"]),
     ]
+    if lt_seq_pattern is not None:
+        cmd += ["-framerate", str(fps), "-start_number", "1", "-i", str(lt_seq_pattern)]
+    else:
+        cmd += ["-loop", "1", "-framerate", str(fps), "-t", f"{closeup_dur:.3f}", "-i", str(card_path)]
+
+    next_in_idx = 4
+    wipe_in_idx: Optional[int] = None
     if wipe_pattern is not None:
         t_wipe_start = round(max(0.0, t_cut - WIPE_HALF_SEC), 3)
         cmd += ["-itsoffset", f"{t_wipe_start:.3f}", "-framerate", str(fps), "-start_number", "1", "-i", str(wipe_pattern)]
+        wipe_in_idx = next_in_idx
+        next_in_idx += 1
     else:
         t_wipe_start = 0.0
+
+    sb_in_idx: Optional[int] = None
+    if sb_overlay_elem is not None:
+        sb_src = str(sb_overlay_elem["src"])
+        if "%04d" in sb_src:
+            cmd += ["-stream_loop", "-1", "-framerate", str(fps), "-start_number", "1", "-i", sb_src]
+        else:
+            cmd += ["-loop", "1", "-framerate", str(fps), "-t", f"{closeup_dur:.3f}", "-i", sb_src]
+        sb_in_idx = next_in_idx
+        next_in_idx += 1
 
     # Gentle cinematic background push-in: 1.00x -> 1.06x over closeup_dur (single-decode zoompan)
     bg_filter = (
@@ -1094,8 +1208,10 @@ def apply_celebration_closeup_postpass(
     )
 
     sharp_filter = "" if sprite_info["is_native_closeup"] else ",unsharp=5:5:0.45:3:3:0.0"
+    tpad_part = f",tpad=stop_mode=clone:stop_duration={pad_dur:.3f}" if pad_dur > 0.0 else ""
     spr_filter = (
-        f"[2:v]trim=duration={closeup_dur:.3f},setpts=PTS-STARTPTS,"
+        f"[2:v]setpts=(PTS-STARTPTS)/{slowmo_factor:.3f},fps={fps}{tpad_part},"
+        f"trim=duration={closeup_dur:.3f},setpts=PTS-STARTPTS,"
         f"crop={framing['crop_w']}:{framing['crop_h']}:{framing['crop_x']}:{framing['crop_y']},"
         f"scale={framing['scaled_w']}:{framing['scaled_h']}:flags=lanczos,"
         f"format=yuva420p,split=2[spr_col_in][spr_alp_in];"
@@ -1104,7 +1220,12 @@ def apply_celebration_closeup_postpass(
         f"[spr_col][spr_alp]alphamerge,format=yuva420p[spr_cu]"
     )
 
-    card_filter = "[3:v]format=yuva420p[card_cu]"
+    if lt_seq_pattern is not None and card_scale_w and card_scale_h:
+        card_filter = f"[3:v]format=yuva420p,scale={card_scale_w}:{card_scale_h}:flags=lanczos[card_cu]"
+        card_eof = "pass"
+    else:
+        card_filter = "[3:v]format=yuva420p[card_cu]"
+        card_eof = "repeat"
 
     fg_parts = [
         f"[0:v]trim=start=0:end={t_cut:.3f},setpts=PTS-STARTPTS,scale={out_w}:{out_h}:flags=bilinear,fps={fps},format=yuv420p[p1]",
@@ -1112,15 +1233,61 @@ def apply_celebration_closeup_postpass(
         spr_filter,
         card_filter,
         f"[bg_push][spr_cu]overlay=x={framing['overlay_x']}:y={framing['overlay_y']}:format=auto[cu_s1]",
-        f"[cu_s1][card_cu]overlay=x={card_x}:y={card_y}:format=auto,format=yuv420p,fps={fps},trim=duration={closeup_dur:.3f},setpts=PTS-STARTPTS[p2]",
-        "[p1][p2]concat=n=2:v=1:a=0[joined]",
+        f"[cu_s1][card_cu]overlay=x={card_x}:y={card_y}:eof_action={card_eof}:format=auto[cu_s2]",
     ]
 
+    cur_cu = "[cu_s2]"
+    if sb_in_idx is not None and sb_overlay_elem is not None:
+        sb_sw = sb_overlay_elem.get("scale_w", "-1")
+        sb_sh = sb_overlay_elem.get("scale_h", "-1")
+        sb_x = sb_overlay_elem.get("x", "0")
+        sb_y = sb_overlay_elem.get("y", "0")
+        fg_parts.append(f"[{sb_in_idx}:v]format=yuva420p,scale={sb_sw}:{sb_sh}[sb_cu_src]")
+        fg_parts.append(f"{cur_cu}[sb_cu_src]overlay=x={sb_x}:y={sb_y}:shortest=1:format=auto[cu_sb]")
+        cur_cu = "[cu_sb]"
+
+    if sb_drawtexts:
+        import shutil as _shutil
+        from engine.ffmpeg_expr import escape_ffmpeg_text, safe_expr
+        out_dir_abs = os.path.dirname(os.path.abspath(part1_mp4_path))
+        for d_idx, dt in enumerate(sb_drawtexts):
+            fontf_raw = str(dt.get("fontfile") or "")
+            fontf_base = os.path.basename(fontf_raw) if fontf_raw else ""
+            if fontf_raw and os.path.exists(fontf_raw):
+                font_dest = os.path.join(out_dir_abs, fontf_base)
+                if not os.path.exists(font_dest):
+                    try:
+                        _shutil.copy2(fontf_raw, font_dest)
+                    except OSError:
+                        pass
+            raw_text = str(dt.get("text") or "")
+            if raw_text.startswith("%{"):
+                safe_text = f"'{raw_text}'"
+            else:
+                safe_text = escape_ffmpeg_text(raw_text).replace(":", "\\:")
+            fcolor = escape_ffmpeg_text(str(dt.get("fontcolor", "white")))
+            fsize = dt.get("fontsize", "32")
+            dx = safe_expr(str(dt.get("x", "0")))
+            dy = safe_expr(str(dt.get("y", "0")))
+            next_lbl = f"[cu_dt_{d_idx}]"
+            dt_parts = [f"text={safe_text}", f"fontcolor={fcolor}", f"fontsize={fsize}", f"x={dx}", f"y={dy}"]
+            if fontf_base:
+                dt_parts.insert(0, f"fontfile={escape_ffmpeg_text(fontf_base)}")
+            if dt.get("shadowcolor"):
+                dt_parts.append(f"shadowcolor={escape_ffmpeg_text(str(dt['shadowcolor']))}")
+                dt_parts.append(f"shadowx={dt.get('shadowx', 1)}")
+                dt_parts.append(f"shadowy={dt.get('shadowy', 1)}")
+            fg_parts.append(f"{cur_cu}drawtext={':'.join(dt_parts)}{next_lbl}")
+            cur_cu = next_lbl
+
+    fg_parts.append(f"{cur_cu}format=yuv420p,fps={fps},trim=duration={closeup_dur:.3f},setpts=PTS-STARTPTS[p2]")
+    fg_parts.append("[p1][p2]concat=n=2:v=1:a=0[joined]")
+
     final_label = "[joined]"
-    if wipe_pattern is not None:
+    if wipe_in_idx is not None:
         t_wipe_end = round(t_wipe_start + (WIPE_NUM_FRAMES / float(fps)) + 0.04, 3)
         fg_parts.append(
-            f"[4:v]scale={out_w}:{out_h}:flags=bilinear,format=yuva420p[wipe_s]"
+            f"[{wipe_in_idx}:v]scale={out_w}:{out_h}:flags=bilinear,format=yuva420p[wipe_s]"
         )
         fg_parts.append(
             f"[joined][wipe_s]overlay=x=0:y=0:eof_action=pass:enable='between(t,{t_wipe_start:.3f},{t_wipe_end:.3f})'[vout]"
@@ -1129,10 +1296,12 @@ def apply_celebration_closeup_postpass(
 
     fc_str = ";".join(fg_parts)
     tmp_out = str(part1_mp4_path) + ".closeup_tmp.mp4"
+    fc_script = str(part1_mp4_path) + ".closeup_fc.txt"
     total_joined_dur = round(t_cut + closeup_dur, 3)
 
+    Path(fc_script).write_text(fc_str, encoding="utf-8")
     cmd += [
-        "-filter_complex", fc_str,
+        "-filter_complex_script", fc_script,
         "-map", final_label,
         "-t", f"{total_joined_dur:.3f}",
         "-r", str(fps),
@@ -1146,7 +1315,19 @@ def apply_celebration_closeup_postpass(
         f"bg={'custom' if used_custom_bg else 'bokeh'} | transition={transition} @ t_cut={t_cut:.2f}s + {closeup_dur:.2f}s",
         flush=True,
     )
-    res = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    res = subprocess.run(
+        cmd,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=os.path.dirname(os.path.abspath(part1_mp4_path)),
+    )
+    if os.path.exists(fc_script):
+        try:
+            os.remove(fc_script)
+        except OSError:
+            pass
     if res.returncode != 0 or not os.path.isfile(tmp_out):
         if os.path.exists(tmp_out):
             try:

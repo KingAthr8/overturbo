@@ -126,6 +126,22 @@
     }
     .core15-counter strong { color: #fbbf24; }
     .core15-counter.ready strong { color: #34d399; }
+    .btn-export-drive {
+      background: linear-gradient(135deg, #059669, #0d9488);
+      color: #fff;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      border-radius: 8px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: transform 0.12s ease, filter 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-export-drive:hover:not(:disabled) { filter: brightness(1.12); transform: translateY(-1px); }
+    .btn-export-drive:disabled { opacity: 0.55; cursor: wait; }
     .tier-filter-group {
       display: inline-flex;
       background: #10161f;
@@ -1019,6 +1035,9 @@
         <button class="tier-filter-btn" id="filterTierCore15" onclick="setTierFilter('core_15')">⭐ Nur Core-15</button>
       </div>
       <div class="core15-counter" id="core15Counter">⭐ Core-15: <strong>0 / 15</strong> (0 GK)</div>
+      <button class="btn-export-drive" id="exportCore15Btn" onclick="exportCore15ToDrive()" title="Alle Core-15 Spieler dieses Clubs nach G:\Meine Ablage\Overturbo_Input\<club> kopieren">
+        📤 Core-15 → Drive
+      </button>
       <label class="toggle-wrap">
         <input type="checkbox" id="autoNextToggle" checked>
         Auto-Next nach Klick
@@ -1904,11 +1923,49 @@
       }
     }
 
-    function showToast(msg) {
+    function showToast(msg, durationMs = 2200) {
       const t = document.getElementById("toast");
       t.textContent = msg;
       t.classList.add("show");
-      setTimeout(() => t.classList.remove("show"), 1800);
+      clearTimeout(window._toastTimer);
+      window._toastTimer = setTimeout(() => t.classList.remove("show"), durationMs);
+    }
+
+    async function exportCore15ToDrive() {
+      const clubId = document.getElementById("clubSelect")?.value;
+      const btn = document.getElementById("exportCore15Btn");
+      if (!clubId) {
+        showToast("⚠ Bitte zuerst einen Club wählen.", 2600);
+        return;
+      }
+      if (btn) {
+        btn.disabled = true;
+        btn.textContent = "⏳ Kopiere...";
+      }
+      try {
+        const res = await fetch("/api/club/export_core15", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ club_id: clubId, clean_existing: true })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          showToast(`❌ Export fehlgeschlagen: ${data.error || res.status}`, 4200);
+          return;
+        }
+        showToast(
+          `✅ ${data.count} Core-15 Spieler (${data.gk_count} GK) → ${data.target_dir}`,
+          4000
+        );
+      } catch (err) {
+        console.error(err);
+        showToast(`❌ Netzwerkfehler beim Drive-Export`, 3500);
+      } finally {
+        if (btn) {
+          btn.disabled = false;
+          btn.textContent = "📤 Core-15 → Drive";
+        }
+      }
     }
 
     // Keyboard hotkeys

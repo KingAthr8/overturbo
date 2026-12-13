@@ -486,7 +486,7 @@ def build_celebration_camera_keyframes(
             "x": imp_cx,
             "y": imp_cy,
             "zoom": round(float(impact_zoom), 2),
-            "ease": "linear",
+            "ease": "ease_in_out",
             **({"pin_camera": True} if pin_impact else {}),
         },
         {
@@ -1190,6 +1190,9 @@ def trim_timeline_for_replay(
             t_start = max(0.0, round(t_assist - 0.2, 3))
         else:
             t_start = max(0.0, round(t_kick - 1.2, 3))
+        # Mindestens 0.5s Vorlauf vor t_kick garantieren, damit der 0.2s White-Flash
+        # niemals den eigentlichen Schuss / Ballkontakt verschluckt.
+        t_start = min(t_start, max(0.0, round(t_kick - 0.5, 3)))
 
     if t_end is None:
         t_end = min(duration_sec, round(t_goal + 1.6, 3))
@@ -1210,8 +1213,12 @@ def trim_timeline_for_replay(
     # 5. Shift goal_event
     if "goal_event" in tl:
         tl["goal_event"]["t_goal"] = max(0.0, round(t_goal - t_start, 3))
+        if tl["goal_event"].get("t_shot") is not None:
+            tl["goal_event"]["t_shot"] = max(0.0, round(float(tl["goal_event"]["t_shot"]) - t_start, 3))
     if "goal_event" in tl["render"]:
         tl["render"]["goal_event"]["t_goal"] = max(0.0, round(t_goal - t_start, 3))
+        if tl["render"]["goal_event"].get("t_shot") is not None:
+            tl["render"]["goal_event"]["t_shot"] = max(0.0, round(float(tl["render"]["goal_event"]["t_shot"]) - t_start, 3))
 
     # 6. Trim & shift Props
     for prop in tl.get("props", []):
@@ -1244,20 +1251,74 @@ def trim_timeline_for_replay(
             new_modes.append(new_m)
         prop["mode_timeline"] = new_modes
 
-    # 7. Trim & shift Entities
+    # 7. Trim & shift Entities (inkl. Positions-Fortschreibung & Frame-Wrap fuer Loop-Actions)
+    _LOOP_ACTION_IDS = {
+        "idle", "gk_idle", "jog", "fast_run", "run", "jockey_defend",
+        "walk", "trot", "backpedal",
+    }
+
+    def _eval_route_delta_at(route_pts: list, t_local: float) -> tuple[float, float]:
+        if not route_pts or not isinstance(route_pts, list):
+            return 0.0, 0.0
+        pts = sorted(
+            [(float(p.get("t", 0.0)), float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in route_pts if isinstance(p, dict)],
+            key=lambda item: item[0],
+        )
+        if not pts:
+            return 0.0, 0.0
+        if t_local <= pts[0][0]:
+            return pts[0][1], pts[0][2]
+        for i in range(len(pts) - 1):
+            t0, x0, y0 = pts[i]
+            t1, x1, y1 = pts[i + 1]
+            if t_local <= t1:
+                dt = t1 - t0
+                if dt <= 1e-9:
+                    return x1, y1
+                alpha = max(0.0, min(1.0, (t_local - t0) / dt))
+                return x0 + (x1 - x0) * alpha, y0 + (y1 - y0) * alpha
+        return pts[-1][1], pts[-1][2]
+
+    def _resolve_action_frame_bounds(act_dict: dict) -> tuple[int, int]:
+        cfg = act_dict.get("action_cfg") or {}
+        timing = cfg.get("timing") or {}
+        if timing.get("frame_start") is not None and timing.get("frame_end") is not None:
+            return int(timing["frame_start"]), int(timing["frame_end"])
+        aid = str(act_dict.get("action_id", "")).strip()
+        if aid:
+            try:
+                from pipeline.core.action_library import get_action_render_trim
+                return get_action_render_trim(aid)
+            except Exception:
+                pass
+        return 1, 0
+
     for ent in tl.get("entities", []):
         actions = ent.get("actions", [])
         if not actions:
             continue
         t_cursor = float(ent.get("t_offset", 0.0))
         new_actions = []
+        acc_dx = 0.0
+        acc_dy = 0.0
         for act in actions:
             dur = float(act.get("duration_sec", 1.0))
             act_t0 = t_cursor
             act_t1 = t_cursor + dur
             t_cursor += dur
 
-            if act_t1 <= t_start or act_t0 >= t_end:
+            route_key = "routes" if isinstance(act.get("routes"), list) else ("route" if isinstance(act.get("route"), list) else None)
+            route_pts = act.get(route_key) if route_key else None
+
+            if act_t1 <= t_start:
+                # Gedroppte Action vor Replay-Start: End-Delta auf Spawn-Position uebertragen!
+                if route_pts:
+                    ddx, ddy = _eval_route_delta_at(route_pts, dur)
+                    acc_dx += ddx
+                    acc_dy += ddy
+                continue
+
+            if act_t0 >= t_end:
                 continue
 
             slice_t0 = max(act_t0, t_start)
@@ -1270,8 +1331,50 @@ def trim_timeline_for_replay(
             cut_start = slice_t0 - act_t0
             if cut_start > 0.001:
                 fps = float(act.get("fps", 30.0))
-                old_start_frame = int(act.get("start_frame", 0))
-                new_act["start_frame"] = old_start_frame + int(round(cut_start * fps))
+                f_min, f_max = _resolve_action_frame_bounds(act)
+                raw_old_start = act.get("start_frame")
+                old_start_frame = int(raw_old_start) if raw_old_start is not None else f_min
+                if old_start_frame < f_min:
+                    old_start_frame = f_min
+                cut_frames = int(round(cut_start * fps))
+                cand_frame = old_start_frame + cut_frames
+
+                aid_lower = str(act.get("action_id", "")).strip().lower()
+                is_loop_act = bool(act.get("loop", act.get("loop_allowed", False))) or (aid_lower in _LOOP_ACTION_IDS)
+                if f_max >= f_min and f_max > 0:
+                    if is_loop_act:
+                        f_span = max(1, f_max - f_min + 1)
+                        new_act["start_frame"] = f_min + ((cand_frame - f_min) % f_span)
+                    else:
+                        new_act["start_frame"] = min(f_max, cand_frame)
+                else:
+                    new_act["start_frame"] = cand_frame
+
+                # Teilweise abgeschnittene Route: Start-Delta in Spawn uebertragen & verbleibende Route shiften
+                if route_pts:
+                    dx_cut, dy_cut = _eval_route_delta_at(route_pts, cut_start)
+                    acc_dx += dx_cut
+                    acc_dy += dy_cut
+                    shifted_route = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                    for p in route_pts:
+                        if not isinstance(p, dict):
+                            continue
+                        pt = float(p.get("t", 0.0))
+                        if pt > cut_start + 1e-4:
+                            shifted_route.append({
+                                **p,
+                                "t": round(pt - cut_start, 4),
+                                "x": round(float(p.get("x", 0.0)) - dx_cut, 2),
+                                "y": round(float(p.get("y", 0.0)) - dy_cut, 2),
+                            })
+                    if len(shifted_route) == 1:
+                        dx_end, dy_end = _eval_route_delta_at(route_pts, min(dur, cut_start + new_dur))
+                        shifted_route.append({
+                            "t": round(new_dur, 4),
+                            "x": round(dx_end - dx_cut, 2),
+                            "y": round(dy_end - dy_cut, 2),
+                        })
+                    new_act[route_key] = shifted_route
 
             if "events" in new_act:
                 shifted_events = []
@@ -1285,6 +1388,20 @@ def trim_timeline_for_replay(
                 new_act["events"] = shifted_events
 
             new_actions.append(new_act)
+
+        if abs(acc_dx) > 1e-4 or abs(acc_dy) > 1e-4:
+            for sp_key in ("spawn_offset", "spawn_pos"):
+                sp = ent.get(sp_key)
+                if isinstance(sp, dict) and "x" in sp and "y" in sp:
+                    ent[sp_key] = {
+                        **sp,
+                        "x": round(float(sp["x"]) + acc_dx, 2),
+                        "y": round(float(sp["y"]) + acc_dy, 2),
+                    }
+                    break
+                elif isinstance(sp, (list, tuple)) and len(sp) >= 2:
+                    ent[sp_key] = [round(float(sp[0]) + acc_dx, 2), round(float(sp[1]) + acc_dy, 2)]
+                    break
 
         ent["actions"] = new_actions
         ent["t_offset"] = 0.0
@@ -1525,20 +1642,73 @@ def trim_timeline_for_deadball_side_celebration(
             new_modes.append(new_m)
         prop["mode_timeline"] = new_modes
 
-    # 4. Trim & shift Entities
+    # 4. Trim & shift Entities (inkl. Positions-Fortschreibung & Frame-Wrap fuer Loop-Actions)
+    _LOOP_ACTION_IDS = {
+        "idle", "gk_idle", "jog", "fast_run", "run", "jockey_defend",
+        "walk", "trot", "backpedal",
+    }
+
+    def _eval_route_delta_at_celeb(route_pts: list, t_local: float) -> tuple[float, float]:
+        if not route_pts or not isinstance(route_pts, list):
+            return 0.0, 0.0
+        pts = sorted(
+            [(float(p.get("t", 0.0)), float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in route_pts if isinstance(p, dict)],
+            key=lambda item: item[0],
+        )
+        if not pts:
+            return 0.0, 0.0
+        if t_local <= pts[0][0]:
+            return pts[0][1], pts[0][2]
+        for i in range(len(pts) - 1):
+            t0, x0, y0 = pts[i]
+            t1, x1, y1 = pts[i + 1]
+            if t_local <= t1:
+                dt = t1 - t0
+                if dt <= 1e-9:
+                    return x1, y1
+                alpha = max(0.0, min(1.0, (t_local - t0) / dt))
+                return x0 + (x1 - x0) * alpha, y0 + (y1 - y0) * alpha
+        return pts[-1][1], pts[-1][2]
+
+    def _resolve_action_bounds_celeb(act_dict: dict) -> tuple[int, int]:
+        cfg = act_dict.get("action_cfg") or {}
+        timing = cfg.get("timing") or {}
+        if timing.get("frame_start") is not None and timing.get("frame_end") is not None:
+            return int(timing["frame_start"]), int(timing["frame_end"])
+        aid = str(act_dict.get("action_id", "")).strip()
+        if aid:
+            try:
+                from pipeline.core.action_library import get_action_render_trim
+                return get_action_render_trim(aid)
+            except Exception:
+                pass
+        return 1, 0
+
     for ent in tl.get("entities", []):
         actions = ent.get("actions", [])
         if not actions:
             continue
         t_cursor = float(ent.get("t_offset", 0.0))
         new_actions = []
+        acc_dx = 0.0
+        acc_dy = 0.0
         for act in actions:
             dur = float(act.get("duration_sec", 1.0))
             act_t0 = t_cursor
             act_t1 = t_cursor + dur
             t_cursor += dur
 
-            if act_t1 <= t_start or act_t0 >= t_end:
+            route_key = "routes" if isinstance(act.get("routes"), list) else ("route" if isinstance(act.get("route"), list) else None)
+            route_pts = act.get(route_key) if route_key else None
+
+            if act_t1 <= t_start:
+                if route_pts:
+                    ddx, ddy = _eval_route_delta_at_celeb(route_pts, dur)
+                    acc_dx += ddx
+                    acc_dy += ddy
+                continue
+
+            if act_t0 >= t_end:
                 continue
 
             slice_t0 = max(act_t0, t_start)
@@ -1551,8 +1721,47 @@ def trim_timeline_for_deadball_side_celebration(
             cut_start = slice_t0 - act_t0
             if cut_start > 0.001:
                 fps = float(act.get("fps", 30.0))
-                old_start_frame = int(act.get("start_frame", 0))
-                new_act["start_frame"] = old_start_frame + int(round(cut_start * fps))
+                f_min, f_max = _resolve_action_bounds_celeb(act)
+                raw_old_start = act.get("start_frame")
+                old_start_frame = int(raw_old_start) if raw_old_start is not None else f_min
+                if old_start_frame < f_min:
+                    old_start_frame = f_min
+                cand_frame = old_start_frame + int(round(cut_start * fps))
+                aid_lower = str(act.get("action_id", "")).strip().lower()
+                is_loop_act = bool(act.get("loop", act.get("loop_allowed", False))) or (aid_lower in _LOOP_ACTION_IDS)
+                if f_max >= f_min and f_max > 0:
+                    if is_loop_act:
+                        f_span = max(1, f_max - f_min + 1)
+                        new_act["start_frame"] = f_min + ((cand_frame - f_min) % f_span)
+                    else:
+                        new_act["start_frame"] = min(f_max, cand_frame)
+                else:
+                    new_act["start_frame"] = cand_frame
+
+                if route_pts:
+                    dx_cut, dy_cut = _eval_route_delta_at_celeb(route_pts, cut_start)
+                    acc_dx += dx_cut
+                    acc_dy += dy_cut
+                    shifted_route = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                    for p in route_pts:
+                        if not isinstance(p, dict):
+                            continue
+                        pt = float(p.get("t", 0.0))
+                        if pt > cut_start + 1e-4:
+                            shifted_route.append({
+                                **p,
+                                "t": round(pt - cut_start, 4),
+                                "x": round(float(p.get("x", 0.0)) - dx_cut, 2),
+                                "y": round(float(p.get("y", 0.0)) - dy_cut, 2),
+                            })
+                    if len(shifted_route) == 1:
+                        dx_end, dy_end = _eval_route_delta_at_celeb(route_pts, min(dur, cut_start + new_dur))
+                        shifted_route.append({
+                            "t": round(new_dur, 4),
+                            "x": round(dx_end - dx_cut, 2),
+                            "y": round(dy_end - dy_cut, 2),
+                        })
+                    new_act[route_key] = shifted_route
 
             if "events" in new_act:
                 shifted_events = []
@@ -1567,27 +1776,73 @@ def trim_timeline_for_deadball_side_celebration(
 
             new_actions.append(new_act)
 
+        if abs(acc_dx) > 1e-4 or abs(acc_dy) > 1e-4:
+            for sp_key in ("spawn_offset", "spawn_pos"):
+                sp = ent.get(sp_key)
+                if isinstance(sp, dict) and "x" in sp and "y" in sp:
+                    ent[sp_key] = {
+                        **sp,
+                        "x": round(float(sp["x"]) + acc_dx, 2),
+                        "y": round(float(sp["y"]) + acc_dy, 2),
+                    }
+                    break
+                elif isinstance(sp, (list, tuple)) and len(sp) >= 2:
+                    ent[sp_key] = [round(float(sp[0]) + acc_dx, 2), round(float(sp[1]) + acc_dy, 2)]
+                    break
+
         ent["actions"] = new_actions
         ent["t_offset"] = 0.0
 
     # 5. Clear old camera track so _apply_side_view_celebration_zoom sets up the immediate 1.85x celebration zoom
     tl["camera_track"] = []
 
-    # 6. Shift UI elements and ensure goal lower-third is enabled from t=0.0 to min(celeb_duration, 3.15)
+    # 6. Shift UI elements:
+    #    - Kontinuierliche Spieluhr (Basis-Sekunden + t_start, damit die Uhr nicht auf 45:00 zurueckspringt!)
+    #    - Goal Lower-Third startet direkt nach dem Cut (t_start=0.0, enable=between(t, 0.0, lt_end))
+    #    - Abgelaufene Goal-Flashes vor dem Cut entfernen
     ui_elements = list(tl.get("ui_elements", []))
     new_ui = []
+    lt_end = round(min(celeb_duration, 3.5), 3)
+    clock_shift = round(max(0.0, t_start - 0.2), 3)
+
     for elem in ui_elements:
         ne = dict(elem)
-        if ne.get("sub_type") == "goal_lower_third":
-            ne["enable"] = f"between(t, 0.0, {round(min(celeb_duration, 3.15), 3)})"
+        sub_type = ne.get("sub_type", "")
+
+        if sub_type == "goal_lower_third":
+            ne["t_start"] = 0.0
+            ne["t_end"] = lt_end
+            ne["enable"] = f"between(t, 0.0, {lt_end})"
             new_ui.append(ne)
             continue
+
+        if sub_type == "creator_goal_flash":
+            # Goal-Flash gehoert zum Toreinschlag in Segment 1; im Jubel-Cut nur behalten wenn noch aktiv
+            gf_t0 = float(ne.get("t_start", 0.0))
+            if gf_t0 + 1.5 <= t_start:
+                continue
+            ne["t_start"] = max(0.0, round(gf_t0 - t_start, 3))
+
+        if sub_type == "creator_clock" and isinstance(ne.get("text"), str) and clock_shift > 0.0:
+            def _shift_clock_base(m):
+                base_val = float(m.group(1))
+                shifted = round(base_val + clock_shift, 3)
+                if abs(shifted - round(shifted)) < 1e-3:
+                    return f"{int(round(shifted))}+t"
+                return f"{shifted}+t"
+            ne["text"] = re.sub(r"(\d+(?:\.\d+)?)\+t", _shift_clock_base, ne["text"])
+
         if "enable" in ne and "t" in ne["enable"]:
             def _shift_enable(m):
                 op = m.group(1)
                 val = float(m.group(2))
                 return f"{op}(t, {max(0.0, round(val - t_start, 3))})"
             ne["enable"] = re.sub(r"(gte|lte|gt|lt)\(t,\s*([0-9.]+)\)", _shift_enable, ne["enable"])
+            def _shift_between(m):
+                v0 = max(0.0, round(float(m.group(1)) - t_start, 3))
+                v1 = max(0.0, round(float(m.group(2)) - t_start, 3))
+                return f"between(t,{v0},{v1})"
+            ne["enable"] = re.sub(r"between\(t,\s*([0-9.]+)\s*,\s*([0-9.]+)\)", _shift_between, ne["enable"])
         new_ui.append(ne)
 
     tl["ui_elements"] = new_ui

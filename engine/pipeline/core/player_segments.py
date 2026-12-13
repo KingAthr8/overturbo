@@ -210,6 +210,88 @@ def _resolve_placement_kind(entity: dict[str, Any]) -> str:
     return str(entity.get("placement_kind", "player_bg"))
 
 
+_SPRITE_NORM_CACHE: dict[tuple[str, str, str, str], float] = {}
+_REF_FIG_HEIGHTS_CACHE: dict[str, float] | None = None
+
+
+def _get_reference_figure_heights() -> dict[str, float]:
+    global _REF_FIG_HEIGHTS_CACHE
+    if _REF_FIG_HEIGHTS_CACHE is not None:
+        return _REF_FIG_HEIGHTS_CACHE
+    defaults = {"idle": 412.0, "gk_idle": 348.0}
+    try:
+        import json as _json
+        pd_path = Path(__file__).resolve().parents[3] / "config" / "engine" / "player_defaults.json"
+        if pd_path.is_file():
+            data = _json.loads(pd_path.read_text(encoding="utf-8-sig"))
+            rf = data.get("reference_figure_height_px")
+            if isinstance(rf, dict):
+                for k in ("idle", "gk_idle"):
+                    if k in rf and float(rf[k]) > 0:
+                        defaults[k] = float(rf[k])
+    except Exception:
+        pass
+    _REF_FIG_HEIGHTS_CACHE = defaults
+    return defaults
+
+
+def compute_sprite_scale_norm_factor(
+    action_out_dir: Path,
+    club_id: str,
+    kit_id: str,
+    player_id: str,
+) -> float:
+    """
+    Generic sprite figure-height normalizer (SSOT for photo & stylized caches).
+    Measures the visible alpha bounding-box height of the player's standing reference frame
+    (`idle/CAM_front` or `gk_idle/CAM_front`) and returns `ref_h / actual_h`, so sprites
+    rendered at different resolutions or camera framings (e.g. 1920x1080 legacy photo vs
+    1024x1080 stylized vs 512x540) all render at the exact same physical 1.80 m world height.
+    """
+    cache_key = (str(action_out_dir), club_id, kit_id, player_id)
+    if cache_key in _SPRITE_NORM_CACHE:
+        return _SPRITE_NORM_CACHE[cache_key]
+
+    ref_heights = _get_reference_figure_heights()
+    candidates: list[tuple[str, Path]] = []
+    for ref_act in ("idle", "gk_idle"):
+        if club_id and kit_id:
+            candidates.append((ref_act, action_out_dir / club_id / kit_id / player_id / ref_act / "CAM_front"))
+        if club_id:
+            for sub in KIT_SUBDIR_FALLBACKS:
+                candidates.append((ref_act, Path(action_out_dir, club_id, *sub, player_id, ref_act, "CAM_front")))
+        candidates.append((ref_act, action_out_dir / player_id / ref_act / "CAM_front"))
+
+    factor = 1.0
+    try:
+        from PIL import Image
+        for ref_act, cam_dir in candidates:
+            if not cam_dir.is_dir():
+                continue
+            frames = sorted(list(cam_dir.glob("*.webp")) + list(cam_dir.glob("*.png")))
+            if not frames:
+                continue
+            with Image.open(frames[0]) as im:
+                alpha = im.convert("RGBA").getchannel("A")
+                bbox = alpha.getbbox()
+                if bbox is not None:
+                    actual_h = float(bbox[3] - bbox[1])
+                    if actual_h >= 20.0:
+                        ref_h = float(ref_heights.get(ref_act, 412.0))
+                        raw_factor = ref_h / actual_h
+                        # Avoid micro-jitter on identical canonical sprites (<2% diff -> 1.0)
+                        if abs(raw_factor - 1.0) < 0.02:
+                            factor = 1.0
+                        else:
+                            factor = round(max(0.35, min(2.5, raw_factor)), 4)
+                        break
+    except Exception:
+        factor = 1.0
+
+    _SPRITE_NORM_CACHE[cache_key] = factor
+    return factor
+
+
 def build_player_layers(
     entity: dict[str, Any],
     sequence: list[dict[str, Any]],
@@ -267,6 +349,10 @@ def build_player_layers(
             scale_mul = get_player_scale(initial_pos[1], bg_ctx, player_cfg, include_depth_projection=True)
         if "scale_modifier" in entity:
             scale_mul *= float(entity["scale_modifier"])
+
+    sprite_norm = compute_sprite_scale_norm_factor(action_out_dir, club_id, kit_id, player_id)
+    if sprite_norm != 1.0:
+        scale_mul = round(scale_mul * sprite_norm, 4)
 
     t_cursor = float(entity.get("t_offset", 0.0))
     prev_pos = (float(initial_pos[0]), float(initial_pos[1]))
@@ -450,8 +536,19 @@ def build_player_layers(
             frame_files = sorted(list(valid_dir.glob("*.webp")) + list(valid_dir.glob("*.png")))
             if frame_files:
                 try:
-                    first_f = int(frame_files[0].stem)
-                    f_start = max(f_start, first_f)
+                    stems = [int(p.stem) for p in frame_files if p.stem.isdigit()]
+                    if stems:
+                        first_f, last_f = stems[0], stems[-1]
+                        if f_start < first_f:
+                            f_start = first_f
+                        elif f_start > last_f:
+                            # Verhindert unsichtbare/gedroppte Layer wenn Replay-Trim start_frame > last_f setzt
+                            if loop_flag or actual_act_id.lower() in (
+                                "idle", "gk_idle", "jog", "fast_run", "run", "jockey_defend", "walk"
+                            ):
+                                f_start = first_f + ((f_start - first_f) % max(1, last_f - first_f + 1))
+                            else:
+                                f_start = last_f
                 except ValueError:
                     pass
 

@@ -269,6 +269,15 @@ def resolve_ball_target(
             if dy > 0:
                 ball_ty = round(ball_ty + (dy * eff_down), 2)
             target_modulated = True
+    elif not is_goal and is_in_gk_corner and is_high:
+        # Auch bei Paraden/Blocks in der Torwartecke oder Tormitte (z.B. goal_middle_high):
+        # Ball-Impact zwingend unterhalb der Querlatte auf Fang-/Fausthoehe halten!
+        _, def_down, _ = _get_gk_jump_save_ratios()
+        eff_down = down_ratio if down_ratio is not None else max(0.35, def_down)
+        dy = ball_ty_low - ball_ty
+        if dy > 0:
+            ball_ty = round(ball_ty + (dy * eff_down), 2)
+            target_modulated = True
 
     return {
         "ball_tx": ball_tx,

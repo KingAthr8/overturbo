@@ -192,7 +192,10 @@ def build_scale_from_y_expr(
         y_val = float(y_expr.strip("()"))
         # Python-seitiger Clamp: sicherer konstanter Scale-Wert
         raw_val = scale_far + ds * (y_val - y_far) / dy
-        clamped = max(scale_far, min(scale_near, raw_val))
+        if scale_cfg.get("unclamped_near"):
+            clamped = max(min(scale_far, scale_near) * 0.5, min(1.80, raw_val))
+        else:
+            clamped = max(scale_far, min(scale_near, raw_val))
         return safe_expr(str(round(clamped, 6)))
     except (ValueError, AttributeError):
         # Dynamischer Ausdruck (z.B. Kamera-Interpolation): einfache Formel ohne Clamp

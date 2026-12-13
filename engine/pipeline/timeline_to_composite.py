@@ -469,6 +469,19 @@ def _build_goal_and_net_layers(
         if not (net_path.exists() and goal_path.exists()):
             old_layer = _build_goal_mask_layer(bg_view, assets_root, duration_sec)
             return [old_layer] if old_layer else []
+    elif normalized_view == "goal_review":
+        net_path = assets_root / "backgrounds" / "goal_review" / "net.png"
+        goal_path = assets_root / "backgrounds" / "goal_review" / "goal_post.png"
+        wobble_root = assets_root / "backgrounds" / "goal_review" / "net_wobble"
+        # SSOT Z-Order für goal_review:
+        # tinted_crowd (bg 0) -> pitch (bg 1) -> net/net_wobble (1750) -> ball_in_goal (1850..1900)
+        # -> goal_post (1950) -> GK / Spieler (2000+) & Ball vor Torlinie (3100+)
+        z_net = 1750.0
+        z_goal = 1950.0
+        goal_frame_name = f"bg_goal_frame_{bg_view}"
+        if not (net_path.exists() and goal_path.exists()):
+            old_layer = _build_goal_mask_layer(bg_view, assets_root, duration_sec)
+            return [old_layer] if old_layer else []
     elif normalized_view == "front_view":
         net_path = assets_root / "backgrounds" / "front_view" / "net.png"
         goal_path = assets_root / "backgrounds" / "front_view" / "goal.png"
@@ -544,7 +557,19 @@ def _build_goal_and_net_layers(
     zone_dir = wobble_root / zone_key
     if not zone_dir.exists():
         zone_dir = wobble_root / zone
-    has_wobble_seq = zone_dir.exists() and (zone_dir / "0000.png").exists()
+    if not zone_dir.exists() and normalized_view == "goal_review":
+        # Fallback für mittige Treffer auf die 4 kalibrierten goal_review-Zonen
+        fb_zone = "top_right" if "high" in str(zone) else "bottom_right"
+        zone_dir = wobble_root / fb_zone
+    if zone_dir.exists() and (zone_dir / "0000.png").exists():
+        has_wobble_seq = True
+        wobble_start_num = 0
+    elif zone_dir.exists() and (zone_dir / "0001.png").exists():
+        has_wobble_seq = True
+        wobble_start_num = 1
+    else:
+        has_wobble_seq = False
+        wobble_start_num = 0
 
     # Paket J2: Garantiertes Net-Wobble bei ALLEN echten Toren (auch Kurzdistanz / Abstauber / Lupfer).
     # Nur ein explizites `disable_net_wobble`-Flag schaltet die Netz-Animation ab.
@@ -570,10 +595,11 @@ def _build_goal_and_net_layers(
         layers.append({
             "name": f"bg_net_wobble_{zone}_{bg_view}",
             "png": (zone_dir / "%04d.png").as_posix(),
+            "start_number": wobble_start_num,
             "src": {
                 "type": "png_seq",
                 "pattern": (zone_dir / "%04d.png").as_posix(),
-                "start_number": 0,
+                "start_number": wobble_start_num,
                 "loop": False,
             },
             "placement": {"kind": "fullscreen", "scale_mul": 1.0, "use_projection_scale": False, "z_index": z_net},
@@ -620,7 +646,7 @@ def _build_goal_and_net_layers(
 def _build_crowd_flag_layers(render_cfg: dict[str, Any], bg_ctx: dict[str, Any], assets_root: Path, duration_sec: float) -> list[dict[str, Any]]:
     """Builds animated crowd flag layers."""
     bg_view = normalize_view_id(str(bg_ctx.get("view_id", "")))
-    if "side" in bg_view:
+    if "side" in bg_view or bg_view == "goal_review":
         return []
     if render_cfg.get("playbook_type") == "lineup":
         return []
@@ -923,10 +949,32 @@ def _apply_side_view_celebration_zoom(
 
     # Determine shooter position at arrival time and at duration_sec
     layers_by_entity: dict[str, list[dict[str, Any]]] = {}
+    entity_id_by_player_id: dict[str, str] = {}
     for L in all_layers:
-        ent = L.get("entity_id") or L.get("prop_entity_id")
-        if ent:
-            layers_by_entity.setdefault(ent, []).append(L)
+        ent_id = L.get("entity_id") or L.get("prop_entity_id")
+        if ent_id:
+            layers_by_entity.setdefault(ent_id, []).append(L)
+            pid = str(L.get("player_id") or "").strip().lower()
+            if pid and pid not in entity_id_by_player_id:
+                entity_id_by_player_id[pid] = ent_id
+
+    for ent in entities:
+        eid = str(ent.get("entity_id") or "").strip()
+        pid = str(ent.get("player_id") or "").strip().lower()
+        if eid and pid and pid not in entity_id_by_player_id:
+            entity_id_by_player_id[pid] = eid
+
+    # Resolve scorer_id (which may be a player_id like 'olise' instead of entity_id 'player_shooter')
+    if shooter_id and shooter_id not in layers_by_entity:
+        mapped_eid = entity_id_by_player_id.get(str(shooter_id).strip().lower())
+        if mapped_eid and mapped_eid in layers_by_entity:
+            shooter_id = mapped_eid
+        else:
+            # Fallback to canonical shooter/striker entity_id present in layers
+            for cand in ("player_shooter", "shooter", "player_striker", "striker"):
+                if cand in layers_by_entity:
+                    shooter_id = cand
+                    break
 
     def _get_entity_pos_at_t(eid: str, eval_t: float) -> tuple[float, float]:
         if not eid or eid not in layers_by_entity:
@@ -955,16 +1003,24 @@ def _apply_side_view_celebration_zoom(
     target_cam_y_end = shooter_y_end - 55.0
 
     if is_deadball_celeb:
-        # Deadball Director Cut: Start immediately locked at 1.85x celebration zoom
-        pos_list = [
-            {"t": 0.0, "x": round(shooter_x_arr, 2), "y": round(target_cam_y_arr, 2), "ease": "linear"},
-        ]
-        zoom_list = [
-            {"t": 0.0, "zoom": 1.85, "ease": "linear"},
-        ]
-        if float(duration_sec) > 0.0:
-            pos_list.append({"t": float(duration_sec), "x": round(shooter_x_end, 2), "y": round(target_cam_y_end, 2), "ease": "linear"})
-            zoom_list.append({"t": float(duration_sec), "zoom": 1.85, "ease": "linear"})
+        # Deadball Director Cut: Start immediately locked at 1.85x and smoothly track celebrating shooter
+        dur_f = max(0.0, float(duration_sec))
+        sample_times = [0.0]
+        if dur_f > 0.0:
+            step_s = 0.25
+            t_cur = step_s
+            while t_cur < dur_f - 0.05:
+                sample_times.append(round(t_cur, 3))
+                t_cur += step_s
+            sample_times.append(round(dur_f, 3))
+
+        pos_list = []
+        for st in sample_times:
+            sx, sy = _get_entity_pos_at_t(shooter_id, st)
+            pos_list.append({"t": st, "x": round(sx, 2), "y": round(sy - 55.0, 2), "ease": "linear"})
+        zoom_list = [{"t": 0.0, "zoom": 1.85, "ease": "linear"}]
+        if dur_f > 0.0:
+            zoom_list.append({"t": round(dur_f, 3), "zoom": 1.85, "ease": "linear"})
 
         job["camera"] = {
             "w": out_w,
@@ -1928,17 +1984,8 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     if is_goal and t_goal > 0.0 and ui_elements:
         has_dynamic_score = any("enable" in elem and "lt(t" in str(elem.get("enable", "")) for elem in ui_elements)
         if not has_dynamic_score:
-            mc = render.get("match_context") or {}
-            st = str((goal_event.get("scoring_team") if goal_event else "") or render.get("attacking_team") or "").lower().strip()
-            def _norm(s: str) -> str:
-                return s.lower().replace("_", "").replace(" ", "").replace("-", "")
-            st_n = _norm(st)
-            a_names = [_norm(str(x)) for x in (mc.get("away_team", ""), render.get("away_team", "")) if x]
-            away_scored = False
-            if st in ("away", "away_team"):
-                away_scored = True
-            elif st_n and any(st_n == a or a in st_n or st_n in a for a in a_names):
-                away_scored = True
+            from pipeline.resolvers.ui_resolver import _is_away_scorer
+            away_scored = _is_away_scorer(render, goal_event)
 
             new_ui = []
             for elem in ui_elements:

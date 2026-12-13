@@ -1,3 +1,4 @@
+import copy
 import json
 import subprocess
 import os
@@ -29,6 +30,9 @@ if _env_file.exists():
                 os.environ[_k.strip()] = _v.strip()   # override=True equivalent
     _el_key = os.environ.get("ELEVENLABS_API_KEY", "")
     print(f"[ENV] ELEVENLABS_API_KEY geladen: {'ja (sk_...)' if _el_key.startswith('sk_') else 'FEHLT oder ungueltig'}")
+
+# Default Dual-Cache Face-Mode fuer die Web-App auf 'stylized' setzen (per Env/Request ueberschreibbar)
+os.environ.setdefault("OVERTURBO_FACE_MODE", "stylized")
 
 
 # Ensure API console output is UTF-8 safe on Windows.
@@ -66,7 +70,11 @@ async def _app_lifespan(app_instance: FastAPI):
 
 app = FastAPI(title="OverTurbo Render Engine", version="1.0", lifespan=_app_lifespan)
 app.include_router(live_watcher_router)
-from config.path_resolver import load_paths_config
+from config.path_resolver import (
+    load_paths_config,
+    normalize_face_mode,
+    resolve_actions_output_dir,
+)
 from pipeline.playbook_models import AnyPlaybook, PlaybookAdapter
 from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 from pipeline.core.background import list_background_views, load_background_config
@@ -76,6 +84,69 @@ from pipeline.core.director_prefill import (
     load_sportmonks_fixture_cached,
 )
 from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+
+
+def get_default_face_mode(override: Optional[str] = None) -> str:
+    """Resolves the active Web-App face_mode (explicit override -> OVERTURBO_FACE_MODE -> 'stylized')."""
+    raw = override if (override is not None and str(override).strip()) else os.environ.get("OVERTURBO_FACE_MODE", "stylized")
+    return normalize_face_mode(raw or "stylized")
+
+
+def _resolve_ssot_club_json(club_id: str, root: Path = BASE_DIR) -> Optional[Path]:
+    """Finds club.json preferring SSOT leagues/**/<club_id>/configs/club.json over config/clubs/<club_id>.json."""
+    cid = str(club_id or "").strip()
+    if not cid:
+        return None
+    for cand in sorted(root.glob(f"leagues/**/{cid}/configs/club.json")):
+        if cand.is_file():
+            return cand
+    legacy = root / "config" / "clubs" / f"{cid}.json"
+    return legacy if legacy.is_file() else None
+
+
+def _resolve_ssot_players_dir(club_id: str, root: Path = BASE_DIR) -> Optional[Path]:
+    """Finds player config directory preferring SSOT leagues/**/<club_id>/configs/players."""
+    cid = str(club_id or "").strip()
+    if not cid:
+        return None
+    for cand in sorted(root.glob(f"leagues/**/{cid}/configs/players")):
+        if cand.is_dir():
+            return cand
+    legacy = root / "config" / "players" / cid
+    return legacy if legacy.is_dir() else None
+
+
+def _effective_kit_for_cache(kit_id: str, action_id: str, player_role: str = "") -> str:
+    """Maps GK kit aliases ('home'/'default'/'gk' -> 'gk_home', 'away' -> 'gk_away') matching cmd_action.py."""
+    eff = (kit_id or "home").strip()
+    is_gk = (
+        str(player_role or "").strip().lower() in ("keeper", "goalkeeper", "gk", "tw", "torwart")
+        or str(action_id or "").startswith("gk_")
+        or str(action_id or "").startswith("bind_gk_")
+        or str(action_id or "").startswith("roll_to_sit_")
+    )
+    if is_gk:
+        if eff in ("home", "default", "gk"):
+            return "gk_home"
+        if eff == "away":
+            return "gk_away"
+    return eff
+
+
+def resolve_colab_input_dir(explicit_dir: Optional[str] = None) -> Path:
+    """Resolves the Google Drive Colab watcher input directory (OVERTURBO_COLAB_INPUT_DIR -> G:\\Meine Ablage\\Overturbo_Input)."""
+    if explicit_dir and str(explicit_dir).strip():
+        return Path(str(explicit_dir).strip())
+    env_dir = os.environ.get("OVERTURBO_COLAB_INPUT_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    for cand in (
+        Path(r"G:\Meine Ablage\Overturbo_Input"),
+        Path(r"G:\My Drive\Overturbo_Input"),
+    ):
+        if cand.exists():
+            return cand
+    return Path(r"G:\Meine Ablage\Overturbo_Input")
 
 
 class SQLiteJobStore:
@@ -122,7 +193,7 @@ class SQLiteJobStore:
             return default
 
 # SSOT: Lade Pfade einmal beim Startup für Mounts + DB
-_startup_cfg = load_paths_config(PATHS_JSON)
+_startup_cfg = load_paths_config(PATHS_JSON, face_mode=get_default_face_mode())
 VIDEOS_DIR = Path(_startup_cfg["videos_output_dir"])
 ASSETS_DIR = Path(_startup_cfg["assets_root"])
 DB_PATH = Path(_startup_cfg["jobs_root"]) / "job_store.db"
@@ -133,9 +204,18 @@ VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_DIR = BASE_DIR / "output"
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+class NoCacheStaticFiles(StaticFiles):
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+        return response
+
+
 STATIC_DIR = BASE_DIR / "api" / "static"
 STATIC_DIR.mkdir(parents=True, exist_ok=True)
-app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
 app.mount("/videos", StaticFiles(directory=VIDEOS_DIR), name="videos")
 app.mount("/assets", StaticFiles(directory=ASSETS_DIR), name="assets")
 app.mount("/output", StaticFiles(directory=OUTPUT_DIR), name="output")
@@ -197,12 +277,15 @@ def _format_player_display_name(pid: str, p_cfg: Dict[str, Any]) -> str:
     return " ".join(part.capitalize() for part in str(pid).replace("-", "_").split("_") if part)
 
 
-def _collect_spotter_meta() -> Dict[str, Any]:
+def _collect_spotter_meta(face_mode: Optional[str] = None) -> Dict[str, Any]:
     """
-    Dynamically inspects config/clubs/, config/players/, and assets/actions/
+    Dynamically inspects SSOT leagues/ (fallback config/clubs & config/players)
+    and the active Dual-Cache actions dir (`assets/actions_stylized` or `assets/actions`)
     to return all rendered Ready-Pool clubs, kits, outfield players, and goalkeepers.
     """
-    actions_root = BASE_DIR / "assets" / "actions"
+    eff_face_mode = get_default_face_mode(face_mode)
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
+    actions_root = resolve_actions_output_dir(paths_cfg, face_mode=eff_face_mode)
     clubs_dir = BASE_DIR / "config" / "clubs"
     players_root = BASE_DIR / "config" / "players"
 
@@ -213,7 +296,7 @@ def _collect_spotter_meta() -> Dict[str, Any]:
                 continue
             club_id = club_dir.name
             club_cfg: Dict[str, Any] = {}
-            club_json = clubs_dir / f"{club_id}.json"
+            club_json = _resolve_ssot_club_json(club_id, BASE_DIR) or (clubs_dir / f"{club_id}.json")
             if club_json.is_file():
                 try:
                     with club_json.open("r", encoding="utf-8-sig") as fp:
@@ -234,6 +317,7 @@ def _collect_spotter_meta() -> Dict[str, Any]:
             outfield_map: Dict[str, Dict[str, Any]] = {}
             gk_map: Dict[str, Dict[str, Any]] = {}
             ready_kits: List[str] = []
+            ssot_pdir = _resolve_ssot_players_dir(club_id, BASE_DIR)
 
             for kit_dir in sorted(club_dir.iterdir()):
                 if not kit_dir.is_dir() or kit_dir.name == "preview":
@@ -247,10 +331,14 @@ def _collect_spotter_meta() -> Dict[str, Any]:
                         continue
                     pid = player_dir.name
                     p_cfg: Dict[str, Any] = {}
-                    for p_candidate in (
+                    p_candidates = []
+                    if ssot_pdir is not None:
+                        p_candidates.append(ssot_pdir / f"{pid}.json")
+                    p_candidates.extend([
                         players_root / club_id / f"{pid}.json",
                         players_root / f"{pid}.json",
-                    ):
+                    ])
+                    for p_candidate in p_candidates:
                         if p_candidate.is_file():
                             try:
                                 with p_candidate.open("r", encoding="utf-8-sig") as pf:
@@ -292,7 +380,7 @@ def _collect_spotter_meta() -> Dict[str, Any]:
             outfield_kits = [k for k in ready_kits if not k.startswith("gk")]
             gk_kits = [k for k in ready_kits if k.startswith("gk")]
             default_outfield_kit = "home" if "home" in outfield_kits else (outfield_kits[0] if outfield_kits else "away")
-            default_gk_kit = "gk" if "gk" in gk_kits else (gk_kits[0] if gk_kits else "gk_away")
+            default_gk_kit = "gk_home" if "gk_home" in gk_kits else ("gk" if "gk" in gk_kits else (gk_kits[0] if gk_kits else "gk_away"))
 
             stadium_colors = club_cfg.get("stadium_colors", {}) if isinstance(club_cfg, dict) else {}
             clubs_out.append({
@@ -307,11 +395,16 @@ def _collect_spotter_meta() -> Dict[str, Any]:
                 "goalkeepers": sorted(gk_map.values(), key=lambda x: x["name"]),
             })
 
-    default_home = "vfb_stuttgart" if any(c["club_id"] == "vfb_stuttgart" for c in clubs_out) else (clubs_out[0]["club_id"] if clubs_out else "vfb_stuttgart")
-    default_away = "werder_bremen" if any(c["club_id"] == "werder_bremen" for c in clubs_out) else (clubs_out[-1]["club_id"] if clubs_out else "werder_bremen")
+    ready_ids = [c["club_id"] for c in clubs_out]
+    if "bayern_muenchen" in ready_ids and "bayer_leverkusen" in ready_ids:
+        default_home, default_away = "bayern_muenchen", "bayer_leverkusen"
+    else:
+        default_home = "vfb_stuttgart" if "vfb_stuttgart" in ready_ids else (ready_ids[0] if ready_ids else "bayern_muenchen")
+        default_away = "werder_bremen" if "werder_bremen" in ready_ids else (ready_ids[-1] if ready_ids else "bayer_leverkusen")
 
     return {
         "status": "ok",
+        "face_mode": eff_face_mode,
         "clubs": clubs_out,
         "default_match": {
             "home_team": default_home,
@@ -349,12 +442,14 @@ class SpotterRenderRequest(_SpotterBaseModel):
     initial_shot_outcome: Optional[_SpotterLiteral["gk_block", "miss_post", "rebound"]] = None
     celebration_closeup: bool = True
     celebration_transition: _SpotterLiteral["wipe", "hard_cut"] = "wipe"
+    face_mode: Optional[_SpotterLiteral["photo", "stylized"]] = None
     dry_run: bool = False
 
 
 def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
     t0 = time.perf_counter()
-    meta = _collect_spotter_meta()
+    eff_face_mode = get_default_face_mode(req.face_mode)
+    meta = _collect_spotter_meta(face_mode=eff_face_mode)
     clubs_by_id = {c["club_id"]: c for c in meta.get("clubs", [])}
 
     home_meta = clubs_by_id.get(req.home_team, {})
@@ -469,7 +564,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
     if "render" in timeline and isinstance(timeline["render"], dict):
         timeline["render"]["out_name"] = stem
 
-    paths_cfg = load_paths_config(PATHS_JSON)
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
     jobs_root = Path(paths_cfg["jobs_root"])
     spotter_out_dir = OUTPUT_DIR / "spotter"
     spotter_out_dir.mkdir(parents=True, exist_ok=True)
@@ -479,6 +574,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
     from pipeline.timeline_to_composite import generate_composite_job
     comp_job = generate_composite_job(timeline, paths_cfg)
     comp_job["out_mp4"] = str(spotter_mp4)
+    comp_job["face_mode"] = eff_face_mode
 
     comp_dir = jobs_root / "composite" / "generated"
     comp_dir.mkdir(parents=True, exist_ok=True)
@@ -498,6 +594,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["OVERTURBO_FACE_MODE"] = eff_face_mode
         cmd = [
             sys.executable,
             str(paths_cfg["worker_composite_layers_py"]),
@@ -556,6 +653,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
             "view_used": view_used,
             "playbook_type": pb_dict.get("playbook_type"),
             "aspect_ratio": req.aspect_ratio,
+            "face_mode": eff_face_mode,
             "celebration_closeup": bool(req.celebration_closeup),
             "celebration_transition": req.celebration_transition,
         },
@@ -571,9 +669,9 @@ async def live_spotter_ui():
 
 
 @app.get("/api/v1/spotter/meta")
-async def get_spotter_meta():
+async def get_spotter_meta(face_mode: Optional[str] = None):
     """Returns dynamically discovered Ready-Pool clubs, kits, outfield players, and GKs."""
-    return _collect_spotter_meta()
+    return _collect_spotter_meta(face_mode=face_mode)
 
 
 @app.post("/api/v1/spotter/render")
@@ -589,7 +687,7 @@ async def render_spotter_video(req: SpotterRenderRequest):
         raise HTTPException(status_code=500, detail=f"Spotter Render Error: {e}")
 
 
-async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None):
+async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, face_mode: Optional[str] = None):
     """
     Hilfsfunktion: Führt einen Subprozess aus und streamt den Output in Echtzeit.
     Auf Windows nutzen wir einen Thread, um event-loop-internen Subprozess-Support zu vermeiden.
@@ -602,6 +700,7 @@ async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None):
     env = os.environ.copy()
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
+    env["OVERTURBO_FACE_MODE"] = get_default_face_mode(face_mode)
 
     def _run_process_sync():
         process = subprocess.Popen(
@@ -634,13 +733,22 @@ async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None):
     if returncode != 0:
         raise RuntimeError(f"Prozess '{step_name}' fehlerhaft beendet (Exit {returncode}). Siehe Logs oben.")
 
-async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = None, pb_type: str = "unknown"):
+async def run_build_pipeline(
+    timeline: dict,
+    job_id: str,
+    parent_job_id: str = None,
+    pb_type: str = "unknown",
+    face_mode: Optional[str] = None,
+):
     """
     Der eigentliche Worker-Prozess. Wird asynchron im Hintergrund ausgeführt.
     Fängt Fehler sauber ab und aktualisiert den JOB_STORE.
     """
 
     track_id = parent_job_id or job_id
+    eff_face_mode = get_default_face_mode(
+        face_mode or timeline.get("face_mode") or (timeline.get("render") or {}).get("face_mode")
+    )
     
     # ── LOGGING SETUP ──
     debug_dir = BASE_DIR / "debug"
@@ -648,13 +756,13 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
     log_file_path = debug_dir / f"{pb_type}_render.log"
     if parent_job_id is None:
         with open(log_file_path, "w", encoding="utf-8") as f_log:
-            f_log.write(f"--- START PIPELINE: {pb_type} ({job_id}) ---\n")
+            f_log.write(f"--- START PIPELINE: {pb_type} ({job_id}, face_mode={eff_face_mode}) ---\n")
     try:
-        print(f"\n▶️ Starte Render-Pipeline für Job: {job_id}")
-        JOB_STORE[track_id] = {"status": "processing", "step": "Initialisiere Job..."}
+        print(f"\n▶️ Starte Render-Pipeline für Job: {job_id} (face_mode={eff_face_mode})")
+        JOB_STORE[track_id] = {"status": "processing", "step": f"Initialisiere Job ({eff_face_mode})..."}
         
         # 1. Timeline-JSON speichern
-        paths_cfg = load_paths_config(PATHS_JSON)
+        paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         jobs_root = Path(paths_cfg["jobs_root"])
 
         timeline_dir = jobs_root / "timelines" / "generated"
@@ -665,7 +773,7 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
             json.dump(timeline, f, indent=2)
             
         # 2. ACTION-JOBS GENERIEREN
-        print(f"   ⏳ [{job_id}] Generiere Action-Jobs...")
+        print(f"   ⏳ [{job_id}] Generiere Action-Jobs ({eff_face_mode})...")
         JOB_STORE[track_id] = {"status": "processing", "step": "Generiere Action-Jobs..."}
         action_out = jobs_root / "action" / "generated" / job_id
         action_out.mkdir(parents=True, exist_ok=True)
@@ -674,8 +782,9 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
             sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_action.py"),
             "--timeline", str(timeline_path),
             "--paths", str(PATHS_JSON),
-            "--out_dir", str(action_out)
-        ], job_id, "Action-Gen", track_id, log_file_path)
+            "--out_dir", str(action_out),
+            "--face-mode", eff_face_mode,
+        ], job_id, "Action-Gen", track_id, log_file_path, face_mode=eff_face_mode)
 
         # 3. AUTO-RENDER IN BLENDER (Cache Fill)
         blender_exe = paths_cfg["blender_exe"]
@@ -683,7 +792,7 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
         run_job_py = Path(paths_cfg["engine_run_py"])
         scene_map = Path(paths_cfg["scene_map_json"])
         
-        actions_dir = Path(paths_cfg.get("actions_output_dir") or paths_cfg.get("actions_assets_dir") or (BASE_DIR / "assets" / "actions"))
+        actions_dir = resolve_actions_output_dir(paths_cfg, face_mode=eff_face_mode)
         force_blender = os.environ.get("OVERTURBO_FORCE", "0") == "1"
         action_files = list(action_out.glob("*.json"))
 
@@ -695,10 +804,20 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
             action_id = job_data.get("action_id", "")
             views = job_data.get("views", [])
             
-            # Schneller Python Cache-Check: wenn PNGs für ALLE angefragten Views existieren, sparen wir uns den Blender-Startup!
+            # Schneller Python Cache-Check: wenn WebP/PNGs für ALLE angefragten Views existieren, sparen wir uns den Blender-Startup!
             is_cached = not force_blender and bool(player_id and action_id)
             club_id = (job_data.get("club_id") or "").strip()
             kit_id = (job_data.get("kit_id") or "home").strip()
+            player_role = str(job_data.get("role") or "").strip()
+            if not player_role and club_id and player_id:
+                ssot_pdir = _resolve_ssot_players_dir(club_id, BASE_DIR)
+                if ssot_pdir and (ssot_pdir / f"{player_id}.json").is_file():
+                    try:
+                        _pc = json.loads((ssot_pdir / f"{player_id}.json").read_text(encoding="utf-8-sig"))
+                        player_role = str(_pc.get("role") or _pc.get("position") or "")
+                    except Exception:
+                        pass
+            eff_kit = _effective_kit_for_cache(kit_id, action_id, player_role=player_role)
             if is_cached:
                 expected_min_frames = 1
                 try:
@@ -717,10 +836,10 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
                 for v in views:
                     cam_found = False
                     candidates = []
-                    if club_id and kit_id:
-                        candidates.append(actions_dir / club_id / kit_id / player_id / action_id / v)
-                    elif club_id:
-                        candidates.append(actions_dir / club_id / "home" / player_id / action_id / v)
+                    if club_id:
+                        for cand_kit in dict.fromkeys([eff_kit, kit_id, "home"]):
+                            if cand_kit:
+                                candidates.append(actions_dir / club_id / cand_kit / player_id / action_id / v)
                     else:
                         candidates.append(actions_dir / player_id / action_id / v)
 
@@ -738,7 +857,7 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
                 is_cached = found_all_views
 
             if is_cached:
-                print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) bereits im Cache – Blender übersprungen!", flush=True)
+                print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) bereits im Cache ({eff_face_mode}) – Blender übersprungen!", flush=True)
                 continue
                 
             # Eindeutiger Schlüssel für diese spezifische Action (z.B. "ronaldo_idle")
@@ -754,17 +873,18 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
                     str(blender_exe), str(blend_file), "--background", "--factory-startup",
                     "--python", str(run_job_py), "--", "--job", str(action_job_path), 
                     "--paths", str(PATHS_JSON), "--scene", str(scene_map)
-                ], job_id, f"Blender-{action_job_path.stem}", track_id, log_file_path)
+                ], job_id, f"Blender-{action_job_path.stem}", track_id, log_file_path, face_mode=eff_face_mode)
 
         # 4. COMPOSITE-JOB GENERIEREN
-        print(f"   ⏳ [{job_id}] Berechne Physik & Layer (Resolver)...")
+        print(f"   ⏳ [{job_id}] Berechne Physik & Layer (Resolver, face_mode={eff_face_mode})...")
         JOB_STORE[track_id] = {"status": "processing", "step": "Berechne Physik & Layer (Resolver)..."}
         comp_out = jobs_root / "composite" / "generated" / f"{job_id}_comp.json"
         await run_and_stream([
             sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_composite.py"),
             "--timeline", str(timeline_path), "--paths", str(PATHS_JSON),
-            "--comp_out", str(comp_out)
-        ], job_id, "Resolver", track_id, log_file_path)
+            "--comp_out", str(comp_out),
+            "--face-mode", eff_face_mode,
+        ], job_id, "Resolver", track_id, log_file_path, face_mode=eff_face_mode)
             
         # 5. FFmpeg WORKER
         print(f"   ⏳ [{job_id}] Video wird codiert (FFmpeg)...")
@@ -781,7 +901,7 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
             ffmpeg_cmd.append("--preview_png")
             ffmpeg_cmd.extend(["--preview_sec", str(timeline.get("render", {}).get("preview_sec", 0.0))])
             
-        await run_and_stream(ffmpeg_cmd, job_id, ffmpeg_step_msg, track_id, log_file_path)
+        await run_and_stream(ffmpeg_cmd, job_id, ffmpeg_step_msg, track_id, log_file_path, face_mode=eff_face_mode)
             
         # Extract actual output path from composite job config before cleanup
         out_mp4_path = None
@@ -853,13 +973,15 @@ async def run_build_pipeline(timeline: dict, job_id: str, parent_job_id: str = N
         if not parent_job_id:
             JOB_STORE[track_id] = {
                 "status": "success",
-                "video_url": f"http://localhost:8000/videos/{rel_path}?t={int(time.time())}"
+                "video_url": f"/videos/{rel_path}?t={int(time.time())}",
+                "face_mode": eff_face_mode,
             }
         else:
             JOB_STORE[track_id] = {
                 "status": "processing",
                 "step": f"Ansicht fertig: {rel_path}",
-                "video_url": f"http://localhost:8000/videos/{rel_path}"
+                "video_url": f"/videos/{rel_path}",
+                "face_mode": eff_face_mode,
             }
         
     except BaseException as e:
@@ -883,9 +1005,9 @@ def resolve_team_cast(playbook_data: dict) -> None:
         return
         
     def load_club(team_id: str) -> dict:
-        club_file = BASE_DIR / "config" / "clubs" / f"{team_id}.json"
-        if club_file.exists():
-            with open(club_file, "r", encoding="utf-8") as f:
+        club_file = _resolve_ssot_club_json(team_id, BASE_DIR)
+        if club_file and club_file.exists():
+            with open(club_file, "r", encoding="utf-8-sig") as f:
                 return json.load(f)
         return {}
         
@@ -896,18 +1018,37 @@ def resolve_team_cast(playbook_data: dict) -> None:
     dfn_roster = dfn_club.get("roster", {})
     
     existing_cast = playbook_data.get("cast", {}) or {}
-    shooter = existing_cast.get("shooter") or atk_roster.get(f"{ptype}_taker") or atk_roster.get("freekick_taker") or f"default_{atk}"
-    gk = existing_cast.get("gk") or dfn_roster.get("gk") or f"default_{dfn}"
+    atk_squad = atk_club.get("squad", {}) if isinstance(atk_club, dict) else {}
+    dfn_squad = dfn_club.get("squad", {}) if isinstance(dfn_club, dict) else {}
+    atk_fallback_attackers = list(atk_roster.get("attackers") or atk_squad.get("attack") or atk_roster.get("field_players") or [])
+    atk_fallback_mids = list(atk_roster.get("midfielders") or atk_squad.get("midfield") or [])
+    atk_captain = atk_roster.get("captain") or atk_club.get("captain")
+    default_shooter = (
+        atk_roster.get(f"{ptype}_taker")
+        or atk_roster.get("penalty_taker" if ptype == "penalty" else "freekick_taker")
+        or (atk_fallback_attackers[0] if (ptype == "penalty" and atk_fallback_attackers) else None)
+        or (atk_captain if (ptype == "freekick" and atk_captain) else None)
+        or (atk_fallback_mids[0] if atk_fallback_mids else None)
+        or (atk_fallback_attackers[0] if atk_fallback_attackers else None)
+        or f"default_{atk}"
+    )
+    shooter = existing_cast.get("shooter") or default_shooter
+    gk = existing_cast.get("gk") or dfn_roster.get("gk") or dfn_squad.get("gk") or f"default_{dfn}"
     
-    cast = {
-        "shooter": shooter,
-        "gk": gk
-    }
+    # Bestehende Cast-Felder (z.B. 'passer' bei Freekick-Layoff) immer bewahren!
+    cast = dict(existing_cast)
+    cast["shooter"] = shooter
+    cast["gk"] = gk
     
     if ptype == "freekick":
         wall = existing_cast.get("wall")
         if not wall:
-            field_players = dfn_roster.get("field_players", [])
+            field_players = (
+                dfn_roster.get("defenders")
+                or dfn_squad.get("defense")
+                or dfn_roster.get("field_players")
+                or []
+            )
             if not field_players:
                 field_players = [f"default_{dfn}"] * 4
             import random
@@ -917,13 +1058,18 @@ def resolve_team_cast(playbook_data: dict) -> None:
         # Striker für Freistoß-Flanken
         striker = existing_cast.get("striker")
         if not striker:
-            attackers = atk_roster.get("attackers", [])
-            striker = attackers[0] if attackers else (atk_roster.get("striker") or f"default_{atk}")
+            attackers = atk_roster.get("attackers") or atk_squad.get("attack") or []
+            striker = attackers[0] if attackers else (atk_roster.get("striker") or default_shooter)
         cast["striker"] = striker
         
     playbook_data["cast"] = cast
 
-async def run_batch_build_pipeline(timelines: list, job_id: str, pb_type: str = "unknown"):
+async def run_batch_build_pipeline(
+    timelines: list,
+    job_id: str,
+    pb_type: str = "unknown",
+    face_mode: Optional[str] = None,
+):
     """Führt mehrere Render-Jobs sequenziell in einem Batch aus."""
     try:
         total = len(timelines)
@@ -934,7 +1080,7 @@ async def run_batch_build_pipeline(timelines: list, job_id: str, pb_type: str = 
             view_id = timeline.get("world", {}).get("view_id", str(i))
             
             JOB_STORE[job_id] = {"status": "processing", "step": f"Starte Render {i+1}/{total} ({view_id})..."}
-            await run_build_pipeline(timeline, sub_job_id, parent_job_id=job_id, pb_type=pb_type)
+            await run_build_pipeline(timeline, sub_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=face_mode)
             
             last_video_url = JOB_STORE[job_id].get("video_url", last_video_url)
             
@@ -948,12 +1094,58 @@ async def run_batch_build_pipeline(timelines: list, job_id: str, pb_type: str = 
         print(f"   . [{job_id}] BATCH ERROR: {e}")
         JOB_STORE[job_id] = {"status": "error", "detail": f"Fehler im Batch: {str(e)}"}
 
+def build_highlight_stitch_ffmpeg_cmd(
+    ffmpeg_exe: str,
+    seg1_mp4: str,
+    seg2_mp4: str,
+    final_mp4: str,
+    dur_seg1: float,
+    dur_seg2: Optional[float] = None,
+    trans_dur: float = 0.20,
+    with_audio: bool = True,
+) -> List[str]:
+    """
+    Erzeugt den FFmpeg-Befehl zum Zusammenfuehren von seg1 + seg2 (`side_to_front_replay` -> `*_highlight.mp4`)
+    mit normierten 30fps/yuv420p-Streams, 0.20s White-Flash (`fadewhite`) und endlichem Audio-Crossfade.
+    """
+    d1 = max(0.3, float(dur_seg1 or 5.0))
+    d2 = max(0.3, float(dur_seg2 if dur_seg2 is not None else d1))
+    td = min(float(trans_dur), max(0.05, d1 - 0.1), max(0.05, d2 - 0.1))
+    offset = round(max(0.1, d1 - td), 3)
+
+    cmd = [
+        str(ffmpeg_exe), "-y",
+        "-i", str(seg1_mp4),
+        "-i", str(seg2_mp4),
+    ]
+    if with_audio:
+        fc = (
+            f"[0:v]fps=30,format=yuv420p,setsar=1[v0];"
+            f"[1:v]fps=30,format=yuv420p,setsar=1[v1];"
+            f"[v0][v1]xfade=transition=fadewhite:duration={td:.3f}:offset={offset:.3f},format=yuv420p[v];"
+            f"[0:a]atrim=0:{d1:.3f},asetpts=PTS-STARTPTS[a0];"
+            f"[1:a]apad=whole_dur={d2:.3f},atrim=0:{d2:.3f},asetpts=PTS-STARTPTS[a1];"
+            f"[a0][a1]acrossfade=d={td:.3f}[a]"
+        )
+        cmd.extend(["-filter_complex", fc, "-map", "[v]", "-map", "[a]"])
+    else:
+        fc = (
+            f"[0:v]fps=30,format=yuv420p,setsar=1[v0];"
+            f"[1:v]fps=30,format=yuv420p,setsar=1[v1];"
+            f"[v0][v1]xfade=transition=fadewhite:duration={td:.3f}:offset={offset:.3f},format=yuv420p[v]"
+        )
+        cmd.extend(["-filter_complex", fc, "-map", "[v]"])
+    cmd.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final_mp4)])
+    return cmd
+
+
 async def run_highlight_pipeline(
     tl_seg1: dict,
     tl_seg2: dict,
     job_id: str,
     base_out_name: str,
-    pb_type: str = "unknown"
+    pb_type: str = "unknown",
+    face_mode: Optional[str] = None,
 ):
     """
     WP D: Highlight-Pipeline.
@@ -962,11 +1154,12 @@ async def run_highlight_pipeline(
     3. Concatenate via FFmpeg xfade (0.2s fadewhite)
     """
     try:
+        eff_face_mode = get_default_face_mode(face_mode or tl_seg1.get("face_mode"))
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 1/2: Live Side-View..."}
         seg1_job_id = f"{job_id}_seg1"
-        await run_build_pipeline(tl_seg1, seg1_job_id, parent_job_id=job_id, pb_type=pb_type)
+        await run_build_pipeline(tl_seg1, seg1_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
 
-        paths_cfg = load_paths_config(PATHS_JSON)
+        paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", BASE_DIR / "output" / "videos")))
 
         mc = tl_seg1.get("render", {}).get("match_context") or {}
@@ -980,7 +1173,7 @@ async def run_highlight_pipeline(
 
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 2/2: Front-View Replay..."}
         seg2_job_id = f"{job_id}_seg2"
-        await run_build_pipeline(tl_seg2, seg2_job_id, parent_job_id=job_id, pb_type=pb_type)
+        await run_build_pipeline(tl_seg2, seg2_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
 
         seg2_out_name = tl_seg2.get("render", {}).get("out_name", f"{base_out_name}_seg2")
         seg2_mp4 = target_dir / f"{seg2_out_name}.mp4"
@@ -988,47 +1181,192 @@ async def run_highlight_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "Füge Highlight-Segmente zusammen (0.2s White-Flash)..."}
         final_mp4 = target_dir / f"{base_out_name}_highlight.mp4"
 
-        dur1 = float(tl_seg1.get("render", {}).get("duration_sec", 5.0))
+        from worker_composite_layers import _probe_video_duration_sec
+
+        probed_dur1 = _probe_video_duration_sec(str(seg1_mp4)) if seg1_mp4.exists() else None
+        probed_dur2 = _probe_video_duration_sec(str(seg2_mp4)) if seg2_mp4.exists() else None
+        dur1 = float(probed_dur1 or tl_seg1.get("render", {}).get("duration_sec") or tl_seg1.get("duration_sec") or 5.0)
+        dur2 = float(probed_dur2 or tl_seg2.get("render", {}).get("duration_sec") or tl_seg2.get("duration_sec") or 3.5)
         trans_dur = 0.2
-        offset = max(0.1, round(dur1 - trans_dur, 3))
 
-        has_audio = bool(tl_seg1.get("audio")) or bool(tl_seg2.get("audio"))
-        ffmpeg_exe = paths_cfg.get("ffmpeg_exe", "ffmpeg")
-
-        cmd = [
-            str(ffmpeg_exe), "-y",
-            "-i", str(seg1_mp4),
-            "-i", str(seg2_mp4),
-        ]
-        if has_audio:
-            filter_str = f"[0:v][1:v]xfade=transition=fadewhite:duration={trans_dur}:offset={offset},format=yuv420p[v];[0:a][1:a]acrossfade=d={trans_dur}[a]"
-            cmd.extend(["-filter_complex", filter_str, "-map", "[v]", "-map", "[a]"])
-        else:
-            filter_str = f"[0:v][1:v]xfade=transition=fadewhite:duration={trans_dur}:offset={offset},format=yuv420p[v]"
-            cmd.extend(["-filter_complex", filter_str, "-map", "[v]"])
-
-        cmd.extend(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final_mp4)])
-
-        proc = await asyncio.create_subprocess_exec(
-            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE
+        has_audio = (
+            bool(tl_seg1.get("audio") or (tl_seg1.get("audio_settings") or {}).get("enabled", True))
+            and bool(tl_seg2.get("audio") or (tl_seg2.get("audio_settings") or {}).get("enabled", True))
         )
-        _, stderr = await proc.communicate()
+        ffmpeg_exe = paths_cfg.get("ffmpeg_exe") or paths_cfg.get("ffmpeg") or "ffmpeg"
+
+        # Windows-kompatibel unter Uvicorn SelectorEventLoop (kein asyncio.create_subprocess_exec!)
+        cmd = build_highlight_stitch_ffmpeg_cmd(
+            ffmpeg_exe=str(ffmpeg_exe),
+            seg1_mp4=str(seg1_mp4),
+            seg2_mp4=str(seg2_mp4),
+            final_mp4=str(final_mp4),
+            dur_seg1=dur1,
+            dur_seg2=dur2,
+            trans_dur=trans_dur,
+            with_audio=has_audio,
+        )
+        proc = await asyncio.to_thread(
+            subprocess.run, cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+        )
+        if proc.returncode != 0 and has_audio:
+            # Fallback falls eines der Segmente keinen Audio-Stream enthaelt
+            cmd_no_audio = build_highlight_stitch_ffmpeg_cmd(
+                ffmpeg_exe=str(ffmpeg_exe),
+                seg1_mp4=str(seg1_mp4),
+                seg2_mp4=str(seg2_mp4),
+                final_mp4=str(final_mp4),
+                dur_seg1=dur1,
+                dur_seg2=dur2,
+                trans_dur=trans_dur,
+                with_audio=False,
+            )
+            proc = await asyncio.to_thread(
+                subprocess.run, cmd_no_audio, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
         if proc.returncode != 0:
-            print(f"[HIGHLIGHT ERROR] FFmpeg xfade failed: {stderr.decode('utf-8', errors='replace')}")
+            # Fallback: plain concat of both video streams without xfade
+            cmd_concat = [
+                str(ffmpeg_exe), "-y",
+                "-i", str(seg1_mp4),
+                "-i", str(seg2_mp4),
+                "-filter_complex", "[0:v]fps=30,format=yuv420p,setsar=1[v0];[1:v]fps=30,format=yuv420p,setsar=1[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
+                "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final_mp4),
+            ]
+            proc = await asyncio.to_thread(
+                subprocess.run, cmd_concat, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+            )
+        if proc.returncode != 0:
+            err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
+            print(f"[HIGHLIGHT ERROR] FFmpeg stitch failed: {err_txt}")
             final_mp4 = seg1_mp4
 
         rel_path = final_mp4.relative_to(VIDEOS_DIR).as_posix() if final_mp4.exists() else final_mp4.name
         JOB_STORE[job_id] = {
             "status": "success",
-            "video_url": f"http://localhost:8000/videos/{rel_path}?t={int(time.time())}",
-            "step": "Highlight-Video erfolgreich fertiggestellt!"
+            "video_url": f"/videos/{rel_path}?t={int(time.time())}",
+            "step": "Highlight-Video erfolgreich fertiggestellt!",
+            "face_mode": eff_face_mode,
         }
     except Exception as e:
         traceback.print_exc()
         JOB_STORE[job_id] = {"status": "error", "detail": f"Highlight-Fehler: {str(e)}"}
 
+async def run_deadball_3act_pipeline(
+    tl_act12: dict,
+    tl_act3: dict,
+    meta: dict,
+    job_id: str,
+    base_out_name: str,
+    pb_type: str = "unknown",
+    face_mode: Optional[str] = None,
+):
+    """
+    3-Akt Deadball Broadcast Cut (`front_to_closeup_to_goal_replay`):
+    1. Render Akt 1+2 (`front_view` -> Club-Wipe -> `celebration_closeup`)
+    2. Render Akt 3 (`goal_review` Torkamera Replay + REPLAY-Badge)
+    3. Stitch mit 0.7x Slow-Mo auf Akt 3, 0.2s White-Flash (`fadewhite`) & nahtlosem Audio (`acrossfade`)
+    """
+    try:
+        from pipeline.core.goal_review_replay import build_3act_stitch_ffmpeg_cmd
+        from worker_composite_layers import _probe_video_duration_sec
+
+        eff_face_mode = get_default_face_mode(face_mode or tl_act12.get("face_mode"))
+        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (1/3): Front Live + Close-Up Jubel..."}
+        seg12_job_id = f"{job_id}_act12"
+        await run_build_pipeline(tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+
+        paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
+        videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", BASE_DIR / "output" / "videos")))
+        mc = tl_act12.get("render", {}).get("match_context") or {}
+        ht = mc.get("home_team", "")
+        at = mc.get("away_team", "")
+        match_folder = tl_act12.get("render", {}).get("match_folder", "") or (f"{ht}_{at}".lower() if ht and at else "")
+        target_dir = (videos_out_dir / match_folder) if match_folder else videos_out_dir
+
+        act12_mp4 = target_dir / f"{tl_act12.get('render', {}).get('out_name', base_out_name + '_act12_director')}.mp4"
+
+        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (2/3): Goal-Review Torkamera Replay..."}
+        seg3_job_id = f"{job_id}_act3"
+        await run_build_pipeline(tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+
+        act3_mp4 = target_dir / f"{tl_act3.get('render', {}).get('out_name', base_out_name + '_act3_goal_review')}.mp4"
+
+        dur_act12 = _probe_video_duration_sec(str(act12_mp4)) or float(meta.get("act12_est_dur_sec", 6.5))
+        slowmo_speed = float(meta.get("act3_slowmo_speed", 0.55))
+        dur_act3_src = _probe_video_duration_sec(str(act3_mp4)) or float(meta.get("act3_src_dur_sec", 2.2))
+        dur_act3_out = round(dur_act3_src / max(0.25, slowmo_speed), 3)
+        ffmpeg_exe = paths_cfg.get("ffmpeg_exe") or paths_cfg.get("ffmpeg") or "ffmpeg"
+
+        JOB_STORE[job_id] = {
+            "status": "processing",
+            "step": f"3-Akt Deadball (3/3): {slowmo_speed:.2f}x Slow-Mo + White-Flash Stitch...",
+        }
+        final_mp4 = target_dir / f"{base_out_name}_3act_goal_replay.mp4"
+
+        def _run_stitch(cmd_args: list[str], label: str):
+            print(f"[3ACT STITCH] Starte {label}: {' '.join(cmd_args[:6])} ...", flush=True)
+            try:
+                res = subprocess.run(
+                    cmd_args,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    timeout=120,
+                )
+            except subprocess.TimeoutExpired as exc:
+                err_tail = (exc.stderr or b"").decode("utf-8", errors="replace")[-1200:]
+                print(f"[3ACT STITCH TIMEOUT] ({label}) nach 120s abgebrochen:\n{err_tail}", flush=True)
+                raise RuntimeError(f"FFmpeg Stitch ({label}) Timeout nach 120s") from exc
+            if res.returncode != 0:
+                err_tail = (res.stderr or b"").decode("utf-8", errors="replace")[-1200:]
+                print(f"[3ACT STITCH WARN] ({label}) rc={res.returncode}:\n{err_tail}", flush=True)
+            return res
+
+        cmd = build_3act_stitch_ffmpeg_cmd(
+            ffmpeg_exe=str(ffmpeg_exe),
+            act12_mp4=str(act12_mp4),
+            act3_mp4=str(act3_mp4),
+            final_mp4=str(final_mp4),
+            dur_act12=dur_act12,
+            slowmo_speed=slowmo_speed,
+            trans_dur=0.20,
+            with_audio=True,
+            dur_act3_out=dur_act3_out,
+        )
+        proc = await asyncio.to_thread(_run_stitch, cmd, "with_audio")
+        if proc.returncode != 0:
+            cmd_no_audio = build_3act_stitch_ffmpeg_cmd(
+                ffmpeg_exe=str(ffmpeg_exe),
+                act12_mp4=str(act12_mp4),
+                act3_mp4=str(act3_mp4),
+                final_mp4=str(final_mp4),
+                dur_act12=dur_act12,
+                slowmo_speed=slowmo_speed,
+                trans_dur=0.20,
+                with_audio=False,
+                dur_act3_out=dur_act3_out,
+            )
+            proc = await asyncio.to_thread(_run_stitch, cmd_no_audio, "video_only")
+        if proc.returncode != 0:
+            err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
+            raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc.returncode}): {err_txt[-800:]}")
+
+        rel_path = final_mp4.relative_to(VIDEOS_DIR).as_posix() if final_mp4.exists() else final_mp4.name
+        JOB_STORE[job_id] = {
+            "status": "success",
+            "video_url": f"/videos/{rel_path}?t={int(time.time())}",
+            "step": "3-Akt Deadball Goal-Replay erfolgreich fertiggestellt!",
+            "face_mode": eff_face_mode,
+        }
+    except Exception as e:
+        traceback.print_exc()
+        JOB_STORE[job_id] = {"status": "error", "detail": f"3-Akt-Replay-Fehler: {str(e)}"}
+
+
 @app.post("/api/v1/playbook")
 async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTasks):
+    eff_face_mode = get_default_face_mode(playbook_data.get("face_mode"))
+    playbook_data["face_mode"] = eff_face_mode
     resolve_team_cast(playbook_data)
 
     views = playbook_data.get("view") or playbook_data.get("view_id")
@@ -1050,9 +1388,25 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             base_out_name = base_out_name[:-len(_sfx)]
             break
 
-    # WP E: Deadball Director Cut Mode (Front Live Shot -> Side Celebration Zoom + Lower-Third)
+    # WP E2: 3-Akt Deadball Broadcast Cut (Front Live -> Club-Wipe Close-Up Jubel -> Goal-Review 0.7x Slow-Mo Replay)
+    if "front_to_closeup_to_goal_replay" in views or views == ["front_to_closeup_to_goal_replay"]:
+        from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+        tl_act12, tl_act3, meta = build_deadball_3act_timelines(
+            playbook_data=playbook_data,
+            base_out_name=base_out_name,
+            eff_face_mode=eff_face_mode,
+        )
+        job_id = f"api_job_{time.time_ns()}_deadball_3act"
+        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball + Goal-Replay gestartet..."}
+        pb_type = playbook_data.get("playbook_type", playbook_data.get("type", "unknown"))
+        bg_tasks.add_task(run_deadball_3act_pipeline, tl_act12, tl_act3, meta, job_id, base_out_name, pb_type, eff_face_mode)
+        return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode, "meta": meta}
+
+    # WP E: Deadball Director Cut Mode (Längere Front Live-Sequenz -> Broadcast Wipe -> Frontal Close-Up Jubel)
     is_deadball_cut = (
-        "front_to_side_celeb" in views
+        "front_to_closeup_celeb" in views
+        or views == ["front_to_closeup_celeb"]
+        or "front_to_side_celeb" in views
         or views == ["front_to_side_celeb"]
         or ("side_to_front_replay" in views and playbook_data.get("playbook_type") in ("penalty", "freekick"))
     )
@@ -1064,40 +1418,52 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             else:
                 goal_side = "home"
 
-        from pipeline.core.pitch import transform_playbook_between_views
-        from pipeline.playbook_helpers import (
-            trim_timeline_for_deadball_front_shot,
-            trim_timeline_for_deadball_side_celebration,
-        )
+        from pipeline.core.celebration_closeup import DEADBALL_CLOSEUP_DURATION_SEC
+        from pipeline.core.pitch import resolve_physical_source_view, transform_playbook_between_views
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
-        # Segment 1: Front view live shot trimmed to [0.0s, t_goal + 0.85s]
-        pb_seg1 = dict(playbook_data)
-        pb_seg1["view"] = f"front_view:{goal_side}"
-        pb_seg1["view_id"] = "front_view"
-        pb_seg1["goal_side"] = goal_side
-        pb_seg1["is_away_goal"] = (goal_side == "away")
-        pb_seg1["out_name"] = f"{base_out_name}_seg1_front"
-        pb_seg1 = transform_playbook_between_views(pb_seg1, "front_view", goal_side)
-        tl_seg1 = generate_timeline_from_playbook(pb_seg1)
-        tl_seg1 = trim_timeline_for_deadball_front_shot(tl_seg1)
+        # Akt 1 + 2 (front_view bis t_goal + 1.50s) + Akt 3 (Paket E1 Broadcast-Wipe -> Frontal Close-Up Jubel 3.5s)
+        # Läuft in 1 Single-Pass + schnellem Postpass VOR dem Audio-Mix -> 100% nahtloses Audio & kontinuierliche Uhr!
+        src_view = resolve_physical_source_view(playbook_data)
+        pb_front = copy.deepcopy(playbook_data)
+        pb_front["view"] = src_view
+        pb_front["view_id"] = src_view
+        pb_front["source_view"] = src_view
+        if isinstance(pb_front.get("camera"), dict):
+            pb_front["camera"]["view"] = src_view
+        if src_view != "front_view":
+            pb_front = transform_playbook_between_views(pb_front, "front_view", goal_side)
+        pb_front["view"] = f"front_view:{goal_side}"
+        pb_front["view_id"] = "front_view"
+        if isinstance(pb_front.get("camera"), dict):
+            pb_front["camera"]["view"] = "front_view"
+        pb_front["goal_side"] = goal_side
+        pb_front["is_away_goal"] = (goal_side == "away")
+        pb_front["out_name"] = f"{base_out_name}_director_cut"
+        pb_front["celebration_closeup"] = True
+        pb_front["celebration_transition"] = str(playbook_data.get("celebration_transition") or "wipe")
+        pb_front["celebration_cut_offset_sec"] = float(playbook_data.get("celebration_cut_offset_sec") or 1.50)
+        pb_front["celebration_closeup_duration_sec"] = float(
+            playbook_data.get("celebration_closeup_duration_sec") or DEADBALL_CLOSEUP_DURATION_SEC
+        )
+        pb_front["use_animated_lower_third"] = True
+        pb_front["keep_scorebug_in_closeup"] = True
 
-        # Segment 2: Side view celebration trimmed to [t_goal + 0.65s, duration]
-        pb_seg2 = dict(playbook_data)
-        pb_seg2["view"] = f"side_view:{goal_side}"
-        pb_seg2["view_id"] = "side_view"
-        pb_seg2["goal_side"] = goal_side
-        pb_seg2["is_away_goal"] = (goal_side == "away")
-        pb_seg2["out_name"] = f"{base_out_name}_seg2_side"
-        pb_seg2 = transform_playbook_between_views(pb_seg2, "side_view", goal_side)
-        tl_seg2 = generate_timeline_from_playbook(pb_seg2)
-        tl_seg2 = trim_timeline_for_deadball_side_celebration(tl_seg2)
+        tl_director = generate_timeline_from_playbook(pb_front)
+        tl_director.setdefault("render", {})
+        tl_director["render"]["celebration_closeup"] = True
+        tl_director["render"]["celebration_transition"] = pb_front["celebration_transition"]
+        tl_director["render"]["celebration_cut_offset_sec"] = pb_front["celebration_cut_offset_sec"]
+        tl_director["render"]["celebration_closeup_duration_sec"] = pb_front["celebration_closeup_duration_sec"]
+        tl_director["render"]["use_animated_lower_third"] = True
+        tl_director["render"]["keep_scorebug_in_closeup"] = True
+        tl_director["face_mode"] = eff_face_mode
 
         job_id = f"api_job_{time.time_ns()}_deadball_cut"
-        JOB_STORE[job_id] = {"status": "processing", "step": "Deadball Director Cut gestartet..."}
+        JOB_STORE[job_id] = {"status": "processing", "step": "Deadball Director Cut (Front ➔ Close-Up Jubel) gestartet..."}
         pb_type = playbook_data.get("playbook_type", playbook_data.get("type", "unknown"))
-        bg_tasks.add_task(run_highlight_pipeline, tl_seg1, tl_seg2, job_id, base_out_name, pb_type)
-        return {"status": "processing", "job_id": job_id}
+        bg_tasks.add_task(run_build_pipeline, tl_director, job_id, None, pb_type, eff_face_mode)
+        return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
 
     # WP D: Broadcast Highlight Mode (Side Live + Celebration Zoom -> Front Replay)
     if "side_to_front_replay" in views or views == ["side_to_front_replay"]:
@@ -1108,36 +1474,57 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             else:
                 goal_side = "home"
 
-        from pipeline.core.pitch import transform_playbook_between_views
+        from pipeline.core.pitch import resolve_physical_source_view, transform_playbook_between_views
         from pipeline.playbook_helpers import trim_timeline_for_replay
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
-        # Segment 1: Side view live play with celebration zoom
-        pb_seg1 = dict(playbook_data)
+        src_view = resolve_physical_source_view(playbook_data)
+
+        # Segment 1: Side view live play with celebration zoom (from_view VOR transform beibehalten!)
+        pb_seg1 = copy.deepcopy(playbook_data)
+        pb_seg1["view"] = src_view
+        pb_seg1["view_id"] = src_view
+        pb_seg1["source_view"] = src_view
+        if isinstance(pb_seg1.get("camera"), dict):
+            pb_seg1["camera"]["view"] = src_view
+        if src_view != "side_view":
+            pb_seg1 = transform_playbook_between_views(pb_seg1, "side_view", goal_side)
         pb_seg1["view"] = f"side_view:{goal_side}"
         pb_seg1["view_id"] = "side_view"
+        if isinstance(pb_seg1.get("camera"), dict):
+            pb_seg1["camera"]["view"] = "side_view"
         pb_seg1["goal_side"] = goal_side
         pb_seg1["is_away_goal"] = (goal_side == "away")
         pb_seg1["out_name"] = f"{base_out_name}_seg1"
-        pb_seg1 = transform_playbook_between_views(pb_seg1, "side_view", goal_side)
         tl_seg1 = generate_timeline_from_playbook(pb_seg1)
 
         # Segment 2: Front view replay trimmed to core window
-        pb_seg2 = dict(playbook_data)
+        # WICHTIG: from_view ('side_view') darf NICHT vor transform_playbook_between_views ueberschrieben werden!
+        pb_seg2 = copy.deepcopy(playbook_data)
+        pb_seg2["view"] = src_view
+        pb_seg2["view_id"] = src_view
+        pb_seg2["source_view"] = src_view
+        if isinstance(pb_seg2.get("camera"), dict):
+            pb_seg2["camera"]["view"] = src_view
+        if src_view != "front_view":
+            pb_seg2 = transform_playbook_between_views(pb_seg2, "front_view", goal_side)
         pb_seg2["view"] = f"front_view:{goal_side}"
         pb_seg2["view_id"] = "front_view"
+        if isinstance(pb_seg2.get("camera"), dict):
+            pb_seg2["camera"]["view"] = "front_view"
         pb_seg2["goal_side"] = goal_side
         pb_seg2["is_away_goal"] = (goal_side == "away")
         pb_seg2["out_name"] = f"{base_out_name}_seg2"
-        pb_seg2 = transform_playbook_between_views(pb_seg2, "front_view", goal_side)
         tl_seg2 = generate_timeline_from_playbook(pb_seg2)
         tl_seg2 = trim_timeline_for_replay(tl_seg2)
 
         job_id = f"api_job_{time.time_ns()}_highlight"
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight-Flow gestartet..."}
         pb_type = playbook_data.get("playbook_type", playbook_data.get("type", "unknown"))
-        bg_tasks.add_task(run_highlight_pipeline, tl_seg1, tl_seg2, job_id, base_out_name, pb_type)
-        return {"status": "processing", "job_id": job_id}
+        tl_seg1["face_mode"] = eff_face_mode
+        tl_seg2["face_mode"] = eff_face_mode
+        bg_tasks.add_task(run_highlight_pipeline, tl_seg1, tl_seg2, job_id, base_out_name, pb_type, eff_face_mode)
+        return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
 
     timelines = []
 
@@ -1192,6 +1579,9 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
             timeline = generate_timeline_from_playbook(single_pb)
+            timeline["face_mode"] = eff_face_mode
+            if isinstance(timeline.get("render"), dict):
+                timeline["render"]["face_mode"] = eff_face_mode
             # Preview-Flags aus dem Playbook-Request in die Timeline injizieren.
             # run_build_pipeline liest sie aus timeline['render'] und gibt sie an den Worker weiter.
             if playbook_data.get("preview_png", False):
@@ -1211,23 +1601,126 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
     pb_type = playbook_data.get("playbook_type", playbook_data.get("type", "unknown"))
     if len(timelines) == 1:
         JOB_STORE[job_id] = {"status": "processing", "step": "Timeline generiert. Job in Warteschlange..."}
-        bg_tasks.add_task(run_build_pipeline, timelines[0], job_id, None, pb_type)
+        bg_tasks.add_task(run_build_pipeline, timelines[0], job_id, None, pb_type, eff_face_mode)
     else:
         JOB_STORE[job_id] = {"status": "processing", "step": f"{len(timelines)} Timelines generiert. Batch-Job in Warteschlange..."}
-        bg_tasks.add_task(run_batch_build_pipeline, timelines, job_id, pb_type)
+        bg_tasks.add_task(run_batch_build_pipeline, timelines, job_id, pb_type, eff_face_mode)
         
-    return {"status": "processing", "job_id": job_id}
+    return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
 
 @app.post("/api/v1/build")
 async def build_video(timeline: dict, bg_tasks: BackgroundTasks):
+    eff_face_mode = get_default_face_mode(timeline.get("face_mode") or (timeline.get("render") or {}).get("face_mode"))
+    timeline["face_mode"] = eff_face_mode
     world = timeline.get("world")
     if isinstance(world, dict) and "view_id" in world:
         world["view_id"] = normalize_view_id(world["view_id"])
 
     job_id = f"api_job_{time.time_ns()}" # time_ns() ist hochauflösend und verhindert Race Conditions
     JOB_STORE[job_id] = {"status": "processing"}
-    bg_tasks.add_task(run_build_pipeline, timeline, job_id)
-    return {"status": "processing", "job_id": job_id}
+    bg_tasks.add_task(run_build_pipeline, timeline, job_id, None, "custom", eff_face_mode)
+    return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
+
+
+@app.get("/api/v1/colab/status")
+async def get_colab_status(input_dir: Optional[str] = None):
+    """Prueft, ob das Google-Drive Colab-Input-Verzeichnis gemountet und schreibbar ist."""
+    target_dir = resolve_colab_input_dir(input_dir)
+    available = target_dir.is_dir()
+    queued = len(list(target_dir.glob("*.json"))) if available else 0
+    proc_dir = target_dir / "processing"
+    processing = len(list(proc_dir.glob("*.json"))) if proc_dir.is_dir() else 0
+    return {
+        "status": "ok",
+        "available": available,
+        "input_dir": str(target_dir),
+        "face_mode": get_default_face_mode(),
+        "queued_files": queued,
+        "processing_files": processing,
+    }
+
+
+@app.post("/api/v1/colab/export")
+async def export_playbook_to_colab(req: dict):
+    """
+    Exportiert ein Playbook- oder MatchEvent-JSON atomar nach Google Drive (`Overturbo_Input`),
+    damit der Colab-L4-Watcher (`overturbo_factory.ipynb` Fall B) den Video-Render uebernimmt.
+    """
+    if not isinstance(req, dict):
+        raise HTTPException(status_code=400, detail="JSON-Objekt erwartet.")
+
+    target_dir_override = req.get("_colab_input_dir") or req.get("target_dir")
+    custom_filename = req.get("_filename")
+
+    # Payload sauber kopieren und interne Steuerfelder entfernen
+    pb_data = {
+        k: v
+        for k, v in req.items()
+        if k not in ("_colab_input_dir", "target_dir", "_filename")
+    }
+    pb_type = str(pb_data.get("playbook_type") or "").strip()
+    ev_type = str(pb_data.get("event_type") or "").strip()
+    if pb_type == "prerender":
+        raise HTTPException(
+            status_code=400,
+            detail="Pre-Render-Utility ist kein Playbook. Waehle zuerst eine echte Spielszene (z. B. Open Play, Freekick, Penalty, Corner).",
+        )
+    if not pb_type and not ev_type:
+        raise HTTPException(
+            status_code=400,
+            detail="Ungueltiges JSON fuer Colab-Export: weder 'playbook_type' noch 'event_type' gesetzt.",
+        )
+
+    eff_face_mode = get_default_face_mode(pb_data.get("face_mode"))
+    pb_data["face_mode"] = eff_face_mode
+    if pb_type:
+        resolve_team_cast(pb_data)
+
+    target_dir = resolve_colab_input_dir(target_dir_override)
+    if not target_dir.is_dir():
+        if target_dir_override:
+            target_dir.mkdir(parents=True, exist_ok=True)
+        else:
+            raise HTTPException(
+                status_code=503,
+                detail=f"Colab-Input-Ordner nicht erreichbar: {target_dir} (Google Drive gemountet? Alternativ OVERTURBO_COLAB_INPUT_DIR in .env setzen.)",
+            )
+
+    raw_stem = str(
+        custom_filename
+        or pb_data.get("out_name")
+        or pb_data.get("scenario_id")
+        or pb_type
+        or ev_type
+        or "colab_video"
+    ).strip()
+    if raw_stem.lower().endswith(".json"):
+        raw_stem = raw_stem[:-5]
+    safe_stem = "".join(c if (c.isalnum() or c in ("_", "-")) else "_" for c in raw_stem).strip("_") or "colab_video"
+    ts = time.strftime("%Y%m%d_%H%M%S")
+    filename = f"{safe_stem}_{ts}.json"
+    dest_path = target_dir / filename
+    tmp_path = target_dir / f".{filename}.tmp"
+
+    try:
+        tmp_path.write_text(json.dumps(pb_data, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(str(tmp_path), str(dest_path))
+    except Exception as exc:
+        if tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except Exception:
+                pass
+        raise HTTPException(status_code=500, detail=f"Schreiben nach Colab-Input fehlgeschlagen: {exc}")
+
+    return {
+        "status": "ok",
+        "filename": filename,
+        "file_path": str(dest_path),
+        "input_dir": str(target_dir),
+        "face_mode": eff_face_mode,
+        "playbook_type": pb_type or ev_type,
+    }
 
 @app.get("/api/v1/playbooks/schema")
 async def get_playbook_schema():
@@ -1321,12 +1814,29 @@ async def ingest_match_event(payload: MatchEventPayload, generate_timeline: bool
     """
     try:
         pb_dict = convert_match_event_to_playbook(payload, project_root=BASE_DIR)
+        from pipeline.core.director_prefill import (
+            _build_canvas_anchors,
+            build_sequencer_tracks_from_playbook,
+            ensure_distinct_corner_cast,
+        )
+        ensure_distinct_corner_cast(pb_dict, project_root=BASE_DIR)
+        seq_tracks = (
+            build_sequencer_tracks_from_playbook(pb_dict)
+            if pb_dict.get("playbook_type") == "open_play"
+            else {}
+        )
+        canvas_anchors = _build_canvas_anchors(pb_dict)
         response: Dict[str, Any] = {
             "status": "ok",
             "playbook_type": pb_dict.get("playbook_type"),
             "director_view": normalize_view_id(pb_dict.get("view", "side_view")),
             "replay_suggestion": pb_dict.get("replay_view"),
+            "warnings": pb_dict.get("ingest_warnings", []),
+            "ingest_warnings": pb_dict.get("ingest_warnings", []),
+            "shot_metrics": pb_dict.get("shot_metrics"),
             "playbook": pb_dict,
+            "sequencer_tracks": seq_tracks,
+            "canvas_anchors": canvas_anchors,
         }
         if generate_timeline:
             tl = generate_timeline_from_playbook(pb_dict)
@@ -1338,22 +1848,35 @@ async def ingest_match_event(payload: MatchEventPayload, generate_timeline: bool
 
 
 @app.get("/api/v1/clubs")
-async def get_clubs():
-    """Returns all available club configs with roster and squad info for UI dropdowns."""
+async def get_clubs(face_mode: Optional[str] = None):
+    """Returns all available club configs with roster, squad, core_15 and local ready-kit info for UI dropdowns."""
+    eff_face_mode = get_default_face_mode(face_mode)
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
+    actions_root = resolve_actions_output_dir(paths_cfg, face_mode=eff_face_mode)
+
     clubs_dir = BASE_DIR / "config" / "clubs"
     clubs = {}
     skip = {"all_nations", "referee", "keeper_baby_blue", "keeper_green"}
+
+    # Collect club IDs from both SSOT leagues/** and legacy config/clubs
+    club_files_map: Dict[str, Path] = {}
     for f in sorted(clubs_dir.glob("*.json")):
-        club_id = f.stem
-        if club_id in skip:
-            continue
+        if f.stem not in skip:
+            club_files_map[f.stem] = f
+    for lf in sorted(BASE_DIR.glob("leagues/**/configs/club.json")):
+        cid = lf.parent.parent.name
+        if cid not in skip:
+            club_files_map[cid] = lf  # SSOT wins
+
+    for club_id in sorted(club_files_map.keys()):
+        f = club_files_map[club_id]
         try:
-            with open(f, "r", encoding="utf-8") as fp:
+            with open(f, "r", encoding="utf-8-sig") as fp:
                 data = json.load(fp)
             roster = data.get("roster", {})
             squad  = data.get("squad", {})
             
-            # Sammle alle Torhüter: aus roster, squad und config/players/{club_id}
+            # Sammle alle Torhüter: aus roster, squad und SSOT/config players
             all_club_gks = []
             for g in (roster.get("match_squad_gk") or roster.get("goalkeepers") or ([roster.get("gk")] if roster.get("gk") else [])):
                 if g and g not in all_club_gks:
@@ -1361,8 +1884,9 @@ async def get_clubs():
             if squad.get("gk") and squad.get("gk") not in all_club_gks:
                 all_club_gks.append(squad.get("gk"))
 
-            # Sammle alle Feldspieler: aus squad (Startelf), roster und config/players/{club_id}
+            # Sammle alle Feldspieler: aus squad (Startelf), roster und SSOT/config players
             all_field_players = []
+            core_15_players = []
 
             # 1. Startelf-Feldspieler aus squad priorisieren
             for sq_pos in ("defense", "midfield", "attack"):
@@ -1389,13 +1913,15 @@ async def get_clubs():
                 if p and p not in all_field_players and p not in all_club_gks:
                     all_field_players.append(p)
 
-            # 5. Alle Spielerprofile aus config/players/{club_id} einlesen
-            club_pdir = BASE_DIR / "config" / "players" / club_id
-            if club_pdir.exists():
+            # 5. Alle Spielerprofile aus SSOT leagues/**/<club>/configs/players (Fallback config/players/<club>) einlesen
+            club_pdir = _resolve_ssot_players_dir(club_id, BASE_DIR)
+            if club_pdir and club_pdir.exists():
                 for pf in sorted(club_pdir.glob("*.json")):
                     try:
-                        with open(pf, "r", encoding="utf-8") as pfp:
+                        with open(pf, "r", encoding="utf-8-sig") as pfp:
                             pdata = json.load(pfp)
+                        if str(pdata.get("render_tier") or "").strip().lower() == "core_15":
+                            core_15_players.append(pf.stem)
                         p_role = str(pdata.get("role") or "").lower()
                         p_pos = str(pdata.get("position") or "").upper()
                         if p_role == "gk" or p_pos in ("GK", "TW", "GOALKEEPER"):
@@ -1407,28 +1933,76 @@ async def get_clubs():
                     except Exception:
                         pass
 
+            # 6. Pruefe lokal verfuegbare Kits im aktiven Dual-Cache (assets/actions_stylized)
+            local_ready_kits = []
+            club_act_dir = actions_root / club_id
+            if club_act_dir.is_dir():
+                for kdir in sorted(club_act_dir.iterdir()):
+                    if kdir.is_dir() and kdir.name != "preview":
+                        if any(pdir.is_dir() for pdir in kdir.iterdir()):
+                            local_ready_kits.append(kdir.name)
+
             if not all_field_players:
                 all_field_players = [f"default_{club_id}"] * 10
+
+            # Positionsgruppen: roster bevorzugen, sonst SSOT squad (defense/midfield/attack) nutzen!
+            gk_set = set(all_club_gks)
+            core15_set = set(core_15_players)
+
+            def _dedup_prioritize_core15(raw_list):
+                seen_loc = set()
+                out_c15, out_rest = [], []
+                for item in (raw_list or []):
+                    if not item or item in gk_set or item in seen_loc:
+                        continue
+                    seen_loc.add(item)
+                    if item in core15_set:
+                        out_c15.append(item)
+                    else:
+                        out_rest.append(item)
+                return out_c15 + out_rest
+
+            eff_defenders = _dedup_prioritize_core15(roster.get("defenders") or squad.get("defense") or [])
+            eff_midfielders = _dedup_prioritize_core15(roster.get("midfielders") or squad.get("midfield") or [])
+            eff_attackers = _dedup_prioritize_core15(roster.get("attackers") or squad.get("attack") or [])
+            eff_field_players = _dedup_prioritize_core15(all_field_players)
+
+            # Echte Spezialisten ableiten (nie sinnlos 'default_<club_id>', wenn echte Spieler existieren!)
+            club_captain = roster.get("captain") or data.get("captain")
+            eff_penalty_taker = (
+                roster.get("penalty_taker")
+                or (eff_attackers[0] if eff_attackers else None)
+                or (eff_field_players[0] if eff_field_players else f"default_{club_id}")
+            )
+            eff_freekick_taker = (
+                roster.get("freekick_taker")
+                or (club_captain if (club_captain and club_captain not in gk_set) else None)
+                or (eff_midfielders[0] if eff_midfielders else None)
+                or (eff_attackers[0] if eff_attackers else None)
+                or (eff_field_players[0] if eff_field_players else f"default_{club_id}")
+            )
 
             clubs[club_id] = {
                 "club_id": club_id,
                 "label": data.get("display_name", club_id.replace("_", " ").title()),
                 "kits": data.get("kits", {}),
+                "core_15_players": core_15_players,
+                "local_ready_kits": local_ready_kits,
                 "roster": {
                     "gk": roster.get("gk") or (all_club_gks[0] if all_club_gks else f"default_{club_id}"),
-                    "freekick_taker": roster.get("freekick_taker", f"default_{club_id}"),
-                    "penalty_taker": roster.get("penalty_taker", f"default_{club_id}"),
-                    "field_players": all_field_players,
+                    "freekick_taker": eff_freekick_taker,
+                    "penalty_taker": eff_penalty_taker,
+                    "field_players": eff_field_players,
                     "goalkeepers": all_club_gks,
-                    "defenders": roster.get("defenders", []),
-                    "midfielders": roster.get("midfielders", []),
-                    "attackers": roster.get("attackers", []),
+                    "defenders": eff_defenders,
+                    "midfielders": eff_midfielders,
+                    "attackers": eff_attackers,
                 },
                 "squad": squad
             }
         except Exception:
             pass
-    return {"clubs": clubs}
+    return {"clubs": clubs, "face_mode": eff_face_mode}
 
 @app.get("/api/v1/actions")
 async def get_actions():
@@ -1455,13 +2029,15 @@ def get_action_library_audit(
     club_id: Optional[str] = None,
     player_id: Optional[str] = None,
     player_ids: Optional[str] = None,
-    kit_type: str = "away",
+    kit_type: str = "home",
     role: Optional[str] = None,
     cameras: Optional[str] = None,
+    face_mode: Optional[str] = None,
 ):
     """Prüft den Bereitschaftsgrad der vorgerenderten PNG/WebP-Actions für einen Spieler oder Verein."""
     from pipeline.core.action_library import audit_player_action_library, get_actions_for_role
-    paths_cfg = load_paths_config(PATHS_JSON)
+    eff_face_mode = get_default_face_mode(face_mode)
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
     root = Path(paths_cfg.get("project_root", Path(__file__).resolve().parent.parent))
 
     target_club = club_id or "werder_bremen"
@@ -1475,12 +2051,14 @@ def get_action_library_audit(
             role=role,
             cameras=cams_list,
             project_root=root,
+            face_mode=eff_face_mode,
         )
         total_req = audit.get("total_actions", 0)
         ready = audit.get("ready_actions_count", 0)
         missing = audit.get("missing_actions_count", 0)
         stale = audit.get("stale_actions_count", 0)
         pct = round((ready / total_req * 100.0) if total_req > 0 else 100.0, 1)
+        audit["face_mode"] = eff_face_mode
         audit["summary"] = {
             "total_required_actions": total_req,
             "ready_actions_count": ready,
@@ -1553,6 +2131,7 @@ def get_action_library_audit(
                 role=role,
                 cameras=cams_list,
                 project_root=root,
+                face_mode=eff_face_mode,
             )
             t_req = p_audit.get("total_actions", 0)
             r_cnt = p_audit.get("ready_actions_count", 0)
@@ -1583,6 +2162,7 @@ def get_action_library_audit(
     return {
         "club_id": target_club,
         "kit_type": kit_type,
+        "face_mode": eff_face_mode,
         "summary": {
             "total_players": len(player_audits),
             "total_required_actions": total_req,
@@ -1637,7 +2217,8 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
     action_ids = req.get("action_ids", [])
     views = req.get("views", [])
     club_id = req.get("club_id", "")
-    kit_type = req.get("kit_type", "away")
+    kit_type = req.get("kit_type", "home")
+    eff_face_mode = get_default_face_mode(req.get("face_mode"))
     is_delta = bool(req.get("delta", False))
     # Delta mode strictly respects ready camera folders; force=True only applies on explicit non-delta user request
     is_force = False if is_delta else bool(req.get("force", False))
@@ -1650,7 +2231,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
     from pipeline.core.action_library import get_actions_for_role, normalize_role, audit_player_action_library
     from pipeline.physics.player_physics import load_player_config
 
-    paths_cfg = load_paths_config(PATHS_JSON)
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
     root = Path(paths_cfg.get("project_root", BASE_DIR))
 
     planned_jobs_by_player: Dict[str, List[str]] = {}
@@ -1674,6 +2255,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
                 role=eff_role,
                 cameras=views,
                 project_root=root,
+                face_mode=eff_face_mode,
             )
             to_render = set(p_audit.get("to_render_actions") or (p_audit.get("missing_actions", []) + p_audit.get("stale_actions", [])))
             player_actions = [aid for aid in candidates if aid in to_render]
@@ -1693,6 +2275,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
             "player_jobs": planned_jobs_by_player,
             "total_actions": 0,
             "force": is_force,
+            "face_mode": eff_face_mode,
             "message": "Alle Actions sind bereits vorgerendert."
         }
 
@@ -1705,6 +2288,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
         club_id=club_id,
         kit_type=kit_type,
         is_force=is_force,
+        face_mode=eff_face_mode,
     )
     return {
         "status": "processing",
@@ -1712,6 +2296,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
         "player_jobs": planned_jobs_by_player,
         "total_actions": total_actions,
         "force": is_force,
+        "face_mode": eff_face_mode,
         "status_url": f"/api/v1/status/{job_id}"
     }
 
@@ -1721,10 +2306,12 @@ async def run_prerender_pipeline(
     views_or_actions: list,
     views: Optional[Any] = None,
     club_id: str = "",
-    kit_type: str = "away",
+    kit_type: str = "home",
     is_force: bool = False,
+    face_mode: Optional[str] = None,
 ):
     try:
+        eff_face_mode = get_default_face_mode(face_mode)
         if isinstance(player_data, dict) and isinstance(views, str):
             # Backward-compatible support for legacy positional callers:
             # (job_id, player_jobs_dict, views_list, club_id_str, kit_type_str[, is_force_bool])
@@ -1739,11 +2326,11 @@ async def run_prerender_pipeline(
 
         print(
             f"\n🚀 Starte Pre-Render Pipeline für Job: {job_id} "
-            f"(Club: {club_id}, Kit: {kit_type}, Force: {is_force})"
+            f"(Club: {club_id}, Kit: {kit_type}, Face-Mode: {eff_face_mode}, Force: {is_force})"
         )
         JOB_STORE[job_id] = {"status": "processing", "step": "Initialisiere Single-Session Player Batches..."}
         
-        paths_cfg = load_paths_config(PATHS_JSON)
+        paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         jobs_root = Path(paths_cfg["jobs_root"])
         action_out = jobs_root / "action" / "generated" / job_id
         action_out.mkdir(parents=True, exist_ok=True)
@@ -1802,6 +2389,8 @@ async def run_prerender_pipeline(
                 "club_id": p_club,
                 "kit_id": target_kit,
                 "views": actual_views,
+                "face_mode": eff_face_mode,
+                "badge_mode": "stylized",
                 "force": bool(is_force),
                 "image_format": "webp",
             }
@@ -1874,6 +2463,7 @@ async def run_prerender_pipeline(
                         ],
                         job_id,
                         f"Blender-{pid}",
+                        face_mode=eff_face_mode,
                     )
 
                 async with progress_lock:

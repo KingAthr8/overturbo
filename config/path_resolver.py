@@ -288,23 +288,36 @@ def resolve_paths(cfg: dict, base_dir: Path | None = None, face_mode: Optional[s
         project_root=root,
     )
 
-    ffmpeg_val = ext.get("ffmpeg", "") or "ffmpeg"
-    if ffmpeg_val == "ffmpeg" or not os.path.isabs(ffmpeg_val):
-        found = shutil.which(ffmpeg_val)
-        if found:
-            ffmpeg_val = _p(Path(found))
-        elif sys.platform == "win32":
-            local_app = os.environ.get("LOCALAPPDATA", "")
-            candidates = []
-            if local_app:
-                candidates.extend(Path(local_app).glob("Microsoft/WinGet/Packages/**/ffmpeg.exe"))
-            prog_files = os.environ.get("ProgramFiles", "C:/Program Files")
-            if prog_files:
-                candidates.extend(Path(prog_files).glob("**/ffmpeg.exe"))
-            if candidates:
-                candidates.sort(key=lambda p: ("full_build" in str(p), str(p)), reverse=True)
-                ffmpeg_val = _p(candidates[0])
+    env_ffmpeg = os.environ.get("OVERTURBO_FFMPEG_EXE", "").strip()
+    if env_ffmpeg and os.path.isfile(env_ffmpeg):
+        ffmpeg_val = _p(Path(env_ffmpeg))
+    else:
+        ffmpeg_val = ext.get("ffmpeg", "") or "ffmpeg"
+        if ffmpeg_val == "ffmpeg" or not os.path.isabs(ffmpeg_val):
+            found = shutil.which(ffmpeg_val)
+            if found:
+                ffmpeg_val = _p(Path(found))
+            elif sys.platform == "win32":
+                direct_hits = [
+                    Path("C:/tools/ffmpeg/bin/ffmpeg.exe"),
+                    Path("C:/ffmpeg/bin/ffmpeg.exe"),
+                ]
+                direct_found = next((p for p in direct_hits if p.is_file()), None)
+                if direct_found is not None:
+                    ffmpeg_val = _p(direct_found)
+                else:
+                    local_app = os.environ.get("LOCALAPPDATA", "")
+                    candidates = []
+                    if local_app:
+                        candidates.extend(Path(local_app).glob("Microsoft/WinGet/Packages/**/ffmpeg.exe"))
+                    prog_files = os.environ.get("ProgramFiles", "C:/Program Files")
+                    if prog_files:
+                        candidates.extend(Path(prog_files).glob("**/ffmpeg.exe"))
+                    if candidates:
+                        candidates.sort(key=lambda p: ("full_build" in str(p), str(p)), reverse=True)
+                        ffmpeg_val = _p(candidates[0])
     resolved["ffmpeg"] = ffmpeg_val
+    resolved["ffmpeg_exe"] = ffmpeg_val
 
     env_font_raw = os.environ.get("OVERTURBO_UI_FONT", "").strip()
     if env_font_raw:

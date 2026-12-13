@@ -657,22 +657,27 @@ class LiveMatchdayWatcher:
         return self.process_inplay_snapshot(fixtures)
 
     def _default_render_item(self, playbook_dict: Dict[str, Any], out_mp4: Path) -> Path:
-        from config.path_resolver import load_paths_config
+        from config.path_resolver import load_paths_config, normalize_face_mode
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
         from pipeline.timeline_to_composite import generate_composite_job
 
+        eff_face_mode = normalize_face_mode(
+            playbook_dict.get("face_mode") or os.environ.get("OVERTURBO_FACE_MODE") or "stylized"
+        )
         paths_json = self.project_root / "config" / "paths_config.json"
-        paths_cfg = load_paths_config(paths_json)
+        paths_cfg = load_paths_config(paths_json, face_mode=eff_face_mode)
         tl = generate_timeline_from_playbook(playbook_dict)
         comp_job = generate_composite_job(tl, paths_cfg)
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         comp_job["out_mp4"] = str(out_mp4)
+        comp_job["face_mode"] = eff_face_mode
         comp_json = out_mp4.with_suffix(".comp.json")
         comp_json.write_text(json.dumps(comp_job, indent=2), encoding="utf-8")
 
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
+        env["OVERTURBO_FACE_MODE"] = eff_face_mode
         cmd = [
             sys.executable,
             str(paths_cfg["worker_composite_layers_py"]),

@@ -108,6 +108,31 @@ def resolve_shot_physics(
         if clen > 0:
             cp_x_dir, cp_y_dir = cx / clen, cy / clen
 
+    # 3D-Welt-Ballflugbahn (SSOT fuer front_view & goal_review)
+    _use_3d_world_flight = bool(
+        (not is_side_view)
+        and pitch is not None
+        and getattr(pitch, "use_3d_camera", False)
+        and hasattr(pitch, "project_world_to_screen")
+    )
+    if _use_3d_world_flight:
+        _start_lx, _start_ly = pitch.screen_to_logical(ball_sx, ball_sy_ground)
+        _, _, _start_ppm = pitch.project_world_to_screen(_start_lx, _start_ly, 0.0)
+        _start_z_m = max(0.0, (ball_sy_ground - ball_sy) / max(10.0, _start_ppm))
+
+        _tw3d = shot_context.get("target_world_3d")
+        if isinstance(_tw3d, (list, tuple)) and len(_tw3d) >= 3:
+            _end_lx, _end_ly, _end_z_m = float(_tw3d[0]), float(_tw3d[1]), float(_tw3d[2])
+        else:
+            _end_lx, _end_ly = pitch.screen_to_logical(ball_tx_low, ball_ty_low)
+            _, _, _end_ppm = pitch.project_world_to_screen(_end_lx, _end_ly, 0.0)
+            _end_z_m = max(0.0, (ball_ty_low - ball_ty) / max(10.0, _end_ppm))
+
+        # Konvertiere historischen front_view-Effet (ca. 65 px/m) in invariante Welt-Meter
+        _curve_m = cp_max / 65.0
+    else:
+        _start_lx = _start_ly = _start_z_m = _end_lx = _end_ly = _end_z_m = _curve_m = 0.0
+
     # Dynamic flight spin direction matching Magnus physics:
     # In front_view:
     # - If curve displaces towards +X (bulging right, curving left into goal): spin is counter-clockwise (-spin)
@@ -272,16 +297,18 @@ def resolve_shot_physics(
             q = p / (p + apex_a * (1.0 - p)) if (p + apex_a * (1.0 - p)) > 0 else 0.0
             curve_shape = 4.0 * q * (1.0 - q)
             
-            # Ground Y position on pitch plane (Depth)
-            ys_base = ball_sy_ground + (ball_ty_low - ball_sy_ground) * p
-            xs_base = ball_sx + (ball_tx - ball_sx) * p
-            
-            # Vertical height Z above ground (Start height -> Target height + Arc height)
-            start_height_z = ball_sy_ground - ball_sy
-            target_height_z = ball_ty_low - ball_ty
-            if is_side_view:
-                # In side_view, prevent sky-high lobs ("Lupfer"):
-                # Tight, authentic aerodynamic arc above the linear line of flight
+            if _use_3d_world_flight:
+                xm = _start_lx + (_end_lx - _start_lx) * p
+                ym = _start_ly + (_end_ly - _start_ly) * p + (_curve_m * curve_shape)
+                zm = max(0.0, _start_z_m + (_end_z_m - _start_z_m) * p + (zenith_meters * curve_shape))
+                _, ys_base = pitch.logical_to_screen(xm, ym)
+                xs, ys, _ = pitch.project_world_to_screen(xm, ym, zm)
+            elif is_side_view:
+                # Ground Y position on pitch plane (Depth)
+                ys_base = ball_sy_ground + (ball_ty_low - ball_sy_ground) * p
+                xs_base = ball_sx + (ball_tx - ball_sx) * p
+                start_height_z = ball_sy_ground - ball_sy
+                target_height_z = ball_ty_low - ball_ty
                 is_chip = (
                     float(shot_context.get("zenith_meters", 2.0)) >= 3.0
                     or str(shot_context.get("ball_trajectory", "")).lower() in ("chip", "lob", "panenka")
@@ -292,19 +319,17 @@ def resolve_shot_physics(
                     arc_height_z = 90.0 * curve_shape
                 else:
                     arc_height_z = min(20.0, max(4.0, float(shot_context.get("zenith_meters", 2.0)) * 8.5)) * curve_shape
-            else:
-                arc_height_z = (zenith_meters * pixels_per_meter_z) * curve_shape
-
-            total_height_z = start_height_z + (target_height_z - start_height_z) * p + arc_height_z
-            
-            if is_side_view:
-                # Realistic lateral curve on the pitch depth plane (approx 2-3m in perspective, max 16px)
+                total_height_z = start_height_z + (target_height_z - start_height_z) * p + arc_height_z
                 side_curve_px = min(16.0, abs(lat_offset) * 0.08) * curve_shape * curve_dir
-                
                 xs = xs_base
                 ys = ys_base + side_curve_px - total_height_z
             else:
-                # front_view: Unified pitch-aligned curve vector across all shot variations & playbooks
+                ys_base = ball_sy_ground + (ball_ty_low - ball_sy_ground) * p
+                xs_base = ball_sx + (ball_tx - ball_sx) * p
+                start_height_z = ball_sy_ground - ball_sy
+                target_height_z = ball_ty_low - ball_ty
+                arc_height_z = (zenith_meters * pixels_per_meter_z) * curve_shape
+                total_height_z = start_height_z + (target_height_z - start_height_z) * p + arc_height_z
                 cp = cp_max * curve_shape
                 xs = xs_base + (cp * cp_x_dir)
                 ys = ys_base + (cp * cp_y_dir) - total_height_z

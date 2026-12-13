@@ -684,7 +684,7 @@ window.onerror = function(msg, url, line, col, error) {
             </div>
 
             <!-- AWAY TEAM SETUP -->
-            <div>
+            <div style="margin-bottom:10px; padding-bottom:10px; border-bottom:1px dashed rgba(255,255,255,0.08);">
                 <div class="form-group" style="margin-bottom:6px">
                     <label>✈️ Auswärts-Team (Away)</label>
                     <select id="global_away_team" onchange="onGlobalTeamChange('away')"></select>
@@ -699,6 +699,15 @@ window.onerror = function(msg, url, line, col, error) {
                         <select id="global_away_gk_kit" onchange="onGlobalKitChange()"></select>
                     </div>
                 </div>
+            </div>
+
+            <!-- RENDER ASSET CACHE (STYLIZED VS PHOTO) -->
+            <div class="form-group" style="margin-bottom:0">
+                <label style="font-size:10px">🎨 Face- &amp; Sprite-Cache (Dual-Cache)</label>
+                <select id="global_face_mode" onchange="onGlobalFaceModeChange()">
+                    <option value="stylized" selected>✨ Stylized 3D (assets/actions_stylized)</option>
+                    <option value="photo">📷 Photo Legacy (assets/actions)</option>
+                </select>
             </div>
         </div>
 
@@ -728,6 +737,10 @@ window.onerror = function(msg, url, line, col, error) {
         </div>
 
         <button id="renderBtn" class="render-btn" onclick="startRender()">Render Start</button>
+        <button id="colabExportBtn" type="button" onclick="sendToColab()" style="width:100%; margin-top:8px; padding:11px 14px; border-radius:8px; border:1px solid rgba(0,229,255,0.45); background:linear-gradient(135deg, rgba(0,229,255,0.16), rgba(0,230,118,0.14)); color:#e2f8ff; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px;" title="Exportiert das aktuelle Playbook-JSON atomar nach Google Drive (Overturbo_Input) für Google Colab L4">
+            <span>☁️ An Colab senden</span>
+            <span id="colabStatusPill" style="font-size:10px; font-weight:600; padding:2px 6px; border-radius:999px; background:rgba(255,255,255,0.08); color:var(--text-dim);">Prüfe Drive...</span>
+        </button>
 
         <button class="debug-toggle" onclick="toggleDebug()">Show JSON Payload</button>
         <textarea id="jsonOutput" readonly></textarea>
@@ -738,11 +751,11 @@ window.onerror = function(msg, url, line, col, error) {
         <!-- Camera Quick-Switch Bar (WP D) -->
         <div class="cam-quick-switch-bar" id="camQuickSwitchBar">
             <span class="cam-quick-label"><span>🎥</span> Camera:</span>
-            <button type="button" class="cam-quick-btn" data-view="side_view:home" onclick="setQuickView('side_view:home')">📺 Side Home (Links)</button>
-            <button type="button" class="cam-quick-btn" data-view="side_view:away" onclick="setQuickView('side_view:away')">📺 Side Away (Rechts)</button>
-            <button type="button" class="cam-quick-btn" data-view="front_view:home" onclick="setQuickView('front_view:home')">🥅 Front Home</button>
-            <button type="button" class="cam-quick-btn" data-view="front_view:away" onclick="setQuickView('front_view:away')">🥅 Front Away</button>
-            <button type="button" class="cam-quick-btn" data-view="front_to_side_celeb" onclick="setQuickView('front_to_side_celeb')">🎬 Deadball Director Cut (Front ➔ Side)</button>
+            <button type="button" class="cam-quick-btn" data-view="side_view" onclick="setQuickView('side_view')">📺 Side View (Angriff nach rechts)</button>
+            <button type="button" class="cam-quick-btn" data-view="front_view" onclick="setQuickView('front_view')">🥅 Front View (Angriff aufs Tor)</button>
+            <button type="button" class="cam-quick-btn" data-view="goal_review" onclick="setQuickView('goal_review')">🎯 Goal-Review Torkamera</button>
+            <button type="button" class="cam-quick-btn" data-view="front_to_side_celeb" onclick="setQuickView('front_to_side_celeb')">🎬 Deadball Director Cut (Front ➔ Close-Up Jubel)</button>
+            <button type="button" class="cam-quick-btn" data-view="front_to_closeup_to_goal_replay" onclick="setQuickView('front_to_closeup_to_goal_replay')">🎬 3-Akt Deadball + Goal-Replay</button>
             <button type="button" class="cam-quick-btn" data-view="side_to_front_replay" onclick="setQuickView('side_to_front_replay')">🎬 Broadcast Highlight (Side + Replay)</button>
             <button type="button" class="cam-quick-btn" data-view="all" onclick="setQuickView('all')">📦 Batch All (4 Views)</button>
         </div>
@@ -763,7 +776,7 @@ window.onerror = function(msg, url, line, col, error) {
 
             <!-- Phase 1: Lineup Overlay -->
             <div id="lineupOverlay" style="position:absolute; top:0; left:0; width:100%; height:100%; display:none; user-select:none; background:#1f2937;">
-                <img src="../assets/ui_preview/lineup_preview.png" style="width:100%; height:100%; object-fit:contain; position:absolute; top:0; left:0;" id="lineupBg">
+                <img src="/assets/backgrounds/front_view/preview.png" style="width:100%; height:100%; object-fit:contain; position:absolute; top:0; left:0;" id="lineupBg">
                 <canvas id="lineupCanvas" width="566" height="360" style="position:absolute; top:0; left:0; width:100%; height:100%; z-index:10;"></canvas>
             </div>
 
@@ -876,25 +889,31 @@ window.onerror = function(msg, url, line, col, error) {
         };
 
         function getSelectedViewAndSide() {
-            const val = document.getElementById('c_view')?.value || 'front_view:home';
+            const val = document.getElementById('c_view')?.value || 'front_view';
             if (val === 'all') {
                 return { view: 'all', view_id: 'all', goal_side: 'home' };
             }
             if (val === 'side_to_front_replay') {
-                const gSide = lastActiveGoalSide || 'home';
+                const gSide = 'away';
                 return { view: 'side_view', view_id: 'side_view', goal_side: gSide };
             }
-            if (val === 'front_to_side_celeb') {
-                const gSide = lastActiveGoalSide || 'home';
-                return { view: 'front_to_side_celeb', view_id: 'front_view', goal_side: gSide };
+            if (val === 'front_to_side_celeb' || val === 'front_to_closeup_celeb' || val === 'front_to_closeup_to_goal_replay') {
+                const gSide = 'away';
+                const cType = document.getElementById('playbookType')?.value || '';
+                const vBase = (val === 'front_to_closeup_to_goal_replay' && cType === 'corner') ? 'side_view' : 'front_view';
+                return { view: val, view_id: vBase, goal_side: gSide };
             }
-            if (val.includes(':')) {
-                const [vId, gSide] = val.split(':');
-                return { view: vId, view_id: vId, goal_side: gSide };
+            if (val === 'goal_review') {
+                const gSide = 'away';
+                return { view: 'goal_review', view_id: 'goal_review', goal_side: gSide };
             }
-            if (val === 'side_view') return { view: 'side_view', view_id: 'side_view', goal_side: 'home' };
-            if (val === 'away_goal_view') return { view: 'front_view', view_id: 'front_view', goal_side: 'away' };
-            return { view: 'front_view', view_id: 'front_view', goal_side: 'home' };
+            if (val === 'side_view:home' || val === 'side_view:away' || val === 'side_view') {
+                return { view: 'side_view', view_id: 'side_view', goal_side: 'away' };
+            }
+            if (val === 'front_view:home' || val === 'front_view:away' || val === 'away_goal_view' || val === 'front_view') {
+                return { view: 'front_view', view_id: 'front_view', goal_side: 'away' };
+            }
+            return { view: 'front_view', view_id: 'front_view', goal_side: 'away' };
         }
 
         function setQuickView(viewVal) {
@@ -909,7 +928,7 @@ window.onerror = function(msg, url, line, col, error) {
         }
 
         function syncQuickSwitchBar(activeVal) {
-            const current = activeVal || document.getElementById('c_view')?.value || 'front_view:home';
+            const current = activeVal || document.getElementById('c_view')?.value || 'front_view';
             document.querySelectorAll('.cam-quick-btn').forEach(btn => {
                 const bView = btn.getAttribute('data-view');
                 if (bView === current) {
@@ -1065,12 +1084,21 @@ window.onerror = function(msg, url, line, col, error) {
             }
         }
 
-        async function onViewChange() {
+        async function onViewChange(options = {}) {
+            const skipReproject = Boolean(options && options.skipReproject);
             const { view_id, goal_side } = getSelectedViewAndSide();
             const oldView = lastActiveViewId || 'front_view';
             const oldSide = lastActiveGoalSide || 'home';
             const newView = view_id;
             const newSide = goal_side;
+
+            // Bei externer Hydrierung (Live-Ingest / Sportmonks-Prefill) sind playerTracks &
+            // canvas_anchors bereits in (newView, newSide) projiziert: State sofort synchron
+            // aktualisieren, damit kein asynchroner Race nach await loadViewAnchors() doppelt spiegelt.
+            if (skipReproject) {
+                lastActiveViewId = newView;
+                lastActiveGoalSide = newSide;
+            }
 
             const setupBg = document.getElementById('setupBg');
             const setupNet = document.getElementById('setupNet');
@@ -1110,7 +1138,7 @@ window.onerror = function(msg, url, line, col, error) {
             await loadViewAnchors(newView, newSide, true);
 
             // 3. Reproject playbook coordinates if view or side changed
-            if (oldView !== newView || oldSide !== newSide) {
+            if (!skipReproject && (oldView !== newView || oldSide !== newSide)) {
                 reprojectPlaybookUI(oldView, oldSide, newView, newSide);
                 lastActiveViewId = newView;
                 lastActiveGoalSide = newSide;
@@ -1127,12 +1155,48 @@ window.onerror = function(msg, url, line, col, error) {
             }
         }
 
+        function getActiveFaceMode() {
+            return document.getElementById('global_face_mode')?.value || 'stylized';
+        }
+
+        function onGlobalFaceModeChange() {
+            updateJsonPreview();
+            if (typeof refreshActionLibraryAudit === 'function' && document.getElementById('pre_audit_card')) {
+                refreshActionLibraryAudit();
+            }
+        }
+
+        async function refreshColabStatus() {
+            const pill = document.getElementById('colabStatusPill');
+            if (!pill) return;
+            try {
+                const res = await fetch('/api/v1/colab/status');
+                const data = await res.json();
+                if (res.ok && data.available) {
+                    const q = data.queued_files || 0;
+                    const p = data.processing_files || 0;
+                    pill.textContent = p > 0 ? `🟢 Drive (${p} aktiv)` : (q > 0 ? `🟢 Drive (${q} Queue)` : '🟢 Drive bereit');
+                    pill.style.color = '#00e676';
+                    pill.style.background = 'rgba(0,230,118,0.14)';
+                } else {
+                    pill.textContent = '🟠 Drive offline';
+                    pill.style.color = '#facc15';
+                    pill.style.background = 'rgba(250,204,21,0.14)';
+                }
+            } catch (e) {
+                pill.textContent = '⚪ Offline';
+            }
+        }
+
         // ─── Boot ─────────────────────────────────────────────────────────────
         async function init() {
             try {
-                const res = await fetch('/api/v1/clubs');
+                const res = await fetch(`/api/v1/clubs?face_mode=${encodeURIComponent(getActiveFaceMode())}`);
                 const data = await res.json();
                 CLUBS = data.clubs || {};
+                if (data.face_mode && document.getElementById('global_face_mode')) {
+                    document.getElementById('global_face_mode').value = data.face_mode;
+                }
                 
                 try {
                     const actRes = await fetch('/api/v1/actions');
@@ -1156,6 +1220,7 @@ window.onerror = function(msg, url, line, col, error) {
             initGlobalMatchSetup();
             renderForm();
             syncQuickSwitchBar();
+            refreshColabStatus();
         }
 
         // ─── Kit Color Helper ────────────────────────────────────────────────
@@ -1206,14 +1271,25 @@ window.onerror = function(msg, url, line, col, error) {
             const clubKeys = Object.keys(CLUBS);
             if (clubKeys.length === 0) return;
 
-            const defaultHome = clubKeys.includes('werder_bremen') ? 'werder_bremen' : (clubKeys.includes('sv_werder_bremen') ? 'sv_werder_bremen' : clubKeys[0]);
-            const defaultAway = clubKeys.includes('vfb_stuttgart') ? 'vfb_stuttgart' : (clubKeys.includes('portugal') ? 'portugal' : (clubKeys.length > 1 ? clubKeys[1] : clubKeys[0]));
+            const readyClubKeys = clubKeys.filter(k => Array.isArray(CLUBS[k]?.local_ready_kits) && CLUBS[k].local_ready_kits.length > 0);
+            const hasBayernAndLev = readyClubKeys.includes('bayern_muenchen') && readyClubKeys.includes('bayer_leverkusen');
+
+            const defaultHome = hasBayernAndLev
+                ? 'bayern_muenchen'
+                : (readyClubKeys.length > 0 ? readyClubKeys[0] : (clubKeys.includes('werder_bremen') ? 'werder_bremen' : clubKeys[0]));
+            const defaultAway = hasBayernAndLev
+                ? 'bayer_leverkusen'
+                : (readyClubKeys.length > 1 ? readyClubKeys[1] : (clubKeys.includes('vfb_stuttgart') ? 'vfb_stuttgart' : (clubKeys.length > 1 ? clubKeys[1] : clubKeys[0])));
 
             homeSelect.innerHTML = clubOptions(defaultHome);
             awaySelect.innerHTML = clubOptions(defaultAway);
 
+            const awayReadyKits = CLUBS[defaultAway]?.local_ready_kits || [];
+            const defaultAwayFieldKit = (awayReadyKits.includes('home') && !awayReadyKits.includes('away')) ? 'home' : 'away';
+            const defaultAwayGkKit = (awayReadyKits.includes('gk_home') && !awayReadyKits.includes('gk_away')) ? 'gk' : 'gk_away';
+
             populateGlobalKits('home', 'home', 'gk');
-            populateGlobalKits('away', 'away', 'gk_away');
+            populateGlobalKits('away', defaultAwayFieldKit, defaultAwayGkKit);
         }
 
         function populateGlobalKits(side, defaultFieldKit = '', defaultGkKit = '') {
@@ -1245,7 +1321,12 @@ window.onerror = function(msg, url, line, col, error) {
             if (gkSelect) {
                 const gkEntries = Object.entries(kits).filter(([k]) => k.startsWith('gk'));
                 let gkHtml = '';
-                const preferredGk = defaultGkKit || (side === 'home' ? 'gk' : 'gk_away');
+                let preferredGk = defaultGkKit || (side === 'home' ? 'gk' : 'gk_away');
+                if (preferredGk === 'gk_home' && !Object.prototype.hasOwnProperty.call(kits, 'gk_home') && Object.prototype.hasOwnProperty.call(kits, 'gk')) {
+                    preferredGk = 'gk';
+                } else if (preferredGk === 'gk' && !Object.prototype.hasOwnProperty.call(kits, 'gk') && Object.prototype.hasOwnProperty.call(kits, 'gk_home')) {
+                    preferredGk = 'gk_home';
+                }
                 if (gkEntries.length > 0) {
                     gkHtml = gkEntries.map(([k, kitData]) => {
                         const cInfo = getKitColorInfo(kitData);
@@ -1303,9 +1384,10 @@ window.onerror = function(msg, url, line, col, error) {
                 };
             }
             const r = club.roster;
-            const attackers = Array.isArray(r.attackers) ? [...r.attackers] : [];
-            const midfielders = Array.isArray(r.midfielders) ? [...r.midfielders] : [];
-            const defenders = Array.isArray(r.defenders) ? [...r.defenders] : [];
+            const sq = club.squad || {};
+            const attackers = (Array.isArray(r.attackers) && r.attackers.length > 0) ? [...r.attackers] : (Array.isArray(sq.attack) ? [...sq.attack] : []);
+            const midfielders = (Array.isArray(r.midfielders) && r.midfielders.length > 0) ? [...r.midfielders] : (Array.isArray(sq.midfield) ? [...sq.midfield] : []);
+            const defenders = (Array.isArray(r.defenders) && r.defenders.length > 0) ? [...r.defenders] : (Array.isArray(sq.defense) ? [...sq.defense] : []);
             const goalkeepers = Array.isArray(r.goalkeepers) ? [...r.goalkeepers] : (r.gk ? [r.gk] : []);
             const field = Array.isArray(r.field_players) ? [...r.field_players] : [];
 
@@ -1382,6 +1464,11 @@ window.onerror = function(msg, url, line, col, error) {
                     r.attackers.forEach(p => html += formatOpt(p));
                     html += `</optgroup>`;
                 }
+                if (r.others.length > 0) {
+                    html += `<optgroup label="🏃 Weitere Feldspieler">`;
+                    r.others.forEach(p => html += formatOpt(p));
+                    html += `</optgroup>`;
+                }
             } else if (roleType === 'kicker' || roleType === 'freekick' || roleType === 'penalty_shooter') {
                 const specs = [];
                 if (roleType === 'freekick' && r.specialists.freekick_taker) {
@@ -1413,6 +1500,11 @@ window.onerror = function(msg, url, line, col, error) {
                     r.defenders.forEach(p => html += formatOpt(p));
                     html += `</optgroup>`;
                 }
+                if (r.others.length > 0) {
+                    html += `<optgroup label="🏃 Weitere Feldspieler">`;
+                    r.others.forEach(p => html += formatOpt(p));
+                    html += `</optgroup>`;
+                }
                 if (r.goalkeepers.length > 0) {
                     html += `<optgroup label="🧤 Torwart">`;
                     r.goalkeepers.forEach(p => html += formatOpt(p));
@@ -1432,6 +1524,11 @@ window.onerror = function(msg, url, line, col, error) {
                 if (r.attackers.length > 0) {
                     html += `<optgroup label="⚽ Stürmer">`;
                     r.attackers.forEach(p => html += formatOpt(p));
+                    html += `</optgroup>`;
+                }
+                if (r.others.length > 0) {
+                    html += `<optgroup label="🏃 Weitere Feldspieler">`;
+                    r.others.forEach(p => html += formatOpt(p));
                     html += `</optgroup>`;
                 }
                 if (r.goalkeepers.length > 0) {
@@ -1454,6 +1551,11 @@ window.onerror = function(msg, url, line, col, error) {
                 if (r.defenders.length > 0) {
                     html += `<optgroup label="🛡️ Abwehr">`;
                     r.defenders.forEach(p => html += formatOpt(p));
+                    html += `</optgroup>`;
+                }
+                if (r.others.length > 0) {
+                    html += `<optgroup label="🏃 Weitere Feldspieler">`;
+                    r.others.forEach(p => html += formatOpt(p));
                     html += `</optgroup>`;
                 }
                 if (r.goalkeepers.length > 0) {
@@ -1490,7 +1592,8 @@ window.onerror = function(msg, url, line, col, error) {
                     custom.style.display = 'none';
                 }
             }
-            // Kicker != Short Receiver Guard: Never allow same player for both roles
+            // Kicker != Short Receiver & Kicker != Striker Guard: Never allow same player for both roles
+            const curPbType = document.getElementById('playbookType')?.value || '';
             if (id === 'p_kicker') {
                 const recSel = document.getElementById('p_short_receiver');
                 if (recSel && recSel.value && recSel.value === sel.value) {
@@ -1501,7 +1604,28 @@ window.onerror = function(msg, url, line, col, error) {
                         }
                     }
                 }
+                if (curPbType === 'corner') {
+                    const strikerSel = document.getElementById('p_striker');
+                    if (strikerSel && strikerSel.value && strikerSel.value === sel.value) {
+                        for (let opt of strikerSel.options) {
+                            if (opt.value && opt.value !== '__custom__' && opt.value !== sel.value) {
+                                strikerSel.value = opt.value;
+                                break;
+                            }
+                        }
+                    }
+                }
             } else if (id === 'p_short_receiver') {
+                const kickerSel = document.getElementById('p_kicker');
+                if (kickerSel && kickerSel.value && kickerSel.value === sel.value) {
+                    for (let opt of kickerSel.options) {
+                        if (opt.value && opt.value !== '__custom__' && opt.value !== sel.value) {
+                            kickerSel.value = opt.value;
+                            break;
+                        }
+                    }
+                }
+            } else if (id === 'p_striker' && curPbType === 'corner') {
                 const kickerSel = document.getElementById('p_kicker');
                 if (kickerSel && kickerSel.value && kickerSel.value === sel.value) {
                     for (let opt of kickerSel.options) {
@@ -1553,37 +1677,68 @@ window.onerror = function(msg, url, line, col, error) {
             }
         }
 
-        function refreshAllPlayerDropdowns() {
-            const type = document.getElementById('playbookType')?.value;
+        function getAttackingAndDefendingClubIds() {
             const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
             const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-            const homeClub = CLUBS[homeId] || {};
-            const awayClub = CLUBS[awayId] || {};
+            const meta = (window.SportmonksPrefill && typeof window.SportmonksPrefill.getActiveMeta === 'function')
+                ? window.SportmonksPrefill.getActiveMeta()
+                : null;
+            if (meta && meta.attacking_team && meta.attacking_team === awayId && awayId !== homeId) {
+                return { atkId: awayId, defId: homeId };
+            }
+            return { atkId: homeId, defId: awayId };
+        }
+
+        function refreshAllPlayerDropdowns() {
+            const type = document.getElementById('playbookType')?.value;
+            const { atkId, defId } = getAttackingAndDefendingClubIds();
+            const offClub = CLUBS[atkId] || {};
+            const defTeam = CLUBS[defId] || {};
 
             const isFreekick = type === 'freekick';
             const atkTaker = isFreekick
-                ? (homeClub.roster?.freekick_taker || `default_${homeId}`)
-                : (homeClub.roster?.penalty_taker  || `default_${homeId}`);
-            const defGk = awayClub.roster?.gk || (awayClub.roster?.goalkeepers?.[0]) || `default_${awayId}`;
-            const defDefender = (awayClub.roster?.defenders && awayClub.roster.defenders.length > 0) ? awayClub.roster.defenders[0] : (awayClub.roster?.defender || `default_${awayId}`);
-            const atkStriker = (homeClub.roster?.attackers && homeClub.roster.attackers.length > 0) ? homeClub.roster.attackers[0] : (homeClub.roster?.penalty_taker || `default_${homeId}`);
-            const atkPasser = (homeClub.roster?.midfielders && homeClub.roster.midfielders.length > 0) ? homeClub.roster.midfielders[0] : (homeClub.roster?.freekick_taker || `default_${homeId}`);
+                ? (offClub.roster?.freekick_taker || `default_${atkId}`)
+                : (offClub.roster?.penalty_taker  || `default_${atkId}`);
+            const defGk = defTeam.roster?.gk || (defTeam.roster?.goalkeepers?.[0]) || `default_${defId}`;
+            const defDefender = (defTeam.roster?.defenders && defTeam.roster.defenders.length > 0) ? defTeam.roster.defenders[0] : (defTeam.roster?.defender || `default_${defId}`);
+            const atkStriker = (offClub.roster?.attackers && offClub.roster.attackers.length > 0) ? offClub.roster.attackers[0] : (offClub.roster?.penalty_taker || `default_${atkId}`);
+            const atkPasser = (offClub.roster?.midfielders && offClub.roster.midfielders.length > 0) ? offClub.roster.midfielders[0] : (offClub.roster?.freekick_taker || `default_${atkId}`);
 
             if (type === 'cross') {
-                populatePlayerDropdown('p_passer', homeId, 'passer', atkPasser);
-                populatePlayerDropdown('p_striker', homeId, 'striker', atkStriker);
-                populatePlayerDropdown('p_gk', awayId, 'gk', defGk);
+                populatePlayerDropdown('p_passer', atkId, 'passer', atkPasser);
+                populatePlayerDropdown('p_striker', atkId, 'striker', atkStriker);
+                populatePlayerDropdown('p_gk', defId, 'gk', defGk);
             } else if (type === 'corner') {
-                populatePlayerDropdown('p_kicker', homeId, 'kicker', atkTaker || atkPasser);
-                populatePlayerDropdown('p_striker', homeId, 'striker', atkStriker);
+                const kickerDefault = atkTaker || atkPasser;
+                populatePlayerDropdown('p_kicker', atkId, 'kicker', kickerDefault);
+                const kickerVal = document.getElementById('p_kicker')?.value || kickerDefault;
+                const offAll = (offClub.roster?.field_players && offClub.roster.field_players.length > 0)
+                    ? offClub.roster.field_players
+                    : (offClub.roster?.all || []);
+                let defaultStriker = atkStriker;
+                if (!defaultStriker || defaultStriker === kickerVal) {
+                    defaultStriker = (offClub.roster?.attackers || []).find(p => p !== kickerVal)
+                        || offAll.find(p => p !== kickerVal && !(offClub.roster?.goalkeepers || []).includes(p))
+                        || defaultStriker;
+                }
+                populatePlayerDropdown('p_striker', atkId, 'striker', defaultStriker);
+                const strikerEl = document.getElementById('p_striker');
+                if (strikerEl && strikerEl.value === kickerVal && strikerEl.dataset.manual !== '1') {
+                    for (let opt of strikerEl.options) {
+                        if (opt.value && opt.value !== '__custom__' && opt.value !== kickerVal) {
+                            strikerEl.value = opt.value;
+                            break;
+                        }
+                    }
+                }
                 // Ensure kicker != short_receiver
-                const kickerVal = document.getElementById('p_kicker')?.value || atkTaker || atkPasser;
                 let defaultShortRec = atkPasser;
                 if (!defaultShortRec || defaultShortRec === kickerVal) {
-                    const fp = atkClub?.roster?.field_players || [];
-                    defaultShortRec = fp.find(p => p !== kickerVal && p !== atkStriker) || 'deman';
+                    defaultShortRec = offAll.find(p => p !== kickerVal && p !== defaultStriker)
+                        || offAll.find(p => p !== kickerVal)
+                        || 'deman';
                 }
-                populatePlayerDropdown('p_short_receiver', homeId, 'passer', defaultShortRec);
+                populatePlayerDropdown('p_short_receiver', atkId, 'passer', defaultShortRec);
                 const srecEl = document.getElementById('p_short_receiver');
                 if (srecEl && srecEl.value === kickerVal) {
                     for (let opt of srecEl.options) {
@@ -1593,7 +1748,7 @@ window.onerror = function(msg, url, line, col, error) {
                         }
                     }
                 }
-                populatePlayerDropdown('p_gk', awayId, 'gk', defGk);
+                populatePlayerDropdown('p_gk', defId, 'gk', defGk);
                 if (typeof onCornerDeliveryTypeChange === 'function') {
                     onCornerDeliveryTypeChange();
                 }
@@ -1601,10 +1756,10 @@ window.onerror = function(msg, url, line, col, error) {
                     onCornerFollowupActorChange();
                 }
             } else if (type === 'open_play') {
-                populatePlayerDropdown('p_passer', homeId, 'passer', atkPasser);
-                populatePlayerDropdown('p_striker', homeId, 'striker', atkStriker);
-                populatePlayerDropdown('p_defender', awayId, 'defender', defDefender);
-                populatePlayerDropdown('p_gk', awayId, 'gk', defGk);
+                populatePlayerDropdown('p_passer', atkId, 'passer', atkPasser);
+                populatePlayerDropdown('p_striker', atkId, 'striker', atkStriker);
+                populatePlayerDropdown('p_defender', defId, 'defender', defDefender);
+                populatePlayerDropdown('p_gk', defId, 'gk', defGk);
                 if (typeof onOpenPlayFollowupActorChange === 'function') {
                     onOpenPlayFollowupActorChange();
                 }
@@ -1612,10 +1767,10 @@ window.onerror = function(msg, url, line, col, error) {
                     renderSequencerStepsUI();
                 }
             } else if (type === 'freekick') {
-                populatePlayerDropdown('p_shooter', homeId, 'freekick', atkTaker);
-                populatePlayerDropdown('p_striker', homeId, 'striker', atkStriker);
-                populatePlayerDropdown('p_fk_passer', homeId, 'passer', atkPasser);
-                populatePlayerDropdown('p_gk', awayId, 'gk', defGk);
+                populatePlayerDropdown('p_shooter', atkId, 'freekick', atkTaker);
+                populatePlayerDropdown('p_striker', atkId, 'striker', atkStriker);
+                populatePlayerDropdown('p_fk_passer', atkId, 'passer', atkPasser);
+                populatePlayerDropdown('p_gk', defId, 'gk', defGk);
                 if (typeof onFreekickFollowupActorChange === 'function') {
                     onFreekickFollowupActorChange();
                 }
@@ -1623,9 +1778,9 @@ window.onerror = function(msg, url, line, col, error) {
                     onFreekickCrossFollowupActorChange();
                 }
             } else { // penalty, finesse_shot etc.
-                populatePlayerDropdown('p_shooter', homeId, 'penalty_shooter', atkTaker);
-                populatePlayerDropdown('p_defender', awayId, 'defender', defDefender);
-                populatePlayerDropdown('p_gk', awayId, 'gk', defGk);
+                populatePlayerDropdown('p_shooter', atkId, 'penalty_shooter', atkTaker);
+                populatePlayerDropdown('p_defender', defId, 'defender', defDefender);
+                populatePlayerDropdown('p_gk', defId, 'gk', defGk);
             }
         }
 
@@ -1650,45 +1805,48 @@ window.onerror = function(msg, url, line, col, error) {
             }
             
             let currentSelected = (typeof getSelectedViewAndSide === 'function')
-                ? (document.getElementById('c_view')?.value || 'front_view:home')
-                : 'front_view:home';
+                ? (document.getElementById('c_view')?.value || 'front_view')
+                : 'front_view';
 
-            const curSide = (currentSelected.includes(':away') || currentSelected === 'away_goal_view') ? 'away' : 'home';
+            if (currentSelected === 'side_view:home' || currentSelected === 'side_view:away') {
+                currentSelected = 'side_view';
+            } else if (
+                currentSelected === 'front_view:home'
+                || currentSelected === 'front_view:away'
+                || currentSelected === 'away_goal_view'
+            ) {
+                currentSelected = 'front_view';
+            }
 
             if (!isViewManuallyChanged) {
                 if (type === 'corner' || type === 'open_play') {
-                    currentSelected = `side_view:${curSide}`;
+                    currentSelected = 'side_view';
                 } else if (type === 'penalty' || type === 'freekick') {
-                    currentSelected = `front_view:${curSide}`;
+                    currentSelected = 'front_view';
                 }
             }
 
-            const optFrontHome = `<option value="front_view:home" ${currentSelected === 'front_view:home' ? 'selected' : ''}>Home Goal (Front View)</option>`;
-            const optFrontAway = `<option value="front_view:away" ${currentSelected === 'front_view:away' ? 'selected' : ''}>Away Goal (Front View)</option>`;
-            const optSideHome  = `<option value="side_view:home" ${currentSelected === 'side_view:home' ? 'selected' : ''}>Home Goal (Side View - Links)</option>`;
-            const optSideAway  = `<option value="side_view:away" ${currentSelected === 'side_view:away' ? 'selected' : ''}>Away Goal (Side View - Rechts)</option>`;
-            const optDeadballCut = `<option value="front_to_side_celeb" ${currentSelected === 'front_to_side_celeb' ? 'selected' : ''}>🎬 Deadball Director Cut (Front Schuss ➔ Side Jubel)</option>`;
+            const optFront = `<option value="front_view" ${currentSelected === 'front_view' ? 'selected' : ''}>Front View (Angriff aufs Tor)</option>`;
+            const optSide = `<option value="side_view" ${currentSelected === 'side_view' ? 'selected' : ''}>Side View (Angriff nach rechts)</option>`;
+            const optGoalReview = `<option value="goal_review" ${currentSelected === 'goal_review' ? 'selected' : ''}>🎯 Goal-Review Torkamera (16:9 / 9:16)</option>`;
+            const optDeadballCut = `<option value="front_to_side_celeb" ${currentSelected === 'front_to_side_celeb' || currentSelected === 'front_to_closeup_celeb' ? 'selected' : ''}>🎬 Deadball Director Cut (Front Schuss ➔ Close-Up Jubel)</option>`;
+            const optDeadball3Act = `<option value="front_to_closeup_to_goal_replay" ${currentSelected === 'front_to_closeup_to_goal_replay' ? 'selected' : ''}>🎬 3-Akt Deadball + Goal-Replay (Front ➔ Close-Up ➔ Slow-Mo Tor)</option>`;
             const optHighlight = `<option value="side_to_front_replay" ${currentSelected === 'side_to_front_replay' ? 'selected' : ''}>🎬 Broadcast Highlight (Side + Replay)</option>`;
-            const optAll       = `<option value="all" ${currentSelected === 'all' ? 'selected' : ''}>📦 Batch All (4 Views)</option>`;
 
             let viewOptions = '';
             if (type === 'lineup') {
                 viewOptions = `
-                    ${optFrontHome}
-                    ${optFrontAway}
-                    ${optSideHome}
-                    ${optSideAway}
-                    ${optAll}
+                    ${optFront}
+                    ${optSide}
                 `;
             } else {
                 viewOptions = `
-                    ${optFrontHome}
-                    ${optFrontAway}
-                    ${optSideHome}
-                    ${optSideAway}
+                    ${optFront}
+                    ${optSide}
+                    ${optGoalReview}
                     ${optDeadballCut}
+                    ${optDeadball3Act}
                     ${optHighlight}
-                    ${optAll}
                 `;
             }
 
@@ -3427,7 +3585,8 @@ window.onerror = function(msg, url, line, col, error) {
             `;
         }
 
-        function renderForm() {
+        function renderForm(options = {}) {
+            const skipViewChange = Boolean(options && options.skipViewChange);
             const type = document.getElementById('playbookType').value;
             const container = document.getElementById('dynamicForm');
             if      (type === 'penalty')  container.innerHTML = getPenaltyForm();
@@ -3495,9 +3654,11 @@ window.onerror = function(msg, url, line, col, error) {
             // Phase 1 Setup
             setupInteractiveCanvas(type);
 
-            const curActive = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'home' };
-            if (curActive.view_id !== lastActiveViewId || curActive.goal_side !== lastActiveGoalSide) {
-                if (typeof onViewChange === 'function') onViewChange();
+            if (!skipViewChange) {
+                const curActive = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'home' };
+                if (curActive.view_id !== lastActiveViewId || curActive.goal_side !== lastActiveGoalSide) {
+                    if (typeof onViewChange === 'function') onViewChange();
+                }
             }
         }
 
@@ -3712,9 +3873,8 @@ window.onerror = function(msg, url, line, col, error) {
                 if (playerLabel) {
                     playerLabel.innerText = (actor === 'defender') ? '🛡️ Klärender Verteidiger' : '🏃 Einlaufender Mitspieler';
                 }
-                const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
-                const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-                const clubId = (actor === 'defender') ? awayId : homeId;
+                const { atkId, defId } = getAttackingAndDefendingClubIds();
+                const clubId = (actor === 'defender') ? defId : atkId;
                 const role = (actor === 'defender') ? 'defender' : 'attacker';
 
                 const passer = getPlayerValue('p_passer');
@@ -3802,16 +3962,22 @@ window.onerror = function(msg, url, line, col, error) {
                 gkDive.innerHTML = '<option value="correct">🎯 Zwingend zum Target (Correct)</option>';
                 gkDive.disabled = true;
             } else {
+                const prevDive = gkDive.value;
                 gkDive.disabled = false;
-                let options = '<option value="idle">🧍 Bleibt stehen (Idle)</option>';
-                options += '<option value="auto">🎲 Auto (Zufällige falsche Ecke)</option>';
+                let options = '<option value="auto">🎲 Auto (Zufällige falsche Ecke)</option>';
                 options += '<option value="left">↙️ Flach Links</option>';
                 options += '<option value="right">↘️ Flach Rechts</option>';
                 options += '<option value="left_high">↖️ Hoch Links</option>';
                 options += '<option value="right_high">↗️ Hoch Rechts</option>';
                 options += '<option value="middle">⬇️ Mitte Unten</option>';
                 options += '<option value="middle_high">⬆️ Mitte Oben</option>';
+                options += '<option value="idle">🧍 Bleibt stehen (Idle)</option>';
                 gkDive.innerHTML = options;
+                if (prevDive && Array.from(gkDive.options).some(o => o.value === prevDive)) {
+                    gkDive.value = prevDive;
+                } else {
+                    gkDive.value = 'auto';
+                }
             }
             // TTS Felder ein-/ausblenden + auto-befüllen
             const ttsFields = document.getElementById('f_tts_fields');
@@ -3878,9 +4044,8 @@ window.onerror = function(msg, url, line, col, error) {
                     if (playerLabel) {
                         playerLabel.innerText = (actor === 'defender') ? '🛡️ Klärender Verteidiger' : '🏃 Einlaufender Mitspieler';
                     }
-                    const homeId = document.getElementById('global_home_team')?.value || document.getElementById('homeTeam')?.value || 'werder_bremen';
-                    const awayId = document.getElementById('global_away_team')?.value || document.getElementById('awayTeam')?.value || 'vfb_stuttgart';
-                    const clubId = (actor === 'defender') ? awayId : homeId;
+                    const { atkId, defId } = getAttackingAndDefendingClubIds();
+                    const clubId = (actor === 'defender') ? defId : atkId;
                     const role = (actor === 'defender') ? 'defender' : 'attacker';
                     populatePlayerDropdown('p_followup_player', clubId, role);
                 }
@@ -3971,9 +4136,8 @@ window.onerror = function(msg, url, line, col, error) {
             if (playerLabel) {
                 playerLabel.innerText = (actor === 'defender') ? '🛡️ Klärender Verteidiger' : '🏃 Einlaufender Mitspieler';
             }
-            const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
-            const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-            const clubId = (actor === 'defender') ? awayId : homeId;
+            const { atkId, defId } = getAttackingAndDefendingClubIds();
+            const clubId = (actor === 'defender') ? defId : atkId;
             const role = (actor === 'defender') ? 'defender' : 'attacker';
             
             // Default candidate excluding the freekick shooter
@@ -4103,9 +4267,8 @@ window.onerror = function(msg, url, line, col, error) {
                 if (playerLabel) {
                     playerLabel.innerText = (actor === 'defender') ? '🛡️ Klärender Verteidiger' : '🏃 Einlaufender Mitspieler';
                 }
-                const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
-                const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-                const clubId = (actor === 'defender') ? awayId : homeId;
+                const { atkId, defId } = getAttackingAndDefendingClubIds();
+                const clubId = (actor === 'defender') ? defId : atkId;
                 const role = (actor === 'defender') ? 'defender' : 'attacker';
 
                 const shooter = getPlayerValue('p_shooter');
@@ -4201,9 +4364,8 @@ window.onerror = function(msg, url, line, col, error) {
                 if (playerLabel) {
                     playerLabel.innerText = (actor === 'defender') ? '🛡️ Klärender Verteidiger' : '🏃 Einlaufender Mitspieler';
                 }
-                const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
-                const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-                const clubId = (actor === 'defender') ? awayId : homeId;
+                const { atkId, defId } = getAttackingAndDefendingClubIds();
+                const clubId = (actor === 'defender') ? defId : atkId;
                 const role = (actor === 'defender') ? 'defender' : 'attacker';
 
                 const kicker = getPlayerValue('p_kicker');
@@ -5985,6 +6147,7 @@ function drawMarker(rawX, rawY) {
         // ─── Build JSON Payload ───────────────────────────────────────────────
         function buildPayload() {
             const type     = document.getElementById('playbookType').value;
+            const rawViewVal = document.getElementById('c_view')?.value || '';
             const viewInfo = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'home' };
             const viewId   = viewInfo.view_id;
             const goalSide = viewInfo.goal_side;
@@ -5993,24 +6156,30 @@ function drawMarker(rawX, rawY) {
             const weather  = document.getElementById('c_weather')?.value  || 'clear';
             const preview  = document.getElementById('c_preview')?.checked || false;
             const zoomStr  = document.getElementById('c_zoom_strength')?.value || '1.80';
+            const faceMode = getActiveFaceMode();
             
-            const homeTeam  = document.getElementById('global_home_team')?.value    || 'werder_bremen';
-            const awayTeam  = document.getElementById('global_away_team')?.value    || 'vfb_stuttgart';
+            const homeTeam  = document.getElementById('global_home_team')?.value    || 'bayern_muenchen';
+            const awayTeam  = document.getElementById('global_away_team')?.value    || 'bayer_leverkusen';
             const homeKit   = document.getElementById('global_home_kit')?.value     || 'home';
             const awayKit   = document.getElementById('global_away_kit')?.value     || 'away';
             const homeGkKit = document.getElementById('global_home_gk_kit')?.value  || 'gk';
             const awayGkKit = document.getElementById('global_away_gk_kit')?.value  || 'gk_away';
 
-            let finalView = (viewId === 'all')
-                ? ["front_view:home", "front_view:away", "side_view:home", "side_view:away"]
-                : viewId;
+            let finalView = (rawViewVal === 'side_to_front_replay' || rawViewVal === 'front_to_side_celeb' || rawViewVal === 'front_to_closeup_celeb' || rawViewVal === 'front_to_closeup_to_goal_replay' || rawViewVal === 'goal_review')
+                ? rawViewVal
+                : ((viewId === 'all')
+                    ? ["front_view", "side_view"]
+                    : viewId);
             if (type === 'goal_celebration') finalView = 'closeup_view';
 
             const camMode = document.getElementById('c_cam_mode')?.value || 'dynamic';
             const camTarget = document.getElementById('c_cam_target')?.value || 'player_shooter';
 
+            const teamRoles = getAttackingAndDefendingClubIds();
+
             let payload = {
                 playbook_type: type,
+                face_mode: faceMode,
                 out_name: type === 'lineup' ? `lineup_${homeTeam}_${awayTeam}` : `${type}_demo`,
                 aspect_ratio: aspect,
                 camera_mode: camMode,
@@ -6021,17 +6190,19 @@ function drawMarker(rawX, rawY) {
                 preview_png: preview,
                 view: finalView,
                 view_id: finalView,
+                source_view: viewInfo.view_id,
+                coordinate_view: viewInfo.view_id,
                 goal_side: goalSide,
                 is_away_goal: isAway,
-                attacking_team: homeTeam,
-                defending_team: awayTeam,
+                attacking_team: teamRoles.atkId,
+                defending_team: teamRoles.defId,
                 home_team: homeTeam,
                 away_team: awayTeam,
                 home_kit: homeKit,
                 away_kit: awayKit,
                 home_gk_kit: homeGkKit,
                 away_gk_kit: awayGkKit,
-                gk_kit: awayGkKit,
+                gk_kit: (teamRoles.defId === homeTeam) ? homeGkKit : awayGkKit,
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
                 match_context: {
                     home_team:  document.getElementById('mc_home_team')?.value  || homeTeam,
@@ -6081,8 +6252,8 @@ function drawMarker(rawX, rawY) {
             payload.commentary_enabled = commentaryEnabled;
             payload.commentary_volume = commentaryVol;
 
-            const atkClub = CLUBS[homeTeam] || {};
-            const defClub = CLUBS[awayTeam] || {};
+            const atkClub = CLUBS[teamRoles.atkId] || {};
+            const defClub = CLUBS[teamRoles.defId] || {};
 
             if (type === 'penalty') {
                 const outcome = document.getElementById('f_outcome')?.value || 'goal';
@@ -6220,13 +6391,22 @@ function drawMarker(rawX, rawY) {
                 const shooterOverride = getPlayerValue('p_shooter');
                 const gkOverride      = getPlayerValue('p_gk');
                 const strikerOverride = getPlayerValue('p_striker');
-                const wallPlayers = (defClub.roster?.defenders && defClub.roster.defenders.length > 0)
-                    ? defClub.roster.defenders
-                    : (defClub.roster?.field_players || [`default_${awayTeam}`]);
+                const core15Set = new Set(Array.isArray(defClub.core_15_players) ? defClub.core_15_players : []);
+                const rawWallPool = [
+                    ...(defClub.roster?.defenders || []),
+                    ...(defClub.roster?.midfielders || []),
+                    ...(defClub.roster?.field_players || []),
+                ];
+                const dedupWall = [...new Set(rawWallPool.filter(p => p && p !== gkOverride))];
+                const core15Wall = core15Set.size > 0 ? dedupWall.filter(p => core15Set.has(p)) : [];
+                const wallPlayers = core15Wall.length >= 4
+                    ? core15Wall
+                    : [...core15Wall, ...dedupWall.filter(p => !core15Set.has(p))];
+                const finalWall = wallPlayers.length > 0 ? wallPlayers.slice(0, 4) : [`default_${awayTeam}`];
                 payload.cast = {
                     shooter: shooterOverride || atkClub.roster?.freekick_taker || `default_${homeTeam}`,
                     gk:      gkOverride      || defClub.roster?.gk            || `default_${awayTeam}`,
-                    wall:    wallPlayers.slice(0, 4)
+                    wall:    finalWall
                 };
                 if (deliveryType === 'cross') {
                     if (strikerOverride) {
@@ -6427,7 +6607,16 @@ function drawMarker(rawX, rawY) {
                     gk:     getPlayerValue('p_gk')     || defClub.roster?.gk             || `default_${awayTeam}`
                 };
                 if (!isCornerCutInside) {
-                    payload.cast.striker = getPlayerValue('p_striker') || atkClub.roster?.penalty_taker || `default_${homeTeam}`;
+                    let cStriker = getPlayerValue('p_striker') || atkClub.roster?.penalty_taker || `default_${homeTeam}`;
+                    if (cStriker === payload.cast.kicker) {
+                        const atkPool = [
+                            ...(atkClub.roster?.attackers || []),
+                            ...(atkClub.roster?.field_players || []),
+                        ];
+                        const altStriker = atkPool.find(p => p && p !== payload.cast.kicker && p !== payload.cast.gk);
+                        if (altStriker) cStriker = altStriker;
+                    }
+                    payload.cast.striker = cStriker;
                 }
                 if (payload.delivery_type === 'short') {
                     let srec = payload.short_receiver || getPlayerValue('p_short_receiver') || atkClub.roster?.passer || `default_${homeTeam}`;
@@ -7036,10 +7225,10 @@ function drawMarker(rawX, rawY) {
             const statusEl = document.getElementById('op_sequencer_status');
             if (statusEl) statusEl.style.display = 'none';
 
-            // Wenn die aktive Ansicht nicht front_view:home ist, reprojiziere das Preset in die Ziel-Ansicht
-            const curActive = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'home' };
-            if (curActive.view_id !== 'front_view' || curActive.goal_side !== 'home') {
-                reprojectPlaybookUI('front_view', 'home', curActive.view_id, curActive.goal_side);
+            // Presets werden immer auf die kanonische Front-Ansicht (Angriff aufs Tor) reprojiziert.
+            const curActive = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'away' };
+            if (curActive.view_id !== 'front_view' || curActive.goal_side !== 'away') {
+                reprojectPlaybookUI('front_view', 'away', curActive.view_id, curActive.goal_side);
             }
 
             if (typeof syncPassTargetsToReceivers === 'function') syncPassTargetsToReceivers();
@@ -7093,6 +7282,7 @@ function drawMarker(rawX, rawY) {
                 player_id: nextPlayerId,
                 label: cleanLabel,
                 color: trackColor,
+                team_role: 'attack',
                 spawn_pos: { ...spawnPos },
                 initial_view: 'CAM_back',
                 actions: []
@@ -8436,6 +8626,9 @@ function drawMarker(rawX, rawY) {
             let tabsHtml = '';
             trackKeys.forEach(tId => {
                 const tr = playerTracks[tId];
+                if (!tr.team_role) {
+                    tr.team_role = (tr.role === 'defender' || tr.role === 'defense') ? 'defense' : 'attack';
+                }
                 const isAct = (tId === activePlayerTrackId);
                 const numActions = (tr.actions || []).length;
                 const pName = tr.label || formatPlayerLabel(tr.player_id) || tId;
@@ -10337,16 +10530,16 @@ function drawMarker(rawX, rawY) {
 
         const SIDE_CORNER_SHORT_PRESETS = {
             home: {
-                box_corner_left:       { x: 820.0, y: 1060.0 },
-                box_corner_right:      { x: 820.0, y: 680.0 },
+                box_corner_left:       { x: 875.7, y: 1043.0 },
+                box_corner_right:      { x: 990.9, y: 748.1 },
                 short_byline_left:     { x: 380.0, y: 1140.0 },
                 short_byline_right:    { x: 550.0, y: 700.0 },
                 half_space_deep_left:  { x: 890.0, y: 1120.0 },
                 half_space_deep_right: { x: 890.0, y: 620.0 }
             },
             away: {
-                box_corner_left:       { x: 1740.0, y: 680.0 },
-                box_corner_right:      { x: 1740.0, y: 1060.0 },
+                box_corner_left:       { x: 1568.1, y: 748.1 },
+                box_corner_right:      { x: 1683.3, y: 1043.0 },
                 short_byline_left:     { x: 2010.0, y: 700.0 },
                 short_byline_right:    { x: 2180.0, y: 1140.0 },
                 half_space_deep_left:  { x: 1670.0, y: 620.0 },
@@ -10828,11 +11021,11 @@ function drawMarker(rawX, rawY) {
             let flagX, flagY;
             if (view_id === 'side_view') {
                 if (goal_side === 'away') {
-                    flagX = (side === 'left') ? 1955.0 : 2481.0;
-                    flagY = (side === 'left') ? 681.0 : 1210.0;
+                    flagX = (side === 'left') ? 1955.4 : 2481.3;
+                    flagY = (side === 'left') ? 680.9 : 1209.2;
                 } else {
-                    flagX = (side === 'left') ? 78.0 : 604.0;
-                    flagY = (side === 'left') ? 1210.0 : 681.0;
+                    flagX = (side === 'left') ? 77.7 : 603.6;
+                    flagY = (side === 'left') ? 1209.2 : 680.9;
                 }
             } else {
                 const leftCorner = RAW_FRONT_ANCHORS?.corner_left || { x: 111.4, y: 706.5 };
@@ -10858,8 +11051,10 @@ function drawMarker(rawX, rawY) {
             ctx.shadowColor = '#000000';
             ctx.shadowBlur = 4;
             const flagLabel = side === 'left' ? '🚩 Eckfahne (Links)' : '🚩 Eckfahne (Rechts)';
-            const textX = side === 'left' ? flagPt.x + 12 : flagPt.x - 130;
-            ctx.fillText(flagLabel, textX, flagPt.y + 4);
+            const isAwaySideLabel = (view_id === 'side_view' && goal_side === 'away');
+            const textX = (isAwaySideLabel || side === 'right') ? flagPt.x - 132 : flagPt.x + 12;
+            const textY = (flagPt.y < 140) ? flagPt.y - 12 : flagPt.y + 4;
+            ctx.fillText(flagLabel, Math.max(8, textX), Math.max(18, textY));
             ctx.restore();
 
             const target = cornerAnchors.target || ((isCutInside || isEdgeLayoff) ? (getCornerPresetPoint('box_edge') || getPenaltySpot()) : getPenaltySpot());
@@ -10872,15 +11067,15 @@ function drawMarker(rawX, rawY) {
             const outcome = document.getElementById('f_outcome')?.value || 'goal';
 
             if (isCutInside) {
-                // Short Receiver stands ready near corner flag
+                // Short Receiver stands ready near corner flag (exact SSOT coordinates)
                 let srecX, srecY;
                 if (view_id === 'side_view') {
                     if (goal_side === 'away') {
-                        srecX = (side === 'left') ? 1972.0 : 2138.0;
-                        srecY = (side === 'left') ? 709.0 : 1147.0;
+                        srecX = (side === 'left') ? 1803.5 : 2137.1;
+                        srecY = (side === 'left') ? 702.3 : 1147.1;
                     } else {
-                        srecX = (side === 'left') ? 422.0 : 587.0;
-                        srecY = (side === 'left') ? 1147.0 : 709.0;
+                        srecX = (side === 'left') ? 421.9 : 755.5;
+                        srecY = (side === 'left') ? 1147.1 : 702.3;
                     }
                 } else {
                     if (typeof logicalPitchToScreen === 'function') {
@@ -10922,7 +11117,7 @@ function drawMarker(rawX, rawY) {
                 ctx.fillStyle = '#00d4ff';
                 ctx.shadowColor = '#000000';
                 ctx.shadowBlur = 4;
-                ctx.fillText('🤝 Annahme (Pos)', srecPt.x + 10, srecPt.y + 4);
+                ctx.fillText('🤝 Annahme', srecPt.x - 28, srecPt.y + 18);
 
                 // 2. Dribbling Leg 1: Annahme -> Turn-Anchor
                 ctx.beginPath();
@@ -10956,9 +11151,11 @@ function drawMarker(rawX, rawY) {
                 ctx.strokeStyle = '#ffffff';
                 ctx.lineWidth = 2.5;
                 ctx.stroke();
-                ctx.font = 'bold 12px monospace';
-                ctx.fillStyle = '#ffd54f';
-                ctx.fillText(isCustomTurn ? '🔄 Turn-Anchor (turn_to_run)' : '🔄 Turn-Anchor (Standard)', turnPt.x + 13, turnPt.y + 4);
+                if (isCustomTurn || Math.hypot(turnPt.x - targetPt.x, turnPt.y - targetPt.y) > 45.0) {
+                    ctx.font = 'bold 12px monospace';
+                    ctx.fillStyle = '#ffd54f';
+                    ctx.fillText(isCustomTurn ? '🔄 Turn-Anchor' : '🔄 Turn', turnPt.x - 18, turnPt.y - 12);
+                }
 
                 // 3. Dribbling Leg 2 (Cut-Inside): Turn-Anchor -> Spot des Abschlusses
                 ctx.beginPath();
@@ -10989,7 +11186,7 @@ function drawMarker(rawX, rawY) {
                 ctx.stroke();
                 ctx.font = 'bold 12px monospace';
                 ctx.fillStyle = '#ffb74d';
-                ctx.fillText(isCustomTarget ? '⚡ Spot des Abschlusses' : '⚡ Spot des Abschlusses (Standard)', targetPt.x + 14, targetPt.y + 4);
+                ctx.fillText('⚡ Abschluss', targetPt.x + 14, targetPt.y + 16);
 
                 // 4. Torschuss ins Tor
                 ctx.beginPath();
@@ -11030,11 +11227,11 @@ function drawMarker(rawX, rawY) {
                 let srecX, srecY;
                 if (view_id === 'side_view') {
                     if (goal_side === 'away') {
-                        srecX = (side === 'left') ? 2138.0 : 2138.0;
-                        srecY = (side === 'left') ? 600.0 : 1147.0;
+                        srecX = (side === 'left') ? 1803.5 : 2137.1;
+                        srecY = (side === 'left') ? 702.3 : 1147.1;
                     } else {
-                        srecX = (side === 'left') ? 422.0 : 422.0;
-                        srecY = (side === 'left') ? 1147.0 : 600.0;
+                        srecX = (side === 'left') ? 421.9 : 755.5;
+                        srecY = (side === 'left') ? 1147.1 : 702.3;
                     }
                 } else {
                     if (typeof logicalPitchToScreen === 'function') {
@@ -11560,15 +11757,14 @@ function drawMarker(rawX, rawY) {
                 tv = tv.replace('_away', '').replace('away_', '');
                 ts = 'away';
             }
+            if (fv === 'side_view' || fv === 'front_view') fs = 'away';
+            if (tv === 'side_view' || tv === 'front_view') ts = 'away';
             if (fv === tv && fs === ts) return { x, y };
             if (fv === 'front_view' && tv === 'front_view') return { x, y };
             const fromLog = screenToLogicalPitch(x, y, fv, fs);
             if (!fromLog || isNaN(fromLog.lx) || isNaN(fromLog.ly)) return { x, y };
-            const isFromPosX = (fv === 'side_view' && fs === 'away');
-            const isToPosX = (tv === 'side_view' && ts === 'away');
-            const reflect = (isFromPosX !== isToPosX);
-            const to_lx = reflect ? -fromLog.lx : fromLog.lx;
-            const to_ly = reflect ? -fromLog.ly : fromLog.ly;
+            const to_lx = fromLog.lx;
+            const to_ly = fromLog.ly;
             const toScr = logicalToScreenPitch(to_lx, to_ly, tv, ts);
             if (!toScr || isNaN(toScr.x) || isNaN(toScr.y)) return { x, y };
             return { x: Math.round(toScr.x * 10) / 10, y: Math.round(toScr.y * 10) / 10 };
@@ -11595,6 +11791,8 @@ function drawMarker(rawX, rawY) {
                 tv = tv.replace('_away', '').replace('away_', '');
                 ts = 'away';
             }
+            if (fv === 'side_view' || fv === 'front_view') fs = 'away';
+            if (tv === 'side_view' || tv === 'front_view') ts = 'away';
             if (!camView || (fv === tv && fs === ts)) return camView;
             if (fv === 'front_view' && tv === 'front_view') return camView;
             const cv = String(camView).trim().toUpperCase();
@@ -11731,7 +11929,7 @@ function drawMarker(rawX, rawY) {
             if (Array.isArray(sequencerSteps)) {
                 for (const step of sequencerSteps) {
                     if (!step) continue;
-                    for (const pk of ['target_pos', 'pass_target', 'spawn_pos', 'pos']) {
+                    for (const pk of ['start_pos', 'target_pos', 'pass_target', 'spawn_pos', 'receiver_start_pos', 'pos']) {
                         if (step[pk] && typeof step[pk].x === 'number' && typeof step[pk].y === 'number') {
                             const p = transformPointBetweenViewsJS(step[pk].x, step[pk].y, oldView, oldSide, newView, newSide);
                             step[pk].x = p.x;
@@ -12224,6 +12422,36 @@ function drawMarker(rawX, rawY) {
             }
         }
 
+        async function sendToColab() {
+            const type = document.getElementById('playbookType').value;
+            if (type === 'prerender') {
+                updateStatus('error', '❌ Pre-Render Tools sind kein Playbook — wähle erst eine Spielszene.');
+                return;
+            }
+            const btn = document.getElementById('colabExportBtn');
+            if (btn) btn.disabled = true;
+            updateStatus('running', '☁️ Sende Playbook-JSON an Google Drive (Overturbo_Input)...');
+            try {
+                const payload = buildPayload();
+                const res = await fetch('/api/v1/colab/export', {
+                    method: 'POST',
+                    headers: {'Content-Type': 'application/json'},
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                if (res.ok && data.status === 'ok') {
+                    updateStatus('success', `☁️ An Colab gesendet: ${data.filename} (${data.face_mode}) → ${data.input_dir}`);
+                    refreshColabStatus();
+                } else {
+                    updateStatus('error', '❌ Colab-Export: ' + (data.detail || `HTTP ${res.status}`));
+                }
+            } catch (err) {
+                updateStatus('error', '❌ Colab-Export Netzwerkfehler: ' + err.message);
+            } finally {
+                if (btn) btn.disabled = false;
+            }
+        }
+
         // ————————————————————————————————— Boot —————————————————————————————————————————————————————————————
         init();
         // ─── Batch Prerender Logic ──────────────────────────────────────────
@@ -12274,8 +12502,8 @@ function drawMarker(rawX, rawY) {
                     <div class="form-group" style="width: 50%;">
                         <label>Trikot / Kit</label>
                         <select id="pre_kit" onchange="refreshActionLibraryAudit();">
-                            <option value="away" selected>Away (Feld: Away | Torwart: GK Away)</option>
-                            <option value="home">Home (Feld: Home | Torwart: GK Home)</option>
+                            <option value="home" selected>Home (Feld: Home | Torwart: GK Home)</option>
+                            <option value="away">Away (Feld: Away | Torwart: GK Away)</option>
                         </select>
                     </div>
                 </div>
@@ -12511,7 +12739,8 @@ async function refreshActionLibraryAudit() {
             try {
                 const cCbs = Array.from(document.querySelectorAll('input[name="pre_cam_cb"]:checked'));
                 const camsParam = cCbs.length > 0 ? `&cameras=${encodeURIComponent(cCbs.map(cb => cb.value).join(','))}` : '';
-                const res = await fetch(`/api/v1/action_library/audit?club_id=${encodeURIComponent(clubId)}&kit_type=${encodeURIComponent(kitType)}${camsParam}`);
+                const faceMode = getActiveFaceMode();
+                const res = await fetch(`/api/v1/action_library/audit?club_id=${encodeURIComponent(clubId)}&kit_type=${encodeURIComponent(kitType)}&face_mode=${encodeURIComponent(faceMode)}${camsParam}`);
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 _lastAuditData = data;
@@ -12643,7 +12872,7 @@ async function refreshActionLibraryAudit() {
                 const res = await fetch('/api/v1/prerender', {
                     method: 'POST',
                     headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ player_ids, action_ids, views, club_id, kit_type, delta: true })
+                    body: JSON.stringify({ player_ids, action_ids, views, club_id, kit_type, face_mode: getActiveFaceMode(), delta: true })
                 });
                 const data = await res.json();
                 if (res.ok && (data.status === 'processing' || data.status === 'completed')) {
@@ -12699,7 +12928,7 @@ async function refreshActionLibraryAudit() {
                 const res = await fetch('/api/v1/prerender', { 
                     method: 'POST', 
                     headers: {'Content-Type':'application/json'}, 
-                    body: JSON.stringify({ player_ids, action_ids, views, club_id, kit_type, force }) 
+                    body: JSON.stringify({ player_ids, action_ids, views, club_id, kit_type, face_mode: getActiveFaceMode(), force }) 
                 });
                 const data = await res.json();
                 if (res.ok && data.status === 'processing') {
@@ -12789,6 +13018,11 @@ async function refreshActionLibraryAudit() {
 
         function openLiveIngestModal() {
             const modal = document.getElementById('modal_live_ingest');
+            const warnBanner = document.getElementById('live_ingest_warnings_banner');
+            if (warnBanner) {
+                warnBanner.style.display = 'none';
+                warnBanner.innerHTML = '';
+            }
             if (modal) {
                 modal.style.display = 'flex';
                 const ta = document.getElementById('live_ingest_json');
@@ -12805,6 +13039,11 @@ async function refreshActionLibraryAudit() {
             }
             const statusEl = document.getElementById('live_ingest_status');
             if (statusEl) statusEl.textContent = '';
+            const warnBanner = document.getElementById('live_ingest_warnings_banner');
+            if (warnBanner) {
+                warnBanner.style.display = 'none';
+                warnBanner.innerHTML = '';
+            }
         }
 
         function loadIngestPreset(key) {
@@ -12842,50 +13081,74 @@ async function refreshActionLibraryAudit() {
                 const data = await res.json();
                 const pb = data.playbook;
                 const pbType = data.playbook_type;
+                const ingestWarnings = Array.isArray(data.ingest_warnings)
+                    ? data.ingest_warnings
+                    : (Array.isArray(data.warnings) ? data.warnings : (Array.isArray(pb?.ingest_warnings) ? pb.ingest_warnings : []));
 
-                // 1. Switch Playbook Type
-                const sel = document.getElementById('playbookType');
-                if (sel && pbType) {
-                    sel.value = pbType;
-                    if (typeof renderForm === 'function') renderForm();
-                }
-
-                // 2. Set Teams
-                if (pb.home_team && document.getElementById('global_home_team')) {
-                    document.getElementById('global_home_team').value = pb.home_team;
-                    if (typeof onGlobalTeamChange === 'function') onGlobalTeamChange('home');
-                }
-                if (pb.away_team && document.getElementById('global_away_team')) {
-                    document.getElementById('global_away_team').value = pb.away_team;
-                    if (typeof onGlobalTeamChange === 'function') onGlobalTeamChange('away');
-                }
-
-                // 3. Set Controls based on playbook
-                if (pb.ball_trajectory && document.getElementById('f_trajectory')) {
-                    document.getElementById('f_trajectory').value = pb.ball_trajectory;
-                }
-                if (pb.delivery_type && document.getElementById('f_delivery_type')) {
-                    document.getElementById('f_delivery_type').value = pb.delivery_type;
-                    if (typeof onDeliveryTypeChange === 'function') onDeliveryTypeChange();
-                }
-                if (pb.delivery_type && document.getElementById('f_corner_delivery_type')) {
-                    document.getElementById('f_corner_delivery_type').value = pb.delivery_type;
-                    if (typeof onCornerDeliveryTypeChange === 'function') onCornerDeliveryTypeChange();
-                }
-                if (pb.short_action && document.getElementById('f_corner_short_action')) {
-                    document.getElementById('f_corner_short_action').value = pb.short_action;
-                    if (typeof onCornerShortActionChange === 'function') onCornerShortActionChange();
+                const warnBanner = document.getElementById('live_ingest_warnings_banner');
+                if (warnBanner) {
+                    warnBanner.innerHTML = '';
+                    if (ingestWarnings.length > 0) {
+                        const title = document.createElement('div');
+                        title.style.fontWeight = '700';
+                        title.style.marginBottom = '4px';
+                        title.textContent = `⚠️ Ingest-Hinweise (${ingestWarnings.length}):`;
+                        warnBanner.appendChild(title);
+                        ingestWarnings.forEach((w) => {
+                            const item = document.createElement('div');
+                            item.textContent = `• ${String(w)}`;
+                            warnBanner.appendChild(item);
+                        });
+                        warnBanner.style.display = 'block';
+                    } else {
+                        warnBanner.style.display = 'none';
+                    }
                 }
 
-                // 4. Update JSON preview
+                // Vollstaendige UI-Hydration (Teams, Kits, Cast, Open-Play-Tracks, Canvas-Anker)
+                if (window.SportmonksPrefill && typeof window.SportmonksPrefill.hydrateExternalGoal === 'function') {
+                    window.SportmonksPrefill.hydrateExternalGoal({
+                        playbook: pb,
+                        playbook_type: pbType,
+                        sequencer_tracks: data.sequencer_tracks || {},
+                        canvas_anchors: data.canvas_anchors || {},
+                        ingest_warnings: ingestWarnings,
+                        shot_metrics: data.shot_metrics || pb?.shot_metrics || null,
+                        scorer_name: (pb.cast && (pb.cast.shooter || pb.cast.striker)) || payloadObj.shooter_id || 'scene',
+                        label: payloadObj.title || payloadObj.scenario_id || `${pbType} (Event-Ingest)`,
+                        minute: payloadObj.minute || '67',
+                        score_before: `${payloadObj.score_home ?? 0}:${payloadObj.score_away ?? 0}`,
+                    });
+                } else {
+                    const sel = document.getElementById('playbookType');
+                    if (sel && pbType) {
+                        sel.value = pbType;
+                        if (typeof renderForm === 'function') renderForm();
+                    }
+                    if (pb.home_team && document.getElementById('global_home_team')) {
+                        document.getElementById('global_home_team').value = pb.home_team;
+                        if (typeof onGlobalTeamChange === 'function') onGlobalTeamChange('home');
+                    }
+                    if (pb.away_team && document.getElementById('global_away_team')) {
+                        document.getElementById('global_away_team').value = pb.away_team;
+                        if (typeof onGlobalTeamChange === 'function') onGlobalTeamChange('away');
+                    }
+                }
+
+                // Update JSON preview
                 if (typeof updateJsonPreview === 'function') {
                     updateJsonPreview();
                 }
 
-                if (statusEl) statusEl.textContent = '✅ Erfolgreich geladen!';
+                if (statusEl) {
+                    statusEl.textContent = ingestWarnings.length > 0
+                        ? `⚠️ Geladen mit ${ingestWarnings.length} Ingest-Hinweis(en)`
+                        : '✅ Erfolgreich geladen!';
+                    statusEl.style.color = ingestWarnings.length > 0 ? '#f59e0b' : 'var(--accent)';
+                }
                 setTimeout(() => {
                     closeLiveIngestModal();
-                }, 750);
+                }, ingestWarnings.length > 0 ? 1600 : 750);
             } catch (e) {
                 if (statusEl) statusEl.textContent = '❌ Fehler: ' + e.message;
             }
@@ -12912,6 +13175,7 @@ async function refreshActionLibraryAudit() {
                 <button type="button" class="btn btn-secondary" style="font-size:11px; padding:4px 8px;" onclick="loadIngestPreset('through_ball_counter')">⚡ Konter & Through Ball</button>
             </div>
             <textarea id="live_ingest_json" style="width:100%; height:200px; background:var(--bg-dark); border:1px solid var(--border); border-radius:6px; color:#00ffcc; font-family:monospace; font-size:12px; padding:10px; box-sizing:border-box; outline:none; resize:vertical;"></textarea>
+            <div id="live_ingest_warnings_banner" style="display:none; background:rgba(245,158,11,0.14); border:1px solid #f59e0b; border-radius:6px; padding:8px 10px; font-size:12px; color:#fde68a; line-height:1.4;"></div>
             <div style="display:flex; justify-content:space-between; align-items:center; margin-top:4px;">
                 <span id="live_ingest_status" style="font-size:12px; color:var(--accent);"></span>
                 <div style="display:flex; gap:8px;">

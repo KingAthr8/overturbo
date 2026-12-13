@@ -99,6 +99,37 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         tl["render"]["match_context"] = mc_dict
         
     tl["playbook"] = pb.model_dump() if hasattr(pb, "model_dump") else (pb if isinstance(pb, dict) else getattr(pb, "__dict__", {}))
+    role_fields = (
+        "shooter_id", "passer_id", "receiver_id", "target_player_id",
+        "attacking_players",
+        "run_mode",
+        "goalkeeper_id", "defender_id", "initial_shooter_id",
+        "second_shooter_id", "rebound_shooter_id", "body_part",
+        "gk_fake_side_step", "gk_speculate_side",
+    )
+    for field in role_fields:
+        if field in playbook_data and playbook_data[field] is not None:
+            tl["playbook"][field] = playbook_data[field]
+            tl["render"][field] = playbook_data[field]
+
+    raw_finish_type = playbook_data.get("raw_finish_type")
+    if raw_finish_type:
+        tl["playbook"]["finish_type"] = raw_finish_type
+        tl["render"]["finish_type"] = raw_finish_type
+
+    cast = getattr(pb, "cast", None)
+    if cast is not None:
+        cast_role_map = {
+            "shooter_id": getattr(cast, "striker", None) or getattr(cast, "shooter", None),
+            "passer_id": getattr(cast, "passer", None) or getattr(cast, "kicker", None),
+            "receiver_id": getattr(cast, "short_receiver", None) or getattr(cast, "attacker", None),
+            "initial_shooter_id": getattr(cast, "shooter", None),
+            "rebound_shooter_id": getattr(pb, "followup_player", None) or getattr(cast, "striker", None) or getattr(cast, "shooter", None),
+        }
+        for field, value in cast_role_map.items():
+            if value and field not in tl["render"]:
+                tl["render"][field] = value
+                tl["playbook"][field] = value
     tl["render"]["view_id"] = resolved_view
     goal_side = getattr(pb, "goal_side", None) or ("away" if getattr(pb, "is_away_goal", False) else "home")
     tl["render"]["goal_side"] = goal_side

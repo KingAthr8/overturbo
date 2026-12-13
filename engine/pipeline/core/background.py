@@ -14,13 +14,25 @@ def resolve_background(world, paths_cfg):
     canvas = require(view_cfg, "canvas", f"anchors.json für View '{view_id}'")
     anchors = view_cfg.get("anchors", {})
 
-    # Fallback auf SSOT wenn anchors.json die Projection nicht (mehr) überschreibt
+    # 3D Camera SSOT Projection fuer front_view / goal_review (verhindert 16m-Line-Clamping)
     player_proj = view_cfg.get("player_projection")
+    prop_proj = view_cfg.get("prop_projection")
+    if view_id in ("front_view", "goal_review"):
+        try:
+            from .pitch import get_3d_camera_projection_cfg
+            cam_p_proj = get_3d_camera_projection_cfg(view_id, is_prop=False)
+            cam_b_proj = get_3d_camera_projection_cfg(view_id, is_prop=True)
+            if cam_p_proj:
+                player_proj = cam_p_proj
+            if cam_b_proj:
+                prop_proj = cam_b_proj
+        except Exception:
+            pass
     if not player_proj:
         try:
             base_dir = Path(__file__).resolve().parent.parent.parent.parent
             defaults = json.loads((base_dir / "config" / "engine" / "player_defaults.json").read_text(encoding="utf-8-sig"))
-            is_front = view_id in ("front_view", "cam_front", "front", "cam_back", "back_view")
+            is_front = view_id in ("front_view", "goal_review", "cam_front", "front", "cam_back", "back_view")
             vkey = "front_view" if is_front else "side_view"
             player_proj = defaults.get("default_projection", {}).get(vkey, {})
             
@@ -38,14 +50,15 @@ def resolve_background(world, paths_cfg):
         except Exception:
             player_proj = None
 
-    prop_proj = view_cfg.get("prop_projection")
+    if not prop_proj:
+        prop_proj = view_cfg.get("prop_projection")
     if not prop_proj:
         try:
             base_dir = Path(__file__).resolve().parent.parent.parent.parent
             ball_cfg_file = base_dir / "config" / "engine" / "ball_and_shots.json"
             if ball_cfg_file.exists():
                 ball_data = json.loads(ball_cfg_file.read_text(encoding="utf-8-sig"))
-                is_front = view_id in ("front_view", "cam_front", "front", "cam_back", "back_view")
+                is_front = view_id in ("front_view", "goal_review", "cam_front", "front", "cam_back", "back_view")
                 vkey = "front_view" if is_front else "side_view"
                 ball_def_proj = ball_data.get("ball_render_defaults", {}).get("default_projection", {}).get(vkey)
                 if ball_def_proj:

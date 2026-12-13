@@ -22,9 +22,17 @@
     };
 
     function getClubIdForRole(teamRole) {
+        const meta = (typeof window !== 'undefined' && window.SportmonksPrefill)
+            ? (typeof window.SportmonksPrefill.getActiveMeta === 'function'
+                ? window.SportmonksPrefill.getActiveMeta()
+                : (typeof window.SportmonksPrefill.getState === 'function' ? window.SportmonksPrefill.getState()?.activeMeta : null))
+            : null;
         const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
         const awayId = document.getElementById('global_away_team')?.value || 'vfb_stuttgart';
-        return (teamRole === 'defense') ? awayId : homeId;
+        if (teamRole === 'defense') {
+            return meta?.defending_team || awayId;
+        }
+        return meta?.attacking_team || homeId;
     }
 
     function getDefaultPlayerForRole(teamRole, usedSet) {
@@ -86,17 +94,27 @@
     function onTrackTeamRoleChange(trackId, newRole) {
         if (typeof playerTracks === 'undefined' || !playerTracks[trackId]) return;
         const tr = playerTracks[trackId];
+        const curRole = (tr.team_role === 'defense') ? 'defense' : 'attack';
         const role = (newRole === 'defense') ? 'defense' : 'attack';
+        if (curRole === role) {
+            tr.team_role = role;
+            return;
+        }
         tr.team_role = role;
         tr.role = (role === 'defense') ? 'defender' : 'striker';
         tr.color = (role === 'defense') ? '#ff5252' : '#00e676';
 
-        // Automatisch passenden Spieler aus dem Team-Kader vorschlagen
-        const used = new Set(Object.entries(playerTracks).filter(([k]) => k !== trackId).map(([, v]) => v.player_id));
-        const nextPid = getDefaultPlayerForRole(role, used);
-        if (nextPid) {
-            tr.player_id = nextPid;
-            tr.label = (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(nextPid) : nextPid;
+        // Nur dann automatisch neuen Spieler vorschlagen, wenn der aktuelle nicht zum Ziel-Kader gehört
+        const targetClubId = getClubIdForRole(role);
+        const targetRoster = (typeof getClubRosterData === 'function') ? getClubRosterData(targetClubId) : { all: [] };
+        const targetPool = Array.isArray(targetRoster?.all) ? targetRoster.all : [];
+        if (!tr.player_id || !targetPool.includes(tr.player_id)) {
+            const used = new Set(Object.entries(playerTracks).filter(([k]) => k !== trackId).map(([, v]) => v.player_id));
+            const nextPid = getDefaultPlayerForRole(role, used);
+            if (nextPid) {
+                tr.player_id = nextPid;
+                tr.label = (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(nextPid) : nextPid;
+            }
         }
 
         if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();

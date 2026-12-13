@@ -1969,6 +1969,8 @@ def resolve_goalkeeper(
 
     gk_behavior = shot_context.get("gk_behavior", getattr(playbook, "gk_behavior", "catch" if getattr(playbook, "outcome", "") == "gk_catch" else "stay_on_line"))
     gk_dive = getattr(playbook, "gk_dive", "auto")
+    gk_fake_side_step = bool(shot_context.get("gk_fake_side_step", getattr(playbook, "gk_fake_side_step", True)))
+    gk_speculate_side = str(shot_context.get("gk_speculate_side", getattr(playbook, "gk_speculate_side", "auto")) or "auto").lower()
     is_goal_scored = shot_context.get("is_goal", getattr(playbook, 'is_goal', False if getattr(playbook, 'outcome', '') in ('gk_catch', 'miss') else True))
     has_explicit_dive = is_goal_scored and gk_dive in ("left", "right", "left_high", "right_high")
 
@@ -2006,7 +2008,7 @@ def resolve_goalkeeper(
 
     # 🚀 EARLY EXIT: target_side == 'middle' 🚀
     # GK bleibt in idle an x=gk_base_x, y=gk_base_y
-    if target_side == "middle" and not has_explicit_dive:
+    if target_side in ("middle", "center") and is_goal_scored and not has_explicit_dive:
         is_catch = (gk_behavior == "catch" and not is_goal_scored)
         gk_id = getattr(getattr(playbook, "cast", None), "gk", "none") if hasattr(playbook, "cast") else (playbook.get("cast", {}).get("gk", "none") if isinstance(playbook, dict) else "none")
         gk_cfg = load_player_config(gk_id)
@@ -2367,7 +2369,10 @@ def resolve_goalkeeper(
         is_in_gk_corner = True
     elif gk_corner is not None:
         if target_corner == gk_corner:
-            is_in_gk_corner = True
+            if is_goal_scored and not is_side_view and dist_from_eff_gk > effective_short_thresh:
+                is_in_gk_corner = False
+            else:
+                is_in_gk_corner = True
         else:
             is_in_gk_corner = False
     else:
@@ -2381,12 +2386,27 @@ def resolve_goalkeeper(
     is_down_shot = bool("down" in target_str or "unten" in target_str or "low" in target_str or not is_corner_shot)
 
     force_correct = shot_context.get("force_correct", False)
-    if is_in_gk_corner or (is_goal_scored and is_corner_shot) or getattr(playbook, "playbook_type", "") in ("open_play", "finesse_shot", "cross", "penalty", "corner", "freekick"):
+    _is_penalty_auto_goal = (
+        is_penalty
+        and is_goal_scored
+        and str(gk_dive or "auto").strip().lower() == "auto"
+    )
+    if _is_penalty_auto_goal:
+        # UI-Beschreibung fuer Elfmeter + Tor + gk_dive="auto":
+        # "Zufaellige falsche Ecke" -> GK hechtet in die entgegengesetzte Ecke!
+        force_correct = False
+    elif is_in_gk_corner or (is_goal_scored and is_corner_shot) or getattr(playbook, "playbook_type", "") in ("open_play", "finesse_shot", "cross", "penalty", "corner", "freekick"):
         force_correct = True
 
     # Action bestimmen
+    # Bei zentralem Ziel ("center") die tatsächliche Richtung relativ zur GK-Position ableiten,
+    # damit der Keeper bei einem Block/Save nie in die falsche Richtung hechtet (z.B. gk_jump_short_l bei ball_tx < gk_base_x).
+    eff_target_side = target_side
+    if str(target_side).lower() == "center" and not gk_dive_for_resolver:
+        eff_target_side = "right" if (ball_tx >= effective_gk_base_x) else "left"
+
     gk_jump_action = resolve_gk_action(
-        target_side=target_side,
+        target_side=eff_target_side,
         is_high=is_high,
         is_goal=is_goal_scored,
         is_front=is_front,
@@ -2604,7 +2624,8 @@ def resolve_goalkeeper(
                     jump_lift = min(15.0, max(0.0, abs(ball_ty - delta_anchor_y - (gk_base_y + landing_y_ov)) * 0.25)) if (is_corner_shot or gk_is_diving_high) else 0.0
                     gk_route_y_ov = round(landing_y_ov - jump_lift, 2)
             else:
-                gk_route_y_ov = round((ball_ty - delta_anchor_y) - gk_base_y, 2)
+                raw_short_ry = (ball_ty - delta_anchor_y) - gk_base_y
+                gk_route_y_ov = round(max(-35.0, min(25.0, raw_short_ry)), 2)
             print(f"[GK_{gk_behavior.upper()}_CONTACT] ball_tx={ball_tx:.1f} ball_ty={ball_ty:.1f} (anc_dx={delta_anchor_x:+.1f}, anc_dy={delta_anchor_y:+.1f}) -> route_x={gk_route_x_ov:+.1f} route_y={gk_route_y_ov:+.1f}", flush=True)
         else:
             # GOAL:
@@ -2637,7 +2658,8 @@ def resolve_goalkeeper(
                     jump_lift = min(15.0, max(0.0, abs(ball_ty - delta_anchor_y - (gk_base_y + landing_y_ov)) * 0.25)) if (is_corner_shot or gk_is_diving_high) else 0.0
                     gk_route_y_ov = round(landing_y_ov - jump_lift, 2)
             else:
-                gk_route_y_ov = round((ball_ty - delta_anchor_y) - gk_base_y, 2)
+                raw_short_ry = (ball_ty - delta_anchor_y) - gk_base_y
+                gk_route_y_ov = round(max(-35.0, min(25.0, raw_short_ry)), 2)
             print(f"[GK_GOAL_JUMP] Goal short dive (miss_x={goal_miss_x:.1f}px): target_x={target_contact_x:.1f} -> route_x={gk_route_x_ov:+.1f} route_y={gk_route_y_ov:+.1f}", flush=True)
     else:
         # Weite Sprünge (Contact Anchor aus Blender abziehen):
@@ -2758,31 +2780,32 @@ def resolve_goalkeeper(
     step_x_val = 0.0
     step_y_val = 0.0
 
-    if not is_penalty:
-        lateral_dist_needed = abs(target_travel_x) / _span_x_scale if is_side_view else abs(target_travel_x)
-        time_budget = t_kick + flight_dur
-        # GK braucht ausreichend Vorlauf- und Flugzeit für den Sidestep + Absprung
-        has_enough_time = time_budget >= (_step_dur + (gk_contact_f / 30.0) - 0.20)
+    lateral_dist_needed = abs(target_travel_x) / _span_x_scale if is_side_view else abs(target_travel_x)
+    time_budget = t_kick + flight_dur
+    # GK braucht ausreichend Vorlauf- und Flugzeit für den Sidestep + Absprung
+    has_enough_time = time_budget >= (_step_dur + (gk_contact_f / 30.0) - 0.20)
+
+    if gk_fake_side_step and is_goal_scored and is_short_jump and has_enough_time:
+        use_step_dive = True
+        step_amount = round(min(8.0, _step_px_nominal * _span_x_scale), 2) if is_side_view else _step_px_nominal
+        if gk_speculate_side in ("left", "right"):
+            step_action_name = f"gk_sidestep_{'l' if gk_speculate_side == 'left' else 'r'}"
+            step_x_val = step_amount if gk_speculate_side == "left" else -step_amount
+        elif _screen_sign > 0:
+            step_x_val = -step_amount
+            step_action_name = "gk_sidestep_r"
+        else:
+            step_x_val = step_amount
+            step_action_name = "gk_sidestep_l"
+        step_y_val = round(step_x_val * _goalline_slope_dy_dx, 2) if is_side_view else 0.0
+        print(f"[GK_BLOCK_SHORT_WRONG_STEP] Short jump goal -> wrong sidestep (wrong foot): step={step_action_name} ({step_x_val:+.1f}px, {step_y_val:+.1f}px), target_travel_x={target_travel_x:+.1f}px", flush=True)
+    elif not is_penalty:
         if is_grab_down and gk_behavior == "catch" and not is_goal_scored:
             use_step_dive = True
             step_x_val = target_travel_x
             step_action_name = "gk_sidestep_l" if "_l" in gk_jump_action else "gk_sidestep_r"
             step_y_val = round(step_x_val * _goalline_slope_dy_dx, 2) if is_side_view else 0.0
             print(f"[GK_GRAB_DOWN_STEP] Target catch_x={target_travel_x:+.1f}px -> step={step_action_name} ({step_x_val:+.1f}px, {step_y_val:+.1f}px)", flush=True)
-        elif is_goal_scored and is_short_jump and has_enough_time:
-            # AUSSCHLIESSLICH bei short_jump (Tor in die kurze Ecke / Torwartecke):
-            # Der Keeper spekuliert auf die lange Ecke (verkehrter Sidestep weg von der kurzen Ecke)
-            # und wird auf dem falschen Fuss erwischt!
-            use_step_dive = True
-            step_amount = round(min(8.0, _step_px_nominal * _span_x_scale), 2) if is_side_view else _step_px_nominal
-            if _screen_sign > 0:
-                step_x_val = -step_amount
-                step_action_name = "gk_sidestep_r"
-            else:
-                step_x_val = step_amount
-                step_action_name = "gk_sidestep_l"
-            step_y_val = round(step_x_val * _goalline_slope_dy_dx, 2) if is_side_view else 0.0
-            print(f"[GK_BLOCK_SHORT_WRONG_STEP] Short jump goal -> wrong sidestep (wrong foot): step={step_action_name} ({step_x_val:+.1f}px, {step_y_val:+.1f}px), target_travel_x={target_travel_x:+.1f}px", flush=True)
         elif is_goal_scored and not is_short_jump and has_enough_time and lateral_dist_needed >= _trigger_thresh:
             # Bei regulaerer weiten jump action (Tor in die lange Ecke):
             # Sidestep in dieselbe Richtung wie der Hechtsprung (in die Jump-Ecke):
@@ -2798,11 +2821,18 @@ def resolve_goalkeeper(
             step_y_val = round(step_x_val * _goalline_slope_dy_dx, 2) if is_side_view else 0.0
             print(f"[GK_GOAL_STEP] Wide jump goal -> sidestep towards jump corner: step={step_action_name} ({step_x_val:+.1f}px, {step_y_val:+.1f}px), target_travel_x={target_travel_x:+.1f}px", flush=True)
         elif is_in_gk_corner and not is_goal_scored and (gk_behavior in ("catch", "block", "save") or getattr(playbook, "outcome", "") in ("gk_catch", "gk_block")):
-            # Catch / Block in GK-Ecke (Sprung in die Ecke):
-            # Unmittelbar vor dem Schuss noch ein weiterer Sidestep in die Torecke, um die X-Route des Sprungs deutlich zu verringern!
-            if has_enough_time and lateral_dist_needed >= _trigger_thresh:
+            # Catch / Block in GK-Ecke oder Tormitte (Short-Jump):
+            # Wenn der horizontale Abstand zum Ball-Impact größer als die Reichweite von gk_jump_short_* (~55px) ist,
+            # führt der Keeper zuerst einen sauberen gk_sidestep_l / gk_sidestep_r Richtung Ball aus,
+            # um die verbleibende X-Route des Short-Jumps auf realistische Reichweite zu reduzieren.
+            short_step_thresh = min(_trigger_thresh, 55.0) if is_short_jump else _trigger_thresh
+            if has_enough_time and lateral_dist_needed >= short_step_thresh:
                 use_step_dive = True
-                nominal_step = _step_px_nominal if lateral_dist_needed >= (_step_px_nominal + 20.0) else round(lateral_dist_needed * 0.5, 1)
+                if is_short_jump and not is_side_view:
+                    # So viel Weg wie nötig per Sidestep abbauen, damit der Short-Jump nicht quer durchs Tor gleitet
+                    nominal_step = round(min(max(_step_px_nominal, lateral_dist_needed * 0.62), max(28.0, lateral_dist_needed - 24.0)), 1)
+                else:
+                    nominal_step = _step_px_nominal if lateral_dist_needed >= (_step_px_nominal + 20.0) else round(lateral_dist_needed * 0.5, 1)
                 step_amount = round(min(10.0, nominal_step * _span_x_scale), 2) if is_side_view else nominal_step
                 if target_travel_x > 0:
                     step_x_val = step_amount

@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 24,
   "height_cm": 179,
-  "body_type": "standard",
+  "body_type": "muscular",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/schalke_04/assets/heads/aouchiche.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E8BA91"
   },
   "hair": {
-    "type": "part_3",
+    "type": "mid_3",
     "tint_hex": "#2B2A24"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "boot_color": "classic_black",
+  "face_archetype": "arch_23"
 }

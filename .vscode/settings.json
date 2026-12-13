@@ -1,0 +1,15 @@
+{
+    "python.terminal.useEnvFile": true,
+    "files.watcherExclude": {
+        "**/assets/actions_stylized/**": true,
+        "**/assets/actions/**": true,
+        "**/assets/actions_stylized_archives/**": true,
+        "**/.sync_tmp/**": true
+    },
+    "search.exclude": {
+        "**/assets/actions_stylized/**": true,
+        "**/assets/actions/**": true,
+        "**/assets/actions_stylized_archives/**": true,
+        "**/.sync_tmp/**": true
+    }
+}

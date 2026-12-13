@@ -28,7 +28,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         or getattr(pitch, "goal_side", "") == "away"
         or (bg_ctx and bg_ctx.get("goal_side") == "away")
     )
-    is_front = ("front" in view_id or "striker" in view_id or "goal_view" in view_id)
+    is_front = ("front" in view_id or "striker" in view_id or "goal_view" in view_id or "goal_review" in view_id)
     
     # ── Target via Logical Coordinates (SSOT) ───────────────────────────────────
     direction = 1.0 if (not is_front and is_away_goal) else -1.0
@@ -663,14 +663,32 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
 
                 # Athletic sprint duration based on SSOT player speed (player_defaults.json)
                 from pipeline.physics.player_physics import get_player_speed
+                from pipeline.core.vector_math import resolve_actor_view_from_vectors
                 run_speed = get_player_speed("striker", bg_ctx)
                 calc_dur = round(dist / max(10.0, run_speed), 3)
-                sprint_dur = max(0.40, min(1.20, calc_dur))
+                # Bind-Transition (bind_idle_to_run = 0.267s) vor fast_run einplanen, damit powershot nicht verschoben wird
+                bind_reserve = 0.267
+                max_sprint_window = max(0.35, round(t_act_start - (shooter_idle_pre + 0.70 + bind_reserve), 3))
+                sprint_dur = round(min(max_sprint_window, max(0.40, min(1.20, calc_dur))), 3)
                 t_sprint_start = round(t_act_start - sprint_dur, 3)
                 t_rebound_contact = round(t_act_start + f_contact_sec, 3)
 
+                # Dynamische Action-Kamera aus Bewegungsvektor (dx, dy) ableiten (kein seitliches Rutschen in CAM_back!)
+                sprint_view = (
+                    resolve_actor_view_from_vectors(
+                        (0.0, 0.0),
+                        (dx, dy),
+                        camera_view=view_id,
+                        fallback_view=shooter_view,
+                        use_eight_way=True,
+                    )
+                    if dist >= 15.0
+                    else shooter_view
+                )
+
                 # Delay / pause between kick and sprint is absorbed in idle BEFORE fast_run
-                # so the player never hesitates or freezes right before the shot
+                # so the player never hesitates or freezes right before the shot.
+                # action_optimizer carves bind_idle_to_run out of fast_run, so free_kick joins directly at t_sprint_start.
                 t_kick_finished = round(shooter_idle_pre + free_kick_dur, 3)
                 if t_sprint_start >= t_kick_finished:
                     # Free kick completes full follow-through
@@ -686,6 +704,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                         shooter_actions.append({
                             "action_id": "idle",
                             "duration_sec": idle_before_sprint,
+                            "loop_allowed": True,
                             "view": shooter_view,
                             "t_start": t_kick_finished,
                             "routes": [
@@ -694,7 +713,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                             ]
                         })
                 else:
-                    # Quick rebound: trim free_kick follow-through cleanly so sprint starts at t_sprint_start
+                    # Quick rebound: trim free_kick follow-through cleanly so fast_run starts seamlessly at t_sprint_start
                     if shooter_actions and shooter_actions[-1].get("action_id") == shooter_action_id:
                         eff_kick_dur = round(max(0.70, t_sprint_start - shooter_idle_pre), 3)
                         shooter_actions[-1]["duration_sec"] = eff_kick_dur
@@ -708,6 +727,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                             shooter_actions.append({
                                 "action_id": "idle",
                                 "duration_sec": idle_before_sprint,
+                                "loop_allowed": True,
                                 "view": shooter_view,
                                 "t_start": round(shooter_idle_pre + eff_kick_dur, 3),
                                 "routes": [
@@ -716,13 +736,22 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                                 ]
                             })
 
+                # Sicherstellen, dass initiales idle-Segment von t=0.0 sauber geloopt ist
+                if shooter_actions and shooter_actions[0].get("action_id") == "idle":
+                    shooter_actions[0]["loop_allowed"] = True
+                    shooter_actions[0].setdefault("view", shooter_view)
+
+                # Post-Shot Jubel statt steifem Idle-Freeze bei Nachschuss-Tor
+                post_shot_action = "raise_arms" if followup_action in ("volley", "header") else "idle"
+                post_shot_view = sprint_view if post_shot_action == "raise_arms" else shooter_view
+
                 # Smooth sequential motion: fast_run ends exactly at t_act_start, flowing directly into f_act_id
                 shooter_actions.extend([
                     {
                         "action_id": "fast_run",
                         "duration_sec": sprint_dur,
                         "loop_allowed": True,
-                        "view": shooter_view,
+                        "view": sprint_view,
                         "t_start": t_sprint_start,
                         "routes": [
                             {"t": 0.0, "x": 0.0, "y": 0.0},
@@ -740,9 +769,10 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                         ]
                     },
                     {
-                        "action_id": "idle",
+                        "action_id": post_shot_action,
                         "duration_sec": freeze_dur,
-                        "view": shooter_view,
+                        "loop_allowed": (post_shot_action == "idle"),
+                        "view": post_shot_view,
                         "t_start": round(t_act_start + f_act_dur, 3),
                         "routes": [
                             {"t": 0.0, "x": 0.0, "y": 0.0},
@@ -752,6 +782,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                 ])
                 req_total = max(t_act_start + f_act_dur + freeze_dur, t_rebound_contact + 1.6) if followup_action in ("volley", "header") else (t_act_start + f_act_dur + freeze_dur)
                 total_duration = round(req_total, 2)
+                timeline["duration"] = total_duration
                 timeline["duration_sec"] = total_duration
                 if "render" in timeline:
                     timeline["render"]["duration_sec"] = total_duration
@@ -770,17 +801,37 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                 else:
                     spawn_16m_y = _default_reb_y_pen if _is_side_pen else 880.0
 
+                if not _is_side_pen:
+                    # In front_view muss der Follow-Up-Spieler sauber hinter der 16er-Linie (y >= 872) warten
+                    spawn_16m_y = max(spawn_16m_y, 872.0)
+
                 dy = round(target_root_y - spawn_16m_y, 2)
                 dist = abs(dy)
 
                 # Athletic sprint duration based on SSOT player speed (player_defaults.json)
                 from pipeline.physics.player_physics import get_player_speed
+                from pipeline.core.vector_math import resolve_actor_view_from_vectors
                 role_key = "striker" if followup_actor == "attacker" else "defender"
                 run_speed = get_player_speed(role_key, bg_ctx)
                 calc_dur = round(dist / max(10.0, run_speed), 3)
-                sprint_dur = max(0.45, min(1.30, calc_dur))
-                t_sprint_start = round(t_act_start - sprint_dur, 3)
+                # Einlaufen beginnt nach dem Elfmeter-Abschuss (ab t_kick), nie zu spät aus dem Nichts
+                sprint_dur = round(max(0.45, min(1.30, max(calc_dur, t_act_start - (t_kick + 0.15)))), 3)
+                t_sprint_start = round(max(t_kick - 0.05, t_act_start - sprint_dur), 3)
+                sprint_dur = round(max(0.35, t_act_start - t_sprint_start), 3)
                 t_rebound_contact = round(t_act_start + f_contact_sec, 3)
+
+                att_sprint_view = (
+                    resolve_actor_view_from_vectors(
+                        (0.0, 0.0),
+                        (0.0, dy),
+                        camera_view=view_id,
+                        fallback_view=shooter_view,
+                        use_eight_way=True,
+                    )
+                    if dist >= 15.0
+                    else shooter_view
+                )
+                att_post_action = "raise_arms" if (followup_actor == "attacker" and followup_action in ("volley", "header")) else "idle"
 
                 if followup_actor == "attacker":
                     cand_id = followup_player.strip()
@@ -833,6 +884,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                         {
                             "action_id": "idle",
                             "duration_sec": t_sprint_start,
+                            "loop_allowed": True,
                             "view": shooter_view,
                             "t_start": 0.0,
                             "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(t_sprint_start), "x": 0.0, "y": 0.0}]
@@ -841,7 +893,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                             "action_id": "fast_run",
                             "duration_sec": sprint_dur,
                             "loop_allowed": True,
-                            "view": shooter_view,
+                            "view": att_sprint_view,
                             "t_start": t_sprint_start,
                             "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(sprint_dur), "x": 0.0, "y": float(dy)}]
                         },
@@ -853,8 +905,9 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                             "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(f_act_dur), "x": 0.0, "y": 0.0}]
                         },
                         {
-                            "action_id": "idle",
+                            "action_id": att_post_action,
                             "duration_sec": freeze_dur,
+                            "loop_allowed": (att_post_action == "idle"),
                             "view": shooter_view,
                             "t_start": round(t_act_start + f_act_dur, 3),
                             "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(freeze_dur), "x": 0.0, "y": 0.0}]
@@ -864,6 +917,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                 timeline["entities"].append(followup_entity)
                 req_total = max(t_act_start + f_act_dur + freeze_dur, t_rebound_contact + 1.6) if followup_action in ("volley", "header") else (t_act_start + f_act_dur + freeze_dur)
                 total_duration = round(req_total, 2)
+                timeline["duration"] = total_duration
                 timeline["duration_sec"] = total_duration
                 if "render" in timeline:
                     timeline["render"]["duration_sec"] = total_duration
@@ -871,7 +925,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
             # Dynamic Camera Framing for Rebound
             if not is_static and "camera_track" in timeline:
                 cam_track = timeline["camera_track"]
-                filtered_track = [k for k in cam_track if k.get("t", 0.0) <= t_goal]
+                filtered_track = [k for k in cam_track if k.get("t", 0.0) < t_goal - 1e-3]
                 filtered_track.append({
                     "t": round(t_goal, 3),
                     "x": impact_cam_x,
@@ -973,6 +1027,8 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         "curve_multiplier": 0.55,
         "curve_dir": (-1.0 if shooter_foot in ["right", "r"] else 1.0) if getattr(playbook, "ball_trajectory", "power") == "curveshoot" else 0.0,
         "is_penalty": True,
+        "gk_fake_side_step": getattr(playbook, "gk_fake_side_step", True),
+        "gk_speculate_side": getattr(playbook, "gk_speculate_side", "auto"),
         "playbook_type": "penalty",
         "ball_trajectory": traj_key,
         "shot_style": getattr(playbook, "shot_style", "power"),
@@ -1030,20 +1086,39 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         except Exception as e:
             pass
 
-    if playbook.is_goal:
+    is_followup_goal = bool(
+        (not playbook.is_goal)
+        and gk_behavior == "block"
+        and block_dir == "ins_feld"
+        and has_followup
+        and followup_actor in ("shooter", "attacker")
+    )
+    if playbook.is_goal or is_followup_goal:
         scoring_team = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "")
         if not scoring_team:
             scoring_team = "home" if not is_away_goal else "away"
-        scorer_pid = getattr(playbook.cast, "shooter", "") or "player_shooter"
+        if is_followup_goal and followup_actor == "attacker" and followup_player.strip():
+            scorer_pid = followup_player.strip()
+            scorer_ent = f"player_{followup_actor}"
+        else:
+            scorer_pid = getattr(playbook.cast, "shooter", "") or "player_shooter"
+            scorer_ent = "player_shooter"
+        eff_t_goal = round(t_rebound_contact + 0.45, 3) if is_followup_goal else round(t_goal, 3)
+        eff_target = (
+            (getattr(playbook, "followup_target", None) or getattr(playbook, "target", "goal_left_corner"))
+            if is_followup_goal
+            else getattr(playbook, "target", "goal_left_corner")
+        )
         timeline["goal_event"] = {
             "is_goal": True,
-            "t_goal": round(t_goal, 3),
-            "target": getattr(playbook, "target", "goal_left_corner"),
+            "is_rebound": is_followup_goal,
+            "t_goal": eff_t_goal,
+            "target": eff_target,
             "scoring_team": scoring_team,
-            "scorer_id": scorer_pid,
+            "scorer_id": scorer_ent,
             "scoring_player": scorer_pid,
-            "distance_m": 11.0,
-            "finish_label": "ELFMETER",
+            "distance_m": 6.5 if is_followup_goal else 11.0,
+            "finish_label": "NACHSCHUSS" if is_followup_goal else "ELFMETER",
         }
         if "render" in timeline:
             timeline["render"]["goal_event"] = timeline["goal_event"]

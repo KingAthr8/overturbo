@@ -3,6 +3,7 @@ import os
 from pathlib import Path
 from engine.pipeline.resolvers.ui_resolver import (
     resolve_player_portrait_path,
+    resolve_player_number,
     calculate_goal_distance_and_finish_label,
     get_or_create_creator_scorebug_loop,
     get_or_create_creator_lower_third_seq,
@@ -105,6 +106,52 @@ def test_calculate_goal_distance_and_finish_label():
     dist_c, finish_c = calculate_goal_distance_and_finish_label(render_cor)
     assert dist_c == 8.5
     assert finish_c == "KOPFBALL"
+
+    # Explicit foot finish wins over a stale/incorrect Kopfball label.
+    render_foot = {
+        "playbook_type": "freekick",
+        "finish_type": "finesse",
+        "body_part": "right_foot",
+        "goal_event": {"distance_m": 17.5, "finish_label": "KOPFBALL"},
+    }
+    dist_f, finish_f = calculate_goal_distance_and_finish_label(render_foot)
+    assert dist_f == 17.5
+    assert finish_f == "SCHLENZER"
+
+
+def test_player_number_resolution_and_score_increment(project_root, paths_cfg, assets_root):
+    assert resolve_player_number("fullkrug", "werder_bremen", project_root) == 11
+
+    render_cfg = {
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "hamburger_sv",
+        "playbook_type": "penalty",
+        "duration_sec": 6.5,
+        "is_replay": False,
+        "goal_event": {
+            "is_goal": True,
+            "t_goal": 2.5,
+            "scoring_team": "werder_bremen",
+            "scoring_player": "fullkrug",
+            "distance_m": 11.0,
+            "finish_label": "ELFMETER",
+        },
+        "overlay": {"broadcast_overlay_style": "bundesliga_creator"},
+        "match_context": {
+            "home_team": "Werder Bremen",
+            "away_team": "Hamburger SV",
+            "home_score": 1,
+            "away_score": 0,
+            "time_str": "46:00",
+        },
+    }
+    elems = build_creator_broadcast_elements(
+        render_cfg, paths_cfg, assets_root, {"canvas": {"w": 1080, "h": 1920}}
+    )
+    home_scores = [e for e in elems if e.get("sub_type") == "home_score"]
+    assert [e["text"] for e in home_scores if "lt(t" in e.get("enable", "")] == ["1"]
+    assert [e["text"] for e in home_scores if "gte(t" in e.get("enable", "")] == ["2"]
 
 
 # =========================================================================

@@ -1,0 +1,116 @@
+[
+  {
+    "id": "deadball_01_penalty_rebound_self",
+    "status": "OK",
+    "time": "0.16s",
+    "info": "3-Akt OK (act12=6.70s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_02_penalty_rebound_teammate",
+    "status": "OK",
+    "time": "0.12s",
+    "info": "3-Akt OK (act12=6.70s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_03_freekick_direct_left_wall",
+    "status": "OK",
+    "time": "0.13s",
+    "info": "3-Akt OK (act12=6.03s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_04_freekick_rebound_teammate",
+    "status": "OK",
+    "time": "0.13s",
+    "info": "3-Akt OK (act12=6.04s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_05_freekick_cross_header",
+    "status": "OK",
+    "time": "0.88s",
+    "info": "3-Akt OK (act12=9.23s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_06_corner_cross_header",
+    "status": "OK",
+    "time": "0.27s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_07_corner_short_finesse",
+    "status": "OK",
+    "time": "0.26s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_08_penalty_panenka_middle",
+    "status": "OK",
+    "time": "0.08s",
+    "info": "3-Akt OK (act12=8.53s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_09_penalty_top_left_power",
+    "status": "OK",
+    "time": "0.10s",
+    "info": "3-Akt OK (act12=8.53s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_10_penalty_rebound_cross_leftfoot",
+    "status": "OK",
+    "time": "0.12s",
+    "info": "3-Akt OK (act12=6.70s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_11_freekick_direct_17m_short_corner",
+    "status": "OK",
+    "time": "0.14s",
+    "info": "3-Akt OK (act12=6.03s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_12_freekick_direct_31m_power_low",
+    "status": "OK",
+    "time": "0.11s",
+    "info": "3-Akt OK (act12=8.47s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_13_freekick_direct_tight_angle_left",
+    "status": "OK",
+    "time": "0.21s",
+    "info": "3-Akt OK (act12=8.47s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_14_freekick_layoff_low_left",
+    "status": "OK",
+    "time": "0.14s",
+    "info": "3-Akt OK (act12=6.03s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_15_freekick_cross_left_far_post_volley",
+    "status": "OK",
+    "time": "0.12s",
+    "info": "3-Akt OK (act12=8.47s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_16_corner_left_far_post_header",
+    "status": "OK",
+    "time": "0.72s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_17_corner_right_penalty_spot_volley",
+    "status": "OK",
+    "time": "0.15s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_18_corner_short_right_leftfoot_finesse",
+    "status": "OK",
+    "time": "0.30s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  },
+  {
+    "id": "deadball_19_corner_right_rebound_tap_in",
+    "status": "OK",
+    "time": "0.13s",
+    "info": "3-Akt OK (act12=0.00s, act3=2.20s)"
+  }
+]

@@ -742,7 +742,7 @@ def inject_ambient_actors(
         or getattr(playbook, "view", "side_view")
     )
     is_side_view = ("side" in view_id.lower())
-    is_front = ("front" in view_id.lower() or "cam_front" in view_id.lower() or getattr(pitch, "is_front", False))
+    is_front = ("front" in view_id.lower() or "cam_front" in view_id.lower() or "goal_review" in view_id.lower() or getattr(pitch, "is_front", False))
     is_away_goal = bool(
         getattr(playbook, "is_away_goal", False)
         or getattr(playbook, "goal_side", "") == "away"
@@ -866,6 +866,44 @@ def inject_ambient_actors(
                         block_exclusion_zones.append((cx, cy, 135.0))
                 if math.hypot(cx - ex_x, cy - ex_y) > 5.0:
                     existing_spawn_positions.append((cx, cy))
+    initial_hero_screen_pts = list(existing_spawn_positions)
+
+    shared_world_plan = getattr(playbook, "shared_ambient_world_plan", None)
+    if shared_world_plan is None and isinstance(playbook, dict):
+        shared_world_plan = playbook.get("shared_ambient_world_plan")
+    use_shared_goal_review_ambients = bool(
+        isinstance(shared_world_plan, list)
+        and "goal_review" in view_id.lower()
+    )
+
+    is_fk_goal_review = (playbook_type == "freekick" and "goal_review" in view_id.lower() and not use_shared_goal_review_ambients)
+    fk_shooter_px: Optional[Tuple[float, float]] = None
+    fk_corridor_seg: Optional[Tuple[float, float, float, float]] = None
+    if is_fk_goal_review:
+        sh_ent = entities_by_id.get("player_shooter")
+        if sh_ent and isinstance(sh_ent.get("spawn_offset"), dict):
+            fk_shooter_px = (
+                float(sh_ent["spawn_offset"].get("x", ball_sx)),
+                float(sh_ent["spawn_offset"].get("y", ball_sy)),
+            )
+            block_exclusion_zones.append((fk_shooter_px[0], fk_shooter_px[1], 260.0))
+        block_exclusion_zones.append((ball_sx, ball_sy, 240.0))
+        wall_pts = [
+            (float(e["spawn_offset"]["x"]), float(e["spawn_offset"]["y"]))
+            for e in timeline.get("entities", [])
+            if "wall" in str(e.get("entity_id", "")).lower()
+            and isinstance(e.get("spawn_offset"), dict)
+            and "x" in e["spawn_offset"]
+        ]
+        if wall_pts:
+            wc_x = sum(p[0] for p in wall_pts) / len(wall_pts)
+            wc_y = sum(p[1] for p in wall_pts) / len(wall_pts)
+        else:
+            wc_x, wc_y = pitch.logical_to_screen(goal_x, 0.0)
+        ref_sx, ref_sy = fk_shooter_px if fk_shooter_px is not None else (ball_sx, ball_sy)
+        fk_corridor_seg = (ref_sx, ref_sy, wc_x, wc_y)
+        corridor_segments.append(fk_corridor_seg)
+        min_corridor_px = max(min_corridor_px, 200.0)
 
     # ── Pass 1: Platzierung ────────────────────────────────────────────────
     from pipeline.core.tactical_ambient import (
@@ -927,6 +965,35 @@ def inject_ambient_actors(
 
     placed: List[Dict[str, Any]] = []
     placed_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
+    if use_shared_goal_review_ambients:
+        # Uebernehme die exakten Welt-Ambients aus Akt 1 (kein Clamping / Neu-Wuerfeln);
+        # Akteure ausserhalb des goal_review-Bildausschnitts werden sauber gecullt.
+        for item in shared_world_plan:
+            if not isinstance(item, dict) or "lx" not in item or "ly" not in item:
+                continue
+            lx_w, ly_w = float(item["lx"]), float(item["ly"])
+            sx_w, sy_w = pitch.logical_to_screen(lx_w, ly_w)
+            if not (40.0 <= sx_w <= 2520.0 and 620.0 <= sy_w <= 1430.0):
+                continue
+            pid_w = str(item.get("pid") or f"ambient_{len(placed) + 1}")
+            if pid_w in used_player_ids:
+                continue
+            used_player_ids.add(pid_w)
+            placed_world_pts.append((lx_w, ly_w))
+            existing_spawn_positions.append((sx_w, sy_w))
+            placed.append({
+                "slot": dict(item.get("slot") or {}),
+                "role": str(item.get("role") or "defender"),
+                "pid": pid_w,
+                "club": str(item.get("club") or def_club),
+                "kit": str(item.get("kit") or def_kit),
+                "sx": round(float(sx_w), 2),
+                "sy": round(float(sy_w), 2),
+                "pos_l": (round(lx_w, 2), round(ly_w, 2)),
+                "is_line": bool(item.get("is_line", False)),
+            })
+        slots = []
+
     for slot in slots:
         role = slot.get("role", "attacker")
         target_pool = atk_pool if role == "attacker" else def_pool
@@ -972,34 +1039,38 @@ def inject_ambient_actors(
                         except Exception:
                             pass
 
-            # Bei Corner in 2D-Projektion:
-            # - In side_view (ohne Rebound-Mehrfachbögen): hohe Parabel-Flanke (>= 90 px SSOT-Sicherheitskorridor) wahren.
-            #   Bei Corner+Rebound fliegen 4 Luftbögen über dem 5er (2D-Projektion deckt den ganzen 5er ab);
-            #   dort schützen die kanonischen Welt-Bodenkorridore (`world_corridors`), sodass die 5m-Raumdeckung
-            #   in Front & Side 100 % identisch bleibt!
-            # - In front_view: nur direkte Torwart-Linienzone schützen (1145..1420, wsy < 726),
-            #   damit 1 Kurzer-Pfosten-Verteidiger (2.2 m) & 3 Raumdecker auf der 5m-Linie (5.2-5.5 m)
-            #   klar zwischen Kopfball-Zone und Tor stehen können!
-            _cor_arc_ok = None
+            # Bei Corner & Open Play: sowohl Welt-Meter als auch Screen-Pixel-Trennung prüfen!
+            # (Verhindert perspektivisches Aufeinanderkleben mehrerer Box-Spieler in side_view.)
+            _min_screen_px = 52.0 if is_front else 42.0
             has_corner_rebound = bool(unified_plan.get("rebound_l")) if unified_plan else False
-            if playbook_type == "corner":
-                if is_side_view and corridor_segments and not has_corner_rebound:
-                    def _cor_arc_ok(wlx: float, wly: float) -> bool:
-                        wsx, wsy = pitch.logical_to_screen(wlx, wly)
-                        return _min_corridor_dist(wsx, wsy, corridor_segments) >= min_corridor_px
-                elif is_front:
-                    def _cor_arc_ok(wlx: float, wly: float) -> bool:
-                        wsx, wsy = pitch.logical_to_screen(wlx, wly)
-                        return not (1145.0 <= wsx <= 1420.0 and wsy < 726.0)
+
+            def _has_screen_clearance(wsx: float, wsy: float) -> bool:
+                return all(
+                    math.hypot(wsx - ex, wsy - ey) >= _min_screen_px
+                    for ex, ey in existing_spawn_positions
+                )
+
+            def _cor_arc_ok(wlx: float, wly: float) -> bool:
+                wsx, wsy = pitch.logical_to_screen(wlx, wly)
+                if not _has_screen_clearance(wsx, wsy):
+                    return False
+                if playbook_type == "corner":
+                    if is_side_view and corridor_segments and not has_corner_rebound:
+                        if _min_corridor_dist(wsx, wsy, corridor_segments) < min_corridor_px:
+                            return False
+                    elif is_front:
+                        if 1145.0 <= wsx <= 1420.0 and wsy < 726.0:
+                            return False
+                return True
 
             is_chal_slot = bool(slot.get("is_aerial_challenger", False))
-            min_p_chk = (1.28 if is_chal_slot else 1.38) if playbook_type == "corner" else 2.2
-            min_p_res = (1.32 if is_chal_slot else 1.48) if playbook_type == "corner" else 2.5
-            min_c_res = (1.10 if is_chal_slot else 1.48) if playbook_type == "corner" else 2.4
+            min_p_chk = (1.90 if is_chal_slot else 2.05) if playbook_type == "corner" else 2.2
+            min_p_res = (2.00 if is_chal_slot else 2.20) if playbook_type == "corner" else 2.5
+            min_c_res = (1.25 if is_chal_slot else 1.50) if playbook_type == "corner" else 2.4
             slot_min_gd = slot.get("min_goal_dist_m") if playbook_type == "corner" else None
             needs_world_resolve = (
                 any(math.hypot(pos_l[0] - ox, pos_l[1] - oy) < min_p_chk for ox, oy in placed_world_pts)
-                or (_cor_arc_ok is not None and not _cor_arc_ok(pos_l[0], pos_l[1]))
+                or not _cor_arc_ok(pos_l[0], pos_l[1])
             )
             if needs_world_resolve:
                 pos_l = enforce_world_anti_clumping(
@@ -1009,6 +1080,11 @@ def inject_ambient_actors(
                     min_goal_dist_m=slot_min_gd,
                 )
                 safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
+
+            # Harte finale Pixel-Invariante: redundanten Ambient-Slot eher überspringen als stapeln!
+            _min_final_px = 46.0 if is_front else 38.0
+            if any(math.hypot(safe_sx - ex, safe_sy - ey) < _min_final_px for ex, ey in existing_spawn_positions):
+                continue
 
             placed_world_pts.append(pos_l)
             existing_spawn_positions.append((safe_sx, safe_sy))
@@ -1203,6 +1279,20 @@ def inject_ambient_actors(
             pos_l = (round(cur_lx, 2), round(cur_ly, 2))
             safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
 
+        if is_fk_goal_review:
+            too_close_sh = (
+                fk_shooter_px is not None
+                and math.hypot(safe_sx - fk_shooter_px[0], safe_sy - fk_shooter_px[1]) < 220.0
+            )
+            too_close_ball = math.hypot(safe_sx - ball_sx, safe_sy - ball_sy) < 200.0
+            in_fk_corridor = (
+                fk_corridor_seg is not None
+                and _point_to_segment_distance(safe_sx, safe_sy, *fk_corridor_seg)[0] < 160.0
+            )
+            out_of_view = not (60.0 <= safe_sx <= 2500.0 and 660.0 <= safe_sy <= 1400.0)
+            if too_close_sh or too_close_ball or in_fk_corridor or out_of_view:
+                continue
+
         existing_spawn_positions.append((safe_sx, safe_sy))
 
         placed.append({
@@ -1356,6 +1446,19 @@ def inject_ambient_actors(
         for _, c_idx in reb_cands[:2]:
             rebound_press_indices.add(c_idx)
 
+    _hero_cnt_for_end = len(initial_hero_screen_pts)
+    occupied_end_screen_pts: List[Tuple[float, float]] = list(initial_hero_screen_pts) + [
+        (float(p_item["sx"]), float(p_item["sy"])) for p_item in placed
+    ]
+    _min_end_px = 46.0 if is_front else 38.0
+
+    def _end_collision(tx_chk: float, ty_chk: float, self_idx: int) -> bool:
+        skip_slot = _hero_cnt_for_end + self_idx
+        return any(
+            k != skip_slot and math.hypot(tx_chk - ox, ty_chk - oy) < _min_end_px
+            for k, (ox, oy) in enumerate(occupied_end_screen_pts)
+        )
+
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
         seed = f"{slot.get('slot_id', idx)}|{p['pid']}"
@@ -1439,6 +1542,8 @@ def inject_ambient_actors(
             jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
             dist_px = math.hypot(jdx, jdy)
             if not prefer_fast_run and dist_px < 42.0:
+                return False
+            if playbook_type == "corner" and _end_collision(tx_s, ty_s, idx):
                 return False
 
             move_view = resolve_actor_view_from_vectors(
@@ -1600,7 +1705,10 @@ def inject_ambient_actors(
                         thx, thy = pitch.logical_to_screen(tgt_h[0], tgt_h[1])
                         cdx = round(max(-34.0, min(34.0, thx - p["sx"])), 2)
                         cdy = round(max(-22.0, min(22.0, thy - p["sy"])), 2)
-                        trk.pos_l = tgt_h
+                        if playbook_type == "corner" and _end_collision(p["sx"] + cdx, p["sy"] + cdy, idx):
+                            cdx, cdy = 0.0, 0.0
+                        else:
+                            trk.pos_l = tgt_h
                     trk.view = chal_view
                     trk._append("header", dur_chal, chal_view, dx=cdx, dy=cdy, loop=False, start_frame=4)
                 else:
@@ -1644,7 +1752,10 @@ def inject_ambient_actors(
                     jdy = round(max(-j_cap_y, min(j_cap_y, ty_j - p["sy"])), 2)
                     if is_front and (p["sy"] + jdy < 726.0):
                         jdy = max(0.0, 726.0 - p["sy"])
-                    trk.pos_l = tgt_l_j
+                    if _end_collision(p["sx"] + jdx, p["sy"] + jdy, idx):
+                        jdx, jdy = 0.0, 0.0
+                    else:
+                        trk.pos_l = tgt_l_j
                     trk.view = jock_view
                     trk._append(
                         "jockey_defend",
@@ -1746,6 +1857,7 @@ def inject_ambient_actors(
             trk.finish("idle", t_react_goal, total_duration, look_target=ball_l)
 
         # Z-Index & Tiefe
+        occupied_end_screen_pts[_hero_cnt_for_end + idx] = (round(p["sx"] + trk.off[0], 2), round(p["sy"] + trk.off[1], 2))
         safe_sx, safe_sy = p["sx"], p["sy"]
         scale_mul = get_player_scale(safe_sy, bg_ctx)
         if is_side_view:
@@ -1768,5 +1880,19 @@ def inject_ambient_actors(
             "is_ambient": True,
             "actions": trk.actions,
         })
+
+    timeline["ambient_world_plan"] = [
+        {
+            "pid": str(p["pid"]),
+            "club": str(p["club"]),
+            "kit": str(p["kit"]),
+            "role": str(p["role"]),
+            "lx": float(p["pos_l"][0]),
+            "ly": float(p["pos_l"][1]),
+            "is_line": bool(p["is_line"]),
+            "slot": dict(p.get("slot") or {}),
+        }
+        for p in placed
+    ]
 
     return timeline

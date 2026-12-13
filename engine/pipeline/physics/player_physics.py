@@ -117,26 +117,38 @@ def get_player_scale(
 
     # Dynamic depth perspective scale based on y_ground
     depth_scale = 1.0
-    if include_depth_projection:
-        proj = bg_ctx.get("player_projection")
-        if not proj:
-            def_proj = _PLAYER_DEFAULTS.get("default_projection", {})
-            proj_key = "front_view" if is_front else "side_view"
-            proj = def_proj.get(proj_key)
+    if include_depth_projection and y_ground is not None:
+        used_3d_cam = False
+        if norm_view in ("front_view", "goal_review"):
+            try:
+                from pipeline.core.pitch import get_camera_px_per_meter_at_screen_y, PLAYER_SCALE_PER_PPM
+                ppm = get_camera_px_per_meter_at_screen_y(norm_view, float(y_ground))
+                if ppm is not None and ppm > 1.0:
+                    depth_scale = max(0.12, min(1.80, float(ppm) * PLAYER_SCALE_PER_PPM))
+                    used_3d_cam = True
+            except Exception:
+                used_3d_cam = False
 
-        if proj and y_ground is not None:
-            y_far = float(proj.get("y_far", 944.0 if not is_front else 707.0))
-            y_near = float(proj.get("y_near", 1317.0 if not is_front else 1296.0))
-            scale_far = float(proj.get("scale_far", 0.1778 if not is_front else 0.2489))
-            scale_near = float(proj.get("scale_near", 0.2844 if not is_front else 0.4587))
+        if not used_3d_cam:
+            proj = bg_ctx.get("player_projection")
+            if not proj:
+                def_proj = _PLAYER_DEFAULTS.get("default_projection", {})
+                proj_key = "front_view" if is_front else "side_view"
+                proj = def_proj.get(proj_key)
 
-            if y_ground <= y_far:
-                depth_scale = scale_far
-            elif y_ground >= y_near:
-                depth_scale = scale_near
-            else:
-                p = (y_ground - y_far) / max(1e-5, y_near - y_far)
-                depth_scale = scale_far + p * (scale_near - scale_far)
+            if proj:
+                y_far = float(proj.get("y_far", 944.0 if not is_front else 707.0))
+                y_near = float(proj.get("y_near", 1317.0 if not is_front else 1296.0))
+                scale_far = float(proj.get("scale_far", 0.1778 if not is_front else 0.2489))
+                scale_near = float(proj.get("scale_near", 0.2844 if not is_front else 0.4587))
+
+                if y_ground <= y_far:
+                    depth_scale = scale_far
+                elif y_ground >= y_near and not proj.get("unclamped_near"):
+                    depth_scale = scale_near
+                else:
+                    p = (y_ground - y_far) / max(1e-5, y_near - y_far)
+                    depth_scale = max(0.12, min(1.80, scale_far + p * (scale_near - scale_far)))
         
     return round(base_scale * global_scale * cfg_scale * height_factor * depth_scale, 4)
 

@@ -1326,6 +1326,8 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
         "target_side": bt["target_side"],
         "is_away": is_away_goal,
         "is_front": is_front,
+        "gk_fake_side_step": getattr(playbook, "gk_fake_side_step", True),
+        "gk_speculate_side": getattr(playbook, "gk_speculate_side", "auto"),
         "gk_view": gk_view_val,
         "force_correct": True,
         "is_goal": is_goal,

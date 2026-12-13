@@ -14,7 +14,7 @@ def get_prop_base_scale(render_defaults: Dict[str, Any], bg_ctx: Dict[str, Any])
     view_id = bg_ctx.get("view_id", "")
     normalized_view = normalize_view_id(str(view_id))
     
-    if normalized_view == "front_view" and "scale_mul_front" in render_defaults:
+    if normalized_view in ("front_view", "goal_review") and "scale_mul_front" in render_defaults:
         base_scale = float(render_defaults["scale_mul_front"])
     
     return base_scale

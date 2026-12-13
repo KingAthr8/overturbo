@@ -5,6 +5,108 @@ from pathlib import Path
 
 from .common import require, normalize_view_id
 
+_CAMERAS_CFG_CACHE: dict | None = None
+_PPM_CACHE: dict[str, tuple] = {}
+PLAYER_SCALE_PER_PPM = 0.004805
+PROP_SCALE_PER_PPM = PLAYER_SCALE_PER_PPM * (0.210 / 0.284)
+
+
+def _load_cameras_config() -> dict:
+    """Cached loader for config/cameras.json (Blender 3D camera SSOT)."""
+    global _CAMERAS_CFG_CACHE
+    if _CAMERAS_CFG_CACHE is not None:
+        return _CAMERAS_CFG_CACHE
+    cfg_path = Path(__file__).resolve().parents[3] / "config" / "cameras.json"
+    if cfg_path.is_file():
+        try:
+            _CAMERAS_CFG_CACHE = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            return _CAMERAS_CFG_CACHE
+        except Exception:
+            pass
+    _CAMERAS_CFG_CACHE = {}
+    return _CAMERAS_CFG_CACHE
+
+
+def get_camera_px_per_meter_at_screen_y(view_id: str, y_ground: float) -> float | None:
+    """
+    Returns exact perspective px/m at screen ground depth `y_ground` for 3D camera views
+    (`front_view`, `goal_review`), unclamped behind the 16m line.
+    """
+    norm_v = normalize_view_id(view_id)
+    if norm_v not in ("front_view", "goal_review"):
+        return None
+    if norm_v not in _PPM_CACHE:
+        cams = _load_cameras_config()
+        cam_cfg = (cams.get("cameras") or {}).get(norm_v)
+        if not cam_cfg or "mvp_world_to_clip" not in cam_cfg:
+            _PPM_CACHE[norm_v] = None
+        else:
+            mvp = np.asarray(cam_cfg["mvp_world_to_clip"], dtype=np.float64)
+            mvp_inv = np.linalg.inv(mvp)
+            res = cam_cfg.get("resolution") or [2560, 1440]
+            _PPM_CACHE[norm_v] = (mvp, mvp_inv, float(res[0]), float(res[1]))
+    entry = _PPM_CACHE[norm_v]
+    if entry is None:
+        return None
+    mvp, mvp_inv, W, H = entry
+    # Sample center column (sx = W * 0.5, sy = y_ground) on ground plane z = 0.0
+    x_ndc = 0.0
+    y_ndc = 1.0 - (float(y_ground) / max(1.0, H)) * 2.0
+    p0_h = mvp_inv @ np.array([x_ndc, y_ndc, -1.0, 1.0], dtype=np.float64)
+    p1_h = mvp_inv @ np.array([x_ndc, y_ndc, 1.0, 1.0], dtype=np.float64)
+    if abs(p0_h[3]) < 1e-9 or abs(p1_h[3]) < 1e-9:
+        return None
+    p0 = p0_h[:3] / p0_h[3]
+    p1 = p1_h[:3] / p1_h[3]
+    dz = p1[2] - p0[2]
+    if abs(dz) < 1e-9:
+        return None
+    t = -p0[2] / dz
+    hit = p0 + t * (p1 - p0)
+    lx, ly = float(hit[0]), float(hit[1])
+    c0 = mvp @ np.array([lx, ly, 0.0, 1.0], dtype=np.float64)
+    c1 = mvp @ np.array([lx, ly, 1.0, 1.0], dtype=np.float64)
+    if abs(c0[3]) < 1e-9 or abs(c1[3]) < 1e-9:
+        return None
+    sx0 = (c0[0] / c0[3] + 1.0) * 0.5 * W
+    sy0 = (1.0 - c0[1] / c0[3]) * 0.5 * H
+    sx1 = (c1[0] / c1[3] + 1.0) * 0.5 * W
+    sy1 = (1.0 - c1[1] / c1[3]) * 0.5 * H
+    return float(np.hypot(sx1 - sx0, sy1 - sy0))
+
+
+def get_3d_camera_projection_cfg(view_id: str, is_prop: bool = False) -> dict | None:
+    """
+    Returns calibrated linear `scale_from_y` configuration spanning goal line -> canvas bottom (1440 px)
+    with `unclamped_near=True` so FFmpeg and Python agree 100% beyond the 16m line.
+    """
+    norm_v = normalize_view_id(view_id)
+    if norm_v not in ("front_view", "goal_review"):
+        return None
+    cams = _load_cameras_config()
+    cam_cfg = (cams.get("cameras") or {}).get(norm_v)
+    if not cam_cfg or "mvp_world_to_clip" not in cam_cfg:
+        return None
+    mvp = np.asarray(cam_cfg["mvp_world_to_clip"], dtype=np.float64)
+    res = cam_cfg.get("resolution") or [2560, 1440]
+    W, H = float(res[0]), float(res[1])
+    c_gl = mvp @ np.array([-52.5, 0.0, 0.0, 1.0], dtype=np.float64)
+    y_far = float((1.0 - c_gl[1] / c_gl[3]) * 0.5 * H) if abs(c_gl[3]) > 1e-9 else 707.0
+    y_near = H
+    ppm_far = get_camera_px_per_meter_at_screen_y(norm_v, y_far)
+    ppm_near = get_camera_px_per_meter_at_screen_y(norm_v, y_near)
+    if not ppm_far or not ppm_near:
+        return None
+    factor = PROP_SCALE_PER_PPM if is_prop else PLAYER_SCALE_PER_PPM
+    return {
+        "y_far": round(y_far, 2),
+        "y_near": round(y_near, 2),
+        "scale_far": round(ppm_far * factor, 4),
+        "scale_near": round(ppm_near * factor, 4),
+        "unclamped_near": True,
+    }
+
+
 class Pitch:
     """
     Handles the conversion between logical pitch coordinates (in meters) and
@@ -45,10 +147,22 @@ class Pitch:
             or "away" in str(bg_ctx.get("view_id", "")).lower()
         )
         self.goal_side = "away" if self.is_away else "home"
-        self.is_front = "goal_front" in self.view_id or "front_view" in self.view_id or "goal_view" in self.view_id
+        self.is_front = (
+            "goal_front" in self.view_id
+            or "front_view" in self.view_id
+            or "goal_view" in self.view_id
+            or "goal_review" in self.view_id
+        )
 
-        targets_cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
-        if targets_cfg_path.exists():
+        if "goal_review" in self.view_id and isinstance(bg_ctx.get("anchors"), dict):
+            # SSOT: goal_review nutzt seine eigenen kalibrierten Anker direkt aus assets/backgrounds/goal_review/anchors.json
+            self.goal_targets = {}
+            for k, v in bg_ctx["anchors"].items():
+                if isinstance(v, dict) and "x" in v and "y" in v:
+                    self.goal_targets[k] = v
+                    self.goal_targets[k.replace(" ", "_")] = v
+        elif (Path(__file__).resolve().parents[3] / "config" / "goal_targets.json").exists():
+            targets_cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
             with open(targets_cfg_path, "r", encoding="utf-8") as f:
                 raw_gt = json.load(f)
             if self.is_front:
@@ -91,13 +205,25 @@ class Pitch:
         else:
             self.goal_targets = {}
 
+        self.use_3d_camera = False
+        self.camera_cfg = None
+        self._mvp = None
+        self._mvp_inv = None
+        self._cam_w = float((self.canvas or {}).get("w", 2560.0))
+        self._cam_h = float((self.canvas or {}).get("h", 1440.0))
+        self.goal_mesh = None
+
         self._prepare_transform()
 
     def _prepare_transform(self):
-        """Pre-calculates the Homography matrix using cv2 based on SSOT anchor mappings."""
+        """Pre-calculates 3D Blender camera projection (front_view/goal_review) or Homography (side_view)."""
         normalized_view = normalize_view_id(self.view_id)
         
-        self.is_front = "goal_front" in normalized_view or "front_view" in normalized_view
+        self.is_front = (
+            "goal_front" in normalized_view
+            or "front_view" in normalized_view
+            or "goal_review" in normalized_view
+        )
         
         # Determine if we attack the negative x goal (default Home)
         self.is_away = (
@@ -105,6 +231,20 @@ class Pitch:
             or self.bg_ctx.get("goal_side") == "away"
             or "away" in str(self.bg_ctx.get("view_id", "")).lower()
         )
+
+        # 3D Blender Camera SSOT for front_view & goal_review (side_view stays on its working homography)
+        if normalized_view in ("front_view", "goal_review"):
+            cams_cfg = _load_cameras_config()
+            cam_entry = (cams_cfg.get("cameras") or {}).get(normalized_view)
+            if cam_entry and "mvp_world_to_clip" in cam_entry:
+                self.camera_cfg = cam_entry
+                self._mvp = np.asarray(cam_entry["mvp_world_to_clip"], dtype=np.float64)
+                self._mvp_inv = np.linalg.inv(self._mvp)
+                res = cam_entry.get("resolution") or [2560, 1440]
+                self._cam_w = float(res[0])
+                self._cam_h = float(res[1])
+                self.goal_mesh = ((cams_cfg.get("field_geometry") or {}).get("goal_meshes") or {}).get("goal_2")
+                self.use_3d_camera = True
 
         config_path = Path(__file__).resolve().parents[3] / "config" / "pitch_anchors.json"
         with open(config_path, "r", encoding="utf-8") as f:
@@ -192,7 +332,26 @@ class Pitch:
 
             self.matrix, _ = cv2.findHomography(src, dst)
         else:
-            # Front View Mapping (Dynamisch basierend auf Blickrichtung & 3D Pitch Anchors)
+            # Front View / Goal Review Mapping (Dynamisch basierend auf Blickrichtung & 3D Pitch Anchors)
+            if normalized_view == "goal_review" and isinstance(self.bg_ctx.get("anchors"), dict):
+                gr_a = self.bg_ctx["anchors"]
+                gr_keys = [
+                    ("left_post_goalline", [-52.5, 3.66]),
+                    ("right_post_goalline", [-52.5, -3.66]),
+                    ("5m_left", [-47.0, 9.16]),
+                    ("5m_right", [-47.0, -9.16]),
+                    ("5m_mid", [-47.0, 0.0]),
+                    ("11m", [-41.5, 0.0]),
+                    ("16m_mid", [-36.0, 0.0]),
+                ]
+                gr_avail = [(k, pt) for k, pt in gr_keys if isinstance(gr_a.get(k), dict) and "x" in gr_a[k]]
+                if len(gr_avail) >= 4:
+                    src = np.array([pt for _, pt in gr_avail], dtype=np.float32)
+                    dst = np.array([[float(gr_a[k]["x"]), float(gr_a[k]["y"])] for k, _ in gr_avail], dtype=np.float32)
+                    self.matrix, _ = cv2.findHomography(src, dst)
+                    self.inv_matrix = np.linalg.inv(self.matrix)
+                    return
+
             view_cfg = anchors_data.get("front_view", {}).get("anchors", {})
 
             ground_keys = [
@@ -226,19 +385,61 @@ class Pitch:
 
         self.inv_matrix = np.linalg.inv(self.matrix)
 
-    def logical_to_screen(self, lx: float, ly: float) -> tuple[float, float]:
+    def project_world_to_screen(self, lx: float, ly: float, z: float = 0.0) -> tuple[float, float, float]:
         """
-        Converts logical pitch coordinates (meters) to screen pixel coordinates using exact homography.
+        Projects 3D world pitch coordinates `(lx, ly, z)` in meters to screen pixel `(sx, sy, px_per_meter)`.
+        Uses Blender 3D camera matrices when `use_3d_camera` is active (`front_view`, `goal_review`).
         """
+        if self.use_3d_camera and self._mvp is not None:
+            c0 = self._mvp @ np.array([float(lx), float(ly), float(z), 1.0], dtype=np.float64)
+            w0 = float(c0[3])
+            if abs(w0) < 1e-9:
+                w0 = 1e-9 if w0 >= 0.0 else -1e-9
+            sx0 = (float(c0[0]) / w0 + 1.0) * 0.5 * self._cam_w
+            sy0 = (1.0 - float(c0[1]) / w0) * 0.5 * self._cam_h
+
+            c1 = self._mvp @ np.array([float(lx), float(ly), float(z) + 1.0, 1.0], dtype=np.float64)
+            w1 = float(c1[3])
+            if abs(w1) < 1e-9:
+                w1 = 1e-9 if w1 >= 0.0 else -1e-9
+            sx1 = (float(c1[0]) / w1 + 1.0) * 0.5 * self._cam_w
+            sy1 = (1.0 - float(c1[1]) / w1) * 0.5 * self._cam_h
+            ppm = float(np.hypot(sx1 - sx0, sy1 - sy0))
+            return float(sx0), float(sy0), ppm
+
         pt = np.array([[[lx, ly]]], dtype=np.float32)
         out = cv2.perspectiveTransform(pt, self.matrix)
-        
+        sx, sy = float(out[0][0][0]), float(out[0][0][1])
+        return sx, sy, 20.0
+
+    def logical_to_screen(self, lx: float, ly: float) -> tuple[float, float]:
+        """
+        Converts logical pitch coordinates (meters, z=0) to screen pixel coordinates.
+        """
+        if self.use_3d_camera and self._mvp is not None:
+            sx, sy, _ = self.project_world_to_screen(lx, ly, 0.0)
+            return sx, sy
+        pt = np.array([[[lx, ly]]], dtype=np.float32)
+        out = cv2.perspectiveTransform(pt, self.matrix)
         return float(out[0][0][0]), float(out[0][0][1])
 
     def screen_to_logical(self, sx: float, sy: float) -> tuple[float, float]:
         """
-        Converts screen pixel coordinates (sx, sy) back to logical pitch coordinates (meters) using inverse homography.
+        Converts screen pixel coordinates (sx, sy) back to logical pitch coordinates (meters) at z=0.0.
         """
+        if self.use_3d_camera and self._mvp_inv is not None:
+            x_ndc = (float(sx) / max(1.0, self._cam_w)) * 2.0 - 1.0
+            y_ndc = 1.0 - (float(sy) / max(1.0, self._cam_h)) * 2.0
+            p0_h = self._mvp_inv @ np.array([x_ndc, y_ndc, -1.0, 1.0], dtype=np.float64)
+            p1_h = self._mvp_inv @ np.array([x_ndc, y_ndc, 1.0, 1.0], dtype=np.float64)
+            if abs(p0_h[3]) > 1e-9 and abs(p1_h[3]) > 1e-9:
+                p0 = p0_h[:3] / p0_h[3]
+                p1 = p1_h[:3] / p1_h[3]
+                dz = float(p1[2] - p0[2])
+                if abs(dz) > 1e-9:
+                    t = -float(p0[2]) / dz
+                    hit = p0 + t * (p1 - p0)
+                    return float(hit[0]), float(hit[1])
         pt = np.array([[[sx, sy]]], dtype=np.float32)
         out = cv2.perspectiveTransform(pt, self.inv_matrix)
         return float(out[0][0][0]), float(out[0][0][1])
@@ -312,7 +513,7 @@ def transform_point_between_views(
     # 2. Chirality invariance (attacker-relative parity):
     # Only views where the attacked goal is on the positive X half (side_view:away)
     # have their goal/pitch axes inverted relative to views where the goal is on the negative X half
-    # (side_view:home, front_view:home, front_view:away).
+    # (side_view:home, front_view:home, front_view:away, goal_review).
     is_from_pos_x = (from_v == "side_view" and from_gs == "away")
     is_to_pos_x = (to_v == "side_view" and to_gs == "away")
     reflect = (is_from_pos_x != is_to_pos_x)
@@ -326,6 +527,23 @@ def transform_point_between_views(
     # 3. Logical to screen in to_view
     to_sx, to_sy = pitch_to.logical_to_screen(to_lx, to_ly)
     return round(float(to_sx), 2), round(float(to_sy), 2)
+
+
+def transform_logical_point_between_views(
+    lx: float,
+    ly: float,
+    from_view: str,
+    from_goal_side: str,
+    to_view: str,
+    to_goal_side: str,
+    paths_cfg: dict = None,
+) -> tuple[float, float]:
+    """Transforms logical pitch coordinates between goal_sides without double-flipping front_view <-> side_view."""
+    from_gs = "away" if str(from_goal_side).lower() == "away" else "home"
+    to_gs = "away" if str(to_goal_side).lower() == "away" else "home"
+    if from_gs != to_gs:
+        return round(-float(lx), 2), round(-float(ly), 2)
+    return round(float(lx), 2), round(float(ly), 2)
 
 
 def transform_cam_between_views(
@@ -458,6 +676,50 @@ def transform_cam_between_views(
     return to_map.get(rel_dir, cam_view)
 
 
+VIRTUAL_VIEW_MODES = {
+    "front_to_closeup_to_goal_replay",
+    "front_to_side_celeb",
+    "front_to_closeup_celeb",
+    "deadball_director_cut",
+    "side_to_front_replay",
+    "all",
+}
+PHYSICAL_VIEW_IDS = {"front_view", "side_view", "goal_review", "side_closeup"}
+
+
+def resolve_physical_source_view(playbook_data: dict) -> str:
+    """
+    Ermittelt die echte physische Quell-View der gespeicherten Playbook-Koordinaten.
+    Verhindert, dass virtuelle UI-Schnitt-Modi (z. B. `front_to_closeup_to_goal_replay`)
+    als Ordnername in `get_pitch_for_view(from_v)` landen.
+    """
+    if not isinstance(playbook_data, dict):
+        return "front_view"
+
+    for key in ("source_view", "coordinate_view"):
+        raw = playbook_data.get(key)
+        if isinstance(raw, str) and raw.strip():
+            norm = normalize_view_id(raw)
+            if norm not in VIRTUAL_VIEW_MODES and norm in PHYSICAL_VIEW_IDS:
+                return norm
+
+    candidates = [
+        playbook_data.get("view_id"),
+        playbook_data.get("view"),
+        (playbook_data.get("camera") or {}).get("view") if isinstance(playbook_data.get("camera"), dict) else None,
+    ]
+    for raw in candidates:
+        if isinstance(raw, str) and raw.strip():
+            norm = normalize_view_id(raw)
+            if norm not in VIRTUAL_VIEW_MODES and norm in PHYSICAL_VIEW_IDS:
+                return norm
+
+    pb_type = str(playbook_data.get("playbook_type") or playbook_data.get("type") or "").strip().lower()
+    if pb_type in ("corner", "open_play"):
+        return "side_view"
+    return "front_view"
+
+
 def transform_playbook_between_views(
     playbook_data: dict,
     to_view: str,
@@ -470,7 +732,7 @@ def transform_playbook_between_views(
     """
     import copy
     pb = copy.deepcopy(playbook_data)
-    from_view = pb.get("view_id") or pb.get("view", "front_view")
+    from_view = resolve_physical_source_view(pb)
     from_goal_side = pb.get("goal_side") or ("away" if pb.get("is_away_goal") else "home")
     to_v = normalize_view_id(to_view)
     to_gs = "away" if str(to_goal_side).lower() == "away" else "home"
@@ -479,6 +741,11 @@ def transform_playbook_between_views(
     pb["view_id"] = to_v
     pb["goal_side"] = to_gs
     pb["is_away_goal"] = (to_gs == "away")
+    if isinstance(pb.get("camera"), dict):
+        pb["camera"]["view"] = to_v
+
+    if from_view == to_v and from_goal_side == to_gs:
+        return pb
 
     # 1. Deadball click coordinates
     if "click_x" in pb and "click_y" in pb:
@@ -602,7 +869,7 @@ def transform_playbook_between_views(
         for step in pb["steps"]:
             if not isinstance(step, dict):
                 continue
-            for pos_key in ("target_pos", "pass_target", "spawn_pos", "pos"):
+            for pos_key in ("start_pos", "target_pos", "pass_target", "spawn_pos", "receiver_start_pos", "pos"):
                 if pos_key in step:
                     p = step[pos_key]
                     if isinstance(p, dict) and "x" in p and "y" in p:
@@ -610,6 +877,11 @@ def transform_playbook_between_views(
                             p["x"], p["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
                         )
                         step[pos_key] = {"x": nx, "y": ny}
+                    elif isinstance(p, (list, tuple)) and len(p) >= 2:
+                        nx, ny = transform_logical_point_between_views(
+                            p[0], p[1], from_view, from_goal_side, to_v, to_gs, paths_cfg
+                        )
+                        step[pos_key] = [nx, ny]
             if "view" in step:
                 step["view"] = transform_cam_between_views(
                     step["view"], from_view, from_goal_side, to_v, to_gs

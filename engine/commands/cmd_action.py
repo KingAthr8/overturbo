@@ -364,6 +364,10 @@ def _apply_kit_materials(
         apply_material_image_fn(scene_cfg, "MAT_number", os.path.join(assets_root, "empty.png"), debug=debug)
     elif player_number is not None:
         number_path = os.path.join(assets_root, "numbers", num_col_name, f"{player_number}.png")
+        if not os.path.isfile(number_path):
+            raise FileNotFoundError(
+                f"Fehlende Rueckennummer-Textur fuer club='{club_id}' number='{player_number}': {number_path}"
+            )
         apply_material_image_fn(scene_cfg, "MAT_number", number_path, debug=debug)
 
 

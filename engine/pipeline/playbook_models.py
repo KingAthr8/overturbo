@@ -197,6 +197,9 @@ class FinessePlaybook(BaseModel):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
+    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
+    shared_shot_target_world: Optional[List[float]] = None
+    shared_shot_seed: Optional[str] = None
 
 class FreekickCast(BaseModel):
     shooter: str
@@ -255,6 +258,8 @@ class FreekickPlaybook(BaseModel):
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     match_context: Union[MatchContext, None] = None
     cast: FreekickCast
+    attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
+    run_mode: Literal["test_mode", "competitive_mode"] = "competitive_mode"
     is_goal: bool = True
     is_away_goal: bool = False
     goal_side: Literal["home", "away"] = "home"
@@ -281,6 +286,11 @@ class FreekickPlaybook(BaseModel):
     commentary_volume: float = 0.85
     wall_jump: bool = True
     gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "block"
+    gk_fake_side_step: bool = True
+    gk_speculate_side: Literal["auto", "left", "right", "opposite"] = "auto"
+    shot_speed_factor: float = 1.0
+    ingest_warnings: List[str] = Field(default_factory=list)
+    shot_metrics: Optional[Dict[str, Any]] = None
     gk_dive: Literal["auto", "left", "right", "left_high", "right_high", "hoch_links", "hoch_rechts", "unten_links", "unten_rechts", "high_left", "high_right", "low_left", "low_right", "correct", "idle", "middle", "middle_high"] = "auto"
     # ── Teams & Kits ────────────────────────────────────────────────────────────────────────
     home_team: str = "werder_bremen"
@@ -317,6 +327,9 @@ class FreekickPlaybook(BaseModel):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
+    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
+    shared_shot_target_world: Optional[List[float]] = None
+    shared_shot_seed: Optional[str] = None
 
 
 class PenaltyCast(BaseModel):
@@ -346,6 +359,8 @@ class PenaltyPlaybook(BaseModel):
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     match_context: Union[MatchContext, None] = None
     cast: PenaltyCast
+    attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
+    run_mode: Literal["test_mode", "competitive_mode"] = "competitive_mode"
     is_goal: bool = True
     is_away_goal: bool = False
     goal_side: Literal["home", "away"] = "home"
@@ -355,6 +370,11 @@ class PenaltyPlaybook(BaseModel):
     preview_png: bool = False
     preview_sec: float = 0.0
     gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "block"
+    gk_fake_side_step: bool = True
+    gk_speculate_side: Literal["auto", "left", "right", "opposite"] = "auto"
+    shot_speed_factor: float = 1.0
+    ingest_warnings: List[str] = Field(default_factory=list)
+    shot_metrics: Optional[Dict[str, Any]] = None
     audio: Optional[AudioConfig] = None
     audio_enabled: bool = True
     ambient_volume: float = 0.22
@@ -422,6 +442,9 @@ class PenaltyPlaybook(BaseModel):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
+    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
+    shared_shot_target_world: Optional[List[float]] = None
+    shared_shot_seed: Optional[str] = None
 
 class GoalCelebrationCast(BaseModel):
     player: str
@@ -518,6 +541,8 @@ class CornerPlaybook(BaseModel):
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     match_context: Union[MatchContext, None] = None
     cast: CornerCast
+    attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
+    run_mode: Literal["test_mode", "competitive_mode"] = "competitive_mode"
     delivery_type: Literal["cross", "short"] = "cross"
     short_variant: Literal["short_cross", "short_cut_inside", "short_edge_layoff"] = "short_cross"
     short_action: Optional[str] = "cross"
@@ -572,6 +597,11 @@ class CornerPlaybook(BaseModel):
     target: str = "goal_left_corner"
     is_goal: bool = True
     gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "catch"
+    gk_fake_side_step: bool = True
+    gk_speculate_side: Literal["auto", "left", "right", "opposite"] = "auto"
+    shot_speed_factor: float = 1.0
+    ingest_warnings: List[str] = Field(default_factory=list)
+    shot_metrics: Optional[Dict[str, Any]] = None
     zoom_multiplier: float = 1.0
     player_scale: float = 1.0
     preview_png: bool = False
@@ -626,6 +656,9 @@ class CornerPlaybook(BaseModel):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
+    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
+    shared_shot_target_world: Optional[List[float]] = None
+    shared_shot_seed: Optional[str] = None
 
 class OpenPlayCast(BaseModel):
     passer: str = "weiser"
@@ -783,6 +816,8 @@ class OpenPlayPlaybook(BaseModel):
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
     match_context: Union[MatchContext, None] = None
     cast: OpenPlayCast = Field(default_factory=OpenPlayCast)
+    attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
+    run_mode: Literal["test_mode", "competitive_mode"] = "competitive_mode"
     is_goal: bool = True
     audio: Optional[AudioConfig] = None
     audio_enabled: bool = True
@@ -816,6 +851,11 @@ class OpenPlayPlaybook(BaseModel):
     # 4 Modular Building Blocks (Legacy Kompatibilität)
     passer_setup: Literal["flank_cross", "through_ball", "square_pass", "cutback", "solo_dribble", "wing_cross_left", "wing_cross_right", "none"] = "flank_cross"
     gk_behavior: Optional[Literal["stay_on_line", "rush_out", "catch", "block", "claim_cross"]] = "stay_on_line"
+    gk_fake_side_step: bool = True
+    gk_speculate_side: Literal["auto", "left", "right", "opposite"] = "auto"
+    shot_speed_factor: float = 1.0
+    ingest_warnings: List[str] = Field(default_factory=list)
+    shot_metrics: Optional[Dict[str, Any]] = None
     shot_modifier: Optional[str] = "none"
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     striker_run: Literal["cut_inside", "run_into_box", "finesse_spin", "header_run", "stand_hold"] = "run_into_box"
@@ -894,6 +934,9 @@ class OpenPlayPlaybook(BaseModel):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
     play_pattern: Optional[str] = None
+    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
+    shared_shot_target_world: Optional[List[float]] = None
+    shared_shot_seed: Optional[str] = None
 
 
 def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:

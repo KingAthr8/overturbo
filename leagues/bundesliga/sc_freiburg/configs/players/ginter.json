@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 28,
   "height_cm": 191,
-  "body_type": "standard",
+  "body_type": "slim",
   "preferred_foot": "right",
   "strong_foot": "right",
   "face_texture": "leagues/bundesliga/sc_freiburg/assets/heads/ginter.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#E1B69A"
   },
   "hair": {
-    "type": "short_3",
+    "type": "quiff_1",
     "tint_hex": "#3E322A"
   },
   "gloves": {
@@ -25,5 +25,8 @@
   },
   "shoes": {
     "tint_hex": "#000000"
-  }
+  },
+  "render_tier": "core_15",
+  "boot_color": "classic_black",
+  "face_archetype": "arch_06"
 }

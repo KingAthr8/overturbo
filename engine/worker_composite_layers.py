@@ -1310,6 +1310,20 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         or ""
     ).strip() or None
 
+    if view_name == "goal_review" and view_dir.is_dir():
+        # SSOT goal_review Hintergrund-Stack: tinted_crowd (hinten) -> pitch (vorne)
+        try:
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from pipeline.core.goal_review_assets import build_tinted_crowd_for_club
+            tinted_crowd_path = build_tinted_crowd_for_club(home_club or "neutral", project_root=proj_root)
+            pitch_png_path = view_dir / "pitch.png"
+            gr_bg: List[Path] = [tinted_crowd_path]
+            if pitch_png_path.is_file():
+                gr_bg.append(pitch_png_path)
+            bg_files = gr_bg
+        except Exception as _gr_err:
+            print(f"[WARN] goal_review Crowd-Tint fehlgeschlagen ({_gr_err}), nutze Fallback-Layer.", flush=True)
+
     stadium_mode = str(job.get("stadium_mode") or ("loop" if job.get("stadium_loop") else "static")).strip().lower()
     wants_loop_requested = (stadium_mode == "loop" or bool(job.get("stadium_loop", False))) and not preview_png
 
@@ -1487,15 +1501,24 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         meta = _resolve_layer_scale_and_flags(L, png, is_loop, duration, preview_png)
         meta["test_path"] = test
 
-        # Frustum-Culling & Tail-Visibility-Clipping (spart WebP-Decodes ausserhalb der Kamera + 250px Marge)
+        # Frustum-Culling & Tail-Visibility-Clipping (spart WebP-Decodes & FFmpeg-Inputs ausserhalb der Kamera)
         if cam_cfg and not preview_png:
             vis_win = _compute_layer_camera_visibility(
-                L, meta, cam_cfg, w, h, duration, fps, margin_px=250.0
+                L, meta, cam_cfg, w, h, duration, fps, margin_px=120.0
             )
             if vis_win is None:
                 culled_layers += 1
                 continue
             meta["te"] = min(meta["te"], vis_win[1])
+
+        # FFmpeg WebP Decoder Guard: VP8X + ALPH(0x01) WebPs via Pillow verlustfrei in lokalen
+        # PNG-Cache konvertieren, um `[dec:webp] Invalid data` / Exit-Code 69 sicher zu verhindern.
+        if png.lower().endswith(".webp"):
+            sys.path.insert(0, str(Path(__file__).resolve().parent))
+            from pipeline.core.webp_compat import ensure_ffmpeg_safe_sprite_path
+            png = ensure_ffmpeg_safe_sprite_path(png, start, proj_root)
+            test = png.replace("%04d", f"{start:04d}") if "%04d" in png else png
+            meta["test_path"] = test
 
         # --- Echter Layer Input (Single-Decode: Schatten zweigt via split=2 ab!) ---
         L["input_idx"] = _append_layer_input_args(
@@ -1601,13 +1624,13 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             flip_clean = "hflip," if L.get("flip_x") else ""
             fg.append(
                 f"[{idx}:v]{sc_part}{flip_clean}format={sprite_pix_fmt},"
-                f"loop=loop=-1:size=512:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}{fade_part}"
+                f"loop=loop=-1:size=128:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}{fade_part}"
                 f"{scaled_out}"
             )
         elif use_ram_loop_dyn:
             # Decode loop cycle ONCE into RAM, then apply dynamic depth scaling per frame
             fg.append(
-                f"[{idx}:v]loop=loop=-1:size=128:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
+                f"[{idx}:v]loop=loop=-1:size=64:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
                 f"scale=w={scale_w_safe}:h={scale_h_safe}:eval=frame:flags=bilinear{flip_part},format={sprite_pix_fmt}{fade_part}"
                 f"{scaled_out}"
             )

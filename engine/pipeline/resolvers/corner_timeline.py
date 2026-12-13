@@ -61,7 +61,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         or getattr(pitch, "goal_side", "") == "away"
         or (bg_ctx and bg_ctx.get("goal_side") == "away")
     )
-    is_front = ("front" in view_id or "goal_view" in view_id)
+    is_front = ("front" in view_id or "goal_view" in view_id or "goal_review" in view_id)
     is_side_view = "side" in str(bg_ctx.get("view_id", view_id)).lower()
     
     # ── Path & Configs ────────────────────────────────────────────────────────
@@ -123,8 +123,12 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         tx = float(raw_target["x"])
         ty = float(raw_target["y"])
         if abs(tx) <= 60.0 and abs(ty) <= 40.0:
-            header_lx = tx
-            header_ly = ty
+            if is_front and is_away_goal and tx > 0.0:
+                header_lx = -tx
+                header_ly = -ty
+            else:
+                header_lx = tx
+                header_ly = ty
         elif is_front:
             header_lx, header_ly = pitch.screen_to_logical(tx, ty)
         else:
@@ -295,7 +299,10 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 _fx_sa = float(raw_short_ax)
                 _fy_sa = float(raw_short_ay)
                 if abs(_fx_sa) <= 60.0 and abs(_fy_sa) <= 40.0:
-                    ci_turn_lx, ci_turn_ly = _fx_sa, _fy_sa
+                    if is_front and is_away_goal and _fx_sa > 0.0:
+                        ci_turn_lx, ci_turn_ly = -_fx_sa, -_fy_sa
+                    else:
+                        ci_turn_lx, ci_turn_ly = _fx_sa, _fy_sa
                     _tx, _ty = pitch.logical_to_screen(ci_turn_lx, ci_turn_ly)
                     ci_turn_x = round(_tx, 2)
                     ci_turn_y = round(_ty, 2)
@@ -309,8 +316,10 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                     ci_turn_y = 800.0
                     ci_turn_lx, ci_turn_ly = pitch.screen_to_logical(ci_turn_x, ci_turn_y)
                 else:
-                    ci_turn_lx = 34.5 if is_pos_x_goal else -34.5
+                    ci_turn_lx = 36.5 if is_pos_x_goal else -36.5
                     ci_turn_ly = math.copysign(20.0, corner_ly)
+                    if (is_pos_x_goal and ci_turn_lx > srec_lx - 1.5) or (not is_pos_x_goal and ci_turn_lx < srec_lx + 1.5):
+                        ci_turn_lx = srec_lx + (shot_lx - srec_lx) * 0.55
                     if math.hypot(shot_lx - ci_turn_lx, shot_ly - ci_turn_ly) < 2.5:
                         ci_turn_lx = srec_lx + (shot_lx - srec_lx) * 0.55
                         ci_turn_ly = srec_ly + (shot_ly - srec_ly) * 0.25
@@ -320,23 +329,52 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
 
             run_speed = get_player_speed("striker", bg_ctx)
 
-            # 3D Isomorphic Camera Resolution:
-            # Base views defined in canonical side_view:home, then mapped through transform_cam_between_views
+            # 3D Vektor-basierte Kamera-Ausrichtung (relativ zur echten Angriffsrichtung & Torposition!)
             target_goal_side = "away" if is_away_goal else "home"
-            base_srec_receive_view = "CAM_side_left"
-            base_dribble1_view = "CAM_side_right"
-            base_pre_shot_turn = "turn_to_run_l" if corner_side == "left" else "turn_to_run_r"
-            base_dribble2_view = "CAM_back" if corner_side == "left" else "CAM_front"
+            fallback_srec_recv = transform_cam_between_views(
+                "CAM_side_left", "side_view", "home", view_id, target_goal_side
+            )
+            fallback_drib1 = transform_cam_between_views(
+                "CAM_side_right", "side_view", "home", view_id, target_goal_side
+            )
+            fallback_shot = "CAM_side_right" if (not is_front and is_away_goal) else (
+                "CAM_side_left" if (not is_front and not is_away_goal) else "CAM_back"
+            )
 
-            srec_receive_view = transform_cam_between_views(
-                base_srec_receive_view, "side_view", "home", view_id, target_goal_side
+            srec_receive_view = resolve_actor_view_from_vectors(
+                pos_start=(srec_x, srec_y),
+                pos_end=(kicker_x, kicker_y),
+                camera_view=view_id,
+                fallback_view=fallback_srec_recv,
+                coord_system="screen",
+                use_eight_way=True,
             )
-            dribble1_view = transform_cam_between_views(
-                base_dribble1_view, "side_view", "home", view_id, target_goal_side
+            dribble1_view = resolve_actor_view_from_vectors(
+                pos_start=(srec_x, srec_y),
+                pos_end=(ci_turn_x, ci_turn_y),
+                camera_view=view_id,
+                fallback_view=fallback_drib1,
+                coord_system="screen",
+                use_eight_way=True,
             )
-            pre_shot_turn_action = base_pre_shot_turn
-            dribble2_view = compute_relative_turn_view(dribble1_view, pre_shot_turn_action)
-            shot_view = dribble2_view
+            dribble2_view = resolve_actor_view_from_vectors(
+                pos_start=(ci_turn_x, ci_turn_y),
+                pos_end=(shot_origin_x, shot_origin_y),
+                camera_view=view_id,
+                fallback_view=fallback_shot,
+                coord_system="screen",
+                use_eight_way=True,
+            )
+            shot_view = resolve_actor_view_from_vectors(
+                pos_start=(shot_origin_x, shot_origin_y),
+                pos_end=(_goal_cx, _goal_cy),
+                camera_view=view_id,
+                fallback_view=fallback_shot,
+                coord_system="screen",
+                use_eight_way=True,
+            )
+            _resolved_turn = _resolve_turn_between_views(dribble1_view, dribble2_view)
+            pre_shot_turn_action = _resolved_turn or ("turn_to_run_l" if corner_side == "left" else "turn_to_run_r")
 
             # 1. 180° Wende nach Annahme
             turn_action = "fast_turn_180"
@@ -1326,6 +1364,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         "is_corner": bt["is_corner"],
         "total_duration": total_duration,
         "is_front": is_front,
+        "gk_fake_side_step": getattr(playbook, "gk_fake_side_step", True),
+        "gk_speculate_side": getattr(playbook, "gk_speculate_side", "auto"),
         "force_correct": True,
         "is_away": is_away_goal,
         "is_cross": True if (not is_short_corner or is_short_cross) else False,
@@ -2173,11 +2213,12 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             aspect_ratio=tl["render"].get("aspect_ratio", "9:16"),
             is_side_view=True
         )
-        kicker_cam_x = smart_kx
-        kicker_cam_y = smart_ky
-        box_cam_x = round(px_target_x, 2)
-        box_cam_y = round(px_target_y - 60.0, 2)
         canvas_w = float(bg_ctx.get("canvas", {}).get("w", 2560.0)) if bg_ctx else 2560.0
+        canvas_h = float(bg_ctx.get("canvas", {}).get("h", 1440.0)) if bg_ctx else 1440.0
+        kicker_cam_x = round(max(0.0, min(canvas_w, kicker_x - (80.0 if is_away_goal else -80.0))), 2)
+        kicker_cam_y = round(max(0.0, min(canvas_h, kicker_y - 80.0)), 2)
+        box_cam_x = round(striker_arr_x, 2)
+        box_cam_y = round(striker_arr_y - 50.0, 2)
         goal_x_side = 2145.5 if is_away_goal else 413.5
         pan_x_side = 100.0 if is_away_goal else -100.0
         impact_cam_x = round(goal_x_side + pan_x_side, 2)
@@ -2242,62 +2283,62 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         if is_cut_inside:
             cam_track = [
                 # Phase 1: Fokus auf Kurzpass-Duo an der Eckfahne
-                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
-                {"t": round(max(0.0, t_short_pass - 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out"},
+                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
+                {"t": round(max(0.0, t_short_pass + 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 2: Mitgehen zum Kurzpass-Empfänger & 180°-Turn
-                {"t": round(t_short_receive, 3), "x": max(0.0, min(cw, round(srec_x, 2))), "y": max(0.0, min(ch, round(srec_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out"},
+                {"t": round(t_short_receive, 3), "x": max(0.0, min(cw, round(srec_x, 2))), "y": max(0.0, min(ch, round(srec_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 3a: Dribbling zum Turn-Anchor & turn_to_run nach innen
-                {"t": round(t_cut_turn_end, 3), "x": max(0.0, min(cw, round(ci_turn_x, 2))), "y": max(0.0, min(ch, round(ci_turn_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out"},
+                {"t": round(t_cut_turn_end, 3), "x": max(0.0, min(cw, round(ci_turn_x, 2))), "y": max(0.0, min(ch, round(ci_turn_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 3b: Cut-Inside-Lauf zum Spot des Abschlusses
                 *(
-                    [{"t": round(t_dribble_end, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out"}]
+                    [{"t": round(t_dribble_end, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True}]
                     if t_shot_contact > t_dribble_end + 0.1
                     else []
                 ),
-                {"t": round(t_shot_contact, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "linear"},
+                {"t": round(t_shot_contact, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 4: Schuss zum Tor / Einschlag
-                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear"},
+                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear", "pin_camera": True},
                 # Impact Hold beim Einschlag
-                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out"}
+                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True}
             ]
         elif is_edge_layoff:
             cam_track = [
                 # Phase 1: Fokus auf Kurzpass-Duo an der Eckfahne
-                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
-                {"t": round(max(0.0, t_short_pass - 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out"},
-                {"t": round(t_short_receive, 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
+                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
+                {"t": round(max(0.0, t_short_pass + 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
+                {"t": round(t_short_receive, 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 2: Weicher Kameraschwenk zur 16m-Ablage
-                {"t": round(t_second_delivery, 3), "x": max(0.0, min(cw, round((srec_x + edge_x) / 2.0, 2))), "y": max(0.0, min(ch, round((srec_y + edge_y) / 2.0 - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out"},
-                {"t": round(t_shot_contact, 3), "x": max(0.0, min(cw, round(edge_x, 2))), "y": max(0.0, min(ch, round(edge_y - 40.0, 2))), "zoom": zoom_strength, "ease": "linear"},
+                {"t": round(t_second_delivery, 3), "x": max(0.0, min(cw, round((srec_x + edge_x) / 2.0, 2))), "y": max(0.0, min(ch, round((srec_y + edge_y) / 2.0 - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
+                {"t": round(t_shot_contact, 3), "x": max(0.0, min(cw, round(edge_x, 2))), "y": max(0.0, min(ch, round(edge_y - 40.0, 2))), "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 3: Direktabnahme ins Tor
-                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear"},
-                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out"}
+                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear", "pin_camera": True},
+                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True}
             ]
         elif is_short_cross:
             cam_track = [
                 # Phase 1: Fokus auf Kurzpass-Duo an der Eckfahne
-                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
-                {"t": round(max(0.0, t_short_pass - 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out"},
-                {"t": round(t_short_receive, 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
+                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
+                {"t": round(max(0.0, t_short_pass + 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
+                {"t": round(t_short_receive, 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 2: Weicher Schwenk zum Dribbling vor der Flanke
-                {"t": round(t_second_delivery, 3), "x": max(0.0, min(cw, round(srec_cross_x, 2))), "y": max(0.0, min(ch, round(srec_cross_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out"},
+                {"t": round(t_second_delivery, 3), "x": max(0.0, min(cw, round(srec_cross_x, 2))), "y": max(0.0, min(ch, round(srec_cross_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 3: Majesttische Gleitfahrt durch den Strafraum zum Abnehmer
-                {"t": round(t_header_contact, 3), "x": max(0.0, min(cw, box_cam_x)), "y": max(0.0, min(ch, box_cam_y)), "zoom": zoom_strength, "ease": "linear"},
+                {"t": round(t_header_contact, 3), "x": max(0.0, min(cw, box_cam_x)), "y": max(0.0, min(ch, box_cam_y)), "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 4: Tor-Einschlag
-                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear"},
-                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out"}
+                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear", "pin_camera": True},
+                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True}
             ]
         else:
             cam_track = [
-                # Phase 1: Fokus auf Eckfahne & Kicker
-                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear"},
-                {"t": round(max(0.0, t_kick - 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out"},
-                # Phase 2: Majesttische Gleitfahrt durch den Strafraum zum Abnehmer
-                {"t": round(t_header_contact, 3), "x": max(0.0, min(cw, box_cam_x)), "y": max(0.0, min(ch, box_cam_y)), "zoom": zoom_strength, "ease": "linear"},
+                # Phase 1: Fokus auf Eckfahne & Kicker (bis über den Kontaktpunkt gepinnt)
+                {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
+                {"t": round(max(0.0, t_kick + 0.05), 3), "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
+                # Phase 2: Dynamischer Schwenk mit der Flanke direkt auf den Striker / Kopfball-Spot
+                {"t": round(t_header_contact, 3), "x": max(0.0, min(cw, box_cam_x)), "y": max(0.0, min(ch, box_cam_y)), "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
                 # Phase 3: Schneller Pan mit dem Kopfball zur Torecke
-                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear"},
+                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear", "pin_camera": True},
                 # Impact Hold beim Einschlag
-                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out"}
+                {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True}
             ]
         # Phase 4: Rebound / Follow-Up ODER Striker Jubellauf
         if not playbook.is_goal and block_dir == "ins_feld" and has_followup:
