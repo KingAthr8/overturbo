@@ -472,6 +472,15 @@ for ($i = 0; $i -lt $totalToSync; $i++) {
 
         Remove-Item -LiteralPath $tmpTar -Force
 
+        $stdTarget = Join-Path $RepoRoot "assets\actions_stylized"
+        if ((Normalize-PathForCompare $TargetDir) -eq (Normalize-PathForCompare $stdTarget)) {
+            $safeCacheKitDir = Join-Path (Join-Path $RepoRoot "cache\webp_ffmpeg_safe\assets\actions_stylized") (Join-Path $job.Club $job.Kit)
+            if (Test-Path -LiteralPath $safeCacheKitDir) {
+                Remove-Item -LiteralPath $safeCacheKitDir -Recurse -Force
+                Write-Host ("       Safe-Cache invalidiert: {0}" -f $safeCacheKitDir) -ForegroundColor DarkGray
+            }
+        }
+
         $manifest[$job.Name] = [ordered]@{
             club      = $job.Club
             kit       = $job.Kit

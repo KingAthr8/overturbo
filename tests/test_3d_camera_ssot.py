@@ -166,3 +166,45 @@ def test_freekick_act1_vs_act3_world_parity_and_trim():
     # 6. Act-3-Start-Framing schwenkt bei halbrechtem Freistoss leicht Richtung Schuetze/Mauer (> 1276.8)
     cam_start_x = float(tl3["camera_track"][0]["x"])
     assert 1276.8 < cam_start_x <= 1422.0, f"Expected right-biased start_cx, got {cam_start_x}"
+
+
+def test_corner_meter_anchor_preserved_in_goal_review():
+    import json
+    from api.main import resolve_team_cast
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.pitch import transform_playbook_between_views
+
+    raw = json.loads((ROOT / "config" / "scenarios" / "deadball_06_corner_cross_header.json").read_text(encoding="utf-8"))
+    raw["run_mode"] = "competitive_mode"
+    raw["view"] = "front_to_closeup_to_goal_replay"
+    raw["home_team"] = "bayern_muenchen"
+    raw["away_team"] = "bayer_leverkusen"
+    raw["attacking_team"] = "bayern_muenchen"
+    raw["defending_team"] = "bayer_leverkusen"
+    raw["home_kit"] = "home"
+    raw["away_kit"] = "home"
+    raw["passer_id"] = "kimmich"
+    raw["shooter_id"] = "kane"
+    raw["goalkeeper_id"] = "flekken"
+    raw["defender_id"] = "tapsoba"
+
+    ev = MatchEventPayload(**{k: v for k, v in raw.items() if k in MatchEventPayload.model_fields})
+    pb = convert_match_event_to_playbook(ev, project_root=ROOT)
+    pb["test_mode"] = False
+    pb["face_mode"] = "stylized"
+    pb["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb)
+
+    orig_cat = dict(pb["corner_anchor_target"])
+    assert abs(orig_cat["x"]) <= 60.0 and abs(orig_cat["y"]) <= 40.0
+
+    pb_gr = transform_playbook_between_views(pb, "goal_review", "away")
+    assert pb_gr["corner_anchor_target"] == orig_cat
+
+    _, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_corner_gr_vis", eff_face_mode="stylized")
+    strikers = [e for e in tl3["entities"] if e.get("entity_id") == "player_striker"]
+    assert len(strikers) == 1
+    sp = strikers[0]["spawn_offset"]
+    assert 0.0 < float(sp["y"]) < 1440.0, f"Striker off-screen vertically: {sp}"
+    assert 0.0 < float(sp["x"]) < 2560.0, f"Striker off-screen horizontally: {sp}"

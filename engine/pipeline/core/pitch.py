@@ -759,10 +759,18 @@ def transform_playbook_between_views(
     if "corner_anchor_target" in pb and isinstance(pb["corner_anchor_target"], dict):
         cat = pb["corner_anchor_target"]
         if "x" in cat and "y" in cat:
-            nx, ny = transform_point_between_views(
-                cat["x"], cat["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
-            )
-            pb["corner_anchor_target"] = {"x": nx, "y": ny}
+            cx_val = float(cat["x"])
+            cy_val = float(cat["y"])
+            if abs(cx_val) <= 60.0 and abs(cy_val) <= 40.0:
+                # Bereits in logischen Welt-Metern: nicht als Screen-Pixel transformieren
+                if from_goal_side != to_gs:
+                    cx_val, cy_val = -cx_val, -cy_val
+                pb["corner_anchor_target"] = {"x": cx_val, "y": cy_val}
+            else:
+                nx, ny = transform_point_between_views(
+                    cx_val, cy_val, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                )
+                pb["corner_anchor_target"] = {"x": nx, "y": ny}
 
     if "short_anchor" in pb and isinstance(pb["short_anchor"], dict):
         sa = pb["short_anchor"]
