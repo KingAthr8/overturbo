@@ -21,15 +21,25 @@
     "schalke_04": "Schalke"
   },
   "players": {
-    "buelter": "Bülter",
-    "mueller": "Müller",
-    "upamecano": "Upamecano",
-    "guirassy": "Girassi",
     "bensebaini": "Bensebaini",
-    "nusa": "Nusa",
-    "koemuer": "Kömür",
+    "buelter": "Bülter",
+    "da_costa": "Da Costa",
+    "fullkrug": "Füllkrug",
+    "goetze": "Götze",
+    "groenbaek": "Grönbäk",
     "gruell": "Grüll",
+    "grull": "Grüll",
+    "guenther": "Günther",
+    "guirassy": "Girassi",
+    "hoeler": "Höler",
+    "koemuer": "Kömür",
+    "koenigsdoerffer": "Königsdörffer",
+    "kuebler": "Kübler",
+    "mueller": "Müller",
+    "nusa": "Nusa",
+    "oermann": "Örmann",
     "schwaebe": "Schwäbe",
-    "goetze": "Götze"
+    "upamecano": "Upamecano",
+    "vitalie_becker": "Vitalie Becker"
   }
 }
