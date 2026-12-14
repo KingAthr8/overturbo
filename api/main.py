@@ -1322,20 +1322,73 @@ async def run_deadball_3act_pipeline(
                 print(f"[3ACT STITCH WARN] ({label}) rc={res.returncode}:\n{err_tail}", flush=True)
             return res
 
-        cmd = build_3act_stitch_ffmpeg_cmd(
+        from pipeline.core.audio_director import apply_3act_master_audio, build_3act_master_audio_plan
+        from pipeline.core.commentary_director import build_commentary_track
+
+        video_only_tmp = final_mp4.with_name(f"{final_mp4.stem}.video_only.mp4")
+        cmd_no_audio = build_3act_stitch_ffmpeg_cmd(
             ffmpeg_exe=str(ffmpeg_exe),
             act12_mp4=str(act12_mp4),
             act3_mp4=str(act3_mp4),
-            final_mp4=str(final_mp4),
+            final_mp4=str(video_only_tmp),
             dur_act12=dur_act12,
             slowmo_speed=slowmo_speed,
             trans_dur=0.20,
-            with_audio=True,
+            with_audio=False,
             dur_act3_out=dur_act3_out,
         )
-        proc = await asyncio.to_thread(_run_stitch, cmd, "with_audio")
+        proc = await asyncio.to_thread(_run_stitch, cmd_no_audio, "video_only")
         if proc.returncode != 0:
-            cmd_no_audio = build_3act_stitch_ffmpeg_cmd(
+            if video_only_tmp.exists():
+                video_only_tmp.unlink(missing_ok=True)
+            err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
+            raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc.returncode}): {err_txt[-800:]}")
+
+        commentary_wav_path = None
+        commentary_tmp = final_mp4.with_name(f"{final_mp4.stem}.commentary.wav")
+        try:
+            tts_prov = os.environ.get("OVERTURBO_TTS_PROVIDER", "none").strip().lower()
+            if tts_prov not in ("none", "off", "false", "0", ""):
+                ffprobe_exe = paths_cfg.get("ffprobe_exe") or paths_cfg.get("ffprobe") or "ffprobe"
+                c_res = await asyncio.to_thread(
+                    build_commentary_track,
+                    tl_act12=tl_act12,
+                    total_dur=max(0.5, dur_act12 + dur_act3_out - 0.20),
+                    out_wav=commentary_tmp,
+                    provider=tts_prov,
+                    project_root=BASE_DIR,
+                    ffmpeg_exe=str(ffmpeg_exe),
+                    ffprobe_exe=str(ffprobe_exe),
+                )
+                commentary_wav_path = c_res.get("commentary_wav")
+        except Exception as _ce:
+            print(f"[CommentaryDirector WARN] Uebersprungen ({_ce}) -> SFX-Only.", flush=True)
+            commentary_wav_path = None
+
+        audio_plan = build_3act_master_audio_plan(
+            tl_act12=tl_act12,
+            tl_act3=tl_act3,
+            meta=meta,
+            dur_act12=dur_act12,
+            dur_act3_out=dur_act3_out,
+            project_root=BASE_DIR,
+            trans_dur=0.20,
+            commentary_wav=commentary_wav_path,
+        )
+        audio_proc = await asyncio.to_thread(
+            apply_3act_master_audio,
+            str(ffmpeg_exe),
+            str(video_only_tmp),
+            str(final_mp4),
+            audio_plan,
+        )
+        video_only_tmp.unlink(missing_ok=True)
+        if commentary_tmp.exists():
+            commentary_tmp.unlink(missing_ok=True)
+        if audio_proc.returncode != 0:
+            err_a = (audio_proc.stderr or b"").decode("utf-8", errors="replace")[-800:]
+            print(f"[AudioDirector WARN] Master-Mux fehlgeschlagen, Fallback auf acrossfade:\n{err_a}", flush=True)
+            cmd_fb = build_3act_stitch_ffmpeg_cmd(
                 ffmpeg_exe=str(ffmpeg_exe),
                 act12_mp4=str(act12_mp4),
                 act3_mp4=str(act3_mp4),
@@ -1343,13 +1396,13 @@ async def run_deadball_3act_pipeline(
                 dur_act12=dur_act12,
                 slowmo_speed=slowmo_speed,
                 trans_dur=0.20,
-                with_audio=False,
+                with_audio=True,
                 dur_act3_out=dur_act3_out,
             )
-            proc = await asyncio.to_thread(_run_stitch, cmd_no_audio, "video_only")
-        if proc.returncode != 0:
-            err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
-            raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc.returncode}): {err_txt[-800:]}")
+            proc_fb = await asyncio.to_thread(_run_stitch, cmd_fb, "with_audio_fallback")
+            if proc_fb.returncode != 0:
+                err_txt = (proc_fb.stderr or b"").decode("utf-8", errors="replace")
+                raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc_fb.returncode}): {err_txt[-800:]}")
 
         rel_path = final_mp4.relative_to(VIDEOS_DIR).as_posix() if final_mp4.exists() else final_mp4.name
         JOB_STORE[job_id] = {

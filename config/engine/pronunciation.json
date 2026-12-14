@@ -1,0 +1,35 @@
+{
+  "version": "1.0.0",
+  "clubs": {
+    "bayern_muenchen": "die Bayern",
+    "borussia_dortmund": "den BVB",
+    "koeln": "den FC",
+    "bayer_leverkusen": "die Werkself",
+    "eintracht_frankfurt": "die Eintracht",
+    "rb_leipzig": "Leipzig",
+    "mainz_05": "Mainz",
+    "fc_augsburg": "Augsburg",
+    "borussia_moenchengladbach": "Gladbach",
+    "werder_bremen": "Werder",
+    "hamburger_sv": "den HSV",
+    "paderborn": "Paderborn",
+    "elversberg": "Elversberg",
+    "vfb_stuttgart": "den VfB",
+    "sc_freiburg": "Freiburg",
+    "union_berlin": "Union",
+    "tsg_hoffenheim": "Hoffenheim",
+    "schalke_04": "Schalke"
+  },
+  "players": {
+    "buelter": "Bülter",
+    "mueller": "Müller",
+    "upamecano": "Upamecano",
+    "guirassy": "Girassi",
+    "bensebaini": "Bensebaini",
+    "nusa": "Nusa",
+    "koemuer": "Kömür",
+    "gruell": "Grüll",
+    "schwaebe": "Schwäbe",
+    "goetze": "Götze"
+  }
+}
