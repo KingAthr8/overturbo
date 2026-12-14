@@ -142,7 +142,13 @@ def build_commentary_script(
     ssot_dist_m, ssot_finish_lbl = calculate_goal_distance_and_finish_label(render_for_ssot, root)
     finish_label = str(ge.get("finish_label") or ssot_finish_lbl or "").lower()
     is_header = ("kopfball" in finish_label or "header" in finish_label)
-    is_goal = bool(ge.get("is_goal", True))
+    pb_outcome = str((playbook or {}).get("outcome") or render_raw.get("outcome") or ge.get("outcome") or "").strip().lower()
+    if "is_goal" in ge:
+        is_goal = bool(ge["is_goal"])
+    elif pb_outcome in ("save", "saved", "miss", "post", "woodwork", "blocked"):
+        is_goal = False
+    else:
+        is_goal = True
     t_goal_1 = float(ge.get("t_goal") or 2.4)
     dist_m = int(math.floor(float(ssot_dist_m) + 0.5))
     dist_words = number_to_german_words(max(1, dist_m))
@@ -151,11 +157,27 @@ def build_commentary_script(
     if not scorer_pid:
         sid = str(ge.get("scorer_id") or "")
         scorer_pid = sid.replace("player_", "") if sid.startswith("player_") else sid
+    if not scorer_pid:
+        cast_map = (playbook or {}).get("cast") or render_raw.get("cast") or (tl_act12.get("playbook") or {}).get("cast") or {}
+        scorer_pid = str(cast_map.get("striker") or cast_map.get("shooter") or cast_map.get("attacker") or "").strip().lower()
     gk_pid = ""
     for ent in tl_act12.get("entities", []):
         if ent.get("entity_id") == "player_gk" or ent.get("entity_type") == "goalkeeper":
             gk_pid = str(ent.get("player_id") or "")
             break
+    if not gk_pid:
+        home_c = str(mc.get("home_team") or "").strip().lower()
+        away_c = str(mc.get("away_team") or "").strip().lower()
+        atk_c = str(ge.get("scoring_team") or mc.get("attacking_team") or home_c).strip().lower()
+        def_c = away_c if (atk_c == home_c and away_c) else home_c
+        if def_c:
+            cfile = root / "config" / "clubs" / f"{def_c}.json"
+            if cfile.is_file():
+                try:
+                    cd = json.loads(cfile.read_text(encoding="utf-8-sig"))
+                    gk_pid = str((cd.get("roster") or {}).get("gk") or (cd.get("squad") or {}).get("gk") or "").strip().lower()
+                except Exception:
+                    pass
 
     shooter_full, shooter_last = resolve_player_pronunciation(scorer_pid, None, pron, project_root)
     _, gk_last = resolve_player_pronunciation(gk_pid, None, pron, project_root)
@@ -163,23 +185,49 @@ def build_commentary_script(
     scoring_team = str(ge.get("scoring_team") or mc.get("attacking_team") or mc.get("home_team") or "").lower()
     home_team = str(mc.get("home_team") or "").lower()
     away_team = str(mc.get("away_team") or "").lower()
-    club_call = resolve_club_callout(scoring_team or home_team, pron)
+    is_own_goal = bool(ge.get("is_own_goal", False))
+    scoring_is_away = bool(scoring_team and away_team and scoring_team == away_team)
+
+    benefiting_team = str(ge.get("benefiting_team") or scoring_team or home_team).lower()
+    club_call = resolve_club_callout(benefiting_team or home_team, pron)
+    if club_call.startswith("den "):
+        club_nom = "der " + club_call[4:]
+    else:
+        club_nom = club_call
+    club_nom_cap = club_nom[0].upper() + club_nom[1:] if club_nom else club_nom
 
     h_sc = int(mc.get("home_score", 0))
     a_sc = int(mc.get("away_score", 0))
     if is_goal:
-        if scoring_team and away_team and scoring_team == away_team:
+        if scoring_is_away:
             a_sc += 1
         else:
             h_sc += 1
     score_txt = f"{number_to_german_words(h_sc).capitalize()} zu {number_to_german_words(a_sc)}"
 
-    seed_raw = f"{mc.get('fixture_id', '')}|{mc.get('minute', '')}|{scorer_pid}|{pb_type}|{ge.get('target', '')}"
+    raw_min = mc.get("minute") or mc.get("time_str") or "0"
+    m_min = re.search(r"(\d+)", str(raw_min))
+    minute_val = int(m_min.group(1)) if m_min else 0
+    is_late_goal = bool(is_goal and minute_val >= 85)
+
+    is_equalizer = bool(is_goal and h_sc == a_sc)
+    scoring_sc = a_sc if scoring_is_away else h_sc
+    other_sc = h_sc if scoring_is_away else a_sc
+    is_go_ahead = bool(is_goal and scoring_sc == other_sc + 1)
+    is_comeback = bool(is_goal and scoring_sc < other_sc)
+    player_goal_count = int(ge.get("player_goal_count") or 1)
+
+    seed_raw = f"{mc.get('fixture_id', '')}|{mc.get('minute', '')}|{scorer_pid}|{pb_type}|{ge.get('target', '')}|{int(is_own_goal)}"
     variant = int(hashlib.sha256(seed_raw.encode("utf-8")).hexdigest()[:8], 16)
 
     setup_beat: Optional[str] = None
     if t_goal_1 >= 1.8:
-        if is_header:
+        if is_own_goal:
+            cands = [
+                "[like a sports commentator, speeding up] Gefährlicher Ball in den Strafraum...",
+                "[like a sports commentator, speeding up] Scharfe Hereingabe vor das Tor...",
+            ]
+        elif is_header:
             cands = [
                 f"[like a sports commentator, speeding up] Flanke rein auf {shooter_last}...",
                 f"[like a sports commentator, speeding up] Hoher Ball auf {shooter_last}...",
@@ -218,14 +266,83 @@ def build_commentary_script(
         action_desc = "Schuss"
 
     if is_goal:
-        goal_beat = (
-            f"[excited, shouts] TOOR! {shooter_full}! {score_txt} für {club_call}! "
-            f"[like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!"
-        )
+        if is_own_goal:
+            if is_equalizer:
+                og_cands = [
+                    f"[excited, shouts] EIGENTOR! {shooter_last} lenkt den Ball ins eigene Netz! Ausgleich, {score_txt}!",
+                    f"[excited, shouts] BITTER! Eigentor von {shooter_last}! {score_txt}, alles wieder offen!",
+                ]
+            else:
+                og_cands = [
+                    f"[excited, shouts] EIGENTOR! {shooter_last} lenkt den Ball ins eigene Netz! {score_txt} für {club_call}!",
+                    f"[excited, shouts] UNGLÜCKLICH! Eigentor von {shooter_last}! {score_txt} für {club_call}!",
+                ]
+            goal_beat = og_cands[variant % len(og_cands)]
+        elif pb_type == "penalty":
+            if is_equalizer:
+                pen_cands = [
+                    f"[excited, shouts] TOOR! {shooter_last}! Ausgleich vom Punkt, {score_txt}! [like a sports commentator] Keine Chance für {gk_last}!",
+                    f"[excited, shouts] AUSGLEICH! {shooter_last} bleibt eiskalt vom Punkt! {score_txt}!",
+                    f"[excited, shouts] TOOR! {score_txt}! {club_nom_cap} gleicht aus — {shooter_last} verwandelt sicher!",
+                ]
+            else:
+                pen_cands = [
+                    f"[excited, shouts] TOOR! {shooter_last}! {score_txt} für {club_call}! [like a sports commentator] Eiskalt vom Punkt, keine Chance für {gk_last}!",
+                    f"[excited, shouts] DRIN! {shooter_last} verwandelt sicher! {score_txt} für {club_call}!",
+                    f"[excited, shouts] TOOR! {score_txt} für {club_call}! {shooter_last} lässt {gk_last} vom Punkt keine Chance!",
+                ]
+            goal_beat = pen_cands[variant % len(pen_cands)]
+        else:
+            # Normale Tore (Open Play, Kopfball, Freistoß, Ecke) mit Match-Kontext & 8+ Varianten
+            if is_equalizer:
+                ctx_cands = [
+                    f"[excited, shouts] AUSGLEICH! {shooter_full}! {score_txt}! [like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!",
+                    f"[excited, shouts] TOOR! {score_txt}! {club_nom_cap} gleicht aus durch {shooter_last}!",
+                    f"[excited, shouts] DA IST DER AUSGLEICH! {shooter_last} macht das {score_txt}! [like a sports commentator] Was für ein {action_desc}!",
+                ]
+                if is_late_goal:
+                    ctx_cands.append(
+                        f"[excited, shouts] SPÄTER AUSGLEICH! {shooter_last} in der Schlussphase! {score_txt}!"
+                    )
+                goal_beat = ctx_cands[variant % len(ctx_cands)]
+            elif is_late_goal and is_go_ahead:
+                late_cands = [
+                    f"[excited, shouts] WAHNSINN! SPÄTE FÜHRUNG! {shooter_last} macht das {score_txt} für {club_call}!",
+                    f"[excited, shouts] IN LETZTER MINUTE! TOOR! {shooter_full}! {score_txt} für {club_call}!",
+                ]
+                goal_beat = late_cands[variant % len(late_cands)]
+            elif is_comeback:
+                cb_cands = [
+                    f"[excited, shouts] ANSCHLUSSTREFFER! {shooter_last} verkürzt auf {score_txt}! [like a sports commentator] {action_desc} aus {dist_words} Metern!",
+                    f"[excited, shouts] TOOR! {shooter_last} bringt {club_call} wieder ran! Nur noch {score_txt}!",
+                ]
+                goal_beat = cb_cands[variant % len(cb_cands)]
+            else:
+                brace_tag = "Doppelpack! " if player_goal_count == 2 else ("Hattrick! " if player_goal_count >= 3 else "")
+                lead_tag = "Führung! " if is_go_ahead and h_sc + a_sc > 1 else ""
+                gen_cands = [
+                    f"[excited, shouts] TOOR! {brace_tag}{shooter_full}! {score_txt} für {club_call}! [like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!",
+                    f"[excited, shouts] {lead_tag}TOOR für {club_call}! {shooter_last} trifft zum {score_txt}! [like a sports commentator] Stark abgeschlossen aus {dist_words} Metern!",
+                    f"[excited, shouts] DRIN! {brace_tag}{shooter_last}! {score_txt} für {club_call}! [like a sports commentator] {gk_last} ist ohne Abwehrchance!",
+                    f"[excited, shouts] WAS FÜR EIN TREFFER! {shooter_full} erhöht auf {score_txt} für {club_call}!" if not is_go_ahead else f"[excited, shouts] FÜHRUNG! {shooter_full} bringt {club_call} mit {score_txt} nach vorn!",
+                    f"[excited, shouts] TOOR! {shooter_last} lässt {gk_last} keine Chance! {score_txt} für {club_call}!",
+                    f"[excited, shouts] JA! {brace_tag}{shooter_last} netzt ein! {score_txt} für {club_call}! [like a sports commentator] Präziser {action_desc} aus {dist_words} Metern!",
+                    (
+                        f"[excited, shouts] TRAUMTOR! {shooter_full}! {score_txt} für {club_call}! [like a sports commentator] Aus {dist_words} Metern ins Netz!"
+                        if (dist_m >= 18 or pb_type == "freekick")
+                        else f"[excited, shouts] EISKALT! {shooter_full}! {score_txt} für {club_call}! [like a sports commentator] Aus {dist_words} Metern ins Netz!"
+                    ),
+                    f"[excited, shouts] TOOR! {score_txt} für {club_call}! {shooter_last} bleibt vor {gk_last} eiskalt!",
+                ]
+                goal_beat = gen_cands[variant % len(gen_cands)]
     else:
-        goal_beat = (
-            f"[excited, shouts] GEHALTEN! {gk_last} pariert den {action_desc} von {shooter_last}!"
-        )
+        save_cands = [
+            f"[excited, shouts] GEHALTEN! {gk_last} pariert den {action_desc} von {shooter_last}!",
+            f"[excited, shouts] GLANZPARADE! {gk_last} fischt den {action_desc} von {shooter_last} raus!",
+            f"[excited, shouts] STARK VON {gk_last.upper()}! Der {action_desc} von {shooter_last} ist abgewehrt!",
+            f"[excited, shouts] KEIN VORBEIKOMMEN AN {gk_last.upper()}! Tolle Parade gegen {shooter_last}!",
+        ]
+        goal_beat = save_cands[variant % len(save_cands)]
 
     return {
         "setup_beat": setup_beat,
@@ -235,6 +352,13 @@ def build_commentary_script(
         "gk": gk_last,
         "club": club_call,
         "score_txt": score_txt,
+        "distance_words": dist_words,
+        "action_desc": action_desc,
+        "is_own_goal": is_own_goal,
+        "is_equalizer": is_equalizer,
+        "is_go_ahead": is_go_ahead,
+        "is_comeback": is_comeback,
+        "is_late_goal": is_late_goal,
     }
 
 

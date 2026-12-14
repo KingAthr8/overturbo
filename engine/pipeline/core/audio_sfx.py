@@ -19,8 +19,11 @@ CUSTOM_AUDIO_SLOTS: Tuple[str, ...] = (
     "net_swish",
     "post_hit",
     "crowd_goal",
+    "crowd_sigh",
     "crowd_ambient",
     "transition_whoosh",
+    "gk_catch",
+    "gk_deflect",
 )
 
 CUSTOM_AUDIO_EXTENSIONS: Tuple[str, ...] = (".wav", ".mp3")
@@ -41,6 +44,11 @@ CUE_TO_CUSTOM_SLOT: Dict[str, Tuple[str, ...]] = {
     "crowd_goal_roar": ("crowd_goal",),
     "goal_roar": ("crowd_goal",),
     "crowd_goal": ("crowd_goal",),
+    "crowd_sigh": ("crowd_sigh",),
+    "miss_sigh": ("crowd_sigh",),
+    "gk_catch": ("gk_catch", "save"),
+    "gk_deflect": ("gk_deflect", "save"),
+    "save": ("gk_catch", "gk_deflect", "save"),
     "crowd_base": ("crowd_ambient",),
     "crowd_ambient": ("crowd_ambient",),
     "transition_whoosh": ("transition_whoosh",),

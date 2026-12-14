@@ -105,12 +105,26 @@ def build_3act_master_audio_plan(
 
     ge1 = tl_act12.get("goal_event") or tl_act12.get("render", {}).get("goal_event") or {}
     ge3 = tl_act3.get("goal_event") or tl_act3.get("render", {}).get("goal_event") or {}
-    is_goal = bool(ge1.get("is_goal", True))
+    pb_outcome = str((tl_act12.get("playbook") or {}).get("outcome") or tl_act12.get("render", {}).get("outcome") or ge1.get("outcome") or "").lower()
+    if "is_goal" in ge1:
+        is_goal = bool(ge1["is_goal"])
+    elif pb_outcome in ("save", "saved", "miss", "post", "woodwork", "blocked"):
+        is_goal = False
+    else:
+        is_goal = True
 
-    t_shot_1 = float(ge1["t_shot"]) if ge1.get("t_shot") is not None else None
-    t_goal_1 = float(ge1["t_goal"]) if ge1.get("t_goal") is not None else None
-    t_shot_3_rel = float(ge3["t_shot"]) if ge3.get("t_shot") is not None else None
-    t_goal_3_rel = float(ge3["t_goal"]) if ge3.get("t_goal") is not None else None
+    t_goal_1 = float(ge1["t_goal"]) if ge1.get("t_goal") is not None else (
+        float(meta["act1_t_goal_sec"]) if meta.get("act1_t_goal_sec") is not None else round(max(1.2, act2_cut - 1.2), 3)
+    )
+    t_shot_1 = float(ge1["t_shot"]) if ge1.get("t_shot") is not None else round(max(0.3, t_goal_1 - 0.65), 3)
+    t_goal_3_rel = float(ge3["t_goal"]) if ge3.get("t_goal") is not None else (
+        float(meta["act3_t_goal_rel_sec"]) if meta.get("act3_t_goal_rel_sec") is not None else None
+    )
+    t_shot_3_rel = float(ge3["t_shot"]) if ge3.get("t_shot") is not None else (
+        float(meta["act3_t_shot_rel_sec"]) if meta.get("act3_t_shot_rel_sec") is not None else (
+            round(max(0.15, t_goal_3_rel - 0.55), 3) if t_goal_3_rel is not None else None
+        )
+    )
 
     finish_label = str(ge1.get("finish_label") or "").lower()
     shot_mod = str(ge1.get("shot_modifier") or "").lower()
@@ -159,10 +173,20 @@ def build_3act_master_audio_plan(
     # 3. Action-SFX Act 1 -> Bus B (sfx, ungeduckt)
     kick_p = _resolve_cue_file(kick_cue, kick_default, root, custom_audio_dir)
     net_p = _resolve_cue_file("net_ripple", "assets/sfx/net_ripple.wav", root, custom_audio_dir)
+    gk_behav = str(ge1.get("gk_behavior") or ge1.get("outcome") or "").lower()
+    if any(tok in gk_behav for tok in ("deflect", "parry", "rebound", "tip", "punch")):
+        save_cue, save_default = "gk_deflect", "assets/sfx/gk_deflect.wav"
+    else:
+        save_cue, save_default = "gk_catch", "assets/sfx/gk_catch.wav"
+    save_p = _resolve_cue_file(save_cue, save_default, root, custom_audio_dir)
+
     if t_shot_1 is not None and 0.0 <= t_shot_1 < act3_offset:
         events.append({"cue_id": kick_cue, "bus": "sfx", "src": str(kick_p), "t_start": round(t_shot_1, 3), "volume": 0.95})
-    if is_goal and t_goal_1 is not None and 0.0 <= t_goal_1 < act3_offset:
-        events.append({"cue_id": "net_ripple", "bus": "sfx", "src": str(net_p), "t_start": round(t_goal_1, 3), "volume": 0.85})
+    if t_goal_1 is not None and 0.0 <= t_goal_1 < act3_offset:
+        if is_goal:
+            events.append({"cue_id": "net_ripple", "bus": "sfx", "src": str(net_p), "t_start": round(t_goal_1, 3), "volume": 0.85})
+        else:
+            events.append({"cue_id": save_cue, "bus": "sfx", "src": str(save_p), "t_start": round(t_goal_1, 3), "volume": 0.85})
 
     # Bestehende Zusatz-Cues aus tl_act12 übernehmen (Pfiff, Pfosten, Grätsche, Mauer — ohne doppelte crowd/kick/net)
     _skip_cues = {"crowd_base", "crowd_ambient", "crowd_goal_roar", "crowd_sigh", "kick_power", "kick_header", "kick_chip", "net_ripple"}
@@ -185,10 +209,13 @@ def build_3act_master_audio_plan(
         t_shot_3_m = round(act3_offset + t_shot_3_rel / slowmo_speed, 3)
         if act3_offset <= t_shot_3_m < total_dur:
             events.append({"cue_id": f"{kick_cue}_act3", "bus": "sfx", "src": str(kick_p), "t_start": t_shot_3_m, "volume": 0.72})
-    if is_goal and t_goal_3_rel is not None:
+    if t_goal_3_rel is not None:
         t_goal_3_m = round(act3_offset + t_goal_3_rel / slowmo_speed, 3)
         if act3_offset <= t_goal_3_m < total_dur:
-            events.append({"cue_id": "net_ripple_act3", "bus": "sfx", "src": str(net_p), "t_start": t_goal_3_m, "volume": 0.62})
+            if is_goal:
+                events.append({"cue_id": "net_ripple_act3", "bus": "sfx", "src": str(net_p), "t_start": t_goal_3_m, "volume": 0.62})
+            else:
+                events.append({"cue_id": f"{save_cue}_act3", "bus": "sfx", "src": str(save_p), "t_start": t_goal_3_m, "volume": 0.62})
 
     # 5. Broadcast-Transitions (Schnitt zu Act 2 & White-Flash zu Act 3) -> Bus B (sfx)
     whoosh_p = _resolve_cue_file("transition_whoosh", "assets/sfx/transition_whoosh.wav", root, custom_audio_dir)

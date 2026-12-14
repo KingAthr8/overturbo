@@ -161,3 +161,38 @@ def test_real_custom_whistle_slot_resolution():
     assert is_custom is True
     assert whistle_path == (ROOT / "assets" / "audio" / "custom" / "whistle.wav").resolve()
     assert whistle_path.is_file()
+
+
+def test_save_cue_and_crowd_sigh_custom_slot(tmp_path):
+    from pipeline.core.audio_director import build_3act_master_audio_plan
+
+    custom_dir = tmp_path / "custom_audio"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    (custom_dir / "crowd_sigh.wav").write_bytes(b"RIFF_SIGH")
+    (custom_dir / "gk_catch.wav").write_bytes(b"RIFF_CATCH")
+    (custom_dir / "gk_deflect.wav").write_bytes(b"RIFF_DEFLECT")
+
+    tl12 = {"goal_event": {"t_shot": 2.0, "t_goal": 2.6, "is_goal": False, "gk_behavior": "catch"}}
+    tl3 = {"goal_event": {"t_shot": 0.5, "t_goal": 1.1, "is_goal": False}}
+    meta = {"act1_t_cut_sec": 3.5, "act3_slowmo_speed": 0.55}
+
+    plan = build_3act_master_audio_plan(
+        tl_act12=tl12, tl_act3=tl3, meta=meta, dur_act12=6.0, dur_act3_out=4.0,
+        project_root=ROOT, custom_audio_dir=custom_dir,
+    )
+    by_id = {e["cue_id"]: e for e in plan["events"]}
+    assert Path(by_id["crowd_sigh"]["src"]) == (custom_dir / "crowd_sigh.wav").resolve()
+    assert by_id["crowd_sigh"]["bus"] == "bed"
+    assert Path(by_id["gk_catch"]["src"]) == (custom_dir / "gk_catch.wav").resolve()
+    assert by_id["gk_catch"]["bus"] == "sfx"
+    assert "gk_catch_act3" in by_id
+
+    # Abpraller/Parade -> gk_deflect
+    tl12_def = {"goal_event": {"t_shot": 2.0, "t_goal": 2.6, "is_goal": False, "gk_behavior": "deflect"}}
+    plan_def = build_3act_master_audio_plan(
+        tl_act12=tl12_def, tl_act3=tl3, meta=meta, dur_act12=6.0, dur_act3_out=4.0,
+        project_root=ROOT, custom_audio_dir=custom_dir,
+    )
+    by_id_def = {e["cue_id"]: e for e in plan_def["events"]}
+    assert Path(by_id_def["gk_deflect"]["src"]) == (custom_dir / "gk_deflect.wav").resolve()
+    assert by_id_def["gk_deflect"]["bus"] == "sfx"
