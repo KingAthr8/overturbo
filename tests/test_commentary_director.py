@@ -156,3 +156,27 @@ def test_build_commentary_track_overlap_protection(tmp_path, monkeypatch):
     )
     assert res["commentary_wav"] is not None and Path(res["commentary_wav"]).is_file()
     assert res["setup_kept"] is False  # Overlap-Schutz hat zu langen setup_beat sauber gedroppt
+
+
+def test_distance_ssot_matches_tor_card_rounding():
+    from pipeline.core.commentary_director import build_commentary_script
+
+    tl_12_1 = {
+        "goal_event": {"is_goal": True, "t_goal": 2.8, "distance_m": 12.1, "scoring_player": "upamecano", "finish_label": "Kopfball"},
+        "render": {"match_context": {"fixture_id": 19735134, "minute": 66, "home_team": "bayern_muenchen", "away_team": "borussia_dortmund", "home_score": 1, "away_score": 1}},
+        "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "kobel"}],
+    }
+    s_12_1 = build_commentary_script(tl_12_1, playbook={"playbook_type": "open_play"}, project_root=ROOT)
+    assert "zwölf Metern" in s_12_1["goal_beat"]
+
+    # Kaufmännische Rundung: 12.5 -> 13 ("dreizehn Metern")
+    tl_12_5 = {
+        "render": {
+            "playbook_type": "open_play",
+            "goal_event": {"is_goal": True, "t_goal": 2.8, "distance_m": 12.5, "scoring_player": "upamecano", "finish_label": "Kopfball"},
+            "match_context": {"fixture_id": 19735134, "minute": 66, "home_team": "bayern_muenchen", "away_team": "borussia_dortmund", "home_score": 1, "away_score": 1},
+        },
+        "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "kobel"}],
+    }
+    s_12_5 = build_commentary_script(tl_12_5, project_root=ROOT)
+    assert "dreizehn Metern" in s_12_5["goal_beat"]

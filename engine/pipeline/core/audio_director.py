@@ -129,15 +129,16 @@ def build_3act_master_audio_plan(
 
     events: List[Dict[str, Any]] = []
 
-    # 2. Torjubel / Raunen einmalig ab t_goal_1 (trägt über Act 2 in Act 3)
+    # 2. Torjubel / Raunen einmalig ab t_goal_1 (trägt über Act 2 in Act 3) -> Bus A (bed)
     if t_goal_1 is not None and 0.0 <= t_goal_1 < total_dur:
         if is_goal:
             roar_p = _resolve_cue_file("crowd_goal_roar", "assets/sfx/crowd_goal_roar.wav", root, custom_audio_dir)
             events.append({
                 "cue_id": "crowd_goal_roar",
+                "bus": "bed",
                 "src": str(roar_p),
                 "t_start": round(t_goal_1 + 0.04, 3),
-                "volume": 0.52,
+                "volume": 0.82,
                 "fade_in_sec": 0.16,
                 "fade_out_sec": 1.35,
                 "max_dur_sec": round(min(4.5, max(1.2, total_dur - t_goal_1)), 3),
@@ -146,21 +147,22 @@ def build_3act_master_audio_plan(
             sigh_p = _resolve_cue_file("crowd_sigh", "assets/sfx/crowd_sigh.wav", root, custom_audio_dir)
             events.append({
                 "cue_id": "crowd_sigh",
+                "bus": "bed",
                 "src": str(sigh_p),
                 "t_start": round(t_goal_1 + 0.08, 3),
-                "volume": 0.42,
+                "volume": 0.55,
                 "fade_in_sec": 0.10,
                 "fade_out_sec": 0.80,
                 "max_dur_sec": round(min(2.6, max(0.8, total_dur - t_goal_1)), 3),
             })
 
-    # 3. Action-SFX Act 1
+    # 3. Action-SFX Act 1 -> Bus B (sfx, ungeduckt)
     kick_p = _resolve_cue_file(kick_cue, kick_default, root, custom_audio_dir)
     net_p = _resolve_cue_file("net_ripple", "assets/sfx/net_ripple.wav", root, custom_audio_dir)
     if t_shot_1 is not None and 0.0 <= t_shot_1 < act3_offset:
-        events.append({"cue_id": kick_cue, "src": str(kick_p), "t_start": round(t_shot_1, 3), "volume": 0.72})
+        events.append({"cue_id": kick_cue, "bus": "sfx", "src": str(kick_p), "t_start": round(t_shot_1, 3), "volume": 0.95})
     if is_goal and t_goal_1 is not None and 0.0 <= t_goal_1 < act3_offset:
-        events.append({"cue_id": "net_ripple", "src": str(net_p), "t_start": round(t_goal_1, 3), "volume": 0.62})
+        events.append({"cue_id": "net_ripple", "bus": "sfx", "src": str(net_p), "t_start": round(t_goal_1, 3), "volume": 0.85})
 
     # Bestehende Zusatz-Cues aus tl_act12 übernehmen (Pfiff, Pfosten, Grätsche, Mauer — ohne doppelte crowd/kick/net)
     _skip_cues = {"crowd_base", "crowd_ambient", "crowd_goal_roar", "crowd_sigh", "kick_power", "kick_header", "kick_chip", "net_ripple"}
@@ -172,35 +174,38 @@ def build_3act_master_audio_plan(
         if 0.0 <= t_c < act2_cut and c.get("src") and os.path.isfile(str(c["src"])):
             events.append({
                 "cue_id": cid,
+                "bus": "sfx",
                 "src": str(c["src"]),
                 "t_start": round(t_c, 3),
-                "volume": float(c.get("volume", 0.55)),
+                "volume": float(c.get("volume", 0.65)),
             })
 
-    # 4. Action-SFX Act 3 (Slow-Mo-zeitversetzt: t_master = act3_offset + t_rel / slowmo_speed)
+    # 4. Action-SFX Act 3 (Slow-Mo-zeitversetzt: t_master = act3_offset + t_rel / slowmo_speed) -> Bus B (sfx)
     if t_shot_3_rel is not None:
         t_shot_3_m = round(act3_offset + t_shot_3_rel / slowmo_speed, 3)
         if act3_offset <= t_shot_3_m < total_dur:
-            events.append({"cue_id": f"{kick_cue}_act3", "src": str(kick_p), "t_start": t_shot_3_m, "volume": 0.56})
+            events.append({"cue_id": f"{kick_cue}_act3", "bus": "sfx", "src": str(kick_p), "t_start": t_shot_3_m, "volume": 0.72})
     if is_goal and t_goal_3_rel is not None:
         t_goal_3_m = round(act3_offset + t_goal_3_rel / slowmo_speed, 3)
         if act3_offset <= t_goal_3_m < total_dur:
-            events.append({"cue_id": "net_ripple_act3", "src": str(net_p), "t_start": t_goal_3_m, "volume": 0.48})
+            events.append({"cue_id": "net_ripple_act3", "bus": "sfx", "src": str(net_p), "t_start": t_goal_3_m, "volume": 0.62})
 
-    # 5. Broadcast-Transitions (Schnitt zu Act 2 & White-Flash zu Act 3)
+    # 5. Broadcast-Transitions (Schnitt zu Act 2 & White-Flash zu Act 3) -> Bus B (sfx)
     whoosh_p = _resolve_cue_file("transition_whoosh", "assets/sfx/transition_whoosh.wav", root, custom_audio_dir)
     if 0.2 <= act2_cut < act3_offset:
         events.append({
             "cue_id": "transition_whoosh_act2",
+            "bus": "sfx",
             "src": str(whoosh_p),
             "t_start": round(max(0.0, act2_cut - 0.12), 3),
-            "volume": 0.46,
+            "volume": 0.58,
         })
     events.append({
         "cue_id": "transition_whoosh_act3",
+        "bus": "sfx",
         "src": str(whoosh_p),
         "t_start": round(max(0.0, act3_offset - 0.06), 3),
-        "volume": 0.50,
+        "volume": 0.58,
     })
 
     vo_path: Optional[str] = None
@@ -216,9 +221,9 @@ def build_3act_master_audio_plan(
         "slowmo_speed": slowmo_speed,
         "ambient_bed": {
             "src": str(amb_path),
-            "volume_live": 0.24,
-            "volume_replay": 0.14,
-            "replay_lowpass_hz": 2400,
+            "volume_live": 0.36,
+            "volume_replay": 0.20,
+            "replay_lowpass_hz": 2500,
         },
         "events": [e for e in events if os.path.isfile(str(e.get("src", "")))],
         "commentary_wav": vo_path,
@@ -245,16 +250,17 @@ def build_3act_master_audio_ffmpeg_cmd(
     cmd = [str(ffmpeg_exe), "-nostdin", "-y", "-i", str(video_in_mp4)]
     filter_parts: List[str] = []
     bed_labels: List[str] = []
+    sfx_labels: List[str] = []
     next_idx = 1
 
-    # Input 1: Stadion-Bett (Endlos-Loop -> zweigeteilt für nahtlose Act-3-Replay-Akustik)
+    # Input 1: Stadion-Bett (Bus A: Endlos-Loop -> zweigeteilt für nahtlose Act-3-Replay-Akustik)
     if os.path.isfile(str(amb.get("src", ""))):
         cmd += ["-stream_loop", "-1", "-i", str(amb["src"])]
         in_i = next_idx
         next_idx += 1
-        vol_live = float(amb.get("volume_live", 0.24))
-        vol_rep = float(amb.get("volume_replay", 0.14))
-        lp_hz = int(amb.get("replay_lowpass_hz", 2400))
+        vol_live = float(amb.get("volume_live", 0.36))
+        vol_rep = float(amb.get("volume_replay", 0.20))
+        lp_hz = int(amb.get("replay_lowpass_hz", 2500))
         fade_out_st = round(max(0.0, total_dur - 0.55), 3)
         filter_parts.append(
             f"[{in_i}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
@@ -271,7 +277,8 @@ def build_3act_master_audio_ffmpeg_cmd(
         )
         bed_labels.extend(["[_amb_live]", "[_amb_rep]"])
 
-    # Einzel-Cues (Torjubel, Kicks, Netz, Transitions)
+    # Einzel-Cues sauber auf Bus A (Stadionjubel/-raunen) oder Bus B (ungeduckte Action-/Transition-SFX) routen
+    _bed_cue_ids = {"crowd_goal_roar", "crowd_sigh", "crowd_ambient", "crowd_base"}
     for ev_idx, ev in enumerate(events):
         cmd += ["-i", str(ev["src"])]
         in_i = next_idx
@@ -297,17 +304,32 @@ def build_3act_master_audio_ffmpeg_cmd(
             chain.append(f"adelay={delay_ms}|{delay_ms}")
         chain.append(f"volume={vol:.3f}")
         filter_parts.append(f"[{in_i}:a]{','.join(chain)}{lbl}")
-        bed_labels.append(lbl)
 
+        ev_bus = str(ev.get("bus") or ("bed" if str(ev.get("cue_id") or "") in _bed_cue_ids else "sfx")).lower()
+        if ev_bus == "bed":
+            bed_labels.append(lbl)
+        else:
+            sfx_labels.append(lbl)
+
+    # Bus A (`_bed_bus`): Stadionbett + Torjubel
     if not bed_labels:
-        # Fallback: Stille erzeugen
-        filter_parts.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_dur:.3f}[_bed]")
+        filter_parts.append(f"anullsrc=r=44100:cl=stereo,atrim=0:{total_dur:.3f}[_bed_bus]")
     elif len(bed_labels) == 1:
-        filter_parts.append(f"{bed_labels[0]}apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_bed]")
+        filter_parts.append(f"{bed_labels[0]}apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_bed_bus]")
     else:
         filter_parts.append(
             "".join(bed_labels)
-            + f"amix=inputs={len(bed_labels)}:duration=longest:normalize=0,apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_bed]"
+            + f"amix=inputs={len(bed_labels)}:duration=longest:normalize=0,apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_bed_bus]"
+        )
+
+    # Bus B (`_sfx_bus`): Action-SFX & Broadcast-Transitions (ungeduckt!)
+    has_sfx_bus = bool(sfx_labels)
+    if len(sfx_labels) == 1:
+        filter_parts.append(f"{sfx_labels[0]}apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_sfx_bus]")
+    elif len(sfx_labels) > 1:
+        filter_parts.append(
+            "".join(sfx_labels)
+            + f"amix=inputs={len(sfx_labels)}:duration=longest:normalize=0,apad=whole_dur={total_dur:.3f},atrim=0:{total_dur:.3f}[_sfx_bus]"
         )
 
     if vo_path:
@@ -316,17 +338,27 @@ def build_3act_master_audio_ffmpeg_cmd(
         next_idx += 1
         filter_parts.append(
             f"[{vo_i}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            f"volume=1.05,asplit=2[_vo_sc][_vo_mix]"
+            f"volume=0.82,asplit=2[_vo_sc][_vo_mix]"
         )
         filter_parts.append(
-            "[_bed][_vo_sc]sidechaincompress=threshold=0.03:ratio=4:attack=35:release=280:makeup=1[_bed_ducked]"
+            "[_bed_bus][_vo_sc]sidechaincompress=threshold=0.065:ratio=2.4:attack=18:release=340:makeup=1[_bed_ducked]"
         )
+        mix_inputs = ["[_bed_ducked]"]
+        if has_sfx_bus:
+            mix_inputs.append("[_sfx_bus]")
+        mix_inputs.append("[_vo_mix]")
         filter_parts.append(
-            "[_bed_ducked][_vo_mix]amix=inputs=2:duration=longest:normalize=0,"
-            "loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.92:level=false[_aout]"
+            f"{''.join(mix_inputs)}amix=inputs={len(mix_inputs)}:duration=longest:normalize=0,"
+            "loudnorm=I=-14:TP=-1.5:LRA=7,alimiter=limit=0.89:level=false[_aout]"
         )
     else:
-        filter_parts.append("[_bed]loudnorm=I=-14:TP=-1.5:LRA=11,alimiter=limit=0.92:level=false[_aout]")
+        if has_sfx_bus:
+            filter_parts.append(
+                "[_bed_bus][_sfx_bus]amix=inputs=2:duration=longest:normalize=0,"
+                "loudnorm=I=-14:TP=-1.5:LRA=7,alimiter=limit=0.89:level=false[_aout]"
+            )
+        else:
+            filter_parts.append("[_bed_bus]loudnorm=I=-14:TP=-1.5:LRA=7,alimiter=limit=0.89:level=false[_aout]")
 
     cmd += [
         "-filter_complex", ";".join(filter_parts),

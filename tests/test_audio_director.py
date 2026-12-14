@@ -62,7 +62,7 @@ def test_audio_director_3act_timeline_and_filtergraph(tmp_path):
     )
     assert plan["act3_offset"] == 6.56
     assert plan["total_dur"] == 10.378
-    assert plan["ambient_bed"]["replay_lowpass_hz"] == 2400
+    assert plan["ambient_bed"]["replay_lowpass_hz"] == 2500
 
     by_id = {e["cue_id"]: e for e in plan["events"]}
     assert "crowd_goal_roar" in by_id and abs(by_id["crowd_goal_roar"]["t_start"] - 2.90) < 0.05
@@ -77,8 +77,8 @@ def test_audio_director_3act_timeline_and_filtergraph(tmp_path):
     cmd_no_vo = build_3act_master_audio_ffmpeg_cmd("ffmpeg", "in.mp4", "out.mp4", plan)
     fc_no_vo = cmd_no_vo[cmd_no_vo.index("-filter_complex") + 1]
     assert "-c:v" in cmd_no_vo and cmd_no_vo[cmd_no_vo.index("-c:v") + 1] == "copy"
-    assert "lowpass=f=2400" in fc_no_vo
-    assert "loudnorm=I=-14:TP=-1.5:LRA=11" in fc_no_vo
+    assert "lowpass=f=2500" in fc_no_vo
+    assert "loudnorm=I=-14:TP=-1.5:LRA=7" in fc_no_vo
     assert "alimiter=" in fc_no_vo
     assert "sidechaincompress" not in fc_no_vo
 
@@ -101,5 +101,63 @@ def test_audio_director_3act_timeline_and_filtergraph(tmp_path):
     )
     cmd_vo = build_3act_master_audio_ffmpeg_cmd("ffmpeg", "in.mp4", "out.mp4", plan_vo)
     fc_vo = cmd_vo[cmd_vo.index("-filter_complex") + 1]
-    assert "sidechaincompress=" in fc_vo
-    assert "loudnorm=I=-14:TP=-1.5:LRA=11" in fc_vo
+    assert "[_bed_bus][_vo_sc]sidechaincompress=" in fc_vo
+    assert "[_sfx_bus]" in fc_vo
+    # Verifiziere, dass sfx_bus direkt in den finalen Mix geht (nach sidechaincompress), nicht durch sidechaincompress läuft
+    sc_idx = fc_vo.index("sidechaincompress=")
+    sfx_bus_def_idx = fc_vo.index("[_sfx_bus]")
+    assert "[_bed_ducked][_sfx_bus][_vo_mix]amix=" in fc_vo
+    assert sfx_bus_def_idx < sc_idx
+    assert "loudnorm=I=-14:TP=-1.5:LRA=7" in fc_vo
+
+
+def test_custom_audio_dir_priority_over_sfx_fallbacks(tmp_path):
+    from pipeline.core.audio_director import build_3act_master_audio_plan
+
+    custom_dir = tmp_path / "custom_audio"
+    custom_dir.mkdir(parents=True, exist_ok=True)
+    for slot in ("crowd_ambient.wav", "crowd_goal.mp3", "kick_power.wav", "header_hit.mp3", "net_swish.wav", "transition_whoosh.mp3"):
+        (custom_dir / slot).write_bytes(b"RIFF_DUMMY")
+
+    tl12 = {
+        "goal_event": {"t_shot": 2.0, "t_goal": 2.6, "is_goal": True, "finish_label": "Kopfball"},
+        "render": {"celebration_closeup": {"t_cut": 3.5}},
+    }
+    tl3 = {"goal_event": {"t_shot": 0.5, "t_goal": 1.1, "is_goal": True}}
+    meta = {"act1_t_cut_sec": 3.5, "act3_slowmo_speed": 0.55}
+
+    plan = build_3act_master_audio_plan(
+        tl_act12=tl12,
+        tl_act3=tl3,
+        meta=meta,
+        dur_act12=6.0,
+        dur_act3_out=4.0,
+        project_root=ROOT,
+        custom_audio_dir=custom_dir,
+    )
+    assert Path(plan["ambient_bed"]["src"]) == (custom_dir / "crowd_ambient.wav").resolve()
+    by_id = {e["cue_id"]: Path(e["src"]) for e in plan["events"]}
+    assert by_id["crowd_goal_roar"] == (custom_dir / "crowd_goal.mp3").resolve()
+    assert by_id["kick_header"] == (custom_dir / "header_hit.mp3").resolve()
+    assert by_id["net_ripple"] == (custom_dir / "net_swish.wav").resolve()
+    assert by_id["transition_whoosh_act3"] == (custom_dir / "transition_whoosh.mp3").resolve()
+
+    # Auch normaler Power-Schuss nutzt custom kick_power.wav vor assets/sfx/kick_power.wav
+    tl12_kick = {"goal_event": {"t_shot": 2.0, "t_goal": 2.6, "is_goal": True, "finish_label": "Torschuss"}}
+    plan_kick = build_3act_master_audio_plan(
+        tl_act12=tl12_kick, tl_act3=tl3, meta=meta, dur_act12=6.0, dur_act3_out=4.0,
+        project_root=ROOT, custom_audio_dir=custom_dir,
+    )
+    by_id_kick = {e["cue_id"]: Path(e["src"]) for e in plan_kick["events"]}
+    assert by_id_kick["kick_power"] == (custom_dir / "kick_power.wav").resolve()
+
+
+def test_real_custom_whistle_slot_resolution():
+    from pipeline.core.audio_sfx import resolve_audio_asset_path
+
+    whistle_path, is_custom = resolve_audio_asset_path(
+        "referee_whistle", "assets/sfx/whistle.wav", project_root=ROOT
+    )
+    assert is_custom is True
+    assert whistle_path == (ROOT / "assets" / "audio" / "custom" / "whistle.wav").resolve()
+    assert whistle_path.is_file()

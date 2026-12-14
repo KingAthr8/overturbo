@@ -74,6 +74,7 @@ assets/audio/*
 !assets/audio/custom/
 assets/audio/custom/*
 !assets/audio/custom/README.txt
+!assets/audio/custom/*.wav
 !assets/badges/
 assets/badges/*
 !assets/badges/stylized/

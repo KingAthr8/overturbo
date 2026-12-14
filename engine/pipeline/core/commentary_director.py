@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import subprocess
@@ -124,15 +125,26 @@ def build_commentary_script(
     passend zu Tortyp, Distanz, Torschütze, Torwart und neuem Spielstand.
     """
     pron = load_pronunciation_dict(project_root)
-    ge = tl_act12.get("goal_event") or tl_act12.get("render", {}).get("goal_event") or {}
-    mc = tl_act12.get("render", {}).get("match_context") or (playbook or {}).get("match_context") or {}
+    root = _resolve_project_root(project_root)
+    render_raw = dict(tl_act12.get("render") or {})
+    ge = tl_act12.get("goal_event") or render_raw.get("goal_event") or {}
+    mc = render_raw.get("match_context") or (playbook or {}).get("match_context") or {}
 
-    pb_type = str((playbook or {}).get("playbook_type") or (tl_act12.get("playbook") or {}).get("playbook_type") or "open_play").lower()
-    finish_label = str(ge.get("finish_label") or "").lower()
+    pb_type = str((playbook or {}).get("playbook_type") or (tl_act12.get("playbook") or {}).get("playbook_type") or render_raw.get("playbook_type") or "open_play").lower()
+    render_for_ssot = dict(render_raw)
+    if ge and not render_for_ssot.get("goal_event"):
+        render_for_ssot["goal_event"] = ge
+    if pb_type and not render_for_ssot.get("playbook_type"):
+        render_for_ssot["playbook_type"] = pb_type
+
+    from pipeline.resolvers.ui_resolver import calculate_goal_distance_and_finish_label
+
+    ssot_dist_m, ssot_finish_lbl = calculate_goal_distance_and_finish_label(render_for_ssot, root)
+    finish_label = str(ge.get("finish_label") or ssot_finish_lbl or "").lower()
     is_header = ("kopfball" in finish_label or "header" in finish_label)
     is_goal = bool(ge.get("is_goal", True))
     t_goal_1 = float(ge.get("t_goal") or 2.4)
-    dist_m = int(round(float(ge.get("distance_m") or 14.0)))
+    dist_m = int(math.floor(float(ssot_dist_m) + 0.5))
     dist_words = number_to_german_words(max(1, dist_m))
 
     scorer_pid = str(ge.get("scoring_player") or "").strip().lower()

@@ -1355,6 +1355,7 @@ async def run_deadball_3act_pipeline(
                     tl_act12=tl_act12,
                     total_dur=max(0.5, dur_act12 + dur_act3_out - 0.20),
                     out_wav=commentary_tmp,
+                    playbook=tl_act12.get("playbook") or {"playbook_type": pb_type},
                     provider=tts_prov,
                     project_root=BASE_DIR,
                     ffmpeg_exe=str(ffmpeg_exe),
