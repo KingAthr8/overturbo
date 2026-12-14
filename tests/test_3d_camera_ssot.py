@@ -513,3 +513,90 @@ def test_open_play_world_trajectory_parity_act1_to_act3():
                 d_pair = math.hypot(x1 - x2, y1 - y2)
                 assert d_pair >= 1.8, f"Passive overlap @ {dt_label}: {p1} & {p2} only {d_pair:.2f}m apart (< 1.8m)"
 
+
+def test_event_ingest_no_silent_club_leaks_and_scoreboard_collision_guard():
+    import math
+    from api.main import resolve_team_cast
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.resolvers.ui_resolver import _contrast_text_hex, _resolve_match_scorebug_colors
+
+    ev = MatchEventPayload(
+        event_type="open_play",
+        run_mode="competitive_mode",
+        home_team="koeln",
+        away_team="mainz_05",
+        attacking_team="koeln",
+        defending_team="mainz_05",
+        score_home=0,
+        score_away=0,
+        minute="68",
+        start_x=81.0,
+        start_y=52.0,
+        view="front_to_closeup_to_goal_replay",
+        is_goal=True,
+        target="goal_right_down",
+    )
+    pb = convert_match_event_to_playbook(ev)
+    pb["test_mode"] = False
+    pb["face_mode"] = "stylized"
+    pb["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb)
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_no_leak_koe_m05", eff_face_mode="stylized")
+    clubs_seen = {e.get("club_id") for e in tl12["entities"] + tl3["entities"] if e.get("entity_type") == "player"}
+    assert clubs_seen == {"koeln", "mainz_05"}, f"Unexpected fallback club leak: {clubs_seen}"
+
+    col_h, col_a = _resolve_match_scorebug_colors("koeln", "mainz_05", ROOT)
+    rgb_dist = math.sqrt((col_h[0] - col_a[0]) ** 2 + (col_h[1] - col_a[1]) ** 2 + (col_h[2] - col_a[2]) ** 2)
+    assert rgb_dist >= 75.0, f"Scoreboard wings too similar: {col_h} vs {col_a} (dist={rgb_dist:.1f})"
+    assert _contrast_text_hex(col_h) in ("white", "#1A1A1A")
+    assert _contrast_text_hex(col_a) in ("white", "#1A1A1A")
+
+
+def test_upamecano_header_aerial_windup_and_side_view_gk_dive():
+    from api.main import resolve_team_cast
+    from pipeline.core.director_prefill import load_sportmonks_fixture_cached
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+
+    fx, _ = load_sportmonks_fixture_cached(19735134, source="cache", project_root=ROOT)
+    ev = sportmonks_fixture_to_goal_records(fx, view="front_to_closeup_to_goal_replay", project_root=ROOT)[2]["event_payload"]
+    pb = convert_sportmonks_goal_to_playbook(ev, project_root=ROOT)
+    pb["test_mode"] = False
+    pb["face_mode"] = "stylized"
+    pb["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb)
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_upa_hdr", eff_face_mode="stylized")
+
+    # 1. Pre-shot aerial windup in Act 1 & Act 3 reaches head height (>= 100px above ground_y in Act 3)
+    t_kick1 = float(tl12["goal_event"]["t_shot"])
+    t_kick3 = float(tl3["goal_event"]["t_shot"])
+    ball1 = [m for pr in tl12["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_end", -1)) - t_kick1) < 0.05]
+    ball3 = [m for pr in tl3["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_end", -1)) - t_kick3) < 0.05]
+    assert ball1 and ball3
+    pos3 = (ball3[0].get("anim") or {}).get("pos") or []
+    assert pos3 and (float(pos3[-1]["ground_y"]) - float(pos3[-1]["y"])) > 150.0, f"Ball not at head height at t_kick: {pos3[-1]}"
+    # Mid-windup should already be airborne above ground_y (not stuck on ground)
+    mid_pt = pos3[len(pos3) // 2]
+    assert float(mid_pt["ground_y"]) - float(mid_pt["y"]) > 120.0, f"Ball too low mid-windup: {mid_pt}"
+
+    # 2. GK in side_view uses gk_jump_* (not gk_block_short_*) and starts <= t_kick1
+    gk1 = next(e for e in tl12["entities"] if e.get("entity_id") == "player_gk")
+    t_cur = 0.0
+    dive_act = None
+    dive_t0 = None
+    for a in gk1.get("actions", []):
+        if str(a.get("action_id", "")).startswith("gk_jump_"):
+            dive_act = a
+            dive_t0 = t_cur
+            break
+        t_cur += float(a.get("duration_sec", 0.0))
+    assert dive_act is not None, f"Expected gk_jump_* in side_view, got {[a.get('action_id') for a in gk1.get('actions', [])]}"
+    assert dive_t0 <= t_kick1 + 0.03, f"GK dive started too late: {dive_t0:.3f} > {t_kick1:.3f}"
+
+

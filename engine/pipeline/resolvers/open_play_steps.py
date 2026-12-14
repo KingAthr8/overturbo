@@ -2179,6 +2179,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             windup_dy = ball_sy - start_shot_pos[1]
             windup_dist = math.hypot(windup_dx, windup_dy)
 
+        is_aerial_windup = (
+            "header" in str(f_action).lower()
+            or "scissor" in str(f_action).lower()
+        )
         if windup_dist >= 8.0 and windup_dur >= 0.08:
             n_roll = max(6, int(round(windup_dur * 30.0)))
             rot_sign = -1.0 if windup_dx < -3.0 else 1.0
@@ -2186,20 +2190,33 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             hold_pos = []
             hold_scale = []
             hold_rot = []
+            head_lift_px = max(0.0, float(shot_pos[1]) - float(ball_sy))
             for ri in range(n_roll + 1):
                 u = ri / float(n_roll)
-                # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
-                u_ease = 1.0 - math.pow(1.0 - u, 1.55)
-                tk = round(t_start + windup_dur * u, 4)
-                xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
-                yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
-                sck = round(get_step_ball_scale(yk, ctx), 4)
-                rk = round(total_roll_rot * u_ease, 1)
-                hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
+                if is_aerial_windup:
+                    # Hoher Flanken-/Passbogen auf Kopfhöhe statt Bodenkollision auf Hüfthöhe
+                    tk = round(t_start + windup_dur * u, 4)
+                    xk = round(float(start_shot_pos[0]) + (ball_sx - float(start_shot_pos[0])) * u, 2)
+                    gy_k = round(float(start_shot_pos[1]) + (float(shot_pos[1]) - float(start_shot_pos[1])) * u, 2)
+                    # Parabel steigt auf ~1.30x Kopfhöhe (u~0.5) und landet exakt auf ball_sy (u=1.0)
+                    arc_h = head_lift_px * (u + 1.15 * u * (1.0 - u))
+                    yk = round(gy_k - arc_h, 2)
+                    sck = round(get_step_ball_scale(gy_k, ctx), 4)
+                    rk = round(total_roll_rot * u, 1)
+                    hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gy_k})
+                else:
+                    # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
+                    u_ease = 1.0 - math.pow(1.0 - u, 1.55)
+                    tk = round(t_start + windup_dur * u, 4)
+                    xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
+                    yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
+                    sck = round(get_step_ball_scale(yk, ctx), 4)
+                    rk = round(total_roll_rot * u_ease, 1)
+                    hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
                 hold_scale.append({"t": tk, "s": sck})
                 hold_rot.append({"t": tk, "r": rk})
             hold_pos[0] = {"t": t_start, "x": round(float(start_shot_pos[0]), 2), "y": round(float(start_shot_pos[1]), 2), "ground_y": round(float(start_shot_pos[1]), 2)}
-            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy}
+            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2) if is_aerial_windup else ball_sy}
             hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
         else:
             hold_pos = [
@@ -2627,6 +2644,28 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         }
     elif not is_deflected:
         gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+        # In side_view bei echtem Torabschluss: Perspektiv-gestauchte gk_block_short_*
+        # auf echten Hechtsprung (gk_jump_*) umstellen und Dive-Start auf <= t_kick synchronisieren.
+        if gk_entity and not ctx.is_front and is_goal:
+            gk_acts = gk_entity.get("actions") or []
+            t_cur_gk = 0.0
+            for _ga in gk_acts:
+                _ga_id = str(_ga.get("action_id", ""))
+                if _ga_id in ("gk_block_short_l", "gk_block_short_r"):
+                    _ga["action_id"] = "gk_jump_l" if _ga_id.endswith("_l") else "gk_jump_r"
+                    _ga["duration_sec"] = round(min(float(_ga.get("duration_sec", 1.4)), max(0.55, flight_dur + 0.15)), 3)
+                    if t_cur_gk > t_kick + 0.02:
+                        # Vorausgehendes gk_idle kuerzen, damit Dive spaetestens bei t_kick startet
+                        _excess = t_cur_gk - t_kick
+                        for _prev_ga in reversed(gk_acts[:gk_acts.index(_ga)]):
+                            if _prev_ga.get("action_id") == "gk_idle" and float(_prev_ga.get("duration_sec", 0.0)) > 0.15:
+                                _take = min(_excess, float(_prev_ga["duration_sec"]) - 0.10)
+                                _prev_ga["duration_sec"] = round(float(_prev_ga["duration_sec"]) - _take, 3)
+                                _excess -= _take
+                                if _excess <= 1e-3:
+                                    break
+                    break
+                t_cur_gk += float(_ga.get("duration_sec", 0.0))
     if gk_entity:
         gk_cfg = load_player_config(gk_actor, ctx.project_root)
         if "club_id" not in gk_entity or not gk_entity["club_id"]:

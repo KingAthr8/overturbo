@@ -389,13 +389,13 @@ class MatchEventPayload(BaseModel):
     outcome: Literal["goal", "save", "miss", "post", "woodwork", "blocked", "won"] = "goal"
 
     # Players
-    shooter_id: Optional[str] = "kane"
-    passer_id: Optional[str] = "musiala"
+    shooter_id: Optional[str] = None
+    passer_id: Optional[str] = None
     receiver_id: Optional[str] = None
     target_player_id: Optional[str] = None
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
-    goalkeeper_id: Optional[str] = "bredlow"
-    defender_id: Optional[str] = "stark"
+    goalkeeper_id: Optional[str] = None
+    defender_id: Optional[str] = None
 
     # Shot / Action Characteristics
     body_part: Optional[Literal["right_foot", "left_foot", "head", "other"]] = "right_foot"
@@ -1229,11 +1229,35 @@ def convert_match_event_to_playbook(
     # 2. Actors & Teams
     atk_team = event.attacking_team or event.home_team
     def_team = event.defending_team or event.away_team
-    shooter = event.second_shooter_id or event.rebound_shooter_id or event.shooter_id or "kane"
-    passer = event.passer_id or "musiala"
-    receiver = event.receiver_id or event.target_player_id or shooter
-    gk = event.goalkeeper_id or "bredlow"
-    defender = event.defender_id or "stark"
+    if event.run_mode == "test_mode":
+        shooter = event.second_shooter_id or event.rebound_shooter_id or event.shooter_id or "kane"
+        passer = event.passer_id or "musiala"
+        receiver = event.receiver_id or event.target_player_id or shooter
+        gk = event.goalkeeper_id or "bredlow"
+        defender = event.defender_id or "stark"
+    else:
+        atk_team_norm = normalize_club_id(atk_team, root) or str(atk_team or "")
+        def_team_norm = normalize_club_id(def_team, root) or str(def_team or "")
+        atk_pool = _discover_ready_team_players(atk_team_norm, root)
+        def_pool = _discover_ready_team_players(def_team_norm, root)
+        atk_out = atk_pool.get("outfield") or []
+        def_out = def_pool.get("outfield") or []
+        def_gks = def_pool.get("gk") or def_pool.get("gks") or []
+
+        shooter = event.second_shooter_id or event.rebound_shooter_id or event.shooter_id
+        if not shooter:
+            shooter = atk_out[0] if atk_out else "player_1"
+        passer = event.passer_id
+        if not passer:
+            non_sh = [p for p in atk_out if p != shooter]
+            passer = non_sh[0] if non_sh else (atk_out[0] if atk_out else shooter)
+        receiver = event.receiver_id or event.target_player_id or shooter
+        gk = event.goalkeeper_id
+        if not gk:
+            gk = def_gks[0] if def_gks else "gk_1"
+        defender = event.defender_id
+        if not defender:
+            defender = def_out[0] if def_out else "defender_1"
 
     foot = "right" if event.body_part == "right_foot" else ("left" if event.body_part == "left_foot" else "auto")
 
@@ -1805,8 +1829,8 @@ def convert_match_event_to_playbook(
         or ev_type == "pass"
         or (
             pattern == "from_counter"
-            and event.passer_id
-            and event.passer_id != event.shooter_id
+            and passer
+            and passer != shooter
         )
     )
     is_tackle = (mod == "tackle" or ev_type == "tackle")

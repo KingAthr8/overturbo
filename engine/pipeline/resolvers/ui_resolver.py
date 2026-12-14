@@ -492,6 +492,47 @@ def _contrast_text_hex(rgba: tuple[int, int, int, int], light_hex: str = "white"
     return dark_hex if lum > 175.0 else light_hex
 
 
+def _resolve_match_scorebug_colors(
+    home_team: str, away_team: str, base_dir: Path
+) -> tuple[tuple[int, int, int, int], tuple[int, int, int, int]]:
+    """Liefert (col_h, col_a) inkl. Farbkollisions-Guard bei identischen Primärfarben."""
+    import math as _math
+
+    clean_h = str(home_team).lower().strip()
+    clean_a = str(away_team).lower().strip()
+    col_h = _resolve_club_scorebug_rgba(clean_h, base_dir)
+    col_a = _resolve_club_scorebug_rgba(clean_a, base_dir)
+
+    dist = _math.sqrt((col_h[0] - col_a[0]) ** 2 + (col_h[1] - col_a[1]) ** 2 + (col_h[2] - col_a[2]) ** 2)
+    if dist < 75.0:
+        cfile = base_dir / "config" / "clubs" / f"{clean_a}.json"
+        alt_picked = None
+        if cfile.exists():
+            try:
+                with open(cfile, "r", encoding="utf-8") as f:
+                    d = json.load(f)
+                cands = [
+                    d.get("kits", {}).get("away", {}).get("shirt"),
+                    d.get("kits", {}).get("home", {}).get("shirt_secondary"),
+                    d.get("stadium_colors", {}).get("secondary"),
+                    d.get("kits", {}).get("home", {}).get("shorts"),
+                ]
+                for hx in cands:
+                    if isinstance(hx, str) and hx.startswith("#") and len(hx) == 7:
+                        r, g, b = int(hx[1:3], 16), int(hx[3:5], 16), int(hx[5:7], 16)
+                        d_alt = _math.sqrt((col_h[0] - r) ** 2 + (col_h[1] - g) ** 2 + (col_h[2] - b) ** 2)
+                        if d_alt >= 90.0:
+                            alt_picked = (r, g, b, 230)
+                            break
+            except Exception:
+                pass
+        if alt_picked is None:
+            lum_h = 0.299 * col_h[0] + 0.587 * col_h[1] + 0.114 * col_h[2]
+            alt_picked = (244, 244, 244, 230) if lum_h <= 140.0 else (34, 37, 42, 230)
+        col_a = alt_picked
+    return col_h, col_a
+
+
 def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
     """
     Erzeugt und cacht die 90-Frame Looping-Sequenz des Bundesliga Creator Scorebugs.
@@ -509,8 +550,7 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     cache_dir.mkdir(parents=True, exist_ok=True)
     ui_pack = assets_root / "ui" / "broadcast_pack"
 
-    col_h = _resolve_club_scorebug_rgba(clean_h, base_dir)
-    col_a = _resolve_club_scorebug_rgba(clean_a, base_dir)
+    col_h, col_a = _resolve_match_scorebug_colors(clean_h, clean_a, base_dir)
 
     ml_p = ui_pack / "scorebug" / "wing_mask_left.png"
     mr_p = ui_pack / "scorebug" / "wing_mask_right.png"
@@ -753,8 +793,7 @@ def build_creator_broadcast_elements(
         lt_y = out_h - lt_h - int(90 * s)
 
     # 1. Base Scorebug Looping Sequence (nur wenn nicht explizit im Replay ausgeblendet)
-    col_h_rgba = _resolve_club_scorebug_rgba(str(home_team).lower().strip(), base_dir)
-    col_a_rgba = _resolve_club_scorebug_rgba(str(away_team).lower().strip(), base_dir)
+    col_h_rgba, col_a_rgba = _resolve_match_scorebug_colors(str(home_team), str(away_team), base_dir)
     txt_col_home = _contrast_text_hex(col_h_rgba, light_hex="white", dark_hex="#1A1A1A")
     txt_col_away = _contrast_text_hex(col_a_rgba, light_hex="white", dark_hex="#1A1A1A")
     txt_col_sep = "#1A1A1A" if (txt_col_home != "white" and txt_col_away != "white") else "#B4BECF"
