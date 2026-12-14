@@ -2038,11 +2038,19 @@ def convert_match_event_to_playbook(
         finish_act, finish_foot_val = _resolve_open_play_finish_action(
             eff_body_part, is_chip, atk_team, shooter, root
         )
+        is_assist_shot = (
+            (mod in ("pass", "through_ball", "cross") or bool(event.passer_id and event.passer_id != event.shooter_id))
+            and end_lx is not None
+            and end_ly is not None
+            and abs(float(end_lx)) < 51.0
+        )
+        shot_lx = float(end_lx) if is_assist_shot else lx
+        shot_ly = float(end_ly) if is_assist_shot else ly
         steps.append(PlayStep(
             step_type="carry",
             actor=shooter,
-            start_pos=[round(max(-50.5, min(50.5, lx - step_dir * 6.0)), 2), ly],
-            target_pos=[lx, ly],
+            start_pos=[round(max(-50.5, min(50.5, shot_lx - step_dir * 6.0)), 2), shot_ly],
+            target_pos=[shot_lx, shot_ly],
             duration=1.0,
         ))
         steps.append(PlayStep(
@@ -2057,7 +2065,7 @@ def convert_match_event_to_playbook(
             outcome="goal" if is_goal else "gk_block",
             shot_modifier="deflected" if is_deflected_shot else mod,
             deflect_style=event.deflect_style if is_deflected_shot else None,
-            start_pos=[lx, ly],
+            start_pos=[shot_lx, shot_ly],
             duration=1.8,
         ))
 

@@ -58,20 +58,28 @@ def build_goal_review_replay_camera_track(
     center_y = 560.0
     start_cx = center_x
 
-    # Bei seitlichen Freistoessen das Start-Framing leicht Richtung Schuetze/Mauer verschieben,
-    # damit Schuetze (#27) und aeusserer Mauerspieler beim Kick im 9:16-Bild bleiben.
+    # Bei seitlichen Freistoessen und Open-Play-Abschluessen das Start-Framing leicht Richtung
+    # Schuetze (und ggf. Mauer) verschieben, sodass Tor + Schuetze im 9:16-Bild bleiben.
     entities = tl_gr.get("entities") or []
-    is_freekick = (
-        str((tl_gr.get("playbook") or {}).get("playbook_type") or "").lower() == "freekick"
+    pb_type_cam = str((tl_gr.get("playbook") or {}).get("playbook_type") or "").lower()
+    use_dynamic_start_cx = (
+        pb_type_cam in ("freekick", "open_play")
         or any(str(e.get("entity_id", "")).startswith("player_wall_") for e in entities)
     )
-    if is_freekick:
+    if use_dynamic_start_cx:
         ref_x = None
-        for ent in entities:
-            if str(ent.get("entity_id", "")) == "player_shooter":
-                sp = ent.get("spawn_offset") or {}
-                if "x" in sp:
-                    ref_x = float(sp["x"])
+        scorer_eid = str((tl_gr.get("goal_event") or {}).get("scorer_id") or "").strip()
+        target_eids = tuple(
+            e_id for e_id in (scorer_eid, "player_shooter", "player_striker") if e_id
+        )
+        for target_eid in target_eids:
+            for ent in entities:
+                if str(ent.get("entity_id", "")) == target_eid:
+                    sp = ent.get("spawn_offset") or {}
+                    if "x" in sp:
+                        ref_x = float(sp["x"])
+                    break
+            if ref_x is not None:
                 break
         if ref_x is None:
             for prop in tl_gr.get("props") or []:

@@ -208,3 +208,83 @@ def test_corner_meter_anchor_preserved_in_goal_review():
     sp = strikers[0]["spawn_offset"]
     assert 0.0 < float(sp["y"]) < 1440.0, f"Striker off-screen vertically: {sp}"
     assert 0.0 < float(sp["x"]) < 2560.0, f"Striker off-screen horizontally: {sp}"
+
+
+def test_open_play_goal_review_is_front_and_box_header_coords():
+    from api.main import resolve_team_cast
+    from pipeline.core.director_prefill import load_sportmonks_fixture_cached
+    from pipeline.core.goal_review_replay import (
+        build_deadball_3act_timelines,
+        build_goal_review_replay_camera_track,
+    )
+    from pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+
+    fx, _ = load_sportmonks_fixture_cached(19735134, source="cache", project_root=ROOT)
+    recs = sportmonks_fixture_to_goal_records(fx, view="front_to_closeup_to_goal_replay", project_root=ROOT)
+
+    # Goal #1 (Laimer) & Goal #2 (Guirassy): goal_review must treat is_front=True -> CAM_front GK + realistic distance_m
+    for idx, max_dist in ((0, 22.0), (1, 20.0)):
+        pb = convert_sportmonks_goal_to_playbook(recs[idx]["event_payload"], project_root=ROOT)
+        pb["test_mode"] = False
+        pb["face_mode"] = "stylized"
+        pb["view"] = "front_to_closeup_to_goal_replay"
+        resolve_team_cast(pb)
+
+        tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name=f"test_op_g{idx+1}", eff_face_mode="stylized")
+        ge12 = tl12["goal_event"]
+        ge3 = tl3["goal_event"]
+        assert float(ge3["distance_m"]) < max_dist, f"Goal #{idx+1} bogus distance_m={ge3['distance_m']}"
+        assert abs(float(ge12["distance_m"]) - float(ge3["distance_m"])) <= 0.5, (
+            f"Goal #{idx+1} distance_m mismatch Act1={ge12['distance_m']} vs Act3={ge3['distance_m']}"
+        )
+        if idx == 0:
+            fin1 = [s for s in pb.get("steps", []) if s.get("step_type") == "finish"][-1]
+            assert abs(float(fin1["start_pos"][1])) < 4.5, f"Laimer six-yard pos outside posts: {fin1['start_pos']}"
+            # Check Goal #1 Act-3 flight arc has no high overhead arc or left boomerang
+            ball_modes = [
+                m for pr in tl3.get("props", []) if pr.get("prop_entity_id") == "ball"
+                for m in pr.get("mode_timeline", [])
+            ]
+            flight_m = [m for m in ball_modes if abs(float(m.get("t_start", -1)) - 0.35) < 0.05]
+            assert flight_m, f"Missing shot flight mode in Goal #1 Act 3: {[(m.get('t_start'), m.get('t_end')) for m in ball_modes]}"
+            pts = (flight_m[0].get("anim") or {}).get("pos") or []
+            assert all(float(p["y"]) > 570.0 for p in pts), f"Low-corner tap_in arced too high: {[p['y'] for p in pts]}"
+            xs = [float(p["x"]) for p in pts]
+            assert xs[-1] > xs[0], f"Expected forward-right trajectory into goal_right_down, got {xs[0]} -> {xs[-1]}"
+        gk_ents = [e for e in tl3["entities"] if e.get("entity_id") == "player_gk"]
+        assert len(gk_ents) == 1
+        gk_views = {a.get("view") or gk_ents[0].get("view") for a in gk_ents[0].get("actions", [])}
+        assert "CAM_front" in gk_views, f"Goal #{idx+1} GK did not use CAM_front: {gk_views}"
+        assert "CAM_side_left" not in gk_views and "CAM_side_right" not in gk_views
+
+    # Goal #3 (Upamecano header): shot location comes from end_x/end_y (box header), not pass origin (-29.92, 8.16)
+    pb3 = convert_sportmonks_goal_to_playbook(recs[2]["event_payload"], project_root=ROOT)
+    pb3["test_mode"] = False
+    pb3["face_mode"] = "stylized"
+    pb3["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb3)
+    finish_steps = [s for s in pb3.get("steps", []) if s.get("step_type") == "finish"]
+    assert finish_steps, "Missing finish step for Goal #3"
+    fin_pos = finish_steps[-1]["start_pos"]
+    assert abs(float(fin_pos[0])) > 35.0 and abs(float(fin_pos[1])) < 5.0, f"Unexpected header pos: {fin_pos}"
+
+    tl12_g3, tl3_g3, _ = build_deadball_3act_timelines(pb3, base_out_name="test_op_g3", eff_face_mode="stylized")
+    assert 11.0 <= float(tl12_g3["goal_event"]["distance_m"]) <= 13.5, tl12_g3["goal_event"]
+    assert 11.0 <= float(tl3_g3["goal_event"]["distance_m"]) <= 13.5, tl3_g3["goal_event"]
+    upas = [e for e in tl3_g3["entities"] if e.get("entity_id") == "player_upamecano"]
+    assert len(upas) == 1
+    sp3 = upas[0]["spawn_offset"]
+    assert 872.0 <= float(sp3["x"]) <= 1682.0, f"Upamecano outside 9:16 X viewport: {sp3}"
+    assert 0.0 < float(sp3["y"]) < 1440.0, f"Upamecano outside vertical viewport: {sp3}"
+
+    # Lateral open-play dynamic start_cx shifts toward scorer while clamped inside [1276.8 - 145, 1276.8 + 145]
+    fake_tl = {
+        "playbook": {"playbook_type": "open_play"},
+        "goal_event": {"scorer_id": "player_striker", "target": "goal_right_down"},
+        "entities": [{"entity_id": "player_striker", "spawn_offset": {"x": 650.0, "y": 950.0}}],
+    }
+    cam = build_goal_review_replay_camera_track(0.85, 2.2, fake_tl)
+    assert cam[0]["x"] == 1131.8, f"Expected left-clamped start_cx 1131.8, got {cam[0]['x']}"

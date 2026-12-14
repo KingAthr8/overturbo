@@ -2250,6 +2250,14 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         flight_dur = round(max(0.40, min(1.20, _base_flight_dur / _speed_factor)), 3)
     t_goal = t_kick + flight_dur
 
+    is_aerial_finish = bool(
+        is_direct_flank
+        or "header" in str(f_action).lower()
+        or "scissor" in str(f_action).lower()
+    )
+    eff_ball_sy_ground = shot_pos[1] if is_aerial_finish else ball_sy
+    shot_ground_pos = (float(shot_pos[0]), float(shot_pos[1]))
+
     # SSOT Trajektorien-Parameter aus ball_and_shots.json laden
     try:
         cfg_root = Path(ctx.project_root) / "config"
@@ -2258,6 +2266,22 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         _traj_cfg = _traj_map.get(f_type, _traj_map.get("power", {}))
     except Exception:
         _traj_cfg = {}
+
+    eff_zenith_m = float(_traj_cfg.get("zenith_meters", 1.5))
+    try:
+        _gx_est = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+        _slx_est, _sly_est = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+        _est_shot_dist_m = max(1.0, math.hypot(_gx_est - _slx_est, 0.0 - _sly_est))
+    except Exception:
+        _est_shot_dist_m = 14.0
+    if not is_aerial_finish and f_type in ("tap_in", "tapin", "square_finish"):
+        eff_zenith_m = min(eff_zenith_m, 0.30)
+    if (
+        not is_aerial_finish
+        and not bt["is_high"]
+        and f_type not in ("chip", "lob", "panenka", "dipper", "header")
+    ):
+        eff_zenith_m = min(eff_zenith_m, max(0.18, min(0.75, round(_est_shot_dist_m * 0.035, 3))))
 
     is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
     if not ctx.is_front:
@@ -2274,7 +2298,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "ball_ty_low": bt.get("ball_ty_low", bt["ball_ty"]),
         "ball_sx": ball_sx,
         "ball_sy": ball_sy,
-        "ball_sy_ground": shot_pos[1],
+        "ball_sy_ground": eff_ball_sy_ground,
         "passer_pos": getattr(state, "last_passer_pos", None),
         "passer_actor": getattr(state, "last_passer_actor", None),
         "last_pass_info": getattr(state, "last_pass_info", None),
@@ -2290,7 +2314,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "total_duration": t_goal + 4.0,
         "gk_behavior": getattr(step, "gk_behavior", None) or getattr(ctx.playbook, "gk_behavior", None) or ("catch" if step.outcome == "gk_catch" else "stay_on_line"),
         "block_direction": step.block_direction or "ins_feld",
-        "zenith_meters": float(_traj_cfg.get("zenith_meters", 1.5)),
+        "zenith_meters": eff_zenith_m,
         "apex_p": float(_traj_cfg.get("apex_p", 0.5)),
         "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
         "target": target_str,
@@ -2647,6 +2671,8 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "target": target_str,
         "ball_sx": ball_sx,
         "ball_sy": ball_sy,
+        "shot_ground_x": shot_ground_pos[0],
+        "shot_ground_y": shot_ground_pos[1],
         "ball_tx": bt["ball_tx"],
         "ball_ty": bt["ball_ty"],
         "target_side": bt["target_side"],
@@ -3529,7 +3555,7 @@ def execute_play_sequence(
     paths_cfg = bg_ctx.get("paths_cfg", {})
     project_root = Path(paths_cfg.get("project_root", Path(__file__).resolve().parent.parent.parent.parent))
 
-    is_front = ("front" in view_id_str or "goal_view" in view_id_str)
+    is_front = ("front" in view_id_str or "goal_view" in view_id_str or "goal_review" in view_id_str)
     is_away_goal = bool(
         "away_goal" in str(playbook.view)
         or getattr(playbook, "is_away", False)
@@ -4023,8 +4049,8 @@ def execute_play_sequence(
             scoring_team = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "home")
             scoring_pid = finish_result.get("shooter") or getattr(playbook, "cast", {}).get("striker", "shooter")
             scorer_entity_id = f"player_{scoring_pid}"
-            kick_bx = float(finish_result.get("ball_sx", 1280.0))
-            kick_by = float(finish_result.get("ball_sy", 770.0))
+            kick_bx = float(finish_result.get("shot_ground_x", finish_result.get("ball_sx", 1280.0)))
+            kick_by = float(finish_result.get("shot_ground_y", finish_result.get("ball_sy", 770.0)))
             target_gx = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
             try:
                 shot_lx, shot_ly = ctx.pitch.screen_to_logical(kick_bx, kick_by)
@@ -4452,8 +4478,8 @@ def execute_play_sequence(
         if finish_result:
             t_k = float(finish_result.get("t_kick", 0.0))
             t_g = float(finish_result.get("t_goal", t_k + 0.70))
-            kick_bx = float(finish_result.get("ball_sx", 1280.0))
-            kick_by = float(finish_result.get("ball_sy", 770.0))
+            kick_bx = float(finish_result.get("shot_ground_x", finish_result.get("ball_sx", 1280.0)))
+            kick_by = float(finish_result.get("shot_ground_y", finish_result.get("ball_sy", 770.0)))
 
             target_str_lower = str(finish_result.get("target") or getattr(playbook, "target", "goal_left_corner")).lower()
             target_side = finish_result.get(

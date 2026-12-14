@@ -673,11 +673,11 @@ def _parse_pitch_zone_from_comment(comment_text: str) -> Tuple[float, float, Opt
     if "very close range" in t:
         return 95.0, 50.0, "tap_in"
     if "left side of the six yard box" in t or "left side of the six-yard box" in t:
-        return 95.0, 42.0, "tap_in"
+        return 93.0, 45.5, "tap_in"
     if "right side of the six yard box" in t or "right side of the six-yard box" in t:
-        return 95.0, 58.0, "tap_in"
+        return 93.0, 54.5, "tap_in"
     if "six yard box" in t or "six-yard box" in t:
-        return 95.0, 50.0, "tap_in"
+        return 94.0, 50.0, "tap_in"
     if "left side of the box" in t:
         return 90.0, 36.0, None
     if "right side of the box" in t:
