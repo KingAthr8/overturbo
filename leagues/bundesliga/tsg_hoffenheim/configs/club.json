@@ -58,29 +58,68 @@
     }
   },
   "squad": {
-    "formation": "5-3-4",
+    "formation": "4-3-3",
     "gk": "baumann",
     "defense": [
       "coufal",
       "kabak",
       "machida",
-      "rots",
       "bernardo"
     ],
     "midfield": [
-      "kramaric",
-      "conte",
-      "avdullahu"
+      "avdullahu",
+      "burger",
+      "kramaric"
     ],
     "attack": [
       "lemperle",
-      "daghim",
       "hlozek",
       "asllani"
     ]
   },
   "roster": {
     "gk": "baumann",
+    "freekick_taker": "kramaric",
+    "penalty_taker": "kramaric",
+    "field_players": [
+      "asllani",
+      "avdullahu",
+      "bernardo",
+      "burger",
+      "conte",
+      "coufal",
+      "daghim",
+      "hlozek",
+      "kabak",
+      "kramaric",
+      "lemperle",
+      "machida",
+      "prass",
+      "rots"
+    ],
+    "goalkeepers": [
+      "baumann"
+    ],
+    "defenders": [
+      "bernardo",
+      "coufal",
+      "kabak",
+      "machida",
+      "prass",
+      "rots"
+    ],
+    "midfielders": [
+      "avdullahu",
+      "burger",
+      "conte",
+      "kramaric"
+    ],
+    "attackers": [
+      "asllani",
+      "daghim",
+      "hlozek",
+      "lemperle"
+    ],
     "match_squad_gk": [
       "baumann"
     ],

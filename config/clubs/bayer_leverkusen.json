@@ -60,37 +60,76 @@
     }
   },
   "squad": {
-    "formation": "5-4-3",
+    "formation": "4-3-3",
     "gk": "flekken",
     "defense": [
       "quansah",
       "tapsoba",
-      "medina",
       "bade",
-      "gutierrez"
+      "oermann"
     ],
     "midfield": [
-      "andrich",
       "fernandez",
-      "maza",
-      "garcia"
+      "garcia",
+      "hofmann"
     ],
     "attack": [
-      "hofmann",
-      "tillman",
-      "schick"
+      "diaby",
+      "schick",
+      "tillman"
     ]
   },
   "roster": {
     "gk": "flekken",
+    "freekick_taker": "garcia",
+    "penalty_taker": "schick",
+    "field_players": [
+      "bade",
+      "culbreath",
+      "diaby",
+      "fernandez",
+      "garcia",
+      "hofmann",
+      "kofane",
+      "moreira",
+      "oermann",
+      "quansah",
+      "schick",
+      "tapsoba",
+      "tella",
+      "tillman"
+    ],
+    "goalkeepers": [
+      "flekken"
+    ],
     "match_squad_gk": [
       "flekken"
     ],
-    "captain": "andrich"
+    "defenders": [
+      "bade",
+      "moreira",
+      "oermann",
+      "quansah",
+      "tapsoba"
+    ],
+    "midfielders": [
+      "culbreath",
+      "fernandez",
+      "garcia",
+      "hofmann",
+      "tillman"
+    ],
+    "attackers": [
+      "diaby",
+      "kofane",
+      "schick",
+      "tella"
+    ],
+    "captain": "tapsoba"
   },
   "badge_shape": "shield",
   "badge_code": "B04",
   "founding_year": "1904",
   "stars": 1,
-  "captain": "andrich"
+  "captain": "tapsoba"
 }

@@ -58,30 +58,70 @@
     }
   },
   "squad": {
-    "formation": "4-3-4",
-    "gk": "nicolas",
+    "formation": "4-3-3",
+    "gk": "batz",
     "defense": [
-      "diks",
-      "sander",
+      "scally",
+      "itakura",
       "chiarodia",
-      "hashioka"
+      "diks"
     ],
     "midfield": [
-      "scally",
-      "uno",
-      "neuhaus"
+      "sander",
+      "neuhaus",
+      "castrop"
     ],
     "attack": [
-      "hack",
-      "machino",
-      "lidberg",
-      "mohya"
+      "honorat",
+      "kleindienst",
+      "machino"
     ]
   },
   "roster": {
-    "gk": "nicolas",
+    "gk": "batz",
+    "freekick_taker": "honorat",
+    "penalty_taker": "kleindienst",
+    "field_players": [
+      "bolin",
+      "castrop",
+      "chiarodia",
+      "diks",
+      "honorat",
+      "itakura",
+      "kleindienst",
+      "lidberg",
+      "machino",
+      "mohya",
+      "neuhaus",
+      "nguefack",
+      "sander",
+      "scally"
+    ],
+    "goalkeepers": [
+      "batz"
+    ],
     "match_squad_gk": [
-      "nicolas"
+      "batz"
+    ],
+    "defenders": [
+      "chiarodia",
+      "diks",
+      "itakura",
+      "scally"
+    ],
+    "midfielders": [
+      "bolin",
+      "castrop",
+      "neuhaus",
+      "nguefack",
+      "sander"
+    ],
+    "attackers": [
+      "honorat",
+      "kleindienst",
+      "lidberg",
+      "machino",
+      "mohya"
     ],
     "captain": "kleindienst"
   },

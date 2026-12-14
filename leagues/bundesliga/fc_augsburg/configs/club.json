@@ -58,19 +58,18 @@
     }
   },
   "squad": {
-    "formation": "4-4-3",
+    "formation": "4-3-3",
     "gk": "dahmen",
     "defense": [
-      "bah",
-      "gouweleeuw",
+      "wolf",
       "brackelmann",
-      "matsima"
+      "matsima",
+      "bah"
     ],
     "midfield": [
       "fellhauer",
       "massengo",
-      "rieder",
-      "behrens"
+      "rieder"
     ],
     "attack": [
       "kade",
@@ -80,14 +79,55 @@
   },
   "roster": {
     "gk": "dahmen",
+    "freekick_taker": "rieder",
+    "penalty_taker": "gregoritsch",
+    "field_players": [
+      "bah",
+      "banks",
+      "behrens",
+      "brackelmann",
+      "fellhauer",
+      "gregoritsch",
+      "ibrahimovic",
+      "kade",
+      "keitel",
+      "massengo",
+      "matsima",
+      "ribeiro",
+      "rieder",
+      "wolf"
+    ],
+    "goalkeepers": [
+      "dahmen"
+    ],
     "match_squad_gk": [
       "dahmen"
     ],
-    "captain": "gouweleeuw"
+    "defenders": [
+      "bah",
+      "banks",
+      "brackelmann",
+      "matsima",
+      "wolf"
+    ],
+    "midfielders": [
+      "behrens",
+      "fellhauer",
+      "ibrahimovic",
+      "keitel",
+      "massengo",
+      "rieder"
+    ],
+    "attackers": [
+      "gregoritsch",
+      "kade",
+      "ribeiro"
+    ],
+    "captain": "gregoritsch"
   },
   "badge_shape": "shield",
   "badge_code": "FCA",
   "founding_year": "1907",
   "stars": 0,
-  "captain": "gouweleeuw"
+  "captain": "gregoritsch"
 }

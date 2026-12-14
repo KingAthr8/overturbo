@@ -59,36 +59,76 @@
     }
   },
   "squad": {
-    "formation": "5-3-3",
+    "formation": "4-3-3",
     "gk": "roennow",
     "defense": [
-      "bosch",
-      "friedrich",
+      "marvin_friedrich",
+      "querfeld",
       "uduokhai",
-      "imeri",
-      "querfeld"
+      "rothe"
     ],
     "midfield": [
-      "haberer",
-      "juranovic",
-      "trimmel"
+      "khedira",
+      "schaefer",
+      "haberer"
     ],
     "attack": [
-      "burke",
+      "jeong",
       "skarke",
       "lath"
     ]
   },
   "roster": {
     "gk": "roennow",
+    "freekick_taker": "skarke",
+    "penalty_taker": "jeong",
+    "field_players": [
+      "aebischer",
+      "bosch",
+      "burcu",
+      "haberer",
+      "jeong",
+      "khedira",
+      "koehn",
+      "lath",
+      "marvin_friedrich",
+      "querfeld",
+      "rothe",
+      "schaefer",
+      "skarke",
+      "uduokhai"
+    ],
+    "goalkeepers": [
+      "roennow"
+    ],
+    "defenders": [
+      "bosch",
+      "koehn",
+      "marvin_friedrich",
+      "querfeld",
+      "rothe",
+      "uduokhai"
+    ],
+    "midfielders": [
+      "aebischer",
+      "haberer",
+      "jeong",
+      "khedira",
+      "schaefer"
+    ],
+    "attackers": [
+      "burcu",
+      "lath",
+      "skarke"
+    ],
     "match_squad_gk": [
       "roennow"
     ],
-    "captain": "trimmel"
+    "captain": "khedira"
   },
   "badge_shape": "banner",
   "badge_code": "FCU",
   "founding_year": "1966",
   "stars": 0,
-  "captain": "trimmel"
+  "captain": "khedira"
 }

@@ -59,34 +59,76 @@
     }
   },
   "squad": {
-    "formation": "3-3-3",
+    "formation": "4-3-3",
     "gk": "schwaebe",
     "defense": [
+      "sebulonsen",
       "schmied",
-      "pusey",
-      "krauss"
+      "lochoshvili",
+      "sosa"
     ],
     "midfield": [
-      "sebulonsen",
+      "krauss",
       "maina",
       "engstler"
     ],
     "attack": [
       "buelter",
-      "ache",
+      "said_el_mala",
       "mala"
     ]
   },
   "roster": {
     "gk": "schwaebe",
+    "freekick_taker": "sosa",
+    "penalty_taker": "buelter",
+    "field_players": [
+      "buelter",
+      "engstler",
+      "krauss",
+      "lochoshvili",
+      "maina",
+      "mala",
+      "mensah",
+      "montes",
+      "moore",
+      "pusey",
+      "said_el_mala",
+      "schmied",
+      "sebulonsen",
+      "sosa"
+    ],
+    "goalkeepers": [
+      "schwaebe"
+    ],
     "match_squad_gk": [
       "schwaebe"
     ],
-    "captain": "huebers"
+    "defenders": [
+      "lochoshvili",
+      "mensah",
+      "montes",
+      "pusey",
+      "schmied",
+      "sebulonsen",
+      "sosa"
+    ],
+    "midfielders": [
+      "engstler",
+      "krauss",
+      "maina",
+      "moore"
+    ],
+    "attackers": [
+      "buelter",
+      "mala",
+      "said_el_mala"
+    ],
+    "captain": "schwaebe"
   },
   "badge_shape": "circle",
   "badge_code": "KOE",
   "founding_year": "1948",
   "stars": 1,
-  "captain": "huebers"
+  "captain": "schwaebe"
 }

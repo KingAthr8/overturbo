@@ -57,28 +57,70 @@
     }
   },
   "squad": {
-    "formation": "4-3-2",
+    "formation": "4-3-3",
     "gk": "zentner",
     "defense": [
-      "costa",
-      "gruber",
+      "da_costa",
       "posch",
-      "potulski"
+      "widmer",
+      "mwene"
     ],
     "midfield": [
-      "caci",
-      "nebel",
+      "amiri",
+      "sano",
       "lee"
     ],
     "attack": [
-      "becker",
-      "tietz"
+      "nebel",
+      "tietz",
+      "hollerbach"
     ]
   },
   "roster": {
     "gk": "zentner",
+    "freekick_taker": "amiri",
+    "penalty_taker": "amiri",
+    "field_players": [
+      "amiri",
+      "becker",
+      "caci",
+      "da_costa",
+      "gruber",
+      "hollerbach",
+      "koenigsdoerffer",
+      "lee",
+      "mwene",
+      "nebel",
+      "posch",
+      "sano",
+      "tietz",
+      "widmer"
+    ],
+    "goalkeepers": [
+      "zentner"
+    ],
     "match_squad_gk": [
       "zentner"
+    ],
+    "defenders": [
+      "caci",
+      "da_costa",
+      "mwene",
+      "posch",
+      "widmer"
+    ],
+    "midfielders": [
+      "amiri",
+      "gruber",
+      "lee",
+      "nebel",
+      "sano"
+    ],
+    "attackers": [
+      "becker",
+      "hollerbach",
+      "koenigsdoerffer",
+      "tietz"
     ],
     "captain": "widmer"
   },

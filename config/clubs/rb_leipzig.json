@@ -57,31 +57,70 @@
     }
   },
   "squad": {
-    "formation": "5-4-3",
+    "formation": "4-3-3",
     "gk": "vandevoordt",
     "defense": [
-      "baku",
       "henrichs",
       "orban",
       "lukeba",
       "raum"
     ],
     "midfield": [
+      "seiwald",
       "aynaoui",
-      "nkunku",
-      "banzuzi",
-      "reitz"
+      "banzuzi"
     ],
     "attack": [
+      "nkunku",
       "gruda",
-      "cardoso",
-      "baumgartner"
+      "nusa"
     ]
   },
   "roster": {
     "gk": "vandevoordt",
+    "freekick_taker": "raum",
+    "penalty_taker": "nkunku",
+    "field_players": [
+      "aynaoui",
+      "baku",
+      "banzuzi",
+      "cardoso",
+      "esteve",
+      "gomis",
+      "gruda",
+      "henrichs",
+      "lukeba",
+      "nkunku",
+      "nusa",
+      "orban",
+      "raum",
+      "seiwald"
+    ],
+    "goalkeepers": [
+      "vandevoordt"
+    ],
     "match_squad_gk": [
       "vandevoordt"
+    ],
+    "defenders": [
+      "baku",
+      "esteve",
+      "henrichs",
+      "lukeba",
+      "orban",
+      "raum"
+    ],
+    "midfielders": [
+      "aynaoui",
+      "banzuzi",
+      "cardoso",
+      "seiwald"
+    ],
+    "attackers": [
+      "gomis",
+      "gruda",
+      "nkunku",
+      "nusa"
     ],
     "captain": "orban"
   },

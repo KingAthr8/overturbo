@@ -61,69 +61,46 @@
     "freekick_taker": "friedl",
     "penalty_taker": "fullkrug",
     "field_players": [
-      "agu",
-      "alvero",
       "arthur",
+      "chuki",
       "deman",
       "dinkci",
       "friedl",
       "fullkrug",
       "grull",
-      "itten",
       "lynen",
-      "malatini",
       "njinmah",
       "pieper",
       "regeer",
       "reis",
-      "stage",
-      "stark"
+      "schmetgens",
+      "weiser"
     ],
     "goalkeepers": [
-      "hein",
-      "schlager",
-      "kolke",
-      "smarkalev",
-      "hoecker"
-    ],
-    "defenders": [
-      "friedl",
-      "stark",
-      "pieper",
-      "malatini",
-      "agu",
-      "deman",
-      "arthur",
-      "ndiaye",
-      "quetant",
-      "schmetgens",
-      "wojcik"
-    ],
-    "midfielders": [
-      "stage",
-      "lynen",
-      "alvero",
-      "regeer",
-      "reis",
-      "stalmach",
-      "chuki",
-      "covic",
-      "soylu",
-      "musah",
-      "erevbenagie"
-    ],
-    "attackers": [
-      "fullkrug",
-      "njinmah",
-      "weiser",
-      "grull",
-      "topp",
-      "dinkci",
-      "mbangula",
-      "itten"
+      "hein"
     ],
     "match_squad_gk": [
       "hein"
+    ],
+    "defenders": [
+      "arthur",
+      "deman",
+      "friedl",
+      "pieper",
+      "schmetgens",
+      "weiser"
+    ],
+    "midfielders": [
+      "chuki",
+      "lynen",
+      "regeer",
+      "reis"
+    ],
+    "attackers": [
+      "dinkci",
+      "fullkrug",
+      "grull",
+      "njinmah"
     ],
     "captain": "friedl"
   },

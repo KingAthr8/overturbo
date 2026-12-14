@@ -59,28 +59,70 @@
     }
   },
   "squad": {
-    "formation": "3-3-3",
+    "formation": "4-3-3",
     "gk": "fernandes",
     "defense": [
-      "nandja",
+      "ouahdi",
       "bornauw",
-      "omari"
+      "torunarigha",
+      "muheim"
     ],
     "midfield": [
-      "ouahdi",
-      "adeline",
+      "lokonga",
+      "capaldo",
       "vieira"
     ],
     "attack": [
-      "poulsen",
+      "adeline",
       "daka",
       "groenbaek"
     ]
   },
   "roster": {
     "gk": "fernandes",
+    "freekick_taker": "muheim",
+    "penalty_taker": "daka",
+    "field_players": [
+      "adeline",
+      "bornauw",
+      "capaldo",
+      "daka",
+      "groenbaek",
+      "lemke",
+      "lokonga",
+      "muheim",
+      "omari",
+      "ouahdi",
+      "remberg",
+      "torunarigha",
+      "vieira",
+      "wolfe"
+    ],
+    "goalkeepers": [
+      "fernandes"
+    ],
     "match_squad_gk": [
       "fernandes"
+    ],
+    "defenders": [
+      "bornauw",
+      "muheim",
+      "omari",
+      "ouahdi",
+      "torunarigha",
+      "wolfe"
+    ],
+    "midfielders": [
+      "adeline",
+      "capaldo",
+      "lokonga",
+      "remberg",
+      "vieira"
+    ],
+    "attackers": [
+      "daka",
+      "groenbaek",
+      "lemke"
     ],
     "captain": "fernandes"
   },

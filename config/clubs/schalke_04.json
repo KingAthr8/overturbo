@@ -57,14 +57,13 @@
     }
   },
   "squad": {
-    "formation": "5-3-3",
+    "formation": "4-3-3",
     "gk": "karius",
     "defense": [
-      "ayhan",
       "becker",
-      "gantenbein",
       "katic",
-      "kurucay"
+      "kurucay",
+      "gosens"
     ],
     "midfield": [
       "faouzi",
@@ -72,15 +71,56 @@
       "tanaka"
     ],
     "attack": [
-      "ljubicic",
       "ebimbe",
+      "sylla",
       "adamu"
     ]
   },
   "roster": {
     "gk": "karius",
+    "freekick_taker": "aouchiche",
+    "penalty_taker": "karaman",
+    "field_players": [
+      "adamu",
+      "aouchiche",
+      "becker",
+      "ebimbe",
+      "faouzi",
+      "gosens",
+      "hwang",
+      "karaman",
+      "katic",
+      "kurucay",
+      "ljubicic",
+      "sylla",
+      "tanaka",
+      "vitalie_becker"
+    ],
+    "goalkeepers": [
+      "karius"
+    ],
     "match_squad_gk": [
       "karius"
+    ],
+    "defenders": [
+      "becker",
+      "gosens",
+      "katic",
+      "kurucay",
+      "vitalie_becker"
+    ],
+    "midfielders": [
+      "aouchiche",
+      "ebimbe",
+      "faouzi",
+      "hwang",
+      "karaman",
+      "tanaka"
+    ],
+    "attackers": [
+      "adamu",
+      "ljubicic",
+      "sylla"
     ],
     "captain": "karaman"
   },

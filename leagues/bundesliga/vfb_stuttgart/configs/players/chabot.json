@@ -6,7 +6,7 @@
   "kit_id": "home",
   "number": 24,
   "height_cm": 195,
-  "body_type": "muscular",
+  "body_type": "stocky",
   "preferred_foot": "left",
   "strong_foot": "left",
   "face_texture": "leagues/bundesliga/vfb_stuttgart/assets/heads/chabot.png",
@@ -14,7 +14,7 @@
     "tint_hex": "#ECBF9D"
   },
   "hair": {
-    "type": "quiff_3",
+    "type": "short_2",
     "tint_hex": "#342D27"
   },
   "gloves": {
@@ -26,5 +26,7 @@
   "shoes": {
     "tint_hex": "#000000"
   },
-  "render_tier": "core_15"
+  "render_tier": "core_15",
+  "boot_color": "pure_white",
+  "face_archetype": "arch_01"
 }

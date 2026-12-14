@@ -59,19 +59,18 @@
     }
   },
   "squad": {
-    "formation": "4-4-3",
+    "formation": "4-3-3",
     "gk": "kristof",
     "defense": [
       "sirch",
-      "gyamerah",
       "pinckert",
-      "joncour"
+      "rohr",
+      "guenther"
     ],
     "midfield": [
-      "keidel",
+      "conde",
       "onyeka",
-      "darvich",
-      "poreba"
+      "darvich"
     ],
     "attack": [
       "petkov",
@@ -81,8 +80,49 @@
   },
   "roster": {
     "gk": "kristof",
+    "freekick_taker": "darvich",
+    "penalty_taker": "futkeu",
+    "field_players": [
+      "adam",
+      "conde",
+      "darvich",
+      "futkeu",
+      "guenther",
+      "krattenmacher",
+      "mokwa",
+      "onyeka",
+      "petkov",
+      "pinckert",
+      "poreba",
+      "rohr",
+      "sirch",
+      "zimmerschied"
+    ],
+    "goalkeepers": [
+      "kristof"
+    ],
     "match_squad_gk": [
       "kristof"
+    ],
+    "defenders": [
+      "guenther",
+      "pinckert",
+      "rohr",
+      "sirch"
+    ],
+    "midfielders": [
+      "adam",
+      "conde",
+      "darvich",
+      "krattenmacher",
+      "onyeka",
+      "poreba"
+    ],
+    "attackers": [
+      "futkeu",
+      "mokwa",
+      "petkov",
+      "zimmerschied"
     ],
     "captain": "conde"
   },

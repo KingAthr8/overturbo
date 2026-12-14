@@ -83,14 +83,55 @@
   },
   "roster": {
     "gk": "backhaus",
+    "freekick_taker": "grifo",
+    "penalty_taker": "grifo",
+    "field_players": [
+      "beste",
+      "eggestein",
+      "engelhardt",
+      "ginter",
+      "grifo",
+      "hoeler",
+      "irie",
+      "kuebler",
+      "lienhart",
+      "makengo",
+      "matanovic",
+      "scherhant",
+      "suzuki",
+      "treu"
+    ],
+    "goalkeepers": [
+      "backhaus"
+    ],
     "match_squad_gk": [
       "backhaus"
     ],
-    "captain": "guenter"
+    "defenders": [
+      "ginter",
+      "kuebler",
+      "lienhart",
+      "makengo",
+      "treu"
+    ],
+    "midfielders": [
+      "beste",
+      "eggestein",
+      "engelhardt",
+      "grifo",
+      "suzuki"
+    ],
+    "attackers": [
+      "hoeler",
+      "irie",
+      "matanovic",
+      "scherhant"
+    ],
+    "captain": "ginter"
   },
   "badge_shape": "shield",
   "badge_code": "SCF",
   "founding_year": "1904",
   "stars": 0,
-  "captain": "guenter"
+  "captain": "ginter"
 }

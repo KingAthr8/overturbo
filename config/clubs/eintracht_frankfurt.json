@@ -65,7 +65,7 @@
       "knauff",
       "collins",
       "koch",
-      "brassier"
+      "baum"
     ],
     "midfield": [
       "doan",
@@ -80,8 +80,49 @@
   },
   "roster": {
     "gk": "atubolu",
+    "freekick_taker": "chaibi",
+    "penalty_taker": "burkardt",
+    "field_players": [
+      "aseko",
+      "baum",
+      "burkardt",
+      "chaibi",
+      "chandler",
+      "collins",
+      "doan",
+      "ebnoutalib",
+      "ilicevic",
+      "knauff",
+      "koch",
+      "maluze",
+      "onyedika",
+      "uzun"
+    ],
+    "goalkeepers": [
+      "atubolu"
+    ],
     "match_squad_gk": [
       "atubolu"
+    ],
+    "defenders": [
+      "baum",
+      "chandler",
+      "collins",
+      "koch",
+      "maluze"
+    ],
+    "midfielders": [
+      "aseko",
+      "chaibi",
+      "doan",
+      "ilicevic",
+      "knauff",
+      "onyedika"
+    ],
+    "attackers": [
+      "burkardt",
+      "ebnoutalib",
+      "uzun"
     ],
     "captain": "koch"
   },

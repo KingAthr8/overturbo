@@ -80,8 +80,49 @@
   },
   "roster": {
     "gk": "noll",
+    "freekick_taker": "obermair",
+    "penalty_taker": "pieringer",
+    "field_players": [
+      "baack",
+      "castaneda",
+      "curda",
+      "goetze",
+      "hansen",
+      "horst",
+      "marino",
+      "mueller",
+      "obermair",
+      "pieringer",
+      "scheller",
+      "tigges",
+      "ulrich",
+      "vidovic"
+    ],
+    "goalkeepers": [
+      "noll"
+    ],
     "match_squad_gk": [
       "noll"
+    ],
+    "defenders": [
+      "curda",
+      "goetze",
+      "hansen",
+      "horst",
+      "obermair",
+      "scheller"
+    ],
+    "midfielders": [
+      "baack",
+      "castaneda",
+      "ulrich",
+      "vidovic"
+    ],
+    "attackers": [
+      "marino",
+      "mueller",
+      "pieringer",
+      "tigges"
     ],
     "captain": "obermair"
   },

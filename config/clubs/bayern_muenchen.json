@@ -56,7 +56,7 @@
     }
   },
   "squad": {
-    "formation": "4-4-4",
+    "formation": "4-3-3",
     "gk": "urbig",
     "defense": [
       "laimer",
@@ -66,21 +66,60 @@
     ],
     "midfield": [
       "kimmich",
-      "karl",
       "pavlovic",
-      "bischof"
+      "musiala"
     ],
     "attack": [
       "olise",
       "kane",
-      "davies",
-      "brown"
+      "diaz"
     ]
   },
   "roster": {
     "gk": "urbig",
+    "freekick_taker": "olise",
+    "penalty_taker": "kane",
+    "field_players": [
+      "bischof",
+      "brown",
+      "diaz",
+      "ito",
+      "kane",
+      "karl",
+      "kimmich",
+      "laimer",
+      "musiala",
+      "olise",
+      "pavlovic",
+      "stanisic",
+      "tah",
+      "upamecano"
+    ],
+    "goalkeepers": [
+      "urbig"
+    ],
     "match_squad_gk": [
       "urbig"
+    ],
+    "defenders": [
+      "brown",
+      "ito",
+      "laimer",
+      "stanisic",
+      "tah",
+      "upamecano"
+    ],
+    "midfielders": [
+      "bischof",
+      "karl",
+      "kimmich",
+      "musiala",
+      "pavlovic"
+    ],
+    "attackers": [
+      "diaz",
+      "kane",
+      "olise"
     ],
     "captain": "kimmich"
   },

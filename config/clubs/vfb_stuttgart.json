@@ -44,6 +44,10 @@
       "socks": "#D4FF00",
       "numbers_color": "black",
       "club_badge": "vfb_stuttgart",
+      "shirt_pattern": "solid",
+      "trim_color": "#000000",
+      "shorts_trim": "#000000",
+      "socks_trim": "#000000",
       "captain_armband": "#E30613"
     },
     "gk_away": {
@@ -52,17 +56,18 @@
       "socks": "#00A859",
       "numbers_color": "white",
       "club_badge": "vfb_stuttgart",
+      "shirt_pattern": "solid",
+      "trim_color": "#FFFFFF",
+      "shorts_trim": "#FFFFFF",
+      "socks_trim": "#FFFFFF",
       "captain_armband": "#FFFFFF"
     }
   },
   "roster": {
-    "gk": "bredlow",
+    "gk": "seimen",
     "freekick_taker": "stiller",
     "penalty_taker": "undav",
     "field_players": [
-      "al_dakhil",
-      "assignon",
-      "bouanani",
       "chabot",
       "demirovic",
       "el_khannouss",
@@ -73,53 +78,46 @@
       "leweling",
       "mittelstaedt",
       "pejcinovic",
-      "stergiou",
+      "proemel",
       "stiller",
       "undav",
-      "vagnoman",
-      "zagadou"
+      "vagnoman"
     ],
     "goalkeepers": [
-      "bredlow",
       "seimen"
     ],
     "defenders": [
-      "mittelstaedt",
       "chabot",
-      "zagadou",
-      "vagnoman",
-      "assignon",
-      "al_dakhil",
       "hendriks",
-      "stergiou",
-      "jeltsch"
+      "jeltsch",
+      "mittelstaedt",
+      "vagnoman"
     ],
     "midfielders": [
-      "stiller",
-      "karazor",
-      "fuehrich",
       "el_khannouss",
-      "leweling"
+      "fuehrich",
+      "karazor",
+      "leweling",
+      "proemel",
+      "stiller"
     ],
     "attackers": [
-      "undav",
       "demirovic",
-      "bouanani",
-      "pejcinovic"
+      "pejcinovic",
+      "undav"
     ],
     "match_squad_gk": [
-      "bredlow",
       "seimen"
     ],
     "captain": "karazor"
   },
   "squad": {
     "formation": "4-3-3",
-    "gk": "bredlow",
+    "gk": "seimen",
     "defense": [
       "vagnoman",
       "chabot",
-      "zagadou",
+      "hendriks",
       "mittelstaedt"
     ],
     "midfield": [

@@ -78,14 +78,55 @@
   },
   "roster": {
     "gk": "kobel",
+    "freekick_taker": "sabitzer",
+    "penalty_taker": "guirassy",
+    "field_players": [
+      "anton",
+      "beier",
+      "bellingham",
+      "bensebaini",
+      "chukwuemeka",
+      "gadou",
+      "guirassy",
+      "karetsas",
+      "nmecha",
+      "ryerson",
+      "sabitzer",
+      "schlotterbeck",
+      "silva",
+      "veerman"
+    ],
+    "goalkeepers": [
+      "kobel"
+    ],
     "match_squad_gk": [
       "kobel"
     ],
-    "captain": "can"
+    "defenders": [
+      "anton",
+      "bensebaini",
+      "gadou",
+      "ryerson",
+      "schlotterbeck"
+    ],
+    "midfielders": [
+      "bellingham",
+      "chukwuemeka",
+      "karetsas",
+      "nmecha",
+      "sabitzer",
+      "veerman"
+    ],
+    "attackers": [
+      "beier",
+      "guirassy",
+      "silva"
+    ],
+    "captain": "schlotterbeck"
   },
   "badge_shape": "circle",
   "badge_code": "BVB",
   "founding_year": "1909",
   "stars": 2,
-  "captain": "can"
+  "captain": "schlotterbeck"
 }
