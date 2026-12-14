@@ -12,11 +12,59 @@ from __future__ import annotations
 
 import math
 import os
+import shutil
 import struct
 import subprocess
 import wave
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
+
+
+def resolve_ffmpeg_and_ffprobe(paths_cfg: Optional[Dict[str, Any]] = None) -> Tuple[str, str]:
+    """
+    Zentrale SSOT-Auflösung für `ffmpeg` und `ffprobe` (funktioniert auch ohne `PATH`-Eintrag
+    unter Windows, indem Geschwister-Binaries neben `ffmpeg_exe` und Standard-Pfade geprüft werden).
+    """
+    cfg = paths_cfg or {}
+
+    def _pick_exe(env_keys: Tuple[str, ...], cfg_keys: Tuple[str, ...], bin_names: Tuple[str, ...], fallbacks: Tuple[str, ...]) -> Optional[str]:
+        for ek in env_keys:
+            val = os.environ.get(ek, "").strip()
+            if val and (os.path.isfile(val) or shutil.which(val)):
+                return val
+        for ck in cfg_keys:
+            val = str(cfg.get(ck) or "").strip()
+            if val and (os.path.isfile(val) or shutil.which(val)):
+                return val
+        for bn in bin_names:
+            w = shutil.which(bn)
+            if w:
+                return w
+        for fb in fallbacks:
+            if os.path.isfile(fb):
+                return fb
+        return None
+
+    ffmpeg_exe = _pick_exe(
+        ("OVERTURBO_FFMPEG_EXE", "FFMPEG_EXE"),
+        ("ffmpeg_exe", "ffmpeg"),
+        ("ffmpeg", "ffmpeg.exe"),
+        ("C:/tools/ffmpeg/bin/ffmpeg.exe", "C:/ffmpeg/bin/ffmpeg.exe"),
+    ) or "ffmpeg"
+
+    sibling_probes: List[str] = []
+    if ffmpeg_exe and os.path.isabs(ffmpeg_exe):
+        fp_dir = Path(ffmpeg_exe).parent
+        sibling_probes.extend([str(fp_dir / "ffprobe.exe"), str(fp_dir / "ffprobe")])
+
+    ffprobe_exe = _pick_exe(
+        ("OVERTURBO_FFPROBE_EXE", "FFPROBE_EXE"),
+        ("ffprobe_exe", "ffprobe"),
+        ("ffprobe", "ffprobe.exe"),
+        tuple(sibling_probes) + ("C:/tools/ffmpeg/bin/ffprobe.exe", "C:/ffmpeg/bin/ffprobe.exe"),
+    ) or "ffprobe"
+
+    return ffmpeg_exe, ffprobe_exe
 
 from pipeline.core.audio_sfx import (
     _is_inside_custom_audio_dir,
@@ -250,6 +298,58 @@ def build_3act_master_audio_plan(
             "src": str(amb_path),
             "volume_live": 0.36,
             "volume_replay": 0.20,
+            "replay_lowpass_hz": 2500,
+        },
+        "events": [e for e in events if os.path.isfile(str(e.get("src", "")))],
+        "commentary_wav": vo_path,
+    }
+
+
+def build_lineup_master_audio_plan(
+    total_dur: float,
+    view_switches: Optional[List[float]] = None,
+    commentary_wav: Optional[Path | str] = None,
+    project_root: Optional[Path | str] = None,
+    custom_audio_dir: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """
+    Erzeugt den 3-Bus-Master-Audio-Plan für 1-Klub- oder 2-Klub-Lineup-Videos:
+      - Bus A (geduckt): Durchgängiges `crowd_ambient.wav` ohne Replay-Lowpass
+      - Bus B (ungeduckt): `transition_whoosh.wav` an jedem View-/Team-Wechsel (`view_switches`)
+      - Bus C (Voiceover): Sequenzielle 4-/8-Beat-Lineup-Spur mit `sidechaincompress` + `-14 LUFS`
+    """
+    root = _resolve_project_root(project_root)
+    tot = round(max(1.0, float(total_dur)), 3)
+    amb_path = _resolve_cue_file("crowd_ambient", "assets/sfx/crowd_ambient.wav", root, custom_audio_dir)
+    whoosh_p = _resolve_cue_file("transition_whoosh", "assets/sfx/transition_whoosh.wav", root, custom_audio_dir)
+
+    events: List[Dict[str, Any]] = []
+    for idx, t_sw in enumerate(view_switches or []):
+        t_val = float(t_sw)
+        if 0.15 <= t_val < tot:
+            events.append({
+                "cue_id": f"transition_whoosh_view_{idx + 1}",
+                "bus": "sfx",
+                "src": str(whoosh_p),
+                "t_start": round(max(0.0, t_val - 0.10), 3),
+                "volume": 0.58,
+            })
+
+    vo_path: Optional[str] = None
+    if commentary_wav is not None:
+        vp = Path(commentary_wav)
+        if vp.is_file() and vp.stat().st_size > 0:
+            vo_path = str(vp.resolve())
+
+    return {
+        "total_dur": tot,
+        "act2_cut": tot,
+        "act3_offset": round(tot + 1.0, 3),  # kein Act-3-Lowpass beim Lineup
+        "slowmo_speed": 1.0,
+        "ambient_bed": {
+            "src": str(amb_path),
+            "volume_live": 0.32,
+            "volume_replay": 0.32,
             "replay_lowpass_hz": 2500,
         },
         "events": [e for e in events if os.path.isfile(str(e.get("src", "")))],

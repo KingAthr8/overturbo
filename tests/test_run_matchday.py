@@ -49,3 +49,17 @@ def test_demo_14clubs_dry_run_valid_and_zero_clashes():
     for it in summary["items"]:
         assert it["valid"] is True
         assert it["goal_beat"]
+
+
+def test_resolve_ffmpeg_and_ffprobe_without_path(monkeypatch):
+    import shutil
+    from pipeline.core.audio_director import resolve_ffmpeg_and_ffprobe
+
+    monkeypatch.setattr(shutil, "which", lambda _: None)
+    for k in ("OVERTURBO_FFMPEG_EXE", "FFMPEG_EXE", "OVERTURBO_FFPROBE_EXE", "FFPROBE_EXE"):
+        monkeypatch.delenv(k, raising=False)
+
+    ff, fp = resolve_ffmpeg_and_ffprobe({"ffmpeg": "ffmpeg"})
+    assert Path(ff).is_file()
+    assert Path(fp).is_file()
+    assert "ffprobe" in Path(fp).name.lower()

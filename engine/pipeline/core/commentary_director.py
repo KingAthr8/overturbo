@@ -574,3 +574,205 @@ def build_commentary_track(
         "goal_dur_sec": round(goal_dur, 3),
         "goal_start_sec": goal_start,
     }
+
+
+def _formation_to_german_words(formation: str) -> str:
+    parts = [int(p) for p in re.findall(r"\d+", str(formation or "4-3-3"))]
+    if not parts:
+        parts = [4, 3, 3]
+    return "-".join(number_to_german_words(n).capitalize() for n in parts)
+
+
+def _format_german_name_list(
+    player_ids: List[str],
+    pron: Dict[str, Dict[str, str]],
+    project_root: Optional[Path | str] = None,
+) -> str:
+    names = [resolve_player_pronunciation(pid, None, pron, project_root)[1] for pid in player_ids if pid]
+    if not names:
+        return ""
+    if len(names) == 1:
+        return names[0]
+    return ", ".join(names[:-1]) + f" und {names[-1]}"
+
+
+def build_lineup_commentary_script(
+    club_id: str,
+    squad: Dict[str, Any],
+    is_home: bool = True,
+    project_root: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """
+    Erzeugt exakt 4 taktische Lineup-Beats (`gk_intro`, `defense`, `midfield`, `attack`)
+    mit deutscher Formations-Aussprache, "und"-Verknüpfung und `pronunciation.json`.
+    """
+    pron = load_pronunciation_dict(project_root)
+    club_call = resolve_club_callout(club_id, pron)
+    club_nom = ("der " + club_call[4:]) if club_call.startswith("den ") else club_call
+
+    formation_str = str(squad.get("formation") or "4-3-3").strip()
+    form_words = _formation_to_german_words(formation_str)
+
+    gk_pid = str(squad.get("gk") or "").strip()
+    _, gk_last = resolve_player_pronunciation(gk_pid, None, pron, project_root)
+
+    defs = list(squad.get("defense") or [])
+    mids = list(squad.get("midfield") or [])
+    atts = list(squad.get("attack") or [])
+
+    def_count = len(defs)
+    if def_count == 3:
+        def_prefix = "In der Dreierkette"
+    elif def_count == 4:
+        def_prefix = "In der Viererkette"
+    elif def_count == 5:
+        def_prefix = "In der Fünferkette"
+    else:
+        def_prefix = "In der Abwehr"
+
+    def_list = _format_german_name_list(defs, pron, project_root)
+    mid_list = _format_german_name_list(mids, pron, project_root)
+    att_list = _format_german_name_list(atts, pron, project_root)
+
+    if is_home:
+        b1 = f"[like a sports commentator] So startet {club_nom} im {form_words}! Im Tor: {gk_last}."
+        b3 = f"[like a sports commentator] Davor im Mittelfeld: {mid_list}."
+    else:
+        b1 = f"[like a sports commentator] Und so beginnt {club_nom} im {form_words}! Im Tor: {gk_last}."
+        b3 = f"[like a sports commentator] Im Mittelfeld: {mid_list}."
+
+    b2 = f"[like a sports commentator] {def_prefix}: {def_list}."
+    if len(atts) <= 1:
+        b4 = f"[like a sports commentator] Und ganz vorne in der Spitze: {att_list}."
+    else:
+        b4 = f"[like a sports commentator] Und vorne im Sturm: {att_list}."
+
+    return {
+        "club_id": club_id,
+        "club": club_nom,
+        "formation": formation_str,
+        "formation_words": form_words,
+        "gk": gk_last,
+        "beats": {
+            "gk_intro": b1,
+            "defense": b2,
+            "midfield": b3,
+            "attack": b4,
+        },
+        "beat_order": ["gk_intro", "defense", "midfield", "attack"],
+    }
+
+
+def compute_lineup_view_timings(
+    beat_durations: Dict[str, float],
+    pad_sec: float = 0.35,
+    gap_sec: float = 0.15,
+) -> Dict[str, float]:
+    """
+    Berechnet `view1_sec` (Beat 1+2: TW & Abwehr) und `view2_sec` (Beat 3+4: Mittelfeld & Sturm)
+    so, dass `t_view_switch` exakt zwischen `defense` und `midfield` liegt.
+    """
+    d_gk = float(beat_durations.get("gk_intro", 2.5))
+    d_def = float(beat_durations.get("defense", 2.8))
+    d_mid = float(beat_durations.get("midfield", 2.5))
+    d_att = float(beat_durations.get("attack", 2.2))
+
+    view1_sec = round(max(2.5, d_gk + gap_sec + d_def + pad_sec), 3)
+    view2_sec = round(max(2.5, d_mid + gap_sec + d_att + pad_sec), 3)
+    return {
+        "view1_sec": view1_sec,
+        "view2_sec": view2_sec,
+        "t_view_switch": view1_sec,
+        "total_dur": round(view1_sec + view2_sec, 3),
+    }
+
+
+def build_lineup_commentary_track(
+    club_scripts: List[Dict[str, Any]],
+    out_wav: Path | str,
+    provider: Optional[str] = None,
+    voice_id: Optional[str] = None,
+    model_id: Optional[str] = None,
+    project_root: Optional[Path | str] = None,
+    ffmpeg_exe: str = "ffmpeg",
+    ffprobe_exe: str = "ffprobe",
+    cache_dir: Optional[Path | str] = None,
+    pad_sec: float = 0.35,
+    gap_sec: float = 0.15,
+) -> Dict[str, Any]:
+    """
+    Synthetisiert alle 4 (bzw. 8) Lineup-Beats über den SHA256-Cache und baut daraus eine
+    sequenzielle Voiceover-Spur inkl. exakter `view_switches` für `AudioDirector`.
+    """
+    eff_provider = (provider or os.environ.get("OVERTURBO_TTS_PROVIDER") or "none").strip().lower()
+    if eff_provider in ("none", "off", "false", "0", ""):
+        return {"commentary_wav": None, "provider": "none", "timings": [], "view_switches": [], "total_dur": 0.0}
+
+    placed: List[Tuple[Path, float, float]] = []
+    view_switches: List[float] = []
+    team_timings: List[Dict[str, Any]] = []
+    cursor = 0.0
+    model_used: Optional[str] = None
+
+    for t_idx, sc in enumerate(club_scripts):
+        if t_idx > 0:
+            view_switches.append(round(cursor, 3))
+        durs: Dict[str, float] = {}
+        beat_start_v1 = cursor + 0.10
+        cursor = beat_start_v1
+
+        for b_idx, key in enumerate(sc["beat_order"]):
+            if key == "midfield":
+                # View 1 -> View 2 Wechsel exakt nach Beat 2 (defense) + pad_sec
+                t_sw = round(cursor + pad_sec, 3)
+                view_switches.append(t_sw)
+                cursor = t_sw + 0.15
+
+            wav_p, mod, hit = synthesize_commentary_beat(
+                sc["beats"][key],
+                provider=eff_provider,
+                voice_id=voice_id,
+                model_id=model_id,
+                project_root=project_root,
+                ffmpeg_exe=ffmpeg_exe,
+                cache_dir=cache_dir,
+            )
+            if wav_p is None:
+                return {"commentary_wav": None, "provider": eff_provider, "timings": [], "view_switches": [], "total_dur": 0.0}
+            model_used = model_used or mod
+            bd = _probe_audio_duration_sec(wav_p, ffprobe_exe=ffprobe_exe)
+            durs[key] = bd
+            placed.append((wav_p, round(cursor, 3), bd))
+            cursor += bd + (gap_sec if b_idx in (0, 2) else 0.0)
+
+        cursor += pad_sec
+        team_timings.append(compute_lineup_view_timings(durs, pad_sec=pad_sec, gap_sec=gap_sec))
+
+    tot = round(max(1.0, cursor), 3)
+    out_p = Path(out_wav)
+    out_p.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [str(ffmpeg_exe), "-nostdin", "-y"]
+    fparts: List[str] = []
+    lbls: List[str] = []
+    for i, (wp, st_sec, _) in enumerate(placed):
+        cmd += ["-i", str(wp)]
+        ms = int(round(st_sec * 1000))
+        ch = ["aresample=44100", "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"]
+        if ms > 0:
+            ch.append(f"adelay={ms}|{ms}")
+        fparts.append(f"[{i}:a]{','.join(ch)}[_b{i}]")
+        lbls.append(f"[_b{i}]")
+    fparts.append(f"{''.join(lbls)}amix=inputs={len(lbls)}:duration=longest:normalize=0,apad=whole_dur={tot:.3f},atrim=0:{tot:.3f}[_vo]")
+    cmd += ["-filter_complex", ";".join(fparts), "-map", "[_vo]", "-ar", "44100", "-ac", "2", str(out_p)]
+    r = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=45)
+    if r.returncode != 0 or not out_p.is_file():
+        return {"commentary_wav": None, "provider": eff_provider, "model_used": model_used, "timings": team_timings}
+
+    return {
+        "commentary_wav": out_p,
+        "provider": eff_provider,
+        "model_used": model_used,
+        "timings": team_timings,
+        "view_switches": view_switches,
+        "total_dur": tot,
+    }

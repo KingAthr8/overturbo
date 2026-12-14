@@ -145,10 +145,25 @@ def _resolve_lineup_focus_team(playbook: Any) -> str:
     return "home"
 
 
-def build_lineup_timeline(playbook: Any, pitch: Any, view_id: str, bg_ctx: dict) -> dict:
+def build_lineup_timeline(
+    playbook: Any,
+    pitch: Any,
+    view_id: str,
+    bg_ctx: dict,
+    view_durations: dict | None = None,
+) -> dict:
     _lt = _LINEUP_CFG.get("timing", {})
     is_front = _is_lineup_front_view(playbook, view_id)
-    if is_front:
+    vd = view_durations if view_durations is not None else getattr(playbook, "view_durations", None)
+    audio_dur = None
+    if isinstance(vd, dict):
+        raw_d = vd.get("view1_sec" if is_front else "view2_sec") or vd.get("front_sec" if is_front else "side_sec")
+        if raw_d is not None and float(raw_d) > 0.5:
+            audio_dur = round(float(raw_d), 3)
+
+    if audio_dur is not None:
+        total_duration = audio_dur
+    elif is_front:
         total_duration = _lt.get("total_duration_front_sec", 30.0)
     else:
         total_duration = _lt.get("total_duration_side_sec", 12.0)
@@ -157,6 +172,8 @@ def build_lineup_timeline(playbook: Any, pitch: Any, view_id: str, bg_ctx: dict)
         timeline["props"] = []
     if "render" in timeline:
         timeline["render"]["aspect_ratio"] = getattr(playbook, "aspect_ratio", "16:9")
+        if audio_dur is not None:
+            timeline["render"]["audio_driven_duration_sec"] = audio_dur
     
     if is_front:
         return build_lineup_front_view(playbook, timeline, pitch, view_id, bg_ctx)
@@ -585,6 +602,12 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             "offset_x": 0.0, "offset_y": -70.0,
             "zoom": 1.0, "ease": "linear"
         })
+
+    audio_driven_dur = timeline.get("render", {}).get("audio_driven_duration_sec")
+    if audio_driven_dur is not None and float(audio_driven_dur) > 0.5:
+        total_duration = round(float(audio_driven_dur), 3)
+        if timeline.get("camera_track"):
+            timeline["camera_track"][-1]["t"] = total_duration
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration
@@ -1045,6 +1068,12 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     timeline["render"]["badge_layers"] = side_badge_layers
     timeline["render"]["home_gk_x"] = home_gk_x
     timeline["render"]["away_gk_x"] = away_gk_x
+
+    audio_driven_dur = timeline.get("render", {}).get("audio_driven_duration_sec")
+    if audio_driven_dur is not None and float(audio_driven_dur) > 0.5:
+        total_duration = round(float(audio_driven_dur), 3)
+        if timeline.get("camera_track"):
+            timeline["camera_track"][-1]["t"] = total_duration
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration

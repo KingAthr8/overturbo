@@ -264,11 +264,11 @@ async def run_matchday_live(
     os.environ["OVERTURBO_TTS_PROVIDER"] = tts_provider
 
     import api.main as api_main
+    from pipeline.core.audio_director import resolve_ffmpeg_and_ffprobe
     from pipeline.core.commentary_director import build_commentary_track
 
     paths_cfg = api_main.load_paths_config(api_main.PATHS_JSON, face_mode=face_mode)
-    ffmpeg_exe = str(paths_cfg.get("ffmpeg_exe") or paths_cfg.get("ffmpeg") or "ffmpeg")
-    ffprobe_exe = str(paths_cfg.get("ffprobe_exe") or paths_cfg.get("ffprobe") or "ffprobe")
+    ffmpeg_exe, ffprobe_exe = resolve_ffmpeg_and_ffprobe(paths_cfg)
 
     manifest = json.loads(manifest_path.read_text(encoding="utf-8-sig"))
     events = list(manifest.get("events") or [])
