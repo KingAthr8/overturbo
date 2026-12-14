@@ -166,14 +166,15 @@ def build_deadball_3act_timelines(
         raw_v = str(playbook_data.get("view") or playbook_data.get("view_id") or "").lower()
         goal_side = "away" if (playbook_data.get("is_away_goal") or "away" in raw_v) else "home"
 
+    pb_type = str(playbook_data.get("playbook_type") or playbook_data.get("type") or "").lower()
     cut_offset = float(playbook_data.get("celebration_cut_offset_sec") or DEFAULT_ACT1_CUT_OFFSET_SEC)
     closeup_dur = float(playbook_data.get("celebration_closeup_duration_sec") or DEFAULT_ACT2_CLOSEUP_DURATION_SEC)
     slowmo_speed = float(playbook_data.get("goal_replay_slowmo_speed") or DEFAULT_ACT3_SLOWMO_SPEED)
     pre_goal_sec = float(playbook_data.get("goal_replay_pre_goal_sec") or DEFAULT_ACT3_PRE_GOAL_SEC)
-    post_goal_sec = float(playbook_data.get("goal_replay_post_goal_sec") or DEFAULT_ACT3_POST_GOAL_SEC)
+    _default_post_goal = 0.55 if pb_type == "open_play" else DEFAULT_ACT3_POST_GOAL_SEC
+    post_goal_sec = float(playbook_data.get("goal_replay_post_goal_sec") or _default_post_goal)
 
     # ── Akt 1 + Akt 2: Live (Corner/OpenPlay=side_view, Penalty/Freekick=front_view) -> Club-Wipe -> celebration_closeup ──
-    pb_type = str(playbook_data.get("playbook_type") or playbook_data.get("type") or "").lower()
     src_view = resolve_physical_source_view(playbook_data)
     act1_view_id = "side_view" if pb_type in ("corner", "open_play") else "front_view"
 
@@ -255,6 +256,8 @@ def build_deadball_3act_timelines(
     full_dur = float(tl_gr_full.get("duration_sec") or tl_gr_full.get("render", {}).get("duration_sec") or (t_goal_full + 2.0))
 
     t_kick_full = (tl_gr_full.get("world_positions") or {}).get("t_kick")
+    if t_kick_full is None and pb_type == "open_play" and goal_evt_full.get("t_shot") is not None:
+        t_kick_full = float(goal_evt_full["t_shot"])
     if t_kick_full is None:
         _flight_starts = []
         for _bp in tl_gr_full.get("props", []):
@@ -271,7 +274,8 @@ def build_deadball_3act_timelines(
 
     t_trim_start = round(max(0.0, t_goal_full - pre_goal_sec), 3)
     if t_kick_full is not None and float(t_kick_full) > 0.0:
-        t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - 0.35)), 3)
+        _lead_in = 0.45 if pb_type == "open_play" else 0.35
+        t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
     t_trim_end = round(min(full_dur, t_goal_full + post_goal_sec), 3)
     if t_trim_end - t_trim_start < 1.6:
         t_trim_end = round(t_trim_start + 2.1, 3)

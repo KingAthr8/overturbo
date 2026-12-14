@@ -417,31 +417,37 @@ def build_unified_ambient_world_plan(
             })
 
     elif playbook_type == "open_play":
-        # ── REGULÄRES OPEN PLAY: Taktische Kette zwischen Ball & Elfmeterpunkt (10-16 m) ──
-        # Nie passiv auf der 5m-Linie parken!
-        def_line_dist = max(10.5, min(16.0, ball_dist * 0.68))
-        lat_center = max(-10.0, min(10.0, ball_ly * 0.45))
+        # ── REGULÄRES OPEN PLAY: Taktische Kette um Schusskorridor & Strafraumzentrum ──
+        # Nie passiv auf der 5m-Linie parken, aber eng genug am Ball/Schützen, sodass
+        # nahe Verteidiger in side_view UND 9:16-goal_review konsistent sichtbar mitlaufen.
+        def_line_dist = max(11.5, min(16.5, ball_dist + 4.2))
+        lat_center = max(-6.5, min(6.5, ball_ly * 0.70))
+
+        # Kameranahe Seite in side_view (+Y) hinter ball_dist halten, damit kein Verteidiger
+        # vor dem Schützen (Schussbein / Ball) durchläuft!
+        near_cam_d_start = max(def_line_dist + 3.0, ball_dist + 8.0)
+        near_cam_d_run = 2.4
 
         if density == "full":
             def_specs = [
-                ("op_def_left", def_line_dist + 1.0, lat_center - 8.5, 3.8, 2.2),
-                ("op_def_cb_l", def_line_dist - 0.6, lat_center - 3.4, 3.2, 1.4),
-                ("op_def_cb_r", def_line_dist - 0.4, lat_center + 3.4, 3.2, -1.4),
-                ("op_def_right", def_line_dist + 1.1, lat_center + 8.6, 3.8, -2.2),
-                ("op_def_dm", def_line_dist + 5.2, lat_center + (4.2 if ball_ly <= 0 else -4.2), 4.2, -1.8),
+                ("op_def_left", def_line_dist + 0.8, lat_center - 5.2, 6.2, -0.3),
+                ("op_def_cb_l", max(10.8, def_line_dist - 0.6), ball_ly - 2.8, 5.4, 0.0),
+                ("op_def_cb_r", near_cam_d_start, ball_ly + 2.8, near_cam_d_run, 0.2),
+                ("op_def_right", near_cam_d_start + 0.8, lat_center + 6.2, near_cam_d_run, -0.4),
+                ("op_def_dm", def_line_dist + 3.8, ball_ly - 2.6, 5.8, -0.4),
             ]
             att_specs = [
-                ("op_att_far_post", max(def_line_dist + 1.8, ball_dist - 1.5), lat_center + (-8.2 if ball_ly >= 0 else 8.2), 4.2, 2.0),
-                ("op_att_edge_six", max(def_line_dist + 4.8, ball_dist + 2.0), lat_center + (5.2 if ball_ly < 0 else -5.2), 3.8, 1.6),
+                ("op_att_far_post", max(def_line_dist + 1.4, ball_dist + 2.2), lat_center + (-5.8 if ball_ly >= 0 else 5.8), 4.0, 0.6),
+                ("op_att_edge_six", max(def_line_dist + 4.2, ball_dist + 4.6), ball_ly + (3.8 if ball_ly < 0 else -3.8), 3.8, 0.4),
             ]
         else:
             def_specs = [
-                ("op_def_cb_l", def_line_dist - 0.5, lat_center - 3.6, 3.2, 1.5),
-                ("op_def_cb_r", def_line_dist + 0.5, lat_center + 4.8, 3.6, -1.8),
+                ("op_def_cb_l", max(10.8, def_line_dist - 0.5), ball_ly - 2.8, 5.4, 0.0),
+                ("op_def_cb_r", near_cam_d_start, ball_ly + 2.8, near_cam_d_run, 0.2),
             ]
             att_specs = [
-                ("op_att_far_post", max(def_line_dist + 1.8, ball_dist - 1.5), lat_center + (-7.8 if ball_ly >= 0 else 7.8), 4.0, 1.8),
-                ("op_att_edge_six", max(def_line_dist + 4.5, ball_dist + 1.8), lat_center + 3.0, 3.6, -1.2),
+                ("op_att_far_post", max(def_line_dist + 1.4, ball_dist + 2.2), lat_center + (-5.6 if ball_ly >= 0 else 5.6), 4.0, 0.6),
+                ("op_att_edge_six", max(def_line_dist + 4.0, ball_dist + 4.4), ball_ly - 3.4, 3.6, -0.4),
             ]
 
         for sid, d_goal, ly, d_toward_goal, dy_m in def_specs:

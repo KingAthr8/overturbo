@@ -250,7 +250,8 @@ def test_open_play_goal_review_is_front_and_box_header_coords():
                 m for pr in tl3.get("props", []) if pr.get("prop_entity_id") == "ball"
                 for m in pr.get("mode_timeline", [])
             ]
-            flight_m = [m for m in ball_modes if abs(float(m.get("t_start", -1)) - 0.35) < 0.05]
+            t_shot_rel = float(tl3["goal_event"].get("t_shot") or 0.45)
+            flight_m = [m for m in ball_modes if abs(float(m.get("t_start", -1)) - t_shot_rel) < 0.05]
             assert flight_m, f"Missing shot flight mode in Goal #1 Act 3: {[(m.get('t_start'), m.get('t_end')) for m in ball_modes]}"
             pts = (flight_m[0].get("anim") or {}).get("pos") or []
             assert all(float(p["y"]) > 570.0 for p in pts), f"Low-corner tap_in arced too high: {[p['y'] for p in pts]}"
@@ -296,3 +297,219 @@ def test_open_play_goal_review_is_front_and_box_header_coords():
     }
     cam = build_goal_review_replay_camera_track(0.85, 2.2, fake_tl)
     assert cam[0]["x"] == 1131.8, f"Expected left-clamped start_cx 1131.8, got {cam[0]['x']}"
+
+
+def test_open_play_side_to_goal_review_ambients_clearance_and_scorebug_contrast():
+    from api.main import resolve_team_cast
+    from pipeline.core.director_prefill import load_sportmonks_fixture_cached
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+    from pipeline.resolvers.ui_resolver import _contrast_text_hex, _resolve_club_scorebug_rgba
+
+    fx, _ = load_sportmonks_fixture_cached(19735134, source="cache", project_root=ROOT)
+    ev = sportmonks_fixture_to_goal_records(fx, view="front_to_closeup_to_goal_replay", project_root=ROOT)[0]["event_payload"]
+    pb = convert_sportmonks_goal_to_playbook(ev, project_root=ROOT)
+    pb["test_mode"] = False
+    pb["face_mode"] = "stylized"
+    pb["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb)
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_op_sv_polish", eff_face_mode="stylized")
+
+    # 1. Act 3 carries over nearby defenders from side_view Act 1 (no empty box)
+    amb_act3 = [e for e in tl3["entities"] if e.get("is_ambient")]
+    assert len(amb_act3) >= 2, f"Expected shared Act-1 defenders in Act 3, got {len(amb_act3)}"
+
+    # 2. Shooter follow-through in goal_review stays clear of GK (no goal-line collision)
+    laimer = next(e for e in tl3["entities"] if e.get("entity_id") == "player_laimer")
+    end_x = float(laimer["spawn_offset"]["x"]) + sum(
+        float((a.get("routes") or [{}])[-1].get("x", 0.0)) for a in laimer.get("actions", [])
+    )
+    end_y = float(laimer["spawn_offset"]["y"]) + sum(
+        float((a.get("routes") or [{}])[-1].get("y", 0.0)) for a in laimer.get("actions", [])
+    )
+    gk = next(e for e in tl3["entities"] if e.get("entity_id") == "player_gk")
+    gk_x = float(gk["spawn_offset"]["x"]) + sum(
+        float((a.get("routes") or [{}])[-1].get("x", 0.0)) for a in gk.get("actions", [])
+    )
+    gk_y = float(gk["spawn_offset"]["y"]) + sum(
+        float((a.get("routes") or [{}])[-1].get("y", 0.0)) for a in gk.get("actions", [])
+    )
+    assert end_y > gk_y + 100.0, f"Shooter ran too close to goal line/GK: {(end_x, end_y)} vs GK {(gk_x, gk_y)}"
+
+    # 3. Scoreboard wing contrast: FCB red -> white text, BVB yellow -> dark text
+    col_fcb = _resolve_club_scorebug_rgba("bayern_muenchen", ROOT)
+    col_bvb = _resolve_club_scorebug_rgba("borussia_dortmund", ROOT)
+    assert _contrast_text_hex(col_fcb) == "white"
+    assert _contrast_text_hex(col_bvb) == "#1A1A1A"
+    away_scores = [u for u in tl12.get("ui_elements", []) if u.get("sub_type") == "away_score"]
+    assert away_scores and all(u.get("fontcolor") == "#1A1A1A" for u in away_scores)
+
+
+def test_open_play_world_trajectory_parity_act1_to_act3():
+    import math
+    from api.main import resolve_team_cast
+    from pipeline.core.director_prefill import load_sportmonks_fixture_cached
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines, build_goal_review_replay_camera_track
+    from pipeline.core.pitch import get_pitch_for_view
+    from pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+    from pipeline.core.vector_math import resolve_actor_view_from_vectors
+
+    def _eval_rts(rts: list, t_loc: float) -> tuple[float, float]:
+        if not rts:
+            return 0.0, 0.0
+        pts = [(float(p.get("t", 0.0)), float(p.get("x", 0.0)), float(p.get("y", 0.0))) for p in rts]
+        if t_loc <= pts[0][0]:
+            return pts[0][1], pts[0][2]
+        for i in range(len(pts) - 1):
+            t0, x0, y0 = pts[i]
+            t1, x1, y1 = pts[i + 1]
+            if t_loc <= t1:
+                a = (t_loc - t0) / max(1e-6, t1 - t0)
+                return x0 + (x1 - x0) * a, y0 + (y1 - y0) * a
+        return pts[-1][1], pts[-1][2]
+
+    def _ent_screen_at(ent: dict, t_q: float) -> tuple[float, float]:
+        sx = float(ent["spawn_offset"]["x"])
+        sy = float(ent["spawn_offset"]["y"])
+        t_cur = float(ent.get("t_offset", 0.0))
+        for a in ent.get("actions", []):
+            t0 = t_cur
+            dur = float(a.get("duration_sec", 0.05))
+            t_cur += dur
+            rts = a.get("routes") or []
+            if t_q <= t0:
+                break
+            elif t_q >= t0 + dur:
+                dx, dy = _eval_rts(rts, dur)
+                sx += dx
+                sy += dy
+            else:
+                dx, dy = _eval_rts(rts, t_q - t0)
+                sx += dx
+                sy += dy
+                break
+        return sx, sy
+
+    fx, _ = load_sportmonks_fixture_cached(19735134, source="cache", project_root=ROOT)
+    ev = sportmonks_fixture_to_goal_records(fx, view="front_to_closeup_to_goal_replay", project_root=ROOT)[0]["event_payload"]
+    pb = convert_sportmonks_goal_to_playbook(ev, project_root=ROOT)
+    pb["test_mode"] = False
+    pb["face_mode"] = "stylized"
+    pb["view"] = "front_to_closeup_to_goal_replay"
+    resolve_team_cast(pb)
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_op_world_sync", eff_face_mode="stylized")
+
+    pitch_sv = get_pitch_for_view("side_view", "away")
+    pitch_gr = get_pitch_for_view("goal_review", "away")
+
+    t_kick_1 = float(tl12["goal_event"]["t_shot"])
+    t_goal_1 = float(tl12["goal_event"]["t_goal"])
+    t_kick_3 = float(tl3["goal_event"]["t_shot"])
+    t_goal_3 = float(tl3["goal_event"]["t_goal"])
+
+    cam_pts = build_goal_review_replay_camera_track(t_goal_3, float(tl3["render"]["duration_sec"]), tl3)
+    cam_x_kick = float(cam_pts[0]["x"]) if cam_pts else 1280.0
+    for i in range(len(cam_pts) - 1):
+        if float(cam_pts[i]["t"]) <= t_kick_3 <= float(cam_pts[i + 1]["t"]):
+            a = (t_kick_3 - float(cam_pts[i]["t"])) / max(1e-6, float(cam_pts[i + 1]["t"]) - float(cam_pts[i]["t"]))
+            cam_x_kick = float(cam_pts[i]["x"]) + (float(cam_pts[i + 1]["x"]) - float(cam_pts[i]["x"])) * a
+            break
+
+    laimer1 = next(e for e in tl12["entities"] if e.get("player_id") == "laimer")
+    laimer3 = next(e for e in tl3["entities"] if e.get("player_id") == "laimer")
+
+    amb1_by_pid = {str(e.get("player_id")): e for e in tl12["entities"] if e.get("is_ambient")}
+    amb3_list = [e for e in tl3["entities"] if e.get("is_ambient")]
+    assert len(amb3_list) >= 4, f"Expected >= 4 shared ambients in Act 3, got {len(amb3_list)}"
+
+    moving_defenders_in_window = 0
+    defenders_in_916_crop = 0
+    for e3 in amb3_list:
+        pid = str(e3.get("player_id"))
+        assert pid in amb1_by_pid, f"{pid} missing in Act 1"
+        e1 = amb1_by_pid[pid]
+
+        # 1. Relative vector (dlx, dly) to Laimer parity (including left/right sign) at t_kick-0.3s, t_kick, t_goal
+        for dt_label, t1, t3 in (
+            ("t_kick-0.3", t_kick_1 - 0.3, t_kick_3 - 0.3),
+            ("t_kick", t_kick_1, t_kick_3),
+            ("t_goal", t_goal_1, t_goal_3),
+        ):
+            lsx1, lsy1 = _ent_screen_at(laimer1, t1)
+            llx1, lly1 = pitch_sv.screen_to_logical(lsx1, lsy1)
+            lsx3, lsy3 = _ent_screen_at(laimer3, t3)
+            llx3, lly3 = pitch_gr.screen_to_logical(lsx3, lsy3)
+
+            sx1, sy1 = _ent_screen_at(e1, t1)
+            lx1, ly1 = pitch_sv.screen_to_logical(sx1, sy1)
+            sx3, sy3 = _ent_screen_at(e3, t3)
+            lx3, ly3 = pitch_gr.screen_to_logical(sx3, sy3)
+
+            dlx1, dly1 = lx1 - llx1, ly1 - lly1
+            # Away-half mirror (-lx, -ly) -> relative vector flips sign identically to Laimer
+            dlx3, dly3 = -(lx3 - llx3), -(ly3 - lly3)
+            err_m = math.hypot(dlx1 - dlx3, dly1 - dly3)
+            assert err_m < 0.25, f"{pid} @ {dt_label}: relative-to-Laimer mismatch {err_m:.3f}m (sv=({dlx1:.2f},{dly1:.2f}) vs gr=({dlx3:.2f},{dly3:.2f}))"
+
+        # 2. Active run/jog segments + CAM_* consistency
+        cur_x, cur_y = float(e3["spawn_offset"]["x"]), float(e3["spawn_offset"]["y"])
+        for a in e3.get("actions", []):
+            rts = a.get("routes") or []
+            dx = float(rts[-1].get("x", 0.0)) if rts else 0.0
+            dy = float(rts[-1].get("y", 0.0)) if rts else 0.0
+            dist_px = math.hypot(dx, dy)
+            if a.get("action_id") in ("jog", "fast_run", "run", "jockey_defend") and dist_px > 20.0:
+                expected_cam = resolve_actor_view_from_vectors(
+                    pos_start=(cur_x, cur_y),
+                    pos_end=(cur_x + dx, cur_y + dy),
+                    camera_view="goal_review",
+                    coord_system="screen",
+                    use_eight_way=True,
+                )
+                assert a.get("view") == expected_cam, f"{pid}: action {a.get('action_id')} view {a.get('view')} != {expected_cam}"
+            cur_x += dx
+            cur_y += dy
+
+        if "defender" in str(e3.get("entity_id", "")):
+            sx3_0, sy3_0 = _ent_screen_at(e3, 0.0)
+            sx3_k, sy3_k = _ent_screen_at(e3, t_kick_3)
+            sx3_g, sy3_g = _ent_screen_at(e3, t_goal_3)
+            if cam_x_kick - 405.0 <= sx3_k <= cam_x_kick + 405.0:
+                defenders_in_916_crop += 1
+            if math.hypot(sx3_k - sx3_0, sy3_k - sy3_0) > 20.0 and math.hypot(sx3_g - sx3_0, sy3_g - sy3_0) > 40.0:
+                moving_defenders_in_window += 1
+
+    assert defenders_in_916_crop >= 3, f"Expected >= 3 defenders inside 9:16 crop [{cam_x_kick-405:.0f}..{cam_x_kick+405:.0f}] at t_kick, got {defenders_in_916_crop}"
+    assert moving_defenders_in_window >= 3, f"Expected >= 3 defenders moving > 20px (kick) and > 40px (goal), got {moving_defenders_in_window}"
+
+    # 3. Pairwise world distance >= 1.8 m across all passive actors at t_kick & t_goal (no '225' sprite stacking)
+    #    and no defender occluding shooter from side_view camera at t_kick / t_goal
+    for dt_label, t1, t3 in (("t_kick", t_kick_1, t_kick_3), ("t_goal", t_goal_1, t_goal_3)):
+        lsx1, lsy1 = _ent_screen_at(laimer1, t1)
+        pts_w3 = []
+        for e3 in amb3_list:
+            pid = str(e3.get("player_id"))
+            sx3, sy3 = _ent_screen_at(e3, t3)
+            lx3, ly3 = pitch_gr.screen_to_logical(sx3, sy3)
+            pts_w3.append((pid, lx3, ly3))
+            if "defender" in str(e3.get("entity_id", "")):
+                e1 = amb1_by_pid[pid]
+                sx1, sy1 = _ent_screen_at(e1, t1)
+                assert not (sy1 > lsy1 + 5.0 and abs(sx1 - lsx1) < 55.0), (
+                    f"{pid} occludes Laimer from side_view camera @ {dt_label}: def=({sx1:.1f},{sy1:.1f}) vs laimer=({lsx1:.1f},{lsy1:.1f})"
+                )
+        for i in range(len(pts_w3)):
+            for j in range(i + 1, len(pts_w3)):
+                p1, x1, y1 = pts_w3[i]
+                p2, x2, y2 = pts_w3[j]
+                d_pair = math.hypot(x1 - x2, y1 - y2)
+                assert d_pair >= 1.8, f"Passive overlap @ {dt_label}: {p1} & {p2} only {d_pair:.2f}m apart (< 1.8m)"
+

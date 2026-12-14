@@ -965,13 +965,25 @@ def inject_ambient_actors(
 
     placed: List[Dict[str, Any]] = []
     placed_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
+    shared_trajectory_items: List[Dict[str, Any]] = []
     if use_shared_goal_review_ambients:
         # Uebernehme die exakten Welt-Ambients aus Akt 1 (kein Clamping / Neu-Wuerfeln);
         # Akteure ausserhalb des goal_review-Bildausschnitts werden sauber gecullt.
         for item in shared_world_plan:
-            if not isinstance(item, dict) or "lx" not in item or "ly" not in item:
+            if not isinstance(item, dict):
+                continue
+            if isinstance(item.get("segments"), list) and len(item["segments"]) > 0:
+                pid_w = str(item.get("pid") or f"ambient_{len(shared_trajectory_items) + 1}")
+                if pid_w in used_player_ids:
+                    continue
+                used_player_ids.add(pid_w)
+                shared_trajectory_items.append(item)
+                continue
+            if "lx" not in item or "ly" not in item:
                 continue
             lx_w, ly_w = float(item["lx"]), float(item["ly"])
+            if getattr(pitch, "is_front", False) and getattr(pitch, "is_away", False) and lx_w > 0.0:
+                lx_w, ly_w = -lx_w, -ly_w
             sx_w, sy_w = pitch.logical_to_screen(lx_w, ly_w)
             if not (40.0 <= sx_w <= 2520.0 and 620.0 <= sy_w <= 1430.0):
                 continue
@@ -1450,6 +1462,7 @@ def inject_ambient_actors(
     occupied_end_screen_pts: List[Tuple[float, float]] = list(initial_hero_screen_pts) + [
         (float(p_item["sx"]), float(p_item["sy"])) for p_item in placed
     ]
+    occupied_end_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
     _min_end_px = 46.0 if is_front else 38.0
 
     def _end_collision(tx_chk: float, ty_chk: float, self_idx: int) -> bool:
@@ -1537,6 +1550,30 @@ def inject_ambient_actors(
                 if _min_corridor_dist(tx_s, ty_s, corridor_segments) < max(60.0, min_corridor_px * 0.70):
                     return False
                 tgt_l_c = mid_l
+
+            # Mindestabstand >= 2.2 m zu allen bisherigen Laufzielen erzwingen (kein Sprite-Stacking wie '225')
+            if occupied_end_world_pts:
+                for _sep_iter in range(6):
+                    too_close_w = False
+                    for ox_w, oy_w in occupied_end_world_pts:
+                        d_end_w = math.hypot(tgt_l_c[0] - ox_w, tgt_l_c[1] - oy_w)
+                        if d_end_w < 2.25:
+                            too_close_w = True
+                            if d_end_w > 1e-3:
+                                ux_w = (tgt_l_c[0] - ox_w) / d_end_w
+                                uy_w = (tgt_l_c[1] - oy_w) / d_end_w
+                            else:
+                                ux_w, uy_w = -direction * 0.5, (0.86 if tgt_l_c[1] >= oy_w else -0.86)
+                            nx_w = ox_w + ux_w * 2.45
+                            ny_w = max(-30.0, min(30.0, oy_w + uy_w * 2.45))
+                            if abs(goal_x - nx_w) < 5.8:
+                                nx_w = goal_x - 5.8 * direction
+                            tgt_l_c = (round(nx_w, 2), round(ny_w, 2))
+                            tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
+                            break
+                    if not too_close_w:
+                        break
+            occupied_end_world_pts.append(tgt_l_c)
 
             jdx = round(tx_s - (p["sx"] + trk.off[0]), 2)
             jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
@@ -1793,33 +1830,50 @@ def inject_ambient_actors(
             vy = 0.45 * (by / bn) + 0.30 * (gy / gn)
             vn = max(1e-3, math.hypot(vx, vy))
             jdx, jdy = 0.0, 0.0
-            for mag in (30.0 if j_rank == 0 else 36.0, 22.0):
-                cx = p["sx"] + (vx / vn) * mag
-                cy = p["sy"] + (vy / vn) * mag
-                if is_front and cy < 758.0:
-                    cy = max(p["sy"], 758.0)
-                if _min_corridor_dist(cx, cy, corridor_segments) < min_corridor_px:
-                    continue
-                if any(math.hypot(cx - bx_z, cy - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
-                    continue
-                jdx, jdy = round(cx - p["sx"], 2), round(cy - p["sy"], 2)
-                break
-            trk._append(
-                "jockey_defend",
-                dur_jock,
-                idle_view,
-                dx=jdx,
-                dy=jdy,
-                loop=True,
-                start_frame=1 if j_rank == 0 else 10,
-            )
+            cand_dirs = [
+                (vx / vn, vy / vn),
+                (gx / gn, gy / gn),
+                (0.75 * (gx / gn) + 0.35 * (bx / bn), 0.75 * (gy / gn) - 0.35 * (by / bn)),
+            ]
+            for dvx, dvy in cand_dirs:
+                dvn = max(1e-3, math.hypot(dvx, dvy))
+                for mag in (60.0 if j_rank == 0 else 68.0, 44.0, 28.0):
+                    cx = p["sx"] + (dvx / dvn) * mag
+                    cy = p["sy"] + (dvy / dvn) * mag
+                    if is_front and cy < 758.0:
+                        cy = max(p["sy"], 758.0)
+                    if _min_corridor_dist(cx, cy, corridor_segments) < min_corridor_px:
+                        continue
+                    if any(math.hypot(cx - bx_z, cy - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
+                        continue
+                    jdx, jdy = round(cx - p["sx"], 2), round(cy - p["sy"], 2)
+                    break
+                if jdx != 0.0 or jdy != 0.0:
+                    break
+            if jdx == 0.0 and jdy == 0.0:
+                shift_m = slot.get("shift_m") or (-2.5 * direction, 0.0)
+                did_fb = _try_tactical_jog(0.05, dur_jock, shift_m, speed_mps=4.6, prefer_fast_run=False)
+                if not did_fb:
+                    did_fb = _try_tactical_jog(0.05, dur_jock, (shift_m[0], 0.0), speed_mps=4.6, prefer_fast_run=False, allow_rebound_close=True)
+                if not did_fb:
+                    trk.hold_until(dur_jock, look_target=flight_look)
+            else:
+                trk._append(
+                    "jockey_defend",
+                    dur_jock,
+                    idle_view,
+                    dx=jdx,
+                    dy=jdy,
+                    loop=True,
+                    start_frame=1 if j_rank == 0 else 10,
+                )
         elif playbook_type == "open_play" and min(t_goal, total_duration) >= 0.45:
             # Paket H2 Open Play: Restliche Abwehrkette & mitlaufende Angreifer verschieben
             # geschlossen im jog Richtung Ball-/Schusskorridor (anti-treadmill >= 42px geprüft!).
             shift_m = slot.get("shift_m") or (-2.5 * direction, 0.0)
             t_op_start = round(_hash_jitter(seed + "#op_mv", 0.06, 0.25), 3)
             t_op_end = round(min(t_goal, total_duration - 0.3), 3)
-            did_jog = _try_tactical_jog(t_op_start, t_op_end, shift_m, speed_mps=3.2, prefer_fast_run=False)
+            did_jog = _try_tactical_jog(t_op_start, t_op_end, shift_m, speed_mps=4.6, prefer_fast_run=False)
             if not did_jog:
                 trk.hold_until(t_op_end, look_target=flight_look)
         else:
@@ -1866,8 +1920,10 @@ def inject_ambient_actors(
         else:
             z_idx = round(2000.0 + safe_sy * 0.5, 2)
 
+        ent_id = f"player_ambient_{role}_{idx + 1}"
+        p["entity_id"] = ent_id
         timeline.setdefault("entities", []).append({
-            "entity_id": f"player_ambient_{role}_{idx + 1}",
+            "entity_id": ent_id,
             "entity_type": "player",
             "player_id": p["pid"],
             "club_id": p["club"],
@@ -1881,8 +1937,243 @@ def inject_ambient_actors(
             "actions": trk.actions,
         })
 
+        if playbook_type == "open_play" and not use_shared_goal_review_ambients:
+            cur_sx_w, cur_sy_w = float(safe_sx), float(safe_sy)
+            cur_lx_w, cur_ly_w = pitch.screen_to_logical(cur_sx_w, cur_sy_w)
+            world_segs = []
+            for act in trk.actions:
+                t0_a = float(act.get("t_start", 0.0))
+                dur_a = float(act.get("duration_sec", 0.05))
+                t1_a = round(t0_a + dur_a, 3)
+                rts_a = act.get("routes") or []
+                dx_a = float(rts_a[-1].get("x", 0.0)) if rts_a else 0.0
+                dy_a = float(rts_a[-1].get("y", 0.0)) if rts_a else 0.0
+                end_sx_w = cur_sx_w + dx_a
+                end_sy_w = cur_sy_w + dy_a
+                end_lx_w, end_ly_w = pitch.screen_to_logical(end_sx_w, end_sy_w)
+                waypoints_w = None
+                if dur_a > 0.35 and math.hypot(dx_a, dy_a) > 4.0:
+                    n_wp = max(2, int(math.ceil(dur_a / 0.25)))
+                    waypoints_w = []
+                    for wi in range(n_wp + 1):
+                        wf = wi / n_wp
+                        wsx = cur_sx_w + dx_a * wf
+                        wsy = cur_sy_w + dy_a * wf
+                        wlx, wly = pitch.screen_to_logical(wsx, wsy)
+                        waypoints_w.append({
+                            "t": round(t0_a + dur_a * wf, 3),
+                            "lx": round(float(wlx), 3),
+                            "ly": round(float(wly), 3),
+                        })
+                world_segs.append({
+                    "t_start": round(t0_a, 3),
+                    "t_end": t1_a,
+                    "start_lx": round(float(cur_lx_w), 3),
+                    "start_ly": round(float(cur_ly_w), 3),
+                    "end_lx": round(float(end_lx_w), 3),
+                    "end_ly": round(float(end_ly_w), 3),
+                    "action_id": str(act.get("action_id", "idle")),
+                    "loop_allowed": bool(act.get("loop_allowed", False)),
+                    "start_frame": act.get("start_frame"),
+                    **({"waypoints": waypoints_w} if waypoints_w else {}),
+                })
+                cur_sx_w, cur_sy_w = end_sx_w, end_sy_w
+                cur_lx_w, cur_ly_w = end_lx_w, end_ly_w
+            p["world_segments"] = world_segs
+
+    if shared_trajectory_items:
+        idle_view = "CAM_front"
+        t_kick_gr = float(goal_evt.get("t_shot") if goal_evt.get("t_shot") is not None else t_kick)
+        win_start = max(0.0, t_kick_gr - 0.55)
+        win_end = min(total_duration, t_goal + 0.65)
+        is_front_away = bool(getattr(pitch, "is_front", False) and getattr(pitch, "is_away", False))
+
+        def _gr_world_pt(lx_v: float, ly_v: float) -> Tuple[float, float]:
+            if is_front_away and lx_v > 0.0:
+                return -lx_v, -ly_v
+            return lx_v, ly_v
+
+        for t_idx, item in enumerate(shared_trajectory_items):
+            ref_t_kick = float(item.get("ref_t_kick") if item.get("ref_t_kick") is not None else t_kick_gr)
+            dt_shift = t_kick_gr - ref_t_kick
+            shifted_segs = []
+            for seg in item["segments"]:
+                t0 = float(seg["t_start"]) + dt_shift
+                t1 = float(seg["t_end"]) + dt_shift
+                s_l = _gr_world_pt(float(seg["start_lx"]), float(seg["start_ly"]))
+                e_l = _gr_world_pt(float(seg["end_lx"]), float(seg["end_ly"]))
+                if t1 <= 0.0:
+                    continue
+                if t0 < 0.0:
+                    alpha = (0.0 - t0) / max(1e-6, t1 - t0)
+                    s_l = (s_l[0] + (e_l[0] - s_l[0]) * alpha, s_l[1] + (e_l[1] - s_l[1]) * alpha)
+                    t0 = 0.0
+                if t0 >= total_duration:
+                    break
+                if t1 > total_duration:
+                    alpha = (total_duration - t0) / max(1e-6, t1 - t0)
+                    e_l = (s_l[0] + (e_l[0] - s_l[0]) * alpha, s_l[1] + (e_l[1] - s_l[1]) * alpha)
+                    t1 = total_duration
+                if t1 - t0 < 0.02:
+                    continue
+                wps_shifted = None
+                if isinstance(seg.get("waypoints"), list) and len(seg["waypoints"]) >= 2:
+                    wps_shifted = []
+                    for wp in seg["waypoints"]:
+                        wt = float(wp["t"]) + dt_shift
+                        wl = _gr_world_pt(float(wp["lx"]), float(wp["ly"]))
+                        if 0.0 <= wt <= total_duration:
+                            wps_shifted.append((wt, wl))
+                    if not wps_shifted or wps_shifted[0][0] > t0 + 0.01:
+                        wps_shifted.insert(0, (t0, s_l))
+                    if wps_shifted[-1][0] < t1 - 0.01:
+                        wps_shifted.append((t1, e_l))
+                shifted_segs.append({
+                    "t0": round(t0, 3),
+                    "t1": round(t1, 3),
+                    "s_l": s_l,
+                    "e_l": e_l,
+                    "action_id": str(seg.get("action_id", "idle")),
+                    "loop_allowed": bool(seg.get("loop_allowed", False)),
+                    "start_frame": seg.get("start_frame"),
+                    "waypoints": wps_shifted,
+                })
+
+            if not shifted_segs:
+                continue
+
+            if shifted_segs[0]["t0"] > 0.02:
+                shifted_segs.insert(0, {
+                    "t0": 0.0,
+                    "t1": shifted_segs[0]["t0"],
+                    "s_l": shifted_segs[0]["s_l"],
+                    "e_l": shifted_segs[0]["s_l"],
+                    "action_id": "idle",
+                    "loop_allowed": True,
+                    "start_frame": None,
+                })
+
+            if shifted_segs[-1]["t1"] < total_duration - 0.02:
+                last_s = shifted_segs[-1]
+                if last_s["action_id"] in ("idle", "raise_arms", "disappointed"):
+                    last_s["t1"] = round(total_duration, 3)
+                else:
+                    shifted_segs.append({
+                        "t0": last_s["t1"],
+                        "t1": round(total_duration, 3),
+                        "s_l": last_s["e_l"],
+                        "e_l": last_s["e_l"],
+                        "action_id": "idle",
+                        "loop_allowed": True,
+                        "start_frame": None,
+                    })
+
+            # Visibility check across Act-3 trim window
+            visible_in_window = False
+            for s in shifted_segs:
+                if s["t1"] < win_start or s["t0"] > win_end:
+                    continue
+                for pt_l in (s["s_l"], s["e_l"]):
+                    psx, psy = pitch.logical_to_screen(pt_l[0], pt_l[1])
+                    if 40.0 <= psx <= 2520.0 and 560.0 <= psy <= 1435.0:
+                        visible_in_window = True
+                        break
+                if visible_in_window:
+                    break
+            if not visible_in_window:
+                continue
+
+            sx_init, sy_init = pitch.logical_to_screen(shifted_segs[0]["s_l"][0], shifted_segs[0]["s_l"][1])
+            actions_out: List[Dict[str, Any]] = []
+            for s in shifted_segs:
+                sx0, sy0 = pitch.logical_to_screen(s["s_l"][0], s["s_l"][1])
+                sx1, sy1 = pitch.logical_to_screen(s["e_l"][0], s["e_l"][1])
+                dx_px = round(sx1 - sx0, 2)
+                dy_px = round(sy1 - sy0, 2)
+                dist_px = math.hypot(dx_px, dy_px)
+                dur_s = round(max(0.05, s["t1"] - s["t0"]), 3)
+                aid_s = s["action_id"]
+                if aid_s in ("jog", "fast_run", "run", "run_to_idle", "jockey_defend") and dist_px > 4.0:
+                    seg_view = resolve_actor_view_from_vectors(
+                        pos_start=(sx0, sy0),
+                        pos_end=(sx1, sy1),
+                        camera_view=view_id,
+                        coord_system="screen",
+                        fallback_view=idle_view,
+                        use_eight_way=True,
+                    )
+                else:
+                    look_l = ball_l if s["t0"] < t_kick_gr else goal_center_l
+                    lk_sx, lk_sy = pitch.logical_to_screen(look_l[0], look_l[1])
+                    seg_view = resolve_actor_view_from_vectors(
+                        pos_start=(sx0, sy0),
+                        pos_end=(sx0, sy0),
+                        camera_view=view_id,
+                        look_at_pos=(lk_sx, lk_sy),
+                        coord_system="screen",
+                        fallback_view=idle_view,
+                        use_eight_way=True,
+                    )
+                if s.get("waypoints") and len(s["waypoints"]) >= 2 and dist_px > 4.0:
+                    route_pts_s = []
+                    for wt, wl in s["waypoints"]:
+                        wsx, wsy = pitch.logical_to_screen(wl[0], wl[1])
+                        route_pts_s.append({
+                            "t": round(max(0.0, min(dur_s, wt - s["t0"])), 4),
+                            "x": round(wsx - sx0, 2),
+                            "y": round(wsy - sy0, 2),
+                        })
+                    route_pts_s[0]["t"] = 0.0
+                    route_pts_s[0]["x"] = 0.0
+                    route_pts_s[0]["y"] = 0.0
+                else:
+                    n_sub = max(1, int(math.ceil(dur_s / 0.25))) if dist_px > 4.0 else 1
+                    route_pts_s = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                    for sub_i in range(1, n_sub + 1):
+                        frac = sub_i / n_sub
+                        wlx = s["s_l"][0] + (s["e_l"][0] - s["s_l"][0]) * frac
+                        wly = s["s_l"][1] + (s["e_l"][1] - s["s_l"][1]) * frac
+                        wsx, wsy = pitch.logical_to_screen(wlx, wly)
+                        route_pts_s.append({
+                            "t": round(dur_s * frac, 4),
+                            "x": round(wsx - sx0, 2),
+                            "y": round(wsy - sy0, 2),
+                        })
+                act_d: Dict[str, Any] = {
+                    "action_id": aid_s,
+                    "duration_sec": dur_s,
+                    "view": seg_view,
+                    "t_start": round(s["t0"], 3),
+                    "loop_allowed": s["loop_allowed"],
+                    "routes": route_pts_s,
+                }
+                if s.get("start_frame") is not None:
+                    act_d["start_frame"] = int(s["start_frame"])
+                actions_out.append(act_d)
+
+            role_s = str(item.get("role") or "defender")
+            ent_id_s = str(item.get("entity_id") or f"player_ambient_{role_s}_{t_idx + 1}")
+            scale_mul_s = get_player_scale(sy_init, bg_ctx)
+            z_idx_s = round(2000.0 + sy_init * 0.5, 2)
+            timeline.setdefault("entities", []).append({
+                "entity_id": ent_id_s,
+                "entity_type": "player",
+                "player_id": str(item.get("pid") or f"ambient_{t_idx + 1}"),
+                "club_id": str(item.get("club") or def_club),
+                "kit_id": str(item.get("kit") or def_kit),
+                "view": actions_out[0]["view"] if actions_out else idle_view,
+                "spawn_offset": {"x": round(sx_init, 2), "y": round(sy_init, 2)},
+                "scale_mul": round(scale_mul_s, 3),
+                "z_index": z_idx_s,
+                "use_projection_scale": True,
+                "is_ambient": True,
+                "actions": actions_out,
+            })
+
+    _ref_t_kick_val = round(float(goal_evt.get("t_shot") if goal_evt.get("t_shot") is not None else t_kick), 3)
     timeline["ambient_world_plan"] = [
         {
+            "entity_id": p.get("entity_id"),
             "pid": str(p["pid"]),
             "club": str(p["club"]),
             "kit": str(p["kit"]),
@@ -1891,6 +2182,7 @@ def inject_ambient_actors(
             "ly": float(p["pos_l"][1]),
             "is_line": bool(p["is_line"]),
             "slot": dict(p.get("slot") or {}),
+            **({"segments": p["world_segments"], "ref_t_kick": _ref_t_kick_val, "ref_t_goal": round(float(t_goal), 3)} if p.get("world_segments") else {}),
         }
         for p in placed
     ]

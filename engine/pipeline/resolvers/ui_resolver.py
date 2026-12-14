@@ -458,6 +458,40 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
     return 19.0, explicit_finish or "TORSCHUSS"
 
 
+def _resolve_club_scorebug_rgba(cname: str, base_dir: Path) -> tuple[int, int, int, int]:
+    """Liefert (R, G, B, A) für einen Club-Flügel im Scorebug."""
+    cfile = base_dir / "config" / "clubs" / f"{cname}.json"
+    if cfile.exists():
+        try:
+            with open(cfile, "r", encoding="utf-8") as f:
+                d = json.load(f)
+            h = d.get("kits", {}).get("home", {}).get("shirt", "#202834")
+            if h.startswith("#") and len(h) == 7:
+                r, g, b = int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
+                lum = 0.299 * r + 0.587 * g + 0.114 * b
+                # Scorebug-Kontrast: Bei hellen/weißen Trikots (z.B. VfB Stuttgart #FFFFFF)
+                # die kräftige Vereins-Primärfarbe für den Flügel erzwingen.
+                if lum > 220.0:
+                    prim = (
+                        d.get("stadium_colors", {}).get("primary")
+                        or d.get("kits", {}).get("home", {}).get("shirt_secondary")
+                        or "#E30613"
+                    )
+                    if prim.startswith("#") and len(prim) == 7:
+                        r, g, b = int(prim[1:3], 16), int(prim[3:5], 16), int(prim[5:7], 16)
+                return (r, g, b, 230)
+        except Exception:
+            pass
+    return (40, 50, 65, 230)
+
+
+def _contrast_text_hex(rgba: tuple[int, int, int, int], light_hex: str = "white", dark_hex: str = "#1A1A1A") -> str:
+    """Wählt bei hellen Hintergründen (Luminanz > 175) automatisch dunkle Schrift."""
+    r, g, b = rgba[0], rgba[1], rgba[2]
+    lum = 0.299 * r + 0.587 * g + 0.114 * b
+    return dark_hex if lum > 175.0 else light_hex
+
+
 def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
     """
     Erzeugt und cacht die 90-Frame Looping-Sequenz des Bundesliga Creator Scorebugs.
@@ -475,38 +509,21 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     cache_dir.mkdir(parents=True, exist_ok=True)
     ui_pack = assets_root / "ui" / "broadcast_pack"
 
-    def _get_club_col(cname):
-        cfile = base_dir / "config" / "clubs" / f"{cname}.json"
-        if cfile.exists():
-            try:
-                with open(cfile, "r", encoding="utf-8") as f:
-                    d = json.load(f)
-                h = d.get("kits", {}).get("home", {}).get("shirt", "#202834")
-                if h.startswith("#") and len(h) == 7:
-                    r, g, b = int(h[1:3], 16), int(h[3:5], 16), int(h[5:7], 16)
-                    lum = 0.299 * r + 0.587 * g + 0.114 * b
-                    # Scorebug-Kontrast: Bei hellen/weißen Trikots (z.B. VfB Stuttgart #FFFFFF)
-                    # die kräftige Vereins-Primärfarbe (Rot #E30613) für den Flügel erzwingen!
-                    if lum > 170.0:
-                        prim = (
-                            d.get("stadium_colors", {}).get("primary")
-                            or d.get("kits", {}).get("home", {}).get("shirt_secondary")
-                            or "#E30613"
-                        )
-                        if prim.startswith("#") and len(prim) == 7:
-                            r, g, b = int(prim[1:3], 16), int(prim[3:5], 16), int(prim[5:7], 16)
-                    return (r, g, b, 230)
-            except Exception:
-                pass
-        return (40, 50, 65, 230)
-
-    col_h = _get_club_col(clean_h)
-    col_a = _get_club_col(clean_a)
+    col_h = _resolve_club_scorebug_rgba(clean_h, base_dir)
+    col_a = _resolve_club_scorebug_rgba(clean_a, base_dir)
 
     ml_p = ui_pack / "scorebug" / "wing_mask_left.png"
     mr_p = ui_pack / "scorebug" / "wing_mask_right.png"
-    ml = Image.open(ml_p).convert("L") if ml_p.exists() else Image.new("L", (840, 100), 255)
-    mr = Image.open(mr_p).convert("L") if mr_p.exists() else Image.new("L", (840, 100), 255)
+    if ml_p.exists():
+        ml = Image.open(ml_p).convert("L")
+    else:
+        ml = Image.new("L", (840, 100), 0)
+        ml.paste(255, (0, 0, 420, 100))
+    if mr_p.exists():
+        mr = Image.open(mr_p).convert("L")
+    else:
+        mr = Image.new("L", (840, 100), 0)
+        mr.paste(255, (420, 0, 840, 100))
 
     tint_l = Image.new("RGBA", ml.size, col_h)
     tint_r = Image.new("RGBA", mr.size, col_a)
@@ -736,6 +753,12 @@ def build_creator_broadcast_elements(
         lt_y = out_h - lt_h - int(90 * s)
 
     # 1. Base Scorebug Looping Sequence (nur wenn nicht explizit im Replay ausgeblendet)
+    col_h_rgba = _resolve_club_scorebug_rgba(str(home_team).lower().strip(), base_dir)
+    col_a_rgba = _resolve_club_scorebug_rgba(str(away_team).lower().strip(), base_dir)
+    txt_col_home = _contrast_text_hex(col_h_rgba, light_hex="white", dark_hex="#1A1A1A")
+    txt_col_away = _contrast_text_hex(col_a_rgba, light_hex="white", dark_hex="#1A1A1A")
+    txt_col_sep = "#1A1A1A" if (txt_col_home != "white" and txt_col_away != "white") else "#B4BECF"
+
     if not hide_scorebug:
         sb_pattern = get_or_create_creator_scorebug_loop(home_team, away_team, assets_root, base_dir, badge_mode=badge_mode)
         ui_elements.append({
@@ -761,7 +784,7 @@ def build_creator_broadcast_elements(
             "sub_type": "creator_clock",
             "fontfile": font_path,
             "text": clock_expr,
-            "fontcolor": "white",
+            "fontcolor": txt_col_home,
             "fontsize": str(int(26 * s)),
             "x": f"{clk_cx}-(text_w/2)",
             "y": f"{clk_cy}-(text_h/2)",
@@ -790,7 +813,7 @@ def build_creator_broadcast_elements(
             "sub_type": "creator_score_sep",
             "fontfile": font_path,
             "text": ":",
-            "fontcolor": "#B4BECF",
+            "fontcolor": txt_col_sep,
             "fontsize": fsize_score,
             "x": f"{score_sep_cx}-(text_w/2)",
             "y": f"{score_cy}-(text_h/2)",
@@ -803,7 +826,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "home_score",
                     "fontfile": font_path,
                     "text": str(base_h),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_home,
                     "fontsize": fsize_score,
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -813,7 +836,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "away_score",
                     "fontfile": font_path,
                     "text": str(base_a),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_away,
                     "fontsize": fsize_score,
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -824,7 +847,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "away_score",
                     "fontfile": font_path,
                     "text": str(base_a + 1),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_away,
                     "fontsize": fsize_score,
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -836,7 +859,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "home_score",
                     "fontfile": font_path,
                     "text": str(base_h),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_home,
                     "fontsize": fsize_score,
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -847,7 +870,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "home_score",
                     "fontfile": font_path,
                     "text": str(base_h + 1),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_home,
                     "fontsize": fsize_score,
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -858,7 +881,7 @@ def build_creator_broadcast_elements(
                     "sub_type": "away_score",
                     "fontfile": font_path,
                     "text": str(base_a),
-                    "fontcolor": "white",
+                    "fontcolor": txt_col_away,
                     "fontsize": fsize_score,
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
@@ -869,7 +892,7 @@ def build_creator_broadcast_elements(
                 "sub_type": "home_score",
                 "fontfile": font_path,
                 "text": str(base_h),
-                "fontcolor": "white",
+                "fontcolor": txt_col_home,
                 "fontsize": fsize_score,
                 "x": f"{score_h_cx}-(text_w/2)",
                 "y": f"{score_cy}-(text_h/2)",
@@ -879,7 +902,7 @@ def build_creator_broadcast_elements(
                 "sub_type": "away_score",
                 "fontfile": font_path,
                 "text": str(base_a),
-                "fontcolor": "white",
+                "fontcolor": txt_col_away,
                 "fontsize": fsize_score,
                 "x": f"{score_a_cx}-(text_w/2)",
                 "y": f"{score_cy}-(text_h/2)",

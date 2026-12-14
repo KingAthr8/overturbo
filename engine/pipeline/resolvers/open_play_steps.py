@@ -3738,25 +3738,32 @@ def execute_play_sequence(
                 else:
                     celeb_dir = 1.0 if is_away else -1.0
                     # Paket D.2: Kräftigerer horizontaler Jubellauf (360-440px) für spürbaren TV-Kameraschwenk
-                    # Richtung freie Seitenlinie/Eckfahne (mit sauberem 2560px-Canvas-Clamp)
-                    base_run_mag = 410.0
+                    # Richtung freie Seitenlinie/Eckfahne (mit sauberem 2560px-Canvas-Clamp).
+                    # Im goal_review-Replay kompakter auslaufen (+Y weg vom Tor/Keeper), damit kein
+                    # Zusammenstoß zwischen Torschütze und Torwart entsteht.
+                    is_goal_review_view = "goal_review" in str(ctx.view_id_str).lower()
+                    base_run_mag = 160.0 if is_goal_review_view else 410.0
                     run_dx = base_run_mag * celeb_dir
-                    run_dy = 0.0
+                    run_dy = 95.0 if (is_goal_review_view and cur_p[1] < 860.0) else 0.0
+                    if is_goal_review_view and cur_p[1] < 860.0:
+                        dy_turn = 22.0
 
                     # Celebration-Clearance am Torwart vorbei (verhindert Kreuzen des sitzenden Keepers):
-                    # Prüft bei Nahdistanz-Toren (cur_y < 800px), ob der horizontale Jubellauf
-                    # zu nahe (< 105px) am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
-                    # und/oder Umschwenken auf die freie Torseite (Mindestabstand >= 95px garantiert!).
-                    if gk_final_pos is not None and cur_p[1] < 800.0:
+                    # Prüft bei Nahdistanz-Toren (cur_y < 860px), ob der Jubellauf
+                    # zu nahe am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
+                    # und/oder Umschwenken auf die freie Torseite.
+                    _clear_y_thresh = 860.0 if is_goal_review_view else 800.0
+                    _clear_min_dist = 140.0 if is_goal_review_view else 105.0
+                    if gk_final_pos is not None and cur_p[1] < _clear_y_thresh:
                         gkx, gky = gk_final_pos
                         gk_on_planned_side = ((gkx - cur_p[0]) * celeb_dir > -45.0)
-                        p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1])
-                        p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1])
+                        p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + dy_turn)
+                        p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1] + run_dy)
                         min_d_def = min(
                             _seg_point_dist(gkx, gky, cur_p[0], cur_p[1], p_turn_def[0], p_turn_def[1]),
                             _seg_point_dist(gkx, gky, p_turn_def[0], p_turn_def[1], p_run_def[0], p_run_def[1]),
                         )
-                        if (abs(cur_p[1] - gky) < 75.0 and gk_on_planned_side) or (min_d_def < 105.0):
+                        if (abs(cur_p[1] - gky) < 95.0 and gk_on_planned_side) or (min_d_def < _clear_min_dist):
                             # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
                             cand_a_dy = 115.0 if cur_p[1] < 765.0 else 95.0
                             cand_a_turn_dy = 25.0
@@ -3775,7 +3782,7 @@ def execute_play_sequence(
                             dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
                             dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
 
-                            if min(dist_a_run, dist_a_turn_end) < 105.0 and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
+                            if min(dist_a_run, dist_a_turn_end) < _clear_min_dist and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
                                 celeb_dir = alt_dir
                                 run_dx = base_run_mag * celeb_dir
                                 run_dy = cand_b_dy
@@ -3784,7 +3791,7 @@ def execute_play_sequence(
                             else:
                                 run_dy = cand_a_dy
                                 dy_turn = cand_a_turn_dy
-                                dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < 105.0 else 35.0
+                                dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < _clear_min_dist else 35.0
 
                     # Sauberer Canvas-Clamp für den Jubellauf (innerhalb [220 .. 2340] x [650 .. 1240])
                     est_turn_x = cur_p[0] + celeb_dir * dx_turn_mag

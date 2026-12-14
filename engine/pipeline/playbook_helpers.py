@@ -1215,7 +1215,7 @@ def trim_timeline_for_replay(
         tl["goal_event"]["t_goal"] = max(0.0, round(t_goal - t_start, 3))
         if tl["goal_event"].get("t_shot") is not None:
             tl["goal_event"]["t_shot"] = max(0.0, round(float(tl["goal_event"]["t_shot"]) - t_start, 3))
-    if "goal_event" in tl["render"]:
+    if "goal_event" in tl["render"] and tl["render"]["goal_event"] is not tl.get("goal_event"):
         tl["render"]["goal_event"]["t_goal"] = max(0.0, round(t_goal - t_start, 3))
         if tl["render"]["goal_event"].get("t_shot") is not None:
             tl["render"]["goal_event"]["t_shot"] = max(0.0, round(float(tl["render"]["goal_event"]["t_shot"]) - t_start, 3))
@@ -1327,6 +1327,7 @@ def trim_timeline_for_replay(
 
             new_act = dict(act)
             new_act["duration_sec"] = new_dur
+            new_act["t_start"] = round(slice_t0 - t_start, 3)
 
             cut_start = slice_t0 - act_t0
             if cut_start > 0.001:
@@ -1534,6 +1535,7 @@ def trim_timeline_for_deadball_front_shot(
 
             new_act = dict(act)
             new_act["duration_sec"] = new_dur
+            new_act["t_start"] = round(slice_t0 - t_start, 3)
             if "events" in new_act:
                 fps = float(act.get("fps", 30.0))
                 f_start = int(act.get("start_frame", 0))
@@ -1717,6 +1719,7 @@ def trim_timeline_for_deadball_side_celebration(
 
             new_act = dict(act)
             new_act["duration_sec"] = new_dur
+            new_act["t_start"] = round(slice_t0 - t_start, 3)
 
             cut_start = slice_t0 - act_t0
             if cut_start > 0.001:
