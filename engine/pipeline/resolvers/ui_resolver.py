@@ -298,7 +298,8 @@ def resolve_player_full_name(
                         return str(pdata["display_name"]).upper()
                 except Exception:
                     pass
-    return pid.replace("_", " ").upper()
+    from pipeline.core.live_ingest_helpers import resolve_tv_surname
+    return resolve_tv_surname(pid, base_dir)
 
 
 def resolve_player_number(

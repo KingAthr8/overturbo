@@ -169,6 +169,34 @@ def normalize_display_overrides(
     return out
 
 
+_PHONETIC_ONLY_TV_EXCLUDE = {"guirassy", "oermann"}
+
+
+def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:
+    """
+    Löst `player_id` einheitlich in den TV-Nachnamen in Großbuchstaben mit echten Umlauten auf.
+    Nutzt `config/engine/pronunciation.json -> players` als SSOT (ohne rein phonetische TTS-Einträge).
+    """
+    raw_pid = str(player_id or "").strip()
+    pid = raw_pid.lower()
+    if pid.startswith("player_"):
+        pid = pid[len("player_"):]
+    if not pid:
+        return ""
+
+    root = base_dir if base_dir is not None else Path(__file__).resolve().parent.parent.parent.parent
+    pfile = root / "config" / "engine" / "pronunciation.json"
+    if pfile.is_file() and pid not in _PHONETIC_ONLY_TV_EXCLUDE:
+        try:
+            pron = json.loads(pfile.read_text(encoding="utf-8-sig"))
+            mapped = (pron.get("players") or {}).get(pid)
+            if mapped:
+                return str(mapped).replace("ø", "ö").replace("Ø", "Ö").strip().upper()
+        except Exception:
+            pass
+    return pid.replace("_", " ").upper()
+
+
 def resolve_player_display(
     player_id: str,
     club_id: str = "",
@@ -178,8 +206,8 @@ def resolve_player_display(
 ) -> Tuple[str, Optional[int]]:
     """
     Löst (DISPLAY_NAME_UPPER, jersey_number) für einen Spieler auf.
-    Prüft `display_overrides` zuerst; fällt für nicht überschriebene Felder sauber
-    auf `fallback_name_fn` bzw. `config/players/<club>/<pid>.json` zurück.
+    Prüft `display_overrides` zuerst (z. B. Sportmonks-Live-Ingest); ohne Override wird
+    einheitlich über `resolve_tv_surname` formatiert (Nachname in Großbuchstaben mit Umlauten).
     """
     raw_pid = str(player_id or "").strip()
     pid = raw_pid.lower()
@@ -192,10 +220,8 @@ def resolve_player_display(
     # 1. Name
     if ov.get("name"):
         display_name = str(ov["name"]).upper().strip()
-    elif fallback_name_fn is not None:
-        display_name = fallback_name_fn(raw_pid, club_id, base_dir)
     else:
-        display_name = pid.replace("_", " ").upper()
+        display_name = resolve_tv_surname(raw_pid, base_dir)
 
     # 2. Nummer
     number: Optional[int] = ov.get("number")

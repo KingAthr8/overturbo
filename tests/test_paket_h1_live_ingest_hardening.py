@@ -329,7 +329,7 @@ def test_player_display_overrides_end_to_end():
 
     # 1. Helper & UI-Resolver
     name_f, num_f = resolve_player_display("fullkrug", "werder_bremen", ROOT, overrides, resolve_player_full_name)
-    assert name_f == "NICLAS FÜLLKRUG"
+    assert name_f == "FÜLLKRUG"
     assert num_f == 10
 
     name_l, num_l = resolve_player_display("lynen", "werder_bremen", ROOT, overrides, resolve_player_full_name)
@@ -358,7 +358,7 @@ def test_player_display_overrides_end_to_end():
     cc_cfg = build_celebration_closeup_job_config(tl_mock, render_mock, {}, ROOT / "assets", 1440, 2560)
     assert cc_cfg is not None
     assert cc_cfg["scorer_id"] == "fullkrug"  # Ready-Pool Sprite bleibt unverändert!
-    assert cc_cfg["scorer_name"] == "NICLAS FÜLLKRUG"
+    assert cc_cfg["scorer_name"] == "FÜLLKRUG"
     assert cc_cfg["number"] == 10  # Override statt statischer #11!
     assert cc_cfg["score_display"] == "4 : 0"
     assert cc_cfg["minute_str"] == "90+2'"
