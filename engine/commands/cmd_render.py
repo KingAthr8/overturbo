@@ -163,7 +163,13 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
     if club_id == "referee" or str(player_number) == "0":
         apply_material_image(scene_cfg, "MAT_number", os.path.join(assets_root, "empty.png"), debug=debug)
     elif player_number is not None:
-        number_path = os.path.join(assets_root, "numbers", num_col_name, f"{player_number}.png")
+        try:
+            from engine.blender_core.color_utils import resolve_number_texture_path
+        except ImportError:
+            from blender_core.color_utils import resolve_number_texture_path
+        number_path = resolve_number_texture_path(
+            assets_root, num_col_name, player_number, shirt_hex=kit_hex.get("shirt")
+        )
         apply_material_image(scene_cfg, "MAT_number", number_path, debug=debug)
 
     # ---- APPLY MODULAR HEAD & FACE (Texture, Skin, Hair) ----

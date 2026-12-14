@@ -573,17 +573,42 @@ def test_upamecano_header_aerial_windup_and_side_view_gk_dive():
 
     tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_upa_hdr", eff_face_mode="stylized")
 
-    # 1. Pre-shot aerial windup in Act 1 & Act 3 reaches head height (>= 100px above ground_y in Act 3)
+    # 1. Pre-shot aerial cross in BOTH Act 1 (side_view) & Act 3 (goal_review):
+    #    - at t_kick - 0.25s: airborne (above ground_y) AND real horizontal approach distance (not stuck on back)
+    #    - at t_kick: arrives tightly at Upamecano's head contact position
+    def _eval_ball_pos_at(mode: dict, t_local: float) -> tuple[float, float, float]:
+        pts = (mode.get("anim") or {}).get("pos") or []
+        if t_local <= float(pts[0]["t"]):
+            return float(pts[0]["x"]), float(pts[0]["y"]), float(pts[0].get("ground_y", pts[0]["y"]))
+        for i in range(len(pts) - 1):
+            t0, t1 = float(pts[i]["t"]), float(pts[i + 1]["t"])
+            if t_local <= t1:
+                a = (t_local - t0) / max(1e-6, t1 - t0)
+                x = float(pts[i]["x"]) + (float(pts[i + 1]["x"]) - float(pts[i]["x"])) * a
+                y = float(pts[i]["y"]) + (float(pts[i + 1]["y"]) - float(pts[i]["y"])) * a
+                gy = float(pts[i].get("ground_y", pts[i]["y"])) + (float(pts[i + 1].get("ground_y", pts[i + 1]["y"])) - float(pts[i].get("ground_y", pts[i]["y"]))) * a
+                return x, y, gy
+        return float(pts[-1]["x"]), float(pts[-1]["y"]), float(pts[-1].get("ground_y", pts[-1]["y"]))
+
     t_kick1 = float(tl12["goal_event"]["t_shot"])
     t_kick3 = float(tl3["goal_event"]["t_shot"])
-    ball1 = [m for pr in tl12["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_end", -1)) - t_kick1) < 0.05]
-    ball3 = [m for pr in tl3["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_end", -1)) - t_kick3) < 0.05]
-    assert ball1 and ball3
-    pos3 = (ball3[0].get("anim") or {}).get("pos") or []
-    assert pos3 and (float(pos3[-1]["ground_y"]) - float(pos3[-1]["y"])) > 150.0, f"Ball not at head height at t_kick: {pos3[-1]}"
-    # Mid-windup should already be airborne above ground_y (not stuck on ground)
-    mid_pt = pos3[len(pos3) // 2]
-    assert float(mid_pt["ground_y"]) - float(mid_pt["y"]) > 120.0, f"Ball too low mid-windup: {mid_pt}"
+    for label, tl, tk, min_air_px, min_dx_px in (
+        ("Act 1", tl12, t_kick1, 70.0, 30.0),
+        ("Act 3", tl3, t_kick3, 150.0, 40.0),
+    ):
+        pre_modes = [m for pr in tl["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_end", -1)) - tk) < 0.05]
+        shot_modes = [m for pr in tl["props"] if pr.get("prop_entity_id") == "ball" for m in pr.get("mode_timeline", []) if abs(float(m.get("t_start", -1)) - tk) < 0.05]
+        assert pre_modes and shot_modes, f"{label}: missing pre/shot ball modes"
+        m_pre = pre_modes[0]
+        m_shot = shot_modes[0]
+        t_q = max(0.0, (tk - 0.25) - float(m_pre["t_start"]))
+        bx_pre, by_pre, bgy_pre = _eval_ball_pos_at(m_pre, t_q)
+        bx_end, by_end, bgy_end = _eval_ball_pos_at(m_pre, float(m_pre["t_end"]) - float(m_pre["t_start"]))
+        bx_shot0, by_shot0, _ = _eval_ball_pos_at(m_shot, 0.0)
+        assert (bgy_pre - by_pre) > min_air_px, f"{label} @ t_kick-0.25s ball too low: gy={bgy_pre:.1f}, y={by_pre:.1f}"
+        assert abs(bx_pre - bx_end) > min_dx_px, f"{label} @ t_kick-0.25s ball stuck on shooter X: pre_x={bx_pre:.1f}, head_x={bx_end:.1f}"
+        assert abs(bx_end - bx_shot0) < 5.0 and abs(by_end - by_shot0) < 5.0, f"{label} continuity jump at t_kick: {(bx_end, by_end)} vs {(bx_shot0, by_shot0)}"
+        assert (bgy_end - by_end) > min_air_px, f"{label} @ t_kick ball not at head height: gy={bgy_end:.1f}, y={by_end:.1f}"
 
     # 2. GK in side_view uses gk_jump_* (not gk_block_short_*) and starts <= t_kick1
     gk1 = next(e for e in tl12["entities"] if e.get("entity_id") == "player_gk")
@@ -598,5 +623,31 @@ def test_upamecano_header_aerial_windup_and_side_view_gk_dive():
         t_cur += float(a.get("duration_sec", 0.0))
     assert dive_act is not None, f"Expected gk_jump_* in side_view, got {[a.get('action_id') for a in gk1.get('actions', [])]}"
     assert dive_t0 <= t_kick1 + 0.03, f"GK dive started too late: {dive_t0:.3f} > {t_kick1:.3f}"
+
+
+def test_resolve_number_texture_path_supports_red_hex_and_fallbacks(tmp_path):
+    import numpy as np
+    from PIL import Image
+    from engine.blender_core.color_utils import resolve_number_texture_path
+
+    assets_root = str(ROOT / "assets")
+    red_p = resolve_number_texture_path(assets_root, "red", 30, shirt_hex="#FFFFFF")
+    assert Path(red_p).is_file(), f"Missing red number texture: {red_p}"
+    arr = np.array(Image.open(red_p).convert("RGBA"))
+    fg = arr[arr[:, :, 3] > 200][:, :3]
+    assert len(fg) > 100
+    assert float(fg[:, 0].mean()) > 180.0 and float(fg[:, 1].mean()) < 40.0 and float(fg[:, 2].mean()) < 60.0
+
+    # Also test dynamic #RRGGBB hex tinting into isolated tmp_path
+    (tmp_path / "numbers" / "white").mkdir(parents=True)
+    (tmp_path / "numbers" / "black").mkdir(parents=True)
+    Image.open(ROOT / "assets" / "numbers" / "white" / "17.png").save(tmp_path / "numbers" / "white" / "17.png")
+    Image.open(ROOT / "assets" / "numbers" / "black" / "17.png").save(tmp_path / "numbers" / "black" / "17.png")
+    hex_p = resolve_number_texture_path(str(tmp_path), "#00AA55", 17, shirt_hex="#FFFFFF")
+    assert Path(hex_p).is_file()
+    arr_h = np.array(Image.open(hex_p).convert("RGBA"))
+    fg_h = arr_h[arr_h[:, :, 3] > 200][:, :3]
+    assert float(fg_h[:, 1].mean()) > 150.0 and float(fg_h[:, 0].mean()) < 20.0
+
 
 

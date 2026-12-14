@@ -252,3 +252,78 @@ def resolve_kit_hexes_v2(clubs: Dict[str, Any], club_id: str, kit_id: str) -> Di
         "socks_pattern": socks_pat_val,
         "captain_armband": _get("captain_armband") or _get("armband") or _get("armband_color"),
     }
+
+
+_NAMED_NUMBER_RGB = {
+    "red": (220, 5, 45),
+    "crimson": (195, 20, 31),
+    "blue": (0, 75, 147),
+    "navy": (20, 35, 75),
+    "yellow": (253, 225, 0),
+    "gold": (212, 175, 55),
+    "green": (0, 125, 72),
+    "orange": (235, 105, 20),
+}
+
+
+def resolve_number_texture_path(
+    assets_root: str,
+    numbers_color: str | None,
+    player_number: int | str,
+    shirt_hex: str | None = None,
+) -> str:
+    """
+    Löst die Rückennummer-Textur auf (white/black direkt, oder dynamisches Tinting
+    für benannte Farben wie 'red' sowie #RRGGBB-Hex-Codes aus white/<num>.png).
+    """
+    import os
+    raw = str(numbers_color or "white").strip()
+    clean = raw.lower()
+    num_str = str(player_number).strip()
+    direct = os.path.join(assets_root, "numbers", clean, f"{num_str}.png")
+    if os.path.isfile(direct):
+        return direct
+
+    rgb: tuple[int, int, int] | None = _NAMED_NUMBER_RGB.get(clean)
+    cache_dir_name = clean
+    if rgb is None and clean.startswith("#") and len(clean) == 7:
+        try:
+            rgb = (int(clean[1:3], 16), int(clean[3:5], 16), int(clean[5:7], 16))
+            cache_dir_name = f"hex_{clean[1:]}"
+        except ValueError:
+            rgb = None
+
+    white_src = os.path.join(assets_root, "numbers", "white", f"{num_str}.png")
+    if rgb is not None and os.path.isfile(white_src):
+        out_dir = os.path.join(assets_root, "numbers", cache_dir_name)
+        os.makedirs(out_dir, exist_ok=True)
+        out_path = os.path.join(out_dir, f"{num_str}.png")
+        if not os.path.isfile(out_path):
+            from PIL import Image
+            im = Image.open(white_src).convert("RGBA")
+            _, _, _, a = im.split()
+            tinted = Image.merge(
+                "RGBA",
+                (
+                    Image.new("L", im.size, rgb[0]),
+                    Image.new("L", im.size, rgb[1]),
+                    Image.new("L", im.size, rgb[2]),
+                    a,
+                ),
+            )
+            tinted.save(out_path, "PNG")
+        return out_path
+
+    # Sicherer Luminanz-Fallback (nie nicht-existierenden Pfad an Blender geben)
+    fallback_dir = "white"
+    if isinstance(shirt_hex, str) and shirt_hex.startswith("#") and len(shirt_hex) == 7:
+        try:
+            sr, sg, sb = int(shirt_hex[1:3], 16), int(shirt_hex[3:5], 16), int(shirt_hex[5:7], 16)
+            if (0.299 * sr + 0.587 * sg + 0.114 * sb) > 175.0:
+                fallback_dir = "black"
+        except ValueError:
+            pass
+    fb_path = os.path.join(assets_root, "numbers", fallback_dir, f"{num_str}.png")
+    if os.path.isfile(fb_path):
+        return fb_path
+    return direct
