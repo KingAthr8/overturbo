@@ -2183,40 +2183,58 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             "header" in str(f_action).lower()
             or "scissor" in str(f_action).lower()
         )
-        if windup_dist >= 8.0 and windup_dur >= 0.08:
+        if is_aerial_windup and windup_dur >= 0.08:
+            # Echte Flanken-/Pass-Flugbahn aus der Luft (nie senkrecht am Stürmer-Rücken hochziehen):
+            # Startpunkt in Welt-Metern seitlich/flankenartig versetzt, bereits in der Luft.
+            try:
+                _slx_w, _sly_w = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+                _dir_w = 1.0 if (not ctx.is_front and ctx.is_away_goal) else -1.0
+                _flank_lat = -8.5 if _sly_w >= 0.0 else 8.5
+                _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_slx_w - _dir_w * 4.2, _sly_w + _flank_lat)
+            except Exception:
+                _cross_sx = float(shot_pos[0]) - (160.0 if ctx.is_away_goal else -160.0)
+                _cross_sy = float(shot_pos[1]) - 40.0
+            n_roll = max(8, int(round(windup_dur * 30.0)))
+            head_lift_px = max(45.0, float(shot_pos[1]) - float(ball_sy))
+            hold_pos = []
+            hold_scale = []
+            hold_rot = []
+            for ri in range(n_roll + 1):
+                u = ri / float(n_roll)
+                tk = round(t_start + windup_dur * u, 4)
+                xk = round(_cross_sx + (ball_sx - _cross_sx) * u, 2)
+                gy_k = round(_cross_sy + (float(shot_pos[1]) - _cross_sy) * u, 2)
+                # Flanke startet bereits auf ~0.85x Kopfhöhe, steigt auf ~1.35x (u~0.5) und landet auf ball_sy (1.0x)
+                arc_h = head_lift_px * (0.85 + 0.15 * u + 1.40 * u * (1.0 - u))
+                yk = round(gy_k - arc_h, 2)
+                sck = round(get_step_ball_scale(gy_k, ctx), 4)
+                rk = round(360.0 * u, 1)
+                hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gy_k})
+                hold_scale.append({"t": tk, "s": sck})
+                hold_rot.append({"t": tk, "r": rk})
+            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2)}
+            hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
+        elif windup_dist >= 8.0 and windup_dur >= 0.08:
             n_roll = max(6, int(round(windup_dur * 30.0)))
             rot_sign = -1.0 if windup_dx < -3.0 else 1.0
             total_roll_rot = round(rot_sign * max(110.0, min(320.0, windup_dist * 4.2)), 1)
             hold_pos = []
             hold_scale = []
             hold_rot = []
-            head_lift_px = max(0.0, float(shot_pos[1]) - float(ball_sy))
             for ri in range(n_roll + 1):
                 u = ri / float(n_roll)
-                if is_aerial_windup:
-                    # Hoher Flanken-/Passbogen auf Kopfhöhe statt Bodenkollision auf Hüfthöhe
-                    tk = round(t_start + windup_dur * u, 4)
-                    xk = round(float(start_shot_pos[0]) + (ball_sx - float(start_shot_pos[0])) * u, 2)
-                    gy_k = round(float(start_shot_pos[1]) + (float(shot_pos[1]) - float(start_shot_pos[1])) * u, 2)
-                    # Parabel steigt auf ~1.30x Kopfhöhe (u~0.5) und landet exakt auf ball_sy (u=1.0)
-                    arc_h = head_lift_px * (u + 1.15 * u * (1.0 - u))
-                    yk = round(gy_k - arc_h, 2)
-                    sck = round(get_step_ball_scale(gy_k, ctx), 4)
-                    rk = round(total_roll_rot * u, 1)
-                    hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gy_k})
-                else:
-                    # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
-                    u_ease = 1.0 - math.pow(1.0 - u, 1.55)
-                    tk = round(t_start + windup_dur * u, 4)
-                    xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
-                    yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
-                    sck = round(get_step_ball_scale(yk, ctx), 4)
-                    rk = round(total_roll_rot * u_ease, 1)
-                    hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
+                # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
+                u_ease = 1.0 - math.pow(1.0 - u, 1.55)
+                tk = round(t_start + windup_dur * u, 4)
+                xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
+                yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
+                sck = round(get_step_ball_scale(yk, ctx), 4)
+                rk = round(total_roll_rot * u_ease, 1)
+                hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
                 hold_scale.append({"t": tk, "s": sck})
                 hold_rot.append({"t": tk, "r": rk})
             hold_pos[0] = {"t": t_start, "x": round(float(start_shot_pos[0]), 2), "y": round(float(start_shot_pos[1]), 2), "ground_y": round(float(start_shot_pos[1]), 2)}
-            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2) if is_aerial_windup else ball_sy}
+            hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy}
             hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
         else:
             hold_pos = [

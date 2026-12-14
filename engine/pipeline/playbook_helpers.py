@@ -1235,19 +1235,51 @@ def trim_timeline_for_replay(
             new_m["t_start"] = max(0.0, round(m_t0 - t_start, 3))
             new_m["t_end"] = min(replay_duration, round(m_t1 - t_start, 3))
 
+            cut_local = max(0.0, t_start - m_t0)
+            end_local = min(m_t1, t_end) - m_t0
+            anim_dict = new_m.get("anim") if isinstance(new_m.get("anim"), dict) else None
+            if anim_dict is not None:
+                anim_dict = dict(anim_dict)
+                new_m["anim"] = anim_dict
+            target_anim_holder = anim_dict if anim_dict is not None else new_m
+
+            def _interp_anim_kf(kfs: list, t_q: float) -> dict:
+                if len(kfs) == 1:
+                    return dict(kfs[0])
+                if t_q <= float(kfs[0].get("t", 0.0)):
+                    return dict(kfs[0])
+                for idx_k in range(len(kfs) - 1):
+                    k0, k1 = kfs[idx_k], kfs[idx_k + 1]
+                    t0_k, t1_k = float(k0.get("t", 0.0)), float(k1.get("t", 0.0))
+                    if t_q <= t1_k:
+                        alpha_k = (t_q - t0_k) / max(1e-6, t1_k - t0_k)
+                        out_k = {"t": round(t_q - cut_local, 4)}
+                        for fld in ("x", "y", "ground_y", "s", "r"):
+                            if fld in k0 and fld in k1:
+                                out_k[fld] = round(float(k0[fld]) + (float(k1[fld]) - float(k0[fld])) * alpha_k, 4)
+                        return out_k
+                return dict(kfs[-1])
+
             for anim_key in ("pos", "rot", "scale"):
-                if anim_key in new_m and isinstance(new_m[anim_key], list):
+                kfs_raw = target_anim_holder.get(anim_key)
+                if not isinstance(kfs_raw, list) or not kfs_raw:
+                    continue
+                kfs_sorted = sorted([k for k in kfs_raw if isinstance(k, dict)], key=lambda k: float(k.get("t", 0.0)))
+                if cut_local > 1e-4 or end_local < (m_t1 - m_t0) - 1e-4:
                     shifted_kfs = []
-                    for k in new_m[anim_key]:
+                    k_start = _interp_anim_kf(kfs_sorted, cut_local)
+                    k_start["t"] = 0.0
+                    shifted_kfs.append(k_start)
+                    for k in kfs_sorted:
                         k_t = float(k.get("t", 0.0))
-                        if m_t0 - 1e-3 <= k_t <= m_t1 + 1e-3:
-                            if t_start <= k_t <= t_end:
-                                nk = dict(k)
-                                nk["t"] = round(k_t - t_start, 4)
-                                shifted_kfs.append(nk)
-                        else:
-                            shifted_kfs.append(dict(k))
-                    new_m[anim_key] = shifted_kfs
+                        if cut_local + 1e-4 < k_t < end_local - 1e-4:
+                            nk = dict(k)
+                            nk["t"] = round(k_t - cut_local, 4)
+                            shifted_kfs.append(nk)
+                    k_end = _interp_anim_kf(kfs_sorted, end_local)
+                    k_end["t"] = round(max(0.01, end_local - cut_local), 4)
+                    shifted_kfs.append(k_end)
+                    target_anim_holder[anim_key] = shifted_kfs
             new_modes.append(new_m)
         prop["mode_timeline"] = new_modes
 
@@ -1628,19 +1660,51 @@ def trim_timeline_for_deadball_side_celebration(
             new_m["t_start"] = max(0.0, round(m_t0 - t_start, 3))
             new_m["t_end"] = min(celeb_duration, round(m_t1 - t_start, 3))
 
+            cut_local = max(0.0, t_start - m_t0)
+            end_local = min(m_t1, t_end) - m_t0
+            anim_dict = new_m.get("anim") if isinstance(new_m.get("anim"), dict) else None
+            if anim_dict is not None:
+                anim_dict = dict(anim_dict)
+                new_m["anim"] = anim_dict
+            target_anim_holder = anim_dict if anim_dict is not None else new_m
+
+            def _interp_anim_kf(kfs: list, t_q: float) -> dict:
+                if len(kfs) == 1:
+                    return dict(kfs[0])
+                if t_q <= float(kfs[0].get("t", 0.0)):
+                    return dict(kfs[0])
+                for idx_k in range(len(kfs) - 1):
+                    k0, k1 = kfs[idx_k], kfs[idx_k + 1]
+                    t0_k, t1_k = float(k0.get("t", 0.0)), float(k1.get("t", 0.0))
+                    if t_q <= t1_k:
+                        alpha_k = (t_q - t0_k) / max(1e-6, t1_k - t0_k)
+                        out_k = {"t": round(t_q - cut_local, 4)}
+                        for fld in ("x", "y", "ground_y", "s", "r"):
+                            if fld in k0 and fld in k1:
+                                out_k[fld] = round(float(k0[fld]) + (float(k1[fld]) - float(k0[fld])) * alpha_k, 4)
+                        return out_k
+                return dict(kfs[-1])
+
             for anim_key in ("pos", "rot", "scale"):
-                if anim_key in new_m and isinstance(new_m[anim_key], list):
+                kfs_raw = target_anim_holder.get(anim_key)
+                if not isinstance(kfs_raw, list) or not kfs_raw:
+                    continue
+                kfs_sorted = sorted([k for k in kfs_raw if isinstance(k, dict)], key=lambda k: float(k.get("t", 0.0)))
+                if cut_local > 1e-4 or end_local < (m_t1 - m_t0) - 1e-4:
                     shifted_kfs = []
-                    for k in new_m[anim_key]:
+                    k_start = _interp_anim_kf(kfs_sorted, cut_local)
+                    k_start["t"] = 0.0
+                    shifted_kfs.append(k_start)
+                    for k in kfs_sorted:
                         k_t = float(k.get("t", 0.0))
-                        if m_t0 - 1e-3 <= k_t <= m_t1 + 1e-3:
-                            if t_start <= k_t <= t_end:
-                                nk = dict(k)
-                                nk["t"] = round(k_t - t_start, 4)
-                                shifted_kfs.append(nk)
-                        else:
-                            shifted_kfs.append(dict(k))
-                    new_m[anim_key] = shifted_kfs
+                        if cut_local + 1e-4 < k_t < end_local - 1e-4:
+                            nk = dict(k)
+                            nk["t"] = round(k_t - cut_local, 4)
+                            shifted_kfs.append(nk)
+                    k_end = _interp_anim_kf(kfs_sorted, end_local)
+                    k_end["t"] = round(max(0.01, end_local - cut_local), 4)
+                    shifted_kfs.append(k_end)
+                    target_anim_holder[anim_key] = shifted_kfs
             new_modes.append(new_m)
         prop["mode_timeline"] = new_modes
 
