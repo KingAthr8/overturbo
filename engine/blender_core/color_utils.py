@@ -266,6 +266,102 @@ _NAMED_NUMBER_RGB = {
 }
 
 
+def _paeth_predictor(a: int, b: int, c: int) -> int:
+    p = a + b - c
+    pa = abs(p - a)
+    pb = abs(p - b)
+    pc = abs(p - c)
+    if pa <= pb and pa <= pc:
+        return a
+    if pb <= pc:
+        return b
+    return c
+
+
+def _tint_white_rgba_png_stdlib(src_path: str, out_path: str, rgb: tuple[int, int, int]) -> None:
+    """
+    Färbt ein 8-Bit-RGBA-PNG (z.B. assets/numbers/white/<num>.png) rein mit Python-Stdlib
+    (`struct` + `zlib`) um — ohne `PIL`/`Pillow`, sodass es auch in Blenders Python läuft.
+    """
+    import struct
+    import zlib
+
+    with open(src_path, "rb") as f:
+        data = f.read()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise ValueError(f"Ungueltige PNG-Signatur: {src_path}")
+
+    pos = 8
+    width = height = bit_depth = color_type = 0
+    idat_parts: list[bytes] = []
+    while pos + 8 <= len(data):
+        length, ctype = struct.unpack(">I4s", data[pos:pos + 8])
+        chunk_data = data[pos + 8:pos + 8 + length]
+        pos += 12 + length
+        if ctype == b"IHDR":
+            width, height, bit_depth, color_type, comp, flt, interlace = struct.unpack(">IIBBBBB", chunk_data)
+            if bit_depth != 8 or color_type != 6 or comp != 0 or flt != 0 or interlace != 0:
+                raise ValueError(f"Erwarte 8-Bit RGBA PNG ohne Interlacing: {src_path}")
+        elif ctype == b"IDAT":
+            idat_parts.append(chunk_data)
+        elif ctype == b"IEND":
+            break
+
+    raw = zlib.decompress(b"".join(idat_parts))
+    stride = width * 4
+    prev = bytes(stride)
+    r_bytes = bytes([rgb[0]]) * width
+    g_bytes = bytes([rgb[1]]) * width
+    b_bytes = bytes([rgb[2]]) * width
+    out_raw = bytearray()
+
+    idx = 0
+    for _ in range(height):
+        ftype = raw[idx]
+        row = bytearray(raw[idx + 1:idx + 1 + stride])
+        idx += 1 + stride
+        if ftype == 1:
+            for i in range(4, stride):
+                row[i] = (row[i] + row[i - 4]) & 0xFF
+        elif ftype == 2:
+            for i in range(stride):
+                row[i] = (row[i] + prev[i]) & 0xFF
+        elif ftype == 3:
+            for i in range(stride):
+                left = row[i - 4] if i >= 4 else 0
+                row[i] = (row[i] + ((left + prev[i]) >> 1)) & 0xFF
+        elif ftype == 4:
+            for i in range(stride):
+                a = row[i - 4] if i >= 4 else 0
+                b = prev[i]
+                c = prev[i - 4] if i >= 4 else 0
+                row[i] = (row[i] + _paeth_predictor(a, b, c)) & 0xFF
+        elif ftype != 0:
+            raise ValueError(f"Unbekannter PNG-Filtertyp {ftype}: {src_path}")
+
+        prev = bytes(row)
+        row[0::4] = r_bytes
+        row[1::4] = g_bytes
+        row[2::4] = b_bytes
+        out_raw.append(0)
+        out_raw.extend(row)
+
+    def _chunk(tag: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(tag + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + tag + payload + struct.pack(">I", crc)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(out_raw), 6)
+    tmp_out = f"{out_path}.tmp"
+    with open(tmp_out, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n")
+        f.write(_chunk(b"IHDR", ihdr))
+        f.write(_chunk(b"IDAT", idat))
+        f.write(_chunk(b"IEND", b""))
+    import os
+    os.replace(tmp_out, out_path)
+
+
 def resolve_number_texture_path(
     assets_root: str,
     numbers_color: str | None,
@@ -299,19 +395,7 @@ def resolve_number_texture_path(
         os.makedirs(out_dir, exist_ok=True)
         out_path = os.path.join(out_dir, f"{num_str}.png")
         if not os.path.isfile(out_path):
-            from PIL import Image
-            im = Image.open(white_src).convert("RGBA")
-            _, _, _, a = im.split()
-            tinted = Image.merge(
-                "RGBA",
-                (
-                    Image.new("L", im.size, rgb[0]),
-                    Image.new("L", im.size, rgb[1]),
-                    Image.new("L", im.size, rgb[2]),
-                    a,
-                ),
-            )
-            tinted.save(out_path, "PNG")
+            _tint_white_rgba_png_stdlib(white_src, out_path, rgb)
         return out_path
 
     # Sicherer Luminanz-Fallback (nie nicht-existierenden Pfad an Blender geben)

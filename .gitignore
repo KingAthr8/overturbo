@@ -84,6 +84,9 @@ assets/numbers/*
 !assets/numbers/black/
 assets/numbers/black/*
 !assets/numbers/black/*.png
+!assets/numbers/red/
+assets/numbers/red/*
+!assets/numbers/red/*.png
 !assets/numbers/white/
 assets/numbers/white/*
 !assets/numbers/white/*.png

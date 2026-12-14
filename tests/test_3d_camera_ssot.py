@@ -625,10 +625,12 @@ def test_upamecano_header_aerial_windup_and_side_view_gk_dive():
     assert dive_t0 <= t_kick1 + 0.03, f"GK dive started too late: {dive_t0:.3f} > {t_kick1:.3f}"
 
 
-def test_resolve_number_texture_path_supports_red_hex_and_fallbacks(tmp_path):
+def test_resolve_number_texture_path_supports_red_hex_and_fallbacks(tmp_path, monkeypatch):
+    import sys
     import numpy as np
     from PIL import Image
     from engine.blender_core.color_utils import resolve_number_texture_path
+    from engine.scripts.batch_prerender_squad import build_blender_worker_command
 
     assets_root = str(ROOT / "assets")
     red_p = resolve_number_texture_path(assets_root, "red", 30, shirt_hex="#FFFFFF")
@@ -638,16 +640,32 @@ def test_resolve_number_texture_path_supports_red_hex_and_fallbacks(tmp_path):
     assert len(fg) > 100
     assert float(fg[:, 0].mean()) > 180.0 and float(fg[:, 1].mean()) < 40.0 and float(fg[:, 2].mean()) < 60.0
 
-    # Also test dynamic #RRGGBB hex tinting into isolated tmp_path
+    # Block PIL completely (simulating Colab Blender's embedded Python) -> pure stdlib tinting
     (tmp_path / "numbers" / "white").mkdir(parents=True)
     (tmp_path / "numbers" / "black").mkdir(parents=True)
     Image.open(ROOT / "assets" / "numbers" / "white" / "17.png").save(tmp_path / "numbers" / "white" / "17.png")
     Image.open(ROOT / "assets" / "numbers" / "black" / "17.png").save(tmp_path / "numbers" / "black" / "17.png")
+
+    monkeypatch.setitem(sys.modules, "PIL", None)
+    monkeypatch.setitem(sys.modules, "PIL.Image", None)
+
+    red_stdlib = resolve_number_texture_path(str(tmp_path), "red", 17, shirt_hex="#FFFFFF")
     hex_p = resolve_number_texture_path(str(tmp_path), "#00AA55", 17, shirt_hex="#FFFFFF")
-    assert Path(hex_p).is_file()
+    monkeypatch.undo()
+
+    assert Path(red_stdlib).is_file() and Path(hex_p).is_file()
+    arr_r = np.array(Image.open(red_stdlib).convert("RGBA"))
+    fg_r = arr_r[arr_r[:, :, 3] > 200][:, :3]
+    assert float(fg_r[:, 0].mean()) > 200.0 and float(fg_r[:, 1].mean()) < 15.0
+
     arr_h = np.array(Image.open(hex_p).convert("RGBA"))
     fg_h = arr_h[arr_h[:, :, 3] > 200][:, :3]
     assert float(fg_h[:, 1].mean()) > 150.0 and float(fg_h[:, 0].mean()) < 20.0
+
+    # Batch runner command must include --python-exit-code 1
+    cmd = build_blender_worker_command("blender.exe", "player.blend", "engine/run_job.py", "j.json", "p.json", "s.json")
+    idx_ec = cmd.index("--python-exit-code")
+    assert cmd[idx_ec + 1] == "1"
 
 
 

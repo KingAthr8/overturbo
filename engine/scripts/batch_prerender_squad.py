@@ -137,6 +137,8 @@ def build_blender_worker_command(
         str(blend_file),
         "--background",
         "--factory-startup",
+        "--python-exit-code",
+        "1",
     ]
     norm_backend = str(gpu_backend or "").strip().lower()
     if norm_backend in ("vulkan", "opengl"):
