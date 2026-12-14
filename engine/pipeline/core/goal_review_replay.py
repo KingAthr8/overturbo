@@ -172,10 +172,10 @@ def build_deadball_3act_timelines(
     pre_goal_sec = float(playbook_data.get("goal_replay_pre_goal_sec") or DEFAULT_ACT3_PRE_GOAL_SEC)
     post_goal_sec = float(playbook_data.get("goal_replay_post_goal_sec") or DEFAULT_ACT3_POST_GOAL_SEC)
 
-    # ── Akt 1 + Akt 2: Live (Corner=side_view, Penalty/Freekick=front_view) -> Club-Wipe -> celebration_closeup ──
+    # ── Akt 1 + Akt 2: Live (Corner/OpenPlay=side_view, Penalty/Freekick=front_view) -> Club-Wipe -> celebration_closeup ──
     pb_type = str(playbook_data.get("playbook_type") or playbook_data.get("type") or "").lower()
     src_view = resolve_physical_source_view(playbook_data)
-    act1_view_id = "side_view" if pb_type == "corner" else "front_view"
+    act1_view_id = "side_view" if pb_type in ("corner", "open_play") else "front_view"
 
     pb_act12 = copy.deepcopy(playbook_data)
     for field in preserved_fields:

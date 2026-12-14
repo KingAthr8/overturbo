@@ -599,7 +599,7 @@ def test_side_view_pass_camera_zoom_and_3act_distance_are_consistent():
         base_out_name="side_view_pass_test",
         eff_face_mode="stylized",
     )
-    assert tl12["world"]["view_id"] == "front_view"
+    assert tl12["world"]["view_id"] == "side_view"
     assert tl12["goal_event"]["distance_m"] < 30.0
     assert tl12["goal_event"]["finish_label"] == "TOR"
     assert tl12["playbook"]["steps"][1]["actor"] == "grull"

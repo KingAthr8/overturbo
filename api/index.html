@@ -900,7 +900,7 @@ window.onerror = function(msg, url, line, col, error) {
             if (val === 'front_to_side_celeb' || val === 'front_to_closeup_celeb' || val === 'front_to_closeup_to_goal_replay') {
                 const gSide = 'away';
                 const cType = document.getElementById('playbookType')?.value || '';
-                const vBase = (val === 'front_to_closeup_to_goal_replay' && cType === 'corner') ? 'side_view' : 'front_view';
+                const vBase = (val === 'front_to_closeup_to_goal_replay' && (cType === 'corner' || cType === 'open_play')) ? 'side_view' : 'front_view';
                 return { view: val, view_id: vBase, goal_side: gSide };
             }
             if (val === 'goal_review') {

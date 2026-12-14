@@ -234,6 +234,8 @@ def test_open_play_goal_review_is_front_and_box_header_coords():
         resolve_team_cast(pb)
 
         tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name=f"test_op_g{idx+1}", eff_face_mode="stylized")
+        assert tl12["world"]["view_id"] == "side_view"
+        assert tl3["world"]["view_id"] == "goal_review"
         ge12 = tl12["goal_event"]
         ge3 = tl3["goal_event"]
         assert float(ge3["distance_m"]) < max_dist, f"Goal #{idx+1} bogus distance_m={ge3['distance_m']}"
@@ -272,8 +274,14 @@ def test_open_play_goal_review_is_front_and_box_header_coords():
     assert abs(float(fin_pos[0])) > 35.0 and abs(float(fin_pos[1])) < 5.0, f"Unexpected header pos: {fin_pos}"
 
     tl12_g3, tl3_g3, _ = build_deadball_3act_timelines(pb3, base_out_name="test_op_g3", eff_face_mode="stylized")
+    assert tl12_g3["world"]["view_id"] == "side_view"
+    assert tl3_g3["world"]["view_id"] == "goal_review"
     assert 11.0 <= float(tl12_g3["goal_event"]["distance_m"]) <= 13.5, tl12_g3["goal_event"]
     assert 11.0 <= float(tl3_g3["goal_event"]["distance_m"]) <= 13.5, tl3_g3["goal_event"]
+    assert abs(float(tl12_g3["goal_event"]["distance_m"]) - float(tl3_g3["goal_event"]["distance_m"])) <= 0.5
+    gk3_ents = [e for e in tl3_g3["entities"] if e.get("entity_id") == "player_gk"]
+    assert len(gk3_ents) == 1
+    assert "CAM_front" in {a.get("view") or gk3_ents[0].get("view") for a in gk3_ents[0].get("actions", [])}
     upas = [e for e in tl3_g3["entities"] if e.get("entity_id") == "player_upamecano"]
     assert len(upas) == 1
     sp3 = upas[0]["spawn_offset"]
