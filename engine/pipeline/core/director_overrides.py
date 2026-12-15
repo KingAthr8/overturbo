@@ -6,8 +6,10 @@ in < 10 Sekunden steuern kann.
 """
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
-from typing import Any, Dict, Literal, Optional, Tuple
+from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
@@ -25,10 +27,12 @@ TARGET_GRID_MAP: Dict[str, Tuple[str, float, float]] = {
 
 
 class DirectorOverrideRequest(BaseModel):
-    # 1. Szenen-Ursprung
+    # 1. Szenen-Ursprung / Multi-Step-Rezept
     scene_origin: Literal[
         "open_play",
         "long_freekick_layoff",
+        "cross_header_post_rebound",
+        "shot_gk_rebound",
         "counter",
         "corner",
         "direct_freekick",
@@ -36,7 +40,7 @@ class DirectorOverrideRequest(BaseModel):
         "rebound",
         "own_goal",
     ] = "open_play"
-    # 2. Vorlage & Seite
+    # 2. Vorlage & Seite + Multi-Step-Rollen
     assist_type: Literal[
         "solo",
         "flat_pass",
@@ -47,6 +51,11 @@ class DirectorOverrideRequest(BaseModel):
     ] = "solo"
     assist_side: Literal["left", "center", "right"] = "center"
     passer_id: Optional[str] = None
+    first_shooter_id: Optional[str] = None
+    layoff_player_id: Optional[str] = None
+    shooter_id: Optional[str] = None
+    # Optional: 1-Zeilen-Kurzformel (z. B. "flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)")
+    action_formula: str = Field(default="", max_length=240)
     # 3. Abschluss-Art
     finish_type: Literal["finesse", "power", "volley", "header", "tap_in"] = "finesse"
     # 4. 3x2 Tor-Zielraster
@@ -61,6 +70,226 @@ class DirectorOverrideRequest(BaseModel):
     # 5. Kommentator-Regiehinweis & Energie-Tag
     commentary_note: str = Field(default="", max_length=240)
     commentary_energy: Literal["standard", "traumtor", "last_minute"] = "standard"
+
+
+def _load_club_number_lookup(club_id: Optional[str], project_root: Optional[Path | str] = None) -> Dict[str, str]:
+    """Lädt eine Map `{rückennummer_str -> player_id}` aus `config/players/<club>/*.json`."""
+    out: Dict[str, str] = {}
+    if not club_id:
+        return out
+    root = Path(project_root) if project_root else Path(__file__).resolve().parents[3]
+    pdir = root / "config" / "players" / str(club_id).strip().lower()
+    if not pdir.is_dir():
+        return out
+    for jf in sorted(pdir.glob("*.json")):
+        try:
+            data = json.loads(jf.read_text(encoding="utf-8-sig"))
+            pid = str(data.get("player_id") or data.get("id") or jf.stem).strip().lower()
+            num = data.get("number")
+            if num is not None and str(num).strip():
+                out[str(int(num))] = pid
+        except Exception:
+            continue
+    return out
+
+
+def _resolve_formula_player(
+    token: str,
+    roster: Any,
+    club_id: Optional[str] = None,
+    project_root: Optional[Path | str] = None,
+    exclude: Optional[set[str]] = None,
+) -> Optional[str]:
+    """Löst eine Rückennummer (z. B. '21') oder einen Namen/Slug (z. B. 'katic') gegen den gecachten Kader auf."""
+    raw = str(token or "").strip().lower()
+    if not raw:
+        return None
+    excl = exclude or set()
+
+    # 1. Roster-Struktur normalisieren: akzeptiert List[str], List[dict], Dict[str, str|int]
+    num_map: Dict[str, str] = {}
+    name_pool: List[str] = []
+    if isinstance(roster, dict):
+        for k, v in roster.items():
+            ks = str(k).strip().lower()
+            vs = str(v).strip().lower()
+            if ks.isdigit():
+                num_map[ks] = vs
+                if vs not in name_pool:
+                    name_pool.append(vs)
+            elif vs.isdigit():
+                num_map[vs] = ks
+                if ks not in name_pool:
+                    name_pool.append(ks)
+            else:
+                if ks not in name_pool:
+                    name_pool.append(ks)
+                if vs and vs not in name_pool:
+                    name_pool.append(vs)
+    elif isinstance(roster, (list, tuple, set)):
+        for entry in roster:
+            if isinstance(entry, dict):
+                pid = str(entry.get("player_id") or entry.get("id") or "").strip().lower()
+                num = entry.get("number")
+                if pid:
+                    if pid not in name_pool:
+                        name_pool.append(pid)
+                    if num is not None and str(num).strip().isdigit():
+                        num_map[str(int(num))] = pid
+            elif isinstance(entry, str) and entry.strip():
+                pid = entry.strip().lower()
+                if pid not in name_pool:
+                    name_pool.append(pid)
+
+    # Ergänze Nummern aus config/players/<club>/ falls nicht im roster-Dict übergeben
+    disk_nums = _load_club_number_lookup(club_id, project_root=project_root)
+    for num_k, pid_v in disk_nums.items():
+        if num_k not in num_map:
+            num_map[num_k] = pid_v
+        if pid_v not in name_pool:
+            name_pool.append(pid_v)
+
+    resolved: Optional[str] = None
+    clean_num = raw.lstrip("#")
+    if clean_num.isdigit():
+        resolved = num_map.get(str(int(clean_num)))
+    if not resolved:
+        # Exakter Treffer oder Teilstring-Match (z. B. "becker" -> "vitalie_becker")
+        if raw in name_pool:
+            resolved = raw
+        else:
+            for cand in name_pool:
+                if raw in cand or cand.endswith(f"_{raw}") or cand.startswith(f"{raw}_"):
+                    resolved = cand
+                    break
+
+    if club_id:
+        from pipeline.core.matchday_ssot import clamp_player_to_cached_roster
+        return clamp_player_to_cached_roster(
+            resolved or raw,
+            club_id,
+            is_gk=False,
+            project_root=project_root,
+            exclude=excl,
+        )
+    if resolved and resolved not in excl:
+        return resolved
+    for cand in name_pool:
+        if cand not in excl:
+            return cand
+    return resolved or raw
+
+
+def parse_action_formula(
+    formula: str,
+    roster: Any = None,
+    club_id: Optional[str] = None,
+    project_root: Optional[Path | str] = None,
+) -> Dict[str, Any]:
+    """
+    Parst kompakte 1-Zeilen-Regieformeln in strukturierte Multi-Step-Rollen & Rezept-IDs.
+
+    Beispiele:
+      - "flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)"
+      - "schuss(7, tw_abpraller) -> abstauber(11)"
+      - "flanke(becker) -> ablage(katic) -> volley(karaman)"
+    """
+    raw = str(formula or "").strip()
+    if not raw:
+        return {"parsed": False, "tokens": []}
+
+    parts = [p.strip() for p in re.split(r"(?:->|→)", raw) if p.strip()]
+    tokens: List[Dict[str, Any]] = []
+    used_actors: set[str] = set()
+
+    for part in parts:
+        m = re.match(r"^\s*([a-zA-ZäöüÄÖÜß_]+)\s*(?:\(([^)]*)\))?\s*$", part)
+        if not m:
+            continue
+        verb = m.group(1).strip().lower()
+        args = [a.strip() for a in (m.group(2) or "").split(",") if a.strip()]
+        actor_tok = args[0] if args else ""
+        mods = [a.lower() for a in args[1:]]
+        actor_id = (
+            _resolve_formula_player(actor_tok, roster, club_id=club_id, project_root=project_root, exclude=used_actors)
+            if actor_tok
+            else None
+        )
+        if actor_id:
+            used_actors.add(actor_id)
+        tokens.append({"verb": verb, "actor": actor_id, "modifiers": mods})
+
+    if not tokens:
+        return {"parsed": False, "tokens": []}
+
+    verbs = [t["verb"] for t in tokens]
+    all_mods = {m for t in tokens for m in t["modifiers"]}
+
+    scene_origin = "open_play"
+    passer_id: Optional[str] = None
+    first_shooter_id: Optional[str] = None
+    layoff_player_id: Optional[str] = None
+    shooter_id: Optional[str] = tokens[-1].get("actor")
+    finish_type = "power"
+
+    last_v = verbs[-1]
+    if last_v in ("kopfball", "header"):
+        finish_type = "header"
+    elif last_v in ("volley", "direktabnahme"):
+        finish_type = "volley"
+    elif last_v in ("abstauber", "tap_in", "tapin", "nachschuss"):
+        finish_type = "tap_in"
+    elif last_v in ("finesse", "schlenzer"):
+        finish_type = "finesse"
+    else:
+        finish_type = "power"
+
+    has_post_mod = any(k in all_mods for k in ("pfosten", "post", "latte", "crossbar", "alu"))
+    has_gk_reb_mod = any(k in all_mods for k in ("tw_abpraller", "abpraller", "tw", "gk_block", "parade", "rebound"))
+
+    if (
+        len(tokens) >= 3
+        and verbs[0] in ("flanke", "cross", "ecke", "freistoss", "pass")
+        and (has_post_mod or verbs[1] in ("kopfball", "header"))
+        and verbs[-1] in ("nachschuss", "abstauber", "tap_in", "tapin", "schuss", "volley", "finish")
+        and has_post_mod
+    ):
+        scene_origin = "cross_header_post_rebound"
+        passer_id = tokens[0].get("actor")
+        first_shooter_id = tokens[1].get("actor")
+        shooter_id = tokens[-1].get("actor")
+    elif (
+        len(tokens) >= 2
+        and (has_gk_reb_mod or verbs[-1] in ("abstauber", "nachschuss"))
+        and verbs[0] in ("schuss", "shot", "powershot", "distanzschuss", "fernschuss", "kopfball")
+    ):
+        scene_origin = "shot_gk_rebound"
+        first_shooter_id = tokens[0].get("actor")
+        shooter_id = tokens[-1].get("actor")
+    elif (
+        len(tokens) >= 3
+        and verbs[0] in ("flanke", "freistoss", "langer_ball", "cross", "pass")
+        and verbs[1] in ("ablage", "kopfball", "kopfballablage", "layoff", "duell")
+    ):
+        scene_origin = "long_freekick_layoff"
+        passer_id = tokens[0].get("actor")
+        layoff_player_id = tokens[1].get("actor")
+        shooter_id = tokens[-1].get("actor")
+    elif len(tokens) == 2 and verbs[0] in ("flanke", "pass", "steilpass", "ablage", "cross"):
+        scene_origin = "open_play"
+        passer_id = tokens[0].get("actor")
+        shooter_id = tokens[1].get("actor")
+
+    return {
+        "parsed": True,
+        "scene_origin": scene_origin,
+        "passer_id": passer_id,
+        "first_shooter_id": first_shooter_id,
+        "layoff_player_id": layoff_player_id,
+        "shooter_id": shooter_id,
+        "finish_type": finish_type,
+        "tokens": tokens,
+    }
 
 
 def apply_director_overrides(
@@ -100,6 +329,16 @@ def apply_director_overrides(
     elif origin == "long_freekick_layoff":
         ev["event_type"] = "open_play"
         ev["play_pattern"] = "from_free_kick"
+    elif origin == "cross_header_post_rebound":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["is_rebound"] = True
+        ev["initial_shot_outcome"] = "miss_post"
+    elif origin == "shot_gk_rebound":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["is_rebound"] = True
+        ev["initial_shot_outcome"] = "gk_block"
     elif origin == "counter":
         ev["event_type"] = "open_play"
         ev["play_pattern"] = "from_counter"
@@ -131,6 +370,8 @@ def apply_director_overrides(
 
     if overrides.passer_id:
         ev["passer_id"] = str(overrides.passer_id).strip().lower()
+    if overrides.shooter_id:
+        ev["shooter_id"] = str(overrides.shooter_id).strip().lower()
 
     if atype == "solo":
         ev["passer_id"] = None
@@ -198,15 +439,192 @@ def build_director_override_playbook(
     Erzeugt aus Basis-Event + 5 Regie-Overrides sowohl das aktualisierte `event_payload`
     als auch das fertige Playbook-Dict inkl. `match_context.commentary_note` / `commentary_energy`.
     """
-    merged_ev = apply_director_overrides(base_event, overrides, fixture_ctx=fixture_ctx)
+    # Optional: 1-Zeilen-Kurzformel zuerst parsen und auf Overrides anwenden
+    effective_ov = overrides
+    if str(overrides.action_formula or "").strip():
+        atk_club_f = str(base_event.get("attacking_team") or base_event.get("home_team") or "").strip().lower()
+        roster_f: List[str] = []
+        if atk_club_f:
+            try:
+                from pipeline.core.matchday_ssot import get_cached_club_players
+                roster_f = list(get_cached_club_players(atk_club_f, project_root=project_root).get("field") or [])
+            except Exception:
+                roster_f = []
+        parsed_f = parse_action_formula(
+            overrides.action_formula,
+            roster=roster_f,
+            club_id=atk_club_f or None,
+            project_root=project_root,
+        )
+        if parsed_f.get("parsed"):
+            ov_data = overrides.model_dump()
+            if parsed_f.get("scene_origin"):
+                ov_data["scene_origin"] = parsed_f["scene_origin"]
+            for rk in ("passer_id", "first_shooter_id", "layoff_player_id", "shooter_id"):
+                if parsed_f.get(rk):
+                    ov_data[rk] = parsed_f[rk]
+            if parsed_f.get("finish_type"):
+                ov_data["finish_type"] = parsed_f["finish_type"]
+            effective_ov = DirectorOverrideRequest(**ov_data)
+
+    merged_ev = apply_director_overrides(base_event, effective_ov, fixture_ctx=fixture_ctx)
     note = str(merged_ev.pop("_director_commentary_note", "") or "")
     energy = str(merged_ev.pop("_director_commentary_energy", "standard") or "standard")
-    raw_ov = merged_ev.pop("_director_overrides", overrides.model_dump())
+    raw_ov = merged_ev.pop("_director_overrides", effective_ov.model_dump())
 
     allowed = set(MatchEventPayload.model_fields.keys())
     clean_ev = {k: v for k, v in merged_ev.items() if k in allowed and v is not None}
     payload_obj = MatchEventPayload(**clean_ev)
     pb_dict = convert_match_event_to_playbook(payload_obj, project_root=project_root)
+
+    # Explizite Multi-Step-Rezepte mit gecachten Core-15-Spielern & kanonischen (goal_dist_m, lateral_m)
+    origin_eff = effective_ov.scene_origin
+    if origin_eff in ("cross_header_post_rebound", "shot_gk_rebound") or (
+        origin_eff == "long_freekick_layoff" and effective_ov.layoff_player_id
+    ):
+        from pipeline.core.matchday_ssot import clamp_player_to_cached_roster
+
+        atk_c = str(pb_dict.get("attacking_team") or pb_dict.get("home_team") or "").strip().lower()
+        def_c = str(pb_dict.get("defending_team") or pb_dict.get("away_team") or "").strip().lower()
+        cast_d = pb_dict.setdefault("cast", {})
+
+        def _clamp_atk(pid: Optional[str], excl: set[str]) -> str:
+            if atk_c:
+                return clamp_player_to_cached_roster(pid, atk_c, is_gk=False, project_root=project_root, exclude=excl)
+            return str(pid or "striker")
+
+        shooter_pid = _clamp_atk(effective_ov.shooter_id or cast_d.get("striker") or clean_ev.get("shooter_id"), set())
+        used_a = {shooter_pid}
+        tgt_slot = TARGET_GRID_MAP[effective_ov.target_grid][0]
+        side_lat = 20.0 if effective_ov.assist_side == "left" else (-20.0 if effective_ov.assist_side == "right" else 16.0)
+        ft_eff = effective_ov.finish_type
+
+        if origin_eff == "cross_header_post_rebound":
+            first_sh = _clamp_atk(effective_ov.first_shooter_id or cast_d.get("passer"), used_a)
+            used_a.add(first_sh)
+            passer_pid = _clamp_atk(effective_ov.passer_id, used_a)
+            cast_d["striker"] = shooter_pid
+            cast_d["passer"] = passer_pid
+            pb_dict["steps"] = [
+                {
+                    "step_type": "flank",
+                    "actor": passer_pid,
+                    "secondary_actor": first_sh,
+                    "start_pos": {"goal_dist_m": 22.0, "lateral_m": side_lat},
+                    "target_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0},
+                },
+                {
+                    "step_type": "finish",
+                    "actor": first_sh,
+                    "start_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0},
+                    "finish_type": "header",
+                    "action_override": "header",
+                    "finish_target": "goal_left_corner",
+                    "outcome": "miss_post",
+                    "rebound_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5},
+                },
+                {
+                    "step_type": "run",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 15.0, "lateral_m": 4.5},
+                    "target_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5},
+                },
+                {
+                    "step_type": "finish",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5},
+                    "finish_type": ft_eff,
+                    "finish_target": tgt_slot,
+                    "outcome": "goal",
+                },
+            ]
+            pb_dict["is_rebound"] = True
+            pb_dict["finish_type"] = ft_eff
+            pb_dict["target"] = tgt_slot
+        elif origin_eff == "shot_gk_rebound":
+            first_sh = _clamp_atk(effective_ov.first_shooter_id or effective_ov.passer_id or cast_d.get("passer"), used_a)
+            cast_d["striker"] = shooter_pid
+            cast_d["passer"] = first_sh
+            pb_dict["steps"] = [
+                {
+                    "step_type": "carry",
+                    "actor": first_sh,
+                    "start_pos": {"goal_dist_m": 22.0, "lateral_m": -4.0},
+                    "target_pos": {"goal_dist_m": 15.5, "lateral_m": -2.0},
+                },
+                {
+                    "step_type": "finish",
+                    "actor": first_sh,
+                    "start_pos": {"goal_dist_m": 15.5, "lateral_m": -2.0},
+                    "finish_type": "power",
+                    "finish_target": "goal_left_down",
+                    "outcome": "gk_block",
+                    "rebound_pos": {"goal_dist_m": 9.5, "lateral_m": 3.0},
+                },
+                {
+                    "step_type": "run",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 15.5, "lateral_m": 5.0},
+                    "target_pos": {"goal_dist_m": 9.5, "lateral_m": 3.0},
+                },
+                {
+                    "step_type": "finish",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 9.5, "lateral_m": 3.0},
+                    "finish_type": ft_eff,
+                    "finish_target": tgt_slot,
+                    "outcome": "goal",
+                },
+            ]
+            pb_dict["is_rebound"] = True
+            pb_dict["finish_type"] = ft_eff
+            pb_dict["target"] = tgt_slot
+        elif origin_eff == "long_freekick_layoff":
+            layoff_pid = _clamp_atk(effective_ov.layoff_player_id, used_a)
+            used_a.add(layoff_pid)
+            passer_pid = _clamp_atk(effective_ov.passer_id, used_a)
+            def_pid = (
+                clamp_player_to_cached_roster(cast_d.get("defender"), def_c, is_gk=False, project_root=project_root)
+                if def_c
+                else str(cast_d.get("defender") or "defender")
+            )
+            cast_d["striker"] = shooter_pid
+            cast_d["passer"] = passer_pid
+            cast_d["defender"] = def_pid
+            pb_dict["steps"] = [
+                {
+                    "step_type": "flank",
+                    "actor": passer_pid,
+                    "secondary_actor": layoff_pid,
+                    "start_pos": {"goal_dist_m": 26.0, "lateral_m": side_lat},
+                    "target_pos": {"goal_dist_m": 12.5, "lateral_m": -6.0},
+                },
+                {
+                    "step_type": "aerial_duel",
+                    "actor": layoff_pid,
+                    "challenger_id": def_pid,
+                    "secondary_actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 12.5, "lateral_m": -6.0},
+                    "target_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+                    "winner": "actor",
+                },
+                {
+                    "step_type": "run",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 17.5, "lateral_m": 4.0},
+                    "target_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+                },
+                {
+                    "step_type": "finish",
+                    "actor": shooter_pid,
+                    "start_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+                    "finish_type": ft_eff,
+                    "finish_target": tgt_slot,
+                    "outcome": "goal",
+                },
+            ]
+            pb_dict["finish_type"] = ft_eff
+            pb_dict["target"] = tgt_slot
 
     if fixture_ctx:
         if fixture_ctx.get("home_gk_kit"):

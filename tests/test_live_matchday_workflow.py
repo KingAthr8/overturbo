@@ -24,6 +24,7 @@ from pipeline.core.commentary_director import build_commentary_script
 from pipeline.core.director_overrides import (
     DirectorOverrideRequest,
     build_director_override_playbook,
+    parse_action_formula,
 )
 from pipeline.core.live_watcher import LiveMatchdayWatcher
 from pipeline.core.matchday_ssot import (
@@ -447,3 +448,143 @@ def test_live_inbox_persistence_reload_and_st13_import(tmp_path):
         assert ep2["away_team"] in cached
     finally:
         set_live_watcher(None)
+
+
+def test_multistep_recipe_cross_header_post_rebound_and_shot_gk_rebound():
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    base_ev = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "koeln",
+        "away_team": "rb_leipzig",
+        "attacking_team": "rb_leipzig",
+        "defending_team": "koeln",
+        "shooter_id": "nusa",
+        "goalkeeper_id": "schwaebe",
+        "minute": "45+1",
+        "score_home": 0,
+        "score_away": 0,
+        "run_mode": "competitive_mode",
+    }
+
+    # 1. cross_header_post_rebound: Flanke -> Kopfball (Pfosten) -> Nachschuss (Tor), niemals Doppelpass
+    ov_post = DirectorOverrideRequest(
+        scene_origin="cross_header_post_rebound",
+        assist_side="left",
+        passer_id="raum",
+        first_shooter_id="orban",
+        shooter_id="nusa",
+        finish_type="tap_in",
+        target_grid="bottom_right",
+    )
+    _, pb_post = build_director_override_playbook(
+        base_ev,
+        ov_post,
+        fixture_ctx={"home_kit": "home", "away_kit": "home", "home_gk_kit": "gk_home", "away_gk_kit": "gk_home"},
+        project_root=ROOT,
+    )
+    steps_post = pb_post["steps"]
+    assert [s["step_type"] for s in steps_post] == ["flank", "finish", "run", "finish"]
+    assert steps_post[0]["actor"] == "raum"
+    assert steps_post[1]["actor"] == "orban"
+    assert steps_post[1]["finish_type"] == "header"
+    assert steps_post[1]["outcome"] == "miss_post"
+    assert steps_post[3]["actor"] == "nusa"
+    assert steps_post[3]["outcome"] == "goal"
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb_post, base_out_name="test_post_rebound", eff_face_mode="stylized")
+    assert any(e.get("entity_id") == "player_gk" for e in tl12.get("entities", []))
+    assert any(e.get("entity_id") == "player_gk" for e in tl3.get("entities", []))
+    assert tl12.get("goal_event", {}).get("is_goal") is True
+
+    # 2. shot_gk_rebound: Schuss (TW-Abpraller) -> Nachschuss (Tor)
+    ov_gk = DirectorOverrideRequest(
+        scene_origin="shot_gk_rebound",
+        first_shooter_id="gruda",
+        shooter_id="nusa",
+        finish_type="finesse",
+        target_grid="top_left",
+    )
+    _, pb_gk = build_director_override_playbook(
+        base_ev,
+        ov_gk,
+        fixture_ctx={"home_kit": "home", "away_kit": "home", "home_gk_kit": "gk_home", "away_gk_kit": "gk_home"},
+        project_root=ROOT,
+    )
+    steps_gk = pb_gk["steps"]
+    assert [s["step_type"] for s in steps_gk] == ["carry", "finish", "run", "finish"]
+    assert steps_gk[1]["actor"] == "gruda"
+    assert steps_gk[1]["outcome"] == "gk_block"
+    assert steps_gk[3]["actor"] == "nusa"
+    assert steps_gk[3]["outcome"] == "goal"
+
+
+def test_parse_action_formula_numbers_and_names():
+    rbl_field = get_cached_club_players("rb_leipzig", project_root=ROOT)["field"]
+    s04_field = get_cached_club_players("schalke_04", project_root=ROOT)["field"]
+
+    # 1. Nummern-Auflösung für cross_header_post_rebound (RBL: 21=aynaoui, 4=orban, 27=gomis)
+    res1 = parse_action_formula(
+        "flanke(21) -> kopfball(4, pfosten) -> nachschuss(27)",
+        roster=rbl_field,
+        club_id="rb_leipzig",
+        project_root=ROOT,
+    )
+    assert res1["parsed"] is True
+    assert res1["scene_origin"] == "cross_header_post_rebound"
+    assert res1["passer_id"] == "aynaoui"
+    assert res1["first_shooter_id"] == "orban"
+    assert res1["shooter_id"] == "gomis"
+
+    # 2. Nummern-Auflösung für shot_gk_rebound (RBL: 7=nusa, 27=gomis)
+    res2 = parse_action_formula(
+        "schuss(7, tw_abpraller) -> abstauber(27)",
+        roster=rbl_field,
+        club_id="rb_leipzig",
+        project_root=ROOT,
+    )
+    assert res2["parsed"] is True
+    assert res2["scene_origin"] == "shot_gk_rebound"
+    assert res2["first_shooter_id"] == "nusa"
+    assert res2["shooter_id"] == "gomis"
+    assert res2["finish_type"] == "tap_in"
+
+    # 3. Namen + Nummern für long_freekick_layoff (S04: 33=vitalie_becker, katic, 19=karaman)
+    res3 = parse_action_formula(
+        "flanke(33) -> ablage(katic) -> volley(19)",
+        roster=s04_field,
+        club_id="schalke_04",
+        project_root=ROOT,
+    )
+    assert res3["parsed"] is True
+    assert res3["scene_origin"] == "long_freekick_layoff"
+    assert res3["passer_id"] == "vitalie_becker"
+    assert res3["layoff_player_id"] == "katic"
+    assert res3["shooter_id"] == "karaman"
+    assert res3["finish_type"] == "volley"
+
+    # 4. End-to-End Integration über DirectorOverrideRequest(action_formula=...)
+    base_ev = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "koeln",
+        "away_team": "rb_leipzig",
+        "attacking_team": "rb_leipzig",
+        "defending_team": "koeln",
+        "shooter_id": "nusa",
+        "goalkeeper_id": "schwaebe",
+        "minute": "45+1",
+        "score_home": 0,
+        "score_away": 0,
+        "run_mode": "competitive_mode",
+    }
+    ov_formula = DirectorOverrideRequest(
+        action_formula="flanke(21) -> kopfball(4, pfosten) -> nachschuss(27)",
+        target_grid="bottom_right",
+    )
+    _, pb_f = build_director_override_playbook(base_ev, ov_formula, project_root=ROOT)
+    assert [s["step_type"] for s in pb_f["steps"]] == ["flank", "finish", "run", "finish"]
+    assert pb_f["steps"][0]["actor"] == "aynaoui"
+    assert pb_f["steps"][1]["actor"] == "orban"
+    assert pb_f["steps"][3]["actor"] == "gomis"

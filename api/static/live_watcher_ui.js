@@ -36,6 +36,10 @@
             assist_type: 'solo',
             assist_side: 'center',
             passer_id: '',
+            first_shooter_id: '',
+            layoff_player_id: '',
+            shooter_id: '',
+            action_formula: '',
             finish_type: 'finesse',
             target_grid: 'top_right',
             commentary_note: '',
@@ -459,9 +463,63 @@
         const id = esc(item.item_id);
         const ov = defaultOverrideForItem(item);
         const lineup = Array.isArray(item.attacking_lineup) ? item.attacking_lineup : [];
-        const passerOpts = ['<option value="">(Automatisch / Kein)</option>']
-            .concat(lineup.map(p => `<option value="${esc(p)}" ${ov.passer_id === p ? 'selected' : ''}>${esc(p)}</option>`))
+        const makeOpts = (selectedVal, emptyLabel) => ['<option value="">' + esc(emptyLabel) + '</option>']
+            .concat(lineup.map(p => `<option value="${esc(p)}" ${selectedVal === p ? 'selected' : ''}>${esc(p)}</option>`))
             .join('');
+        const origin = ov.scene_origin || 'open_play';
+
+        let roleFieldsHtml = '';
+        if (origin === 'cross_header_post_rebound') {
+            roleFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Flankengeber</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, 'Auto')}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Kopfball (Pfosten)</label>
+                        <select data-ov-field="${id}" data-field="first_shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.first_shooter_id, 'Auto')}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Nachschuss (Tor)</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
+                    </div>
+                </div>`;
+        } else if (origin === 'shot_gk_rebound') {
+            roleFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Schütze (TW-Abpraller)</label>
+                        <select data-ov-field="${id}" data-field="first_shooter_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.first_shooter_id, 'Auto')}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Nachschuss (Tor)</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
+                    </div>
+                </div>`;
+        } else if (origin === 'long_freekick_layoff') {
+            roleFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Flanke / Langer Ball</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, 'Auto')}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Ablage (Kopfball)</label>
+                        <select data-ov-field="${id}" data-field="layoff_player_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.layoff_player_id, 'Optional')}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Vollstrecker</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
+                    </div>
+                </div>`;
+        } else {
+            roleFieldsHtml = `
+                <div>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
+                    <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, '(Automatisch / Kein)')}</select>
+                </div>`;
+        }
         const gridBtns = TARGET_GRID_CELLS.map(c => {
             const active = ov.target_grid === c.id;
             return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:4px 2px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
@@ -470,47 +528,48 @@
         return `
             <div data-ov-panel="${id}" style="margin-top:7px; padding:7px; border-radius:6px; background:rgba(15,23,42,0.75); border:1px solid rgba(168,85,247,0.35); display:flex; flex-direction:column; gap:6px; font-size:10px;">
                 <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung</label>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung / Multi-Step-Rezept</label>
                     <select data-ov-field="${id}" data-field="scene_origin" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                        <option value="open_play" ${ov.scene_origin === 'open_play' ? 'selected' : ''}>Open Play</option>
-                        <option value="long_freekick_layoff" ${ov.scene_origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Freistoß (Ablage)</option>
-                        <option value="counter" ${ov.scene_origin === 'counter' ? 'selected' : ''}>Konter</option>
-                        <option value="corner" ${ov.scene_origin === 'corner' ? 'selected' : ''}>Ecke</option>
-                        <option value="direct_freekick" ${ov.scene_origin === 'direct_freekick' ? 'selected' : ''}>Direkter Freistoß</option>
-                        <option value="penalty" ${ov.scene_origin === 'penalty' ? 'selected' : ''}>Elfmeter</option>
-                        <option value="rebound" ${ov.scene_origin === 'rebound' ? 'selected' : ''}>Abstauber</option>
-                        <option value="own_goal" ${ov.scene_origin === 'own_goal' ? 'selected' : ''}>Eigentor</option>
+                        <option value="open_play" ${origin === 'open_play' ? 'selected' : ''}>Open Play</option>
+                        <option value="long_freekick_layoff" ${origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Ball / Flanke → Ablage → Volley/Schuss</option>
+                        <option value="cross_header_post_rebound" ${origin === 'cross_header_post_rebound' ? 'selected' : ''}>Flanke → Kopfball → Pfosten → Nachschuss</option>
+                        <option value="shot_gk_rebound" ${origin === 'shot_gk_rebound' ? 'selected' : ''}>Schuss → TW-Abpraller → Nachschuss</option>
+                        <option value="counter" ${origin === 'counter' ? 'selected' : ''}>Konter</option>
+                        <option value="corner" ${origin === 'corner' ? 'selected' : ''}>Ecke</option>
+                        <option value="direct_freekick" ${origin === 'direct_freekick' ? 'selected' : ''}>Direkter Freistoß</option>
+                        <option value="penalty" ${origin === 'penalty' ? 'selected' : ''}>Elfmeter</option>
+                        <option value="rebound" ${origin === 'rebound' ? 'selected' : ''}>Abstauber</option>
+                        <option value="own_goal" ${origin === 'own_goal' ? 'selected' : ''}>Eigentor</option>
                     </select>
                 </div>
-                <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:4px;">
+                <div>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">⚡ 1-Zeilen-Kurzformel (optional, überschreibt Rezept)</label>
+                    <input type="text" data-ov-field="${id}" data-field="action_formula" value="${esc(ov.action_formula || '')}" placeholder="z.B. flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)" style="width:100%; padding:3px 5px; font-size:9.5px; background:#0f172a; color:#e2e8f0; border:1px solid rgba(56,189,248,0.32); border-radius:4px;">
+                </div>
+                ${roleFieldsHtml}
+                <div style="display:grid; grid-template-columns:1fr 0.7fr 1fr; gap:4px;">
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2a. Vorlage-Art</label>
-                        <select data-ov-field="${id}" data-field="assist_type" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <select data-ov-field="${id}" data-field="assist_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
                             <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Solo</option>
-                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass / Cutback</option>
+                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass</option>
                             <option value="through_ball" ${ov.assist_type === 'through_ball' ? 'selected' : ''}>Steilpass</option>
                             <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Hohe Flanke</option>
                             <option value="header_layoff" ${ov.assist_type === 'header_layoff' ? 'selected' : ''}>Kopfball-Ablage</option>
-                            <option value="rebound_deflect" ${ov.assist_type === 'rebound_deflect' ? 'selected' : ''}>Abpraller (TW / Pfosten)</option>
+                            <option value="rebound_deflect" ${ov.assist_type === 'rebound_deflect' ? 'selected' : ''}>Abpraller</option>
                         </select>
                     </div>
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2b. Seite</label>
-                        <select data-ov-field="${id}" data-field="assist_side" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <select data-ov-field="${id}" data-field="assist_side" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
                             <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
                             <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
                             <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
                         </select>
                     </div>
-                </div>
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
                     <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
-                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${passerOpts}</select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">3. Abschluss-Art</label>
-                        <select data-ov-field="${id}" data-field="finish_type" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">3. Abschluss</label>
+                        <select data-ov-field="${id}" data-field="finish_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
                             <option value="finesse" ${ov.finish_type === 'finesse' ? 'selected' : ''}>Finesse</option>
                             <option value="power" ${ov.finish_type === 'power' ? 'selected' : ''}>Powershot</option>
                             <option value="volley" ${ov.finish_type === 'volley' ? 'selected' : ''}>Volley</option>
@@ -557,6 +616,9 @@
                 const ov = defaultOverrideForItem(item);
                 ov[field] = el.value;
                 uiState.draftOverrides[id] = ov;
+                if (field === 'scene_origin') {
+                    renderStatus(uiState.lastStatus);
+                }
             });
         });
         rootEl.querySelectorAll('button[data-ov-grid]').forEach(btn => {
@@ -581,7 +643,11 @@
     async function renderInboxItemWithConsole(itemId, silentPreview) {
         const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === itemId);
         const ov = item ? defaultOverrideForItem(item) : null;
-        if (ov && !ov.passer_id) ov.passer_id = null;
+        if (ov) {
+            for (const fk of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id']) {
+                if (!ov[fk]) ov[fk] = null;
+            }
+        }
         setMsg(silentPreview ? '🎬 Rendere stumme Vorschau (0 Credits)...' : '🎙️ Rendere Final-Clip inkl. Audio...', false);
         try {
             const res = await fetch(`/api/live-watcher/inbox/${encodeURIComponent(itemId)}/render`, {
