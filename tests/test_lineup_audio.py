@@ -56,13 +56,13 @@ def test_lineup_script_dreierkette_vs_viererkette_and_pronunciation():
 
 
 def test_lineup_audio_driven_view_switch_and_3bus_plan(tmp_path):
-    tim = compute_lineup_view_timings({"gk_intro": 2.4, "defense": 3.0, "midfield": 2.6, "attack": 2.1}, pad_sec=0.35, gap_sec=0.15)
-    # view1_sec = 2.4 + 0.15 + 3.0 + 0.35 = 5.9
-    assert tim["view1_sec"] == 5.9
-    assert tim["t_view_switch"] == 5.9
-    # view2_sec = 2.6 + 0.15 + 2.1 + 0.35 = 5.2
-    assert tim["view2_sec"] == 5.2
-    assert tim["total_dur"] == 11.1
+    tim = compute_lineup_view_timings({"gk_intro": 2.4, "defense": 3.0, "midfield": 2.6, "attack": 2.1})
+    # 0.10 + 2.4 + 0.55 + 3.0 + 0.70 + 2.6 + 0.70 + 2.1 + 0.80 = 12.95s front_view, 3.5s side_view
+    assert tim["view1_sec"] == 12.95
+    assert tim["t_view_switch"] == 12.95
+    assert tim["view2_sec"] == 3.5
+    assert tim["total_dur"] == 16.45
+    assert tim["beat_windows"]["attack"]["end_sec"] == 12.15
 
     vo_wav = tmp_path / "vo.wav"
     vo_wav.write_bytes(b"RIFF_VO")
@@ -76,7 +76,7 @@ def test_lineup_audio_driven_view_switch_and_3bus_plan(tmp_path):
     ev = plan["events"][0]
     assert ev["cue_id"] == "transition_whoosh_view_1"
     assert ev["bus"] == "sfx"
-    assert abs(ev["t_start"] - 5.8) < 0.02
+    assert abs(ev["t_start"] - 12.85) < 0.02
 
     cmd = build_3act_master_audio_ffmpeg_cmd("ffmpeg", "in.mp4", "out.mp4", plan)
     fc = cmd[cmd.index("-filter_complex") + 1]
@@ -202,3 +202,49 @@ def test_lineup_cache_preflight_werder_hsv_and_abort_before_tts(tmp_path, monkey
             )
         )
     assert tts_called == []
+
+
+def test_lineup_calm_front_view_choreography_umlauts_and_no_8s_cap():
+    from pipeline.core.commentary_director import build_lineup_commentary_script, compute_lineup_view_timings
+    from pipeline.core.live_ingest_helpers import resolve_tv_surname
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    wb_sq = run_lineup._load_club_squad("werder_bremen", ROOT)
+    hsv_sq = run_lineup._load_club_squad("hamburger_sv", ROOT)
+
+    # TTS bekommt Dinktschi, Badges bekommen DINKCI / FÜLLKRUG / GRÖNBÄK
+    sc_wb = build_lineup_commentary_script("werder_bremen", wb_sq, is_home=True, project_root=ROOT)
+    assert "Dinktschi" in sc_wb["beats"]["attack"]
+    assert "[calm, composed sports presenter]" in sc_wb["beats"]["gk_intro"]
+    assert "!" not in sc_wb["beats"]["gk_intro"]
+    assert resolve_tv_surname("dinkci", ROOT) == "DINKCI"
+    assert resolve_tv_surname("fullkrug", ROOT) == "FÜLLKRUG"
+    assert resolve_tv_surname("groenbaek", ROOT) == "GRÖNBÄK"
+
+    tim = compute_lineup_view_timings({"gk_intro": 3.2, "defense": 3.6, "midfield": 3.1, "attack": 2.8})
+    assert tim["view1_sec"] > 14.0
+    assert tim["view2_sec"] == 3.5
+    assert tim["t_view_switch"] >= tim["beat_windows"]["attack"]["end_sec"] + 0.75
+
+    pb_front = {
+        "playbook_type": "lineup",
+        "view": "front_view:home",
+        "goal_side": "home",
+        "home_team": "werder_bremen",
+        "away_team": "hamburger_sv",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "view_durations": tim,
+        "beat_windows": tim["beat_windows"],
+        "cast": {
+            "home_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+            "away_team": {"gk": hsv_sq["gk"], "players": hsv_sq["defense"] + hsv_sq["midfield"] + hsv_sq["attack"], "formation": hsv_sq["formation"]},
+        },
+    }
+    tl_front = generate_timeline_from_playbook(pb_front)
+    assert tl_front["duration_sec"] >= tim["beat_windows"]["attack"]["end_sec"] + 0.75
+    appear = tl_front["render"]["row_appear_times"]
+    assert appear["gk_intro"] < appear["defense"] < appear["midfield"] < appear["attack"]
+    badge_names = {b["name"]: b["png"] for b in tl_front["render"]["badge_layers"]}
+    assert any("f_llkrug" in p or "füllkrug" in p for p in badge_names.values())
+    assert any("dinkci" in p for p in badge_names.values())

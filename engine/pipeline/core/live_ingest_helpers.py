@@ -169,7 +169,7 @@ def normalize_display_overrides(
     return out
 
 
-_PHONETIC_ONLY_TV_EXCLUDE = {"aouchiche", "burkardt", "guirassy", "oermann"}
+_PHONETIC_ONLY_TV_EXCLUDE = {"aouchiche", "burkardt", "dinkci", "guirassy", "oermann"}
 
 
 def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:

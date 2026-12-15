@@ -203,6 +203,7 @@ async def run_lineup_live(
                 "home_gk_kit": "gk_home",
                 "away_gk_kit": "gk_home",
                 "view_durations": tim,
+                "beat_windows": tim.get("beat_windows"),
                 "cast": {
                     "home_team": {"gk": home_sq["gk"], "players": home_sq["defense"] + home_sq["midfield"] + home_sq["attack"], "formation": home_sq["formation"]},
                     "away_team": {"gk": away_sq["gk"], "players": away_sq["defense"] + away_sq["midfield"] + away_sq["attack"], "formation": away_sq["formation"]},

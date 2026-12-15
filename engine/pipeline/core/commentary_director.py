@@ -652,17 +652,17 @@ def build_lineup_commentary_script(
     att_list = _format_german_name_list(atts, pron, project_root)
 
     if is_home:
-        b1 = f"[like a sports commentator] So startet {club_nom} im {form_words}! Im Tor: {gk_last}."
-        b3 = f"[like a sports commentator] Davor im Mittelfeld: {mid_list}."
+        b1 = f"[calm, composed sports presenter] So startet {club_nom} im {form_words}. Im Tor: {gk_last}."
+        b3 = f"[calm, composed sports presenter] Davor im Mittelfeld: {mid_list}."
     else:
-        b1 = f"[like a sports commentator] Und so beginnt {club_nom} im {form_words}! Im Tor: {gk_last}."
-        b3 = f"[like a sports commentator] Im Mittelfeld: {mid_list}."
+        b1 = f"[calm, composed sports presenter] Und so beginnt {club_nom} im {form_words}. Im Tor: {gk_last}."
+        b3 = f"[calm, composed sports presenter] Im Mittelfeld: {mid_list}."
 
-    b2 = f"[like a sports commentator] {def_prefix}: {def_list}."
+    b2 = f"[calm, composed sports presenter] {def_prefix}: {def_list}."
     if len(atts) <= 1:
-        b4 = f"[like a sports commentator] Und ganz vorne in der Spitze: {att_list}."
+        b4 = f"[calm, composed sports presenter] Und ganz vorne in der Spitze: {att_list}."
     else:
-        b4 = f"[like a sports commentator] Und vorne im Sturm: {att_list}."
+        b4 = f"[calm, composed sports presenter] Und vorne im Sturm: {att_list}."
 
     return {
         "club_id": club_id,
@@ -682,25 +682,45 @@ def build_lineup_commentary_script(
 
 def compute_lineup_view_timings(
     beat_durations: Dict[str, float],
-    pad_sec: float = 0.35,
-    gap_sec: float = 0.15,
-) -> Dict[str, float]:
+    pad_gk: float = 0.55,
+    pad_def: float = 0.70,
+    pad_mid: float = 0.70,
+    pad_att: float = 0.80,
+    side_sec: float = 3.5,
+    intro_lead: float = 0.10,
+) -> Dict[str, Any]:
     """
-    Berechnet `view1_sec` (Beat 1+2: TW & Abwehr) und `view2_sec` (Beat 3+4: Mittelfeld & Sturm)
-    so, dass `t_view_switch` exakt zwischen `defense` und `midfield` liegt.
+    Berechnet `view1_sec` (`front_view`: alle 4 Beats inkl. Atempausen) und `view2_sec` (`side_view`: 3.5 s Taktik-Überblick).
     """
     d_gk = float(beat_durations.get("gk_intro", 2.5))
     d_def = float(beat_durations.get("defense", 2.8))
     d_mid = float(beat_durations.get("midfield", 2.5))
     d_att = float(beat_durations.get("attack", 2.2))
 
-    view1_sec = round(max(2.5, d_gk + gap_sec + d_def + pad_sec), 3)
-    view2_sec = round(max(2.5, d_mid + gap_sec + d_att + pad_sec), 3)
+    gk_s = round(intro_lead, 3)
+    gk_e = round(gk_s + d_gk, 3)
+    def_s = round(gk_e + pad_gk, 3)
+    def_e = round(def_s + d_def, 3)
+    mid_s = round(def_e + pad_def, 3)
+    mid_e = round(mid_s + d_mid, 3)
+    att_s = round(mid_e + pad_mid, 3)
+    att_e = round(att_s + d_att, 3)
+
+    front_sec = round(att_e + pad_att, 3)
+    side_dur = round(float(side_sec), 3)
     return {
-        "view1_sec": view1_sec,
-        "view2_sec": view2_sec,
-        "t_view_switch": view1_sec,
-        "total_dur": round(view1_sec + view2_sec, 3),
+        "view1_sec": front_sec,
+        "view2_sec": side_dur,
+        "front_sec": front_sec,
+        "side_sec": side_dur,
+        "t_view_switch": front_sec,
+        "total_dur": round(front_sec + side_dur, 3),
+        "beat_windows": {
+            "gk_intro": {"start_sec": gk_s, "end_sec": gk_e},
+            "defense": {"start_sec": def_s, "end_sec": def_e},
+            "midfield": {"start_sec": mid_s, "end_sec": mid_e},
+            "attack": {"start_sec": att_s, "end_sec": att_e},
+        },
     }
 
 
@@ -714,12 +734,15 @@ def build_lineup_commentary_track(
     ffmpeg_exe: str = "ffmpeg",
     ffprobe_exe: str = "ffprobe",
     cache_dir: Optional[Path | str] = None,
-    pad_sec: float = 0.35,
-    gap_sec: float = 0.15,
+    pad_gk: float = 0.55,
+    pad_def: float = 0.70,
+    pad_mid: float = 0.70,
+    pad_att: float = 0.80,
+    side_sec: float = 3.5,
 ) -> Dict[str, Any]:
     """
     Synthetisiert alle 4 (bzw. 8) Lineup-Beats über den SHA256-Cache und baut daraus eine
-    sequenzielle Voiceover-Spur inkl. exakter `view_switches` für `AudioDirector`.
+    sequenzielle Voiceover-Spur: komplett `front_view` (4 Beats + Atempausen) -> `3.5 s` `side_view`.
     """
     eff_provider = (provider or os.environ.get("OVERTURBO_TTS_PROVIDER") or "none").strip().lower()
     if eff_provider in ("none", "off", "false", "0", ""):
@@ -730,21 +753,15 @@ def build_lineup_commentary_track(
     team_timings: List[Dict[str, Any]] = []
     cursor = 0.0
     model_used: Optional[str] = None
+    pauses = {"gk_intro": pad_gk, "defense": pad_def, "midfield": pad_mid, "attack": pad_att}
 
     for t_idx, sc in enumerate(club_scripts):
         if t_idx > 0:
             view_switches.append(round(cursor, 3))
         durs: Dict[str, float] = {}
-        beat_start_v1 = cursor + 0.10
-        cursor = beat_start_v1
+        cursor = round(cursor + 0.10, 3)
 
-        for b_idx, key in enumerate(sc["beat_order"]):
-            if key == "midfield":
-                # View 1 -> View 2 Wechsel exakt nach Beat 2 (defense) + pad_sec
-                t_sw = round(cursor + pad_sec, 3)
-                view_switches.append(t_sw)
-                cursor = t_sw + 0.15
-
+        for key in sc["beat_order"]:
             wav_p, mod, hit = synthesize_commentary_beat(
                 sc["beats"][key],
                 provider=eff_provider,
@@ -760,10 +777,17 @@ def build_lineup_commentary_track(
             bd = _probe_audio_duration_sec(wav_p, ffprobe_exe=ffprobe_exe)
             durs[key] = bd
             placed.append((wav_p, round(cursor, 3), bd))
-            cursor += bd + (gap_sec if b_idx in (0, 2) else 0.0)
+            cursor = round(cursor + bd + pauses.get(key, 0.70), 3)
 
-        cursor += pad_sec
-        team_timings.append(compute_lineup_view_timings(durs, pad_sec=pad_sec, gap_sec=gap_sec))
+        # Nach Beat 4 (`attack`) + 0.80 s Auskling-Pause -> Schnitt auf `side_view` (3.5 s ohne VO)
+        t_side_sw = round(cursor, 3)
+        view_switches.append(t_side_sw)
+        cursor = round(cursor + float(side_sec), 3)
+        team_timings.append(
+            compute_lineup_view_timings(
+                durs, pad_gk=pad_gk, pad_def=pad_def, pad_mid=pad_mid, pad_att=pad_att, side_sec=side_sec
+            )
+        )
 
     tot = round(max(1.0, cursor), 3)
     out_p = Path(out_wav)
