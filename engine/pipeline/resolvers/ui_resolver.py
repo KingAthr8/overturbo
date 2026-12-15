@@ -1392,6 +1392,21 @@ def build_goal_lower_third(
 
     return elements
 
+def _resolve_canonical_club_display_upper(team_name: str, base_dir: Path) -> str:
+    """Liest den kanonischen `display_name` aus `config/clubs/<slug>.json` in Großbuchstaben (inkl. Umlaute)."""
+    clean_team = str(team_name or "").lower().strip().replace(" ", "_")
+    club_json = base_dir / "config" / "clubs" / f"{clean_team}.json"
+    if club_json.is_file():
+        try:
+            c_data = json.loads(club_json.read_text(encoding="utf-8-sig"))
+            disp = str(c_data.get("display_name") or "").strip()
+            if disp:
+                return disp.upper()
+        except Exception:
+            pass
+    return str(team_name or "").upper().replace("_", " ")
+
+
 def get_or_create_hero_start_card(
     team_name: str,
     formation: str,
@@ -1469,8 +1484,8 @@ def get_or_create_hero_start_card(
 
     text_x = (logo_x + logo_w + int(36 * scale)) if logo_found else int(50 * scale)
 
-    # 4. Club-Name & Details
-    t_clean = team_name.upper().replace("_", " ")
+    # 4. Club-Name & Details (kanonischer Display-Name aus club.json inkl. Umlaute)
+    t_clean = _resolve_canonical_club_display_upper(team_name, base_dir)
     draw.text((text_x, int(85 * scale)), t_clean, font=font_club, fill=(255, 255, 255, 255))
     draw.text((text_x, int(160 * scale)), "STARTELF | 11 SPIELER IN FORMATION", font=font_detail, fill=(209, 213, 219, 255))
 
@@ -1588,8 +1603,8 @@ def get_or_create_formation_intro_card(
 
     text_start_x = (logo_x + logo_w + int(28 * scale)) if logo_found else int(48 * scale)
 
-    # 4. Team-Name (Grossbuchstaben)
-    t_clean = team_name.upper().replace("_", " ")
+    # 4. Team-Name (kanonischer Display-Name aus club.json inkl. Umlaute)
+    t_clean = _resolve_canonical_club_display_upper(team_name, base_dir)
     draw.text((text_start_x, int(26 * scale)), t_clean, font=font_title, fill=(255, 255, 255, 255))
     draw.text((text_start_x, int(76 * scale)), "STARTAUFSTELLUNG & TAKTIK", font=font_sub, fill=(156, 163, 175, 255))
 
@@ -1755,14 +1770,24 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             is_single_club = bool(render_cfg.get("single_club_mode")) or (
                 bool(raw_h) and str(raw_h).strip().lower() == str(raw_a).strip().lower()
             )
-            if is_single_club:
+            is_single_team_side = bool(render_cfg.get("single_team_side_view"))
+            if is_single_club or is_single_team_side:
+                is_away_side = (
+                    render_cfg.get("focus_team") == "away"
+                    or render_cfg.get("is_away_goal", False)
+                    or render_cfg.get("goal_side") == "away"
+                )
+                pres_name = a_name if (is_single_team_side and is_away_side) else h_name
+                pres_form = a_form if (is_single_team_side and is_away_side) else h_form
+                if is_single_team_side and is_away_side:
+                    flag_h_path = flag_a_path
                 flag_a_path = None
-                if show_team_names and show_formation and h_form:
-                    matchup_text = f"{h_name} · {h_form}".strip()
+                if show_team_names and show_formation and pres_form:
+                    matchup_text = f"{pres_name} · {pres_form}".strip()
                 elif show_team_names:
-                    matchup_text = h_name
+                    matchup_text = pres_name
                 elif show_formation:
-                    matchup_text = h_form
+                    matchup_text = pres_form
                 else:
                     matchup_text = ""
             elif show_team_names:

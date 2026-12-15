@@ -644,6 +644,11 @@ def _build_goal_and_net_layers(
 
 
 def _build_crowd_flag_layers(render_cfg: dict[str, Any], bg_ctx: dict[str, Any], assets_root: Path, duration_sec: float) -> list[dict[str, Any]]:
+    """Deaktiviert: Keine frei in der Luft schwebenden Kurven-Wappen (Wappen sitzen geerdet im Scoreboard/Banner/Banden)."""
+    return []
+
+
+def _legacy_build_crowd_flag_layers_disabled(render_cfg: dict[str, Any], bg_ctx: dict[str, Any], assets_root: Path, duration_sec: float) -> list[dict[str, Any]]:
     """Builds animated crowd flag layers."""
     bg_view = normalize_view_id(str(bg_ctx.get("view_id", "")))
     if "side" in bg_view or bg_view == "goal_review":

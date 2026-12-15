@@ -154,3 +154,133 @@ def test_dark_glass_replay_badge_in_trim_timeline_for_replay():
         # Roter Indikator-Punkt links mittig (dot_cx=28, dot_cy=h//2)
         dr, dg, db, da = im_rgba.getpixel((28, im_rgba.height // 2))
         assert dr > 200 and dg < 65 and db < 80 and da >= 220
+
+
+def test_canonical_club_display_in_front_view_header():
+    from pipeline.resolvers.ui_resolver import _resolve_canonical_club_display_upper
+
+    assert _resolve_canonical_club_display_upper("koeln", ROOT) == "1. FC KÖLN"
+    assert _resolve_canonical_club_display_upper("bayern_muenchen", ROOT) == "FC BAYERN MÜNCHEN"
+    assert _resolve_canonical_club_display_upper("werder_bremen", ROOT) == "SV WERDER BREMEN"
+    assert _resolve_canonical_club_display_upper("tsg_hoffenheim", ROOT) == "TSG HOFFENHEIM"
+
+
+def test_two_club_away_side_view_has_11_players_and_no_floating_crowd_flags():
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.resolvers.ui_resolver import build_ui_elements
+    from pipeline.timeline_to_composite import _build_crowd_flag_layers
+    import scripts.run_lineup as run_lineup
+
+    wb_sq = run_lineup._load_club_squad("werder_bremen", ROOT)
+    hsv_sq = run_lineup._load_club_squad("hamburger_sv", ROOT)
+    cast_2 = {
+        "home_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+        "away_team": {"gk": hsv_sq["gk"], "players": hsv_sq["defense"] + hsv_sq["midfield"] + hsv_sq["attack"], "formation": hsv_sq["formation"]},
+    }
+    tl_away = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "side_view:away",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "werder_bremen",
+        "away_team": "hamburger_sv",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": {"view1_sec": 13.0, "view2_sec": 3.5},
+        "cast": cast_2,
+    })
+    players = [e for e in tl_away["entities"] if e.get("entity_type") == "player"]
+    assert len(players) == 11
+    assert all(e["club_id"] == "hamburger_sv" for e in players)
+    assert tl_away["render"]["single_team_side_view"] is True
+
+    tl_away["render"]["overlay_style"] = "lineup"
+    ui_els = build_ui_elements(
+        render_cfg=tl_away["render"],
+        paths_cfg={"fonts": {}},
+        assets_root=ROOT / "assets",
+        bg_ctx={"view_id": "side_view", "goal_side": "away"},
+    )
+    texts = [str(u.get("text", "")) for u in ui_els if u.get("type") == "drawtext"]
+    assert any("Hamburger SV" in t for t in texts)
+    assert all("Werder Bremen" not in t for t in texts)
+
+    # Keine frei schwebenden Kurven-Wappen in front_view
+    assert _build_crowd_flag_layers(
+        {"home_team": "schalke_04", "away_team": "rb_leipzig", "is_away_goal": True},
+        {"view_id": "front_view", "anchors": {}},
+        ROOT / "assets",
+        6.0,
+    ) == []
+
+
+def test_lineup_front_view_contact_shadows_and_led_boards():
+    import numpy as np
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.worker_composite_layers import _apply_led_boards_np
+    import scripts.run_lineup as run_lineup
+
+    wb_sq = run_lineup._load_club_squad("werder_bremen", ROOT)
+    tl_front = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "front_view:home",
+        "goal_side": "home",
+        "home_team": "werder_bremen",
+        "away_team": "werder_bremen",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": {"view1_sec": 13.0, "view2_sec": 3.5},
+        "cast": {
+            "home_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+            "away_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+        },
+    })
+    shadows = [b for b in tl_front["render"]["badge_layers"] if str(b.get("name", "")).startswith("contact_shadow_")]
+    assert len(shadows) == 11
+    assert Path(shadows[0]["png"]).is_file()
+    player_z = {e["entity_id"]: e["z_index"] for e in tl_front["entities"] if e.get("entity_type") == "player"}
+    for i, sh in enumerate(shadows):
+        assert sh["placement"]["z_index"] < player_z[f"home_intro_{i}"]
+
+    # LED-Banden werden im Maskenbereich dunkel & vereinsfarbig geskinnt (nicht hellgrau)
+    base = np.full((144, 256, 4), 210, dtype=np.uint8)
+    led_mask = np.zeros((144, 256, 4), dtype=np.uint8)
+    led_mask[57:63, 20:236, 3] = 255
+    skinned = _apply_led_boards_np(base, led_mask, (27, 127, 73), (255, 255, 255), "werder_bremen")
+    assert skinned[59, 40, 0] < 80
+
+
+def test_unique_jersey_numbers_across_all_16_local_clubs_and_gk_clash_guard():
+    import json
+    import scripts.run_matchday as run_matchday
+    from pipeline.core.commentary_director import build_lineup_commentary_script
+    from pipeline.core.live_ingest_helpers import resolve_tv_surname
+
+    clubs = [
+        d.name for d in sorted((ROOT / "assets" / "actions_stylized").iterdir())
+        if d.is_dir() and (ROOT / "config" / "clubs" / f"{d.name}.json").is_file()
+    ]
+    assert len(clubs) >= 16
+    for cid in clubs:
+        cfg = json.loads((ROOT / "config" / "clubs" / f"{cid}.json").read_text(encoding="utf-8-sig"))
+        sq = cfg["squad"]
+        pids = [sq["gk"]] + list(sq["defense"]) + list(sq["midfield"]) + list(sq["attack"])
+        nums = [
+            json.loads((ROOT / "config" / "players" / cid / f"{p}.json").read_text(encoding="utf-8-sig")).get("number")
+            for p in pids
+        ]
+        assert len(nums) == len(set(nums)), f"Doppelte Rueckennummer in {cid}: {list(zip(pids, nums))}"
+
+    # Cache-sicherer GK-Clash-Check: Paderborn GK vs Freiburg Rot -> Warnt statt auf nicht-gecachtes gk_away zu schalten
+    clash_res = run_matchday.check_kit_clash("sc_freiburg", "paderborn", root=ROOT)
+    assert clash_res["gk_clash"] is True
+    assert clash_res["gk_kit_overrides"] == {}
+    assert len(clash_res["gk_clash_warnings"]) >= 1
+
+    # Coufal -> Zaufal in TTS, COUFAL im Badge
+    tsg_sq = json.loads((ROOT / "config" / "clubs" / "tsg_hoffenheim.json").read_text(encoding="utf-8-sig"))["squad"]
+    sc_tsg = build_lineup_commentary_script("tsg_hoffenheim", tsg_sq, is_home=False, project_root=ROOT)
+    assert "Zaufal" in sc_tsg["beats"]["defense"]
+    assert resolve_tv_surname("coufal", ROOT) == "COUFAL"

@@ -180,6 +180,22 @@ def build_lineup_timeline(
     else:
         return build_lineup_side_view(playbook, timeline, pitch, view_id, bg_ctx)
 
+def _get_or_create_contact_shadow_png(out_dir: Path) -> Path:
+    """Erzeugt eine weiche, flache Kontakt-Schatten-Ellipse für die Bodenverankerung in Lineup front_view."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    p = out_dir / "contact_shadow_v1.png"
+    if p.is_file() and p.stat().st_size > 0:
+        return p
+    from PIL import Image, ImageDraw, ImageFilter
+    w, h = 160, 48
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    d.ellipse([18, 12, w - 18, h - 12], fill=(6, 10, 16, 155))
+    im = im.filter(ImageFilter.GaussianBlur(radius=6.0))
+    im.save(p, "PNG", compress_level=1)
+    return p
+
+
 def get_or_create_name_badge(
     player_name: str,
     badges_dir: Path,
@@ -492,7 +508,9 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     from pipeline.resolvers.shot_helpers import resolve_placeholders
     choreo = _LINEUP_CFG.get("choreography", {})
     badges_dir = _BASE_DIR.parent / "output" / "ui" / "name_badges"
+    shadow_png = _get_or_create_contact_shadow_png(badges_dir)
     badge_layers = []
+    shadow_layers = []
 
     for i in range(len(cast)):
         if i not in player_info:
@@ -508,10 +526,6 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
                 for a in team_actions
             ]
         
-        # 6a. Sichtbarkeitsfenster für Front-View (E2):
-        #     Vordere Reihen blenden nach ihrem Durchgang während row_transition sanft aus (0.25s),
-        #     damit dahinterstehende Reihen & Torwart (HEIN) komplett frei im Bild stehen,
-        #     und blenden pünktlich ab t_zoom_out_start (0.30s) für den End-Pan alle wieder ein!
         ent_dict = {
             "entity_id": f"{team_prefix}_intro_{i}",
             "entity_type": "player", "player_id": p["p_id"],
@@ -523,12 +537,33 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             "actions": team_actions,
         }
         rk = player_row_key.get(i, "attack")
+        sh_t_start = 0.0
         if rk != "gk_intro":
             r_start = row_key_windows[rk][0]
+            sh_t_start = r_start
             ent_dict["visibility_windows"] = [
                 {"t_start": r_start, "t_end": total_clip_dur, "fade_in_sec": 0.30},
             ]
         timeline["entities"].append(ent_dict)
+
+        # Kontaktschatten direkt unter den Schuhen (Z-Order strikt unter dem Spieler-Sprite)
+        shadow_layers.append({
+            "name": f"contact_shadow_{team_prefix}_{i}",
+            "png": shadow_png.as_posix(),
+            "t_start": sh_t_start,
+            "t_end": total_clip_dur,
+            "fade_in_sec": 0.30 if sh_t_start > 0.0 else 0.0,
+            "start_number": 0,
+            "start_frame": 0,
+            "placement": {
+                "anchor": "center",
+                "scale_mul": round(p["scale_mul"] * 0.92, 3),
+                "z_index": float(p["z_index"] - 1.0),
+            },
+            "anim": {
+                "pos": [{"t": 0.0, "x": p["off_x"], "y": round(p["off_y"] + 4.0 * p["scale_mul"], 1)}]
+            },
+        })
         
         # 6c. Namens-Badge: Nur während des individuellen Spieler-Fokus-Fensters sichtbar
         #     (keine Überlappung auf der Mittelachse, sicherer Abstand >= 10% vom unteren Rand)
@@ -557,7 +592,8 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             }
         })
 
-    timeline["render"]["badge_layers"] = badge_layers
+    timeline["render"]["badge_layers"] = shadow_layers + badge_layers
+    timeline["render"]["contact_shadow_count"] = len(shadow_layers)
     timeline["render"]["player_intros"] = player_intros
     timeline["render"]["summary_start_t"] = t_zoom_out_start
     timeline["render"]["focus_team"] = team_prefix
@@ -712,7 +748,19 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     home_gk_x = None
     away_gk_x = None
 
-    home_cast = [playbook.cast.home_team.gk] + playbook.cast.home_team.players
+    is_single_club = bool(getattr(playbook, "single_club_mode", False)) or (
+        str(home_club or "").strip().lower() == str(away_club or "").strip().lower()
+    )
+    focus_side = "away" if (
+        getattr(playbook, "is_away_goal", False)
+        or getattr(playbook, "goal_side", "home") == "away"
+        or "away" in str(getattr(playbook, "view", "")).lower()
+    ) else "home"
+    timeline["render"]["single_club_mode"] = is_single_club
+    timeline["render"]["single_team_side_view"] = True
+    timeline["render"]["focus_team"] = focus_side
+
+    home_cast = ([playbook.cast.home_team.gk] + playbook.cast.home_team.players) if focus_side == "home" else []
     for i, p_id in enumerate(home_cast):
         if i >= len(home_pos):
             break
@@ -755,15 +803,11 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "number": _load_player_number(home_club, p_id, i),
         })
 
-    # ── 2. AWAY TEAM GENERATION (Strikt isoliert aus Formation; im 1-Klub-Modus weglassen) ─
-    is_single_club = bool(getattr(playbook, "single_club_mode", False)) or (
-        str(home_club or "").strip().lower() == str(away_club or "").strip().lower()
-    )
-    timeline["render"]["single_club_mode"] = is_single_club
+    # ── 2. AWAY TEAM GENERATION (nur wenn Away im Fokus steht -> saubere 11er-side_view!) ─
     away_form = getattr(playbook.cast.away_team, "formation", "4-3-3")
     away_pos = get_formation_positions(away_form, "away")
 
-    away_cast = [] if is_single_club else ([playbook.cast.away_team.gk] + playbook.cast.away_team.players)
+    away_cast = ([playbook.cast.away_team.gk] + playbook.cast.away_team.players) if (focus_side == "away" and not is_single_club) else []
     for i, p_id in enumerate(away_cast):
         if i >= len(away_pos):
             break

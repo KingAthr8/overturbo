@@ -41,30 +41,68 @@ def check_kit_clash(
     root: Path = ROOT,
     min_rgb_dist: float = 75.0,
 ) -> Dict[str, Any]:
-    """Prüft den RGB-Abstand zwischen `kits.home.shirt` beider Klubs."""
-    def _load_shirt(cid: str) -> str:
+    """Prüft RGB-Abstand zwischen `kits.home.shirt` beider Klubs sowie GK-Kit vs. gegnerischem Feldspieler-Kit (cache-sicher)."""
+    def _load_club_cfg(cid: str) -> Dict[str, Any]:
         cfile = root / "config" / "clubs" / f"{cid}.json"
         if not cfile.is_file():
-            return ""
-        cfg = json.loads(cfile.read_text(encoding="utf-8-sig"))
-        return str(((cfg.get("kits") or {}).get("home") or {}).get("shirt") or "")
+            return {}
+        return json.loads(cfile.read_text(encoding="utf-8-sig"))
 
-    h_hex = _load_shirt(home_club)
-    a_hex = _load_shirt(away_club)
+    def _cached_gk_kits(cid: str) -> List[str]:
+        cdir = root / "assets" / "actions_stylized" / cid
+        if not cdir.is_dir():
+            return []
+        return sorted(d.name for d in cdir.iterdir() if d.is_dir() and d.name.startswith("gk_"))
+
+    h_cfg = _load_club_cfg(home_club)
+    a_cfg = _load_club_cfg(away_club)
+    h_hex = str(((h_cfg.get("kits") or {}).get("home") or {}).get("shirt") or "")
+    a_hex = str(((a_cfg.get("kits") or {}).get("home") or {}).get("shirt") or "")
     h_rgb = _hex_to_rgb(h_hex)
     a_rgb = _hex_to_rgb(a_hex)
     if h_rgb is None or a_rgb is None:
-        return {"clash": False, "rgb_distance": None, "home_shirt": h_hex, "away_shirt": a_hex, "reason": "missing_color"}
+        return {
+            "clash": False, "rgb_distance": None, "home_shirt": h_hex, "away_shirt": a_hex,
+            "reason": "missing_color", "gk_clash": False, "gk_clash_warnings": [], "gk_kit_overrides": {},
+        }
 
     dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(h_rgb, a_rgb)))
     both_white = all(v > 215 for v in h_rgb) and all(v > 215 for v in a_rgb)
     clash = bool(dist < min_rgb_dist or both_white)
+
+    # GK-vs-Feldspieler Kit-Clash-Check (strikter Cache-Guard!)
+    gk_warnings: List[str] = []
+    gk_overrides: Dict[str, str] = {}
+    for gk_side, gk_cid, gk_cfg, opp_cid, opp_hex, opp_rgb in (
+        ("home_gk", home_club, h_cfg, away_club, a_hex, a_rgb),
+        ("away_gk", away_club, a_cfg, home_club, h_hex, h_rgb),
+    ):
+        gk_hex = str(((gk_cfg.get("kits") or {}).get("gk") or {}).get("shirt") or "")
+        gk_rgb = _hex_to_rgb(gk_hex)
+        if gk_rgb is None:
+            continue
+        gk_dist = math.sqrt(sum((a - b) ** 2 for a, b in zip(gk_rgb, opp_rgb)))
+        gk_both_white = all(v > 215 for v in gk_rgb) and all(v > 215 for v in opp_rgb)
+        if gk_dist < min_rgb_dist or gk_both_white:
+            cached_gks = _cached_gk_kits(gk_cid)
+            alt_gks = [k for k in cached_gks if k != "gk_home"]
+            if alt_gks:
+                gk_overrides[gk_side] = alt_gks[0]
+            else:
+                gk_warnings.append(
+                    f"GK-Kit-Clash: {gk_cid} (gk_home {gk_hex}) vs. {opp_cid} (home {opp_hex}, dist={gk_dist:.1f}); "
+                    f"kein alternatives GK-Kit lokal gecacht -> bleibe sicher bei gk_home"
+                )
+
     return {
         "clash": clash,
         "rgb_distance": round(dist, 1),
         "home_shirt": h_hex,
         "away_shirt": a_hex,
         "reason": "near_white_clash" if both_white else ("low_rgb_distance" if dist < min_rgb_dist else "ok"),
+        "gk_clash": len(gk_warnings) > 0 or len(gk_overrides) > 0,
+        "gk_clash_warnings": gk_warnings,
+        "gk_kit_overrides": gk_overrides,
     }
 
 

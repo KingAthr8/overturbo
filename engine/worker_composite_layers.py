@@ -337,6 +337,66 @@ def find_prebaked_club_stadium_asset(
     return None
 
 
+def _apply_led_boards_np(
+    skinned_rgba: np.ndarray,
+    led_rgba: Optional[np.ndarray],
+    prim_rgb: Tuple[int, int, int],
+    sec_rgb: Tuple[int, int, int],
+    club_slug: str,
+) -> np.ndarray:
+    """Ersetzt blanke hellgraue LED-Banden durch dunkle Club-LED-Banden mit Akzentstreifen & Branding."""
+    if led_rgba is None:
+        return skinned_rgba
+    a = led_rgba[..., 3].astype(np.float32) / 255.0
+    if not np.any(a > 0.05):
+        return skinned_rgba
+
+    h_px, w_px = skinned_rgba.shape[:2]
+    ys, xs = np.where(a > 0.25)
+    out = skinned_rgba.copy()
+
+    # Dunkles LED-Panel-Overlay mit leichtem Modul-Raster & Club-Akzentstreifen
+    from PIL import ImageDraw
+    led_overlay = Image.new("RGBA", (w_px, h_px), (12, 16, 26, 255))
+    draw = ImageDraw.Draw(led_overlay)
+    pr, pg, pb = prim_rgb
+    sr, sg, sb = sec_rgb
+    # Vertikale LED-Panel-Trenner
+    for sx in range(0, w_px, max(48, w_px // 32)):
+        draw.line([(sx, 0), (sx, h_px)], fill=(28, 34, 48, 255), width=2)
+
+    # Untere Haupt-Bande hinter dem Tor (y ~ 570..625 bei 2560x1440 -> skaliert)
+    band_top = int(round(h_px * 0.395))
+    band_bot = int(round(h_px * 0.435))
+    draw.rectangle([0, band_top, w_px, band_top + max(3, int(h_px * 0.004))], fill=(pr, pg, pb, 255))
+    draw.rectangle([0, band_bot - max(3, int(h_px * 0.004)), w_px, band_bot], fill=(sr, sg, sb, 255))
+
+    # Dezenter Schriftzug auf der LED-Bande
+    try:
+        from PIL import ImageFont
+        f_sz = max(14, int(round(h_px * 0.017)))
+        font = None
+        for fp in (Path("assets/fonts/bahnschrift.ttf"), Path("C:/overturbo/assets/fonts/bahnschrift.ttf")):
+            if fp.is_file():
+                font = ImageFont.truetype(str(fp), f_sz)
+                break
+        if font is None:
+            font = ImageFont.load_default()
+        label = f"OVERTURBO  •  {str(club_slug or 'BUNDESLIGA').replace('_', ' ').upper()}"
+        step = max(320, int(w_px * 0.22))
+        cy_txt = (band_top + band_bot) // 2
+        for tx in range(int(w_px * 0.08), w_px, step):
+            draw.text((tx, cy_txt), label, fill=(236, 242, 248, 235), font=font, anchor="lm")
+    except Exception:
+        pass
+
+    led_np = np.array(led_overlay, dtype=np.float32)
+    mask_3 = a[..., None]
+    out_rgb = out[..., :3].astype(np.float32) * (1.0 - mask_3) + led_np[..., :3] * mask_3
+    out[..., :3] = np.clip(out_rgb, 0.0, 255.0).astype(np.uint8)
+    return out
+
+
 def get_or_build_stadium_master_plate(
     view_id: str,
     bg_files: List[Path],
@@ -372,7 +432,8 @@ def get_or_build_stadium_master_plate(
         base_p = stadium_layers_dir / "tribune_base.png"
         mask_p = stadium_layers_dir / "tribune_mask_primary.png"
         mask_s = stadium_layers_dir / "tribune_mask_secondary.png"
-        extra_layer_files = [p for p in (base_p, mask_p, mask_s) if p.is_file()]
+        mask_led_p = stadium_layers_dir / "tribune_mask_led.png"
+        extra_layer_files = [p for p in (base_p, mask_p, mask_s, mask_led_p) if p.is_file()]
         plate_hash = compute_stadium_plate_hash(
             pitch_files,
             w,
@@ -382,7 +443,7 @@ def get_or_build_stadium_master_plate(
                 "club": club_slug,
                 "primary": rgb_to_hex(prim_rgb),
                 "secondary": rgb_to_hex(sec_rgb),
-                "mode": "3d_tribune_v1",
+                "mode": "3d_tribune_v2",
             },
         )
         plate_path = cache_dir / f"{safe_view}_{club_slug}_{int(w)}x{int(h)}_{plate_hash}.png"
@@ -392,7 +453,9 @@ def get_or_build_stadium_master_plate(
         base_np = _load_resized_rgba_np(base_p, w, h)
         mp_np = _load_resized_rgba_np(mask_p, w, h) if mask_p.is_file() else None
         ms_np = _load_resized_rgba_np(mask_s, w, h) if mask_s.is_file() else None
+        mled_np = _load_resized_rgba_np(mask_led_p, w, h) if mask_led_p.is_file() else None
         skinned_np = _tint_stadium_tribune_np(base_np, mp_np, ms_np, prim_rgb, sec_rgb)
+        skinned_np = _apply_led_boards_np(skinned_np, mled_np, prim_rgb, sec_rgb, club_slug)
 
         canvas_rgba = Image.new("RGBA", (int(w), int(h)), (0, 0, 0, 255))
         canvas_rgba = Image.alpha_composite(canvas_rgba, Image.fromarray(skinned_np, mode="RGBA"))

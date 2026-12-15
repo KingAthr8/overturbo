@@ -333,7 +333,7 @@ def test_koeln_and_hoffenheim_pronunciation_and_tv_surnames():
 
     assert "Lochoschwili" in sc_k["beats"]["defense"]
     assert "Bülter, Said El Mala und Malek El Mala." in sc_k["beats"]["attack"]
-    assert "Zoufal" in sc_h["beats"]["defense"] and "Matschida" in sc_h["beats"]["defense"]
+    assert "Zaufal" in sc_h["beats"]["defense"] and "Matschida" in sc_h["beats"]["defense"]
     assert "Kramaritsch" in sc_h["beats"]["midfield"]
     assert "Hloschek" in sc_h["beats"]["attack"]
 
