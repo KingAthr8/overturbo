@@ -1009,7 +1009,7 @@ def resolve_aerial_duel_step(
     if challenger == actor:
         challenger = resolve_actor_fn(None, ctx.playbook, "defender")
 
-    t_arrival = float(state.current_time)
+    t_arrival = float(state.mode_timeline[-1]["t_end"]) if state.mode_timeline else float(state.current_time)
     incoming_ball = state.ball_pos if state.mode_timeline else None
     duel_pos = _to_screen(step.start_pos, ctx.pitch, incoming_ball or (1280.0, 820.0))
     if incoming_ball is not None and not step.start_pos:
@@ -1065,14 +1065,18 @@ def resolve_aerial_duel_step(
     t_a_earliest = _trim_actor_tail_for_midair_contact(state, actor, t_arrival, act_contact_sec)
     t_c_earliest = _trim_actor_tail_for_midair_contact(state, challenger, t_arrival, chal_contact_sec)
 
-    if inc_aerial is not None:
+    # Impact-Frame deterministisch auf t_ball_arrive ausrichten, ohne dass schedule_actor_action
+    # den Header wegen eines noch laufenden Vor-Segments nach hinten verschiebt.
+    min_a_contact = t_a_earliest + act_contact_sec
+    min_c_contact = t_c_earliest + chal_contact_sec
+    if inc_aerial is not None and min_a_contact <= t_arrival + 0.015 and min_c_contact <= t_arrival + 0.015:
         # Ball kommt bereits exakt auf Kopfhöhe bei t_arrival an -> 0 ms Lücke!
         t_contact = round(t_arrival, 3)
     else:
-        t_contact = round(max(t_arrival, t_a_earliest + act_contact_sec, t_c_earliest + chal_contact_sec), 3)
+        t_contact = round(max(t_arrival, min_a_contact, min_c_contact), 3)
 
-    t_a_start = round(max(0.0, t_contact - act_contact_sec), 3)
-    t_c_start = round(max(0.0, t_contact - chal_contact_sec), 3)
+    t_a_start = round(max(float(state.entity_end_times.get(actor, 0.0)), max(0.0, t_contact - act_contact_sec)), 3)
+    t_c_start = round(max(float(state.entity_end_times.get(challenger, 0.0)), max(0.0, t_contact - chal_contact_sec)), 3)
 
     state.schedule_actor_action(
         actor=actor,

@@ -524,3 +524,117 @@ def test_top_center_goal_uses_direct_gk_falling_and_save_keeps_jump_short():
         frame_z = float(frame_layers[0]["placement"]["z_index"])
         assert frame_z == 1950.0
         assert frame_z > 1900.0
+
+
+def test_multistep_flank_aerial_duel_run_finish_sync_and_front_camera():
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.resolvers.open_play_steps import load_action_contact_timing
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "zoom_strength": 1.8,
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "cast": {
+            "striker": "karaman",
+            "passer": "vitalie_becker",
+            "gk": "fernandes",
+            "defender": "bornauw",
+        },
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "vitalie_becker",
+                "secondary_actor": "katic",
+                "start_pos": [-15.0, 22.0],
+                "target_pos": [-40.0, -8.0],
+            },
+            {
+                "step_type": "aerial_duel",
+                "actor": "katic",
+                "challenger_id": "bornauw",
+                "secondary_actor": "karaman",
+                "start_pos": [-40.0, -8.0],
+                "target_pos": [-42.0, 2.0],
+                "winner": "actor",
+            },
+            {
+                "step_type": "run",
+                "actor": "karaman",
+                "start_pos": [-35.0, 4.0],
+                "target_pos": [-42.0, 2.0],
+            },
+            {
+                "step_type": "finish",
+                "actor": "karaman",
+                "start_pos": [-42.0, 2.0],
+                "finish_type": "volley",
+                "finish_target": "goal_middle_high",
+                "outcome": "goal",
+            },
+        ],
+    }
+
+    tl = generate_timeline_from_playbook(pb)
+    entities = {e["entity_id"]: e for e in tl.get("entities", [])}
+    ball = next(p for p in tl.get("props", []) if p.get("prop_entity_id") == "ball")
+    flight_segs = [s for s in ball["mode_timeline"] if s.get("prop_mode_id") == "ball_flight"]
+    assert len(flight_segs) >= 4
+
+    t_flank_arrive = float(flight_segs[0]["t_end"])
+    t_layoff_arrive = float(flight_segs[1]["t_end"])
+    # Shot flight segment is the first post-windup flight heading to the goal (z > 2000)
+    shot_seg = next(
+        s for s in reversed(flight_segs)
+        if float(s.get("z_index", 0.0)) > 2000.0
+    )
+    t_shot = float(shot_seg["t_start"])
+
+    def _find_action_start(ent: dict, action_name: str) -> float:
+        t_acc = 0.0
+        for act in ent.get("actions", []):
+            if act.get("action_id") == action_name:
+                return round(t_acc, 3)
+            t_acc += float(act.get("duration_sec", 0.0))
+        raise AssertionError(f"Action {action_name} not found on {ent.get('entity_id')}")
+
+    # 1. Both katic and bornauw header impacts sit within <= 1 frame (0.034s) of t_flank_arrive
+    header_contact_sec, _ = load_action_contact_timing(ROOT, "katic", "header", "CAM_back")
+    for eid in ("player_katic", "player_bornauw"):
+        t_hdr_start = _find_action_start(entities[eid], "header")
+        t_hdr_impact = t_hdr_start + header_contact_sec
+        assert abs(t_hdr_impact - t_flank_arrive) <= 0.034, (
+            f"{eid} header impact {t_hdr_impact:.3f}s drifted from t_flank_arrive {t_flank_arrive:.3f}s"
+        )
+
+    # 2. karaman starts running BEFORE the layoff arrives (active run-in, not frozen idle)
+    t_run_start = _find_action_start(entities["player_karaman"], "fast_run")
+    assert t_run_start < t_layoff_arrive, (
+        f"Expected karaman fast_run ({t_run_start:.3f}s) to start before t_layoff_arrive ({t_layoff_arrive:.3f}s)"
+    )
+
+    # 3. Shot ball strictly leaves at foot contact (never before powershot_r starts)
+    t_finish_start = _find_action_start(entities["player_karaman"], "powershot_r")
+    shot_contact_sec, _ = load_action_contact_timing(ROOT, "karaman", "powershot_r", "CAM_back")
+    assert t_shot >= t_finish_start + 0.15, (
+        f"Shot ball t_shot={t_shot:.3f}s left before powershot_r contact (t_finish_start={t_finish_start:.3f}s)"
+    )
+    assert abs(t_shot - (t_finish_start + shot_contact_sec)) <= 0.02, (
+        f"t_shot={t_shot:.3f}s must match t_finish_start+contact_sec={t_finish_start + shot_contact_sec:.3f}s"
+    )
+
+    # 4. Dynamic front_view camera: vertical y tracking + wide-pass auto-zoom opening to [1.20, 1.35]
+    cam = tl.get("camera_track") or []
+    assert len(cam) >= 4
+    pre_shot_cam = [c for c in cam if float(c["t"]) < t_shot]
+    cam_ys = [float(c["y"]) for c in pre_shot_cam]
+    assert max(cam_ys) > 720.0, f"front_view camera y stayed stuck at 685.0: {cam_ys}"
+    assert (max(cam_ys) - min(cam_ys)) > 20.0, f"front_view camera y did not track vertically: {cam_ys}"
+    init_zoom = float(cam[0]["zoom"])
+    assert 1.20 <= init_zoom <= 1.35, f"Wide flank must open front_view zoom to 1.20-1.35, got {init_zoom}"
+    shot_cam_zoom = max(float(c["zoom"]) for c in cam if float(c["t"]) >= t_shot - 0.05)
+    assert shot_cam_zoom >= 1.75, f"Camera should zoom back in for shot/goal, got max zoom {shot_cam_zoom}"

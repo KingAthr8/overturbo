@@ -2214,9 +2214,16 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         )
         t_start = round(t_start + dur_turn_180, 3)
 
+    # Schuss-Start strikt nach laufenden Vor-Aktionen des Schützen ausrichten,
+    # damit t_kick (Fußkontakt) niemals vor dem Beginn von powershot_r/f_action liegt.
+    if not is_direct_flank and not is_zero_stick_rebound:
+        shooter_busy_until = float(state.entity_end_times.get(shooter, 0.0))
+        if shooter_busy_until > t_start + 0.005:
+            t_start = round(shooter_busy_until, 3)
+
     t_kick = round(t_start + contact_sec, 3)
     if is_zero_stick_rebound and rebound_info:
-        t_kick = round(float(rebound_info["t_rebound"]), 3)
+        t_kick = round(max(t_start + contact_sec, float(rebound_info["t_rebound"])), 3)
 
     # Schütze führt Schuss-Animation aus (Dauer aus Config, damit Landung vollständig ausgespielt wird)
     shot_act_dur = get_action_duration(f_action, round(contact_sec + 0.77, 3))
@@ -2305,8 +2312,11 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         # Paket F1.6: Open-Play Rolling Shot Lead-In (kein statisches Parken während der Ausholphase!).
         # Der Ball rollt mit sanfter Ausroll-Kurve und Bodenrotation exakt so vor, dass er bei t_kick
         # am Treffpunkt (ball_sx, ball_sy) eintrifft.
+        t_windup_ball_start = t_start
+        if state.mode_timeline and float(state.mode_timeline[-1].get("t_end", t_start)) < t_start - 0.01:
+            t_windup_ball_start = round(float(state.mode_timeline[-1]["t_end"]), 3)
         start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
-        windup_dur = max(0.01, t_kick - t_start)
+        windup_dur = max(0.01, t_kick - t_windup_ball_start)
         windup_dx = ball_sx - float(start_shot_pos[0])
         windup_dy = ball_sy - float(start_shot_pos[1])
         windup_dist = math.hypot(windup_dx, windup_dy)
@@ -2409,7 +2419,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 u = ri / float(n_roll)
                 # Sanfte Ausroll-Kurve (Ease-Out): zügig aus dem Dribbling, sanft bremsend bis t_kick
                 u_ease = 1.0 - math.pow(1.0 - u, 1.55)
-                tk = round(t_start + windup_dur * u, 4)
+                tk = round(t_windup_ball_start + windup_dur * u, 4)
                 xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
                 yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
                 sck = round(get_step_ball_scale(yk, ctx), 4)
@@ -2417,18 +2427,18 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
                 hold_scale.append({"t": tk, "s": sck})
                 hold_rot.append({"t": tk, "r": rk})
-            hold_pos[0] = {"t": t_start, "x": round(float(start_shot_pos[0]), 2), "y": round(float(start_shot_pos[1]), 2), "ground_y": round(float(start_shot_pos[1]), 2)}
+            hold_pos[0] = {"t": t_windup_ball_start, "x": round(float(start_shot_pos[0]), 2), "y": round(float(start_shot_pos[1]), 2), "ground_y": round(float(start_shot_pos[1]), 2)}
             hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy}
             hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
         else:
             hold_pos = [
-                {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
+                {"t": t_windup_ball_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
                 {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
             ]
-            hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
-            hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+            hold_scale = [{"t": t_windup_ball_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
+            hold_rot = [{"t": t_windup_ball_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
         if hold_pos:
-            state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
+            state.add_ball_segment(t_windup_ball_start, t_kick, hold_pos, hold_scale, hold_rot)
 
     # Tor-Target auflösen
     target_str = step.finish_target or "goal_left_corner"
@@ -3078,11 +3088,6 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         t_run_start = round(max(0.0, min(t_kick_1 + 0.05, t_finish_start - ideal_run_dur)), 3)
         dur = round(max(0.25, t_finish_start - t_run_start), 3)
         t_start = t_run_start
-    elif has_ball:
-        t_start = state.current_time
-    else:
-        t_start = state.entity_end_times.get(actor, state.current_time)
-
     if not is_rebound_run_in:
         raw_speed = float(step.speed or 5.5)
         if step.duration:
@@ -3090,6 +3095,20 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         else:
             speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
             dur = round(max(0.35, dist_px / max(10.0, speed_px)), 3)
+
+        if has_ball:
+            t_start = state.current_time
+        elif state.mode_timeline and float(state.mode_timeline[-1].get("t_end", 0.0)) > 0.05:
+            # Empfänger-Einlauf vorziehen: bereits während des Zuspiels / der Ablage anlaufen,
+            # statt reglos im idle zu warten bis der Ball bereits da ist.
+            t_layoff_arrive = float(state.mode_timeline[-1]["t_end"])
+            earliest_actor_t = float(state.entity_end_times.get(actor, 0.0))
+            if earliest_actor_t < t_layoff_arrive:
+                t_start = round(max(earliest_actor_t, t_layoff_arrive - dur - 0.15), 3)
+            else:
+                t_start = earliest_actor_t
+        else:
+            t_start = state.entity_end_times.get(actor, state.current_time)
 
     if step.action_override:
         action_id = step.action_override
@@ -4525,14 +4544,30 @@ def execute_play_sequence(
             if pass_origin_x is not None
             else 0.0
         )
+        max_pre_shot_dx = max(
+            (
+                abs(float(s["anim"]["pos"][-1]["x"]) - float(s["anim"]["pos"][0]["x"]))
+                for s in pre_shot_segs
+                if len(s.get("anim", {}).get("pos", [])) >= 2
+            ),
+            default=0.0,
+        )
+        pre_shot_dx_span = abs(kick_bx_ref - pass_origin_x) if pass_origin_x is not None else 0.0
+        wide_pass_dx = max(max_pre_shot_dx, pre_shot_dx_span)
         is_long_buildup = (max_pre_shot_seg_dist > 320.0) or (pre_shot_span_px > 320.0)
 
-        # Paket I2.5: Offenerer Start-Zoom (1.00-1.08) bei langen Pässen/Flanken in side_view 9:16,
-        # damit Passgeber, Ausholbewegung und Flugbahn sauber im Bild bleiben.
+        # Paket I2.5 + Front-View Auto-Zoom:
+        # - side_view 9:16: offener Start-Zoom (1.00-1.12) bei langen Pässen/Flanken.
+        # - front_view: bei weiten Quer-/Flankenpässen (> 600 px) dynamisch auf 1.20-1.35 öffnen,
+        #   damit Passgeber & Kopfballduell im Bild bleiben, bevor beim Abschluss herangezoomt wird.
         if is_side_view and is_portrait_cam and is_long_buildup:
             buildup_zoom = round(max(1.0, min(user_zoom, 1.04)), 2)
         elif is_side_view and is_portrait_cam and first_pass_step is not None and user_zoom > 1.20:
             buildup_zoom = round(min(user_zoom, 1.12), 2)
+        elif (not is_side_view) and wide_pass_dx > 600.0 and user_zoom > 1.20:
+            wide_excess = max(0.0, wide_pass_dx - 600.0)
+            target_wide_zoom = max(1.20, 1.35 - min(0.15, wide_excess / 4000.0))
+            buildup_zoom = round(min(user_zoom, target_wide_zoom), 2)
         else:
             buildup_zoom = round(user_zoom, 2)
 
@@ -4572,6 +4607,7 @@ def execute_play_sequence(
         def _compute_front_ball_first_cam(
             bx_v: float,
             z_v: float,
+            by_v: Optional[float] = None,
             margin_px: float = 125.0,
         ) -> Tuple[float, float]:
             half_vis_w = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
@@ -4589,7 +4625,22 @@ def execute_play_sequence(
                 else:
                     front_cam_x = min(ref_passer_x - 100.0 + half_vis_w, front_cam_x)
             front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
-            front_cam_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+            base_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+            if by_v is not None:
+                # Vertikales Tracking in front_view weich mit der aktuellen Ball-/Akteurs-ground_y
+                # mitführen (clamped auf den sichtbaren Rasenbereich 685..1120 + Canvas-Grenzen).
+                raw_y = base_y + (float(by_v) - base_y) * 0.72
+                raw_y = max(base_y, min(1120.0, raw_y))
+                front_cam_x, front_cam_y = clamp_camera_center_to_canvas(
+                    front_cam_x,
+                    raw_y,
+                    z_v,
+                    aspect_ratio=aspect_ratio_val,
+                    canvas_w=canvas_w,
+                    canvas_h=canvas_h,
+                )
+            else:
+                front_cam_y = base_y
             return round(front_cam_x, 1), round(front_cam_y, 1)
 
         # 1. Ball-First-Start bei t=0.0 (und bis zum ersten Abspiel) fixieren
@@ -4638,7 +4689,10 @@ def execute_play_sequence(
                         "pin_camera": True,
                     })
             else:
-                fx0, fy0 = _compute_front_ball_first_cam(pass_origin_x, buildup_zoom, margin_px=130.0)
+                front_start_y = passer_spawn_y if passer_spawn_y is not None else pass_origin_y
+                fx0, fy0 = _compute_front_ball_first_cam(
+                    pass_origin_x, buildup_zoom, by_v=front_start_y, margin_px=130.0
+                )
                 cam_track.append({
                     "t": 0.0,
                     "x": fx0,
@@ -4688,7 +4742,8 @@ def execute_play_sequence(
                             "continuous_follow": True,
                         })
                     else:
-                        cx_f, cy_f = _compute_front_ball_first_cam(bx, z_interp, margin_px=125.0)
+                        gy_f = float(kf_p.get("ground_y", by))
+                        cx_f, cy_f = _compute_front_ball_first_cam(bx, z_interp, by_v=gy_f, margin_px=125.0)
                         cam_track.append({
                             "t": t_kf,
                             "x": cx_f,
@@ -4714,7 +4769,8 @@ def execute_play_sequence(
                     "continuous_follow": True,
                 })
             else:
-                cx_s, cy_s = _compute_front_ball_first_cam(bx, buildup_zoom, margin_px=125.0)
+                gy_s = float(first_k.get("ground_y", by))
+                cx_s, cy_s = _compute_front_ball_first_cam(bx, buildup_zoom, by_v=gy_s, margin_px=125.0)
                 cam_track.append({
                     "t": round(t_s, 3),
                     "x": cx_s,
