@@ -65,3 +65,48 @@ def test_resolve_ffmpeg_and_ffprobe_without_path(monkeypatch):
     assert Path(ff).is_file()
     assert Path(fp).is_file()
     assert "ffprobe" in Path(fp).name.lower()
+
+
+def test_build_event_payload_forwards_passer_body_part_and_modifier():
+    ev = {
+        "fixture_id": 99101,
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "coord_system": "normalized_100",
+        "start_x": 79.0,
+        "start_y": 38.0,
+        "end_x": 89.0,
+        "end_y": 50.0,
+        "target": "goal_middle_high",
+        "outcome": "goal",
+        "body_part": "head",
+        "shot_modifier": "pass",
+        "finish_type": "header",
+        "home_team": "bayer_leverkusen",
+        "away_team": "werder_bremen",
+        "attacking_team": "werder_bremen",
+        "defending_team": "bayer_leverkusen",
+        "shooter_id": "fullkrug",
+        "passer_id": "friedl",
+        "goalkeeper_id": "flekken",
+        "minute": "10",
+        "score_home": 0,
+        "score_away": 0,
+    }
+    pb, tl12, tl3, meta, base_out, lt_name, lt_num = run_matchday._build_event_payload_and_timelines(
+        ev, 1, "stylized", ROOT
+    )
+    assert pb["finish_type"] == "header"
+    steps = pb["steps"]
+    assert len(steps) == 3
+    assert steps[1]["step_type"] == "pass"
+    assert steps[1]["actor"] == "friedl"
+    assert steps[1]["secondary_actor"] == "fullkrug"
+    assert steps[1]["pass_style"] == "cross"
+    assert steps[2]["step_type"] == "finish"
+    assert steps[2]["finish_type"] == "header"
+    assert steps[2]["action_override"] == "header"
+    # Verify passer entity exists in Act 1+2 timeline
+    ent_ids = {e["entity_id"] for e in tl12["entities"]}
+    assert "player_friedl" in ent_ids
+    assert "player_fullkrug" in ent_ids

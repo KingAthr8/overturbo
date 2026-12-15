@@ -179,7 +179,13 @@ def _build_event_payload_and_timelines(ev: Dict[str, Any], idx: int, face_mode: 
     outcome = str(ev.get("outcome") or "goal").strip().lower()
     shooter_id = str(ev.get("shooter_id") or "").strip().lower()
 
+    allowed_fields = set(MatchEventPayload.model_fields.keys())
     payload_dict = {
+        k: v for k, v in ev.items()
+        if k in allowed_fields and v is not None
+    }
+    passer_id = str(ev.get("passer_id") or "").strip().lower() or None
+    payload_dict.update({
         "event_type": pb_type,
         "run_mode": str(ev.get("run_mode") or "competitive_mode"),
         "home_team": ht,
@@ -189,18 +195,12 @@ def _build_event_payload_and_timelines(ev: Dict[str, Any], idx: int, face_mode: 
         "score_away": int(ev.get("score_away", 0)),
         "minute": str(ev.get("minute") or "45"),
         "shooter_id": shooter_id or None,
+        "passer_id": passer_id,
         "goalkeeper_id": str(ev.get("goalkeeper_id") or "").strip().lower() or None,
-        "finish_type": ev.get("finish_type"),
-        "shot_type": ev.get("shot_type"),
         "outcome": outcome,
-        "ticker_text": ev.get("ticker_text"),
-        "start_x": ev.get("start_x"),
-        "start_y": ev.get("start_y"),
-        "target": ev.get("target"),
-        "corner_side": ev.get("corner_side"),
         "view": "front_to_closeup_to_goal_replay",
         "fixture_id": int(ev.get("fixture_id") or (9800 + idx)),
-    }
+    })
     payload = MatchEventPayload(**{k: v for k, v in payload_dict.items() if v is not None})
     pb = convert_match_event_to_playbook(payload)
     base_out = f"{idx:02d}_{ht}_vs_{at}_{shooter_id or 'goal'}"
