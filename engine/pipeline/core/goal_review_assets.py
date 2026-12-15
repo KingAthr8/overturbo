@@ -123,7 +123,7 @@ def build_tinted_crowd_for_club(
     cid = str(club_id or "neutral").strip().lower() or "neutral"
     cache_dir = gr_dir / "cache"
     cache_dir.mkdir(parents=True, exist_ok=True)
-    out_path = cache_dir / f"{cid}.png"
+    out_path = cache_dir / f"{cid}_v2.png"
 
     club_json = _find_club_json(cid, root)
     if out_path.is_file() and not force:
@@ -160,11 +160,28 @@ def build_tinted_crowd_for_club(
     tint_primary = _apply_shaded_tint(base_lum, p_rgb)
     tint_secondary = _apply_shaded_tint(base_lum, s_rgb)
 
+    # Tribünen-Farbblöcke hinter dem Tornetz atmosphärisch abdunkeln (kein greller Neon-Block bei BVB-Gelb etc.)
+    dark_tribune = base_arr * 0.42
+    tint_primary_atm = 0.45 * tint_primary + 0.55 * dark_tribune
+    tint_secondary_atm = 0.45 * tint_secondary + 0.55 * dark_tribune
+
     blended = (
         base_arr * w_neutral[..., None]
-        + tint_primary * w_r[..., None]
-        + tint_secondary * w_g[..., None]
+        + tint_primary_atm * w_r[..., None]
+        + tint_secondary_atm * w_g[..., None]
     )
+
+    # Untere Banden-/Betonwand hinter dem Tornetz (y ~ 445..645) dunkel (#14181F) mit feiner Team-Akzentlinie
+    h_px = blended.shape[0]
+    y_wall_0 = int(round(445 * h_px / 1440.0))
+    y_wall_1 = int(round(645 * h_px / 1440.0))
+    wall_mask = (w_r[y_wall_0:y_wall_1, :] + w_g[y_wall_0:y_wall_1, :]) < 0.15
+    dark_led = np.array([20.0 / 255.0, 24.0 / 255.0, 31.0 / 255.0], dtype=np.float32)
+    blended[y_wall_0:y_wall_1, :][wall_mask] = dark_led
+    acc_h = max(2, int(round(4 * h_px / 1440.0)))
+    p_arr = np.array(p_rgb, dtype=np.float32)
+    blended[y_wall_0:y_wall_0 + acc_h, :] = p_arr
+    blended[y_wall_1 - acc_h:y_wall_1, :] = p_arr
 
     # Leichte Abdunklung (~10%) für sauberen Vordergrund-Kontrast
     blended = np.clip(blended * float(darken_factor), 0.0, 1.0)

@@ -962,6 +962,23 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
         loop=True
     )
 
+    is_next_header = (
+        next_step is not None
+        and getattr(next_step, "step_type", "") == "finish"
+        and (
+            str(getattr(next_step, "finish_type", "") or "").lower() in ("header", "flying_header")
+            or "header" in str(getattr(next_step, "action_override", "") or "").lower()
+        )
+    )
+    if is_next_header and not state.mode_timeline:
+        # Kein Geisterball am Stürmer-Fuß vor einer Flanke/Kopfball!
+        state.aerial_cross_start_t = carry_t_start
+        state.current_time = carry_t_end
+        state.ball_pos = None
+        state.ball_carrier = None
+        state.entity_views[actor] = run_view
+        return
+
     next_ball_target = _predict_next_step_ball_target(actor, target_pos, run_view, next_step, state, ctx)
     # Paket F1.6 Rolling Shot Lead-In: Wenn ein Open-Play-Carry direkt in einen Schuss ('finish')
     # mündet, übergibt der Carry den Ball ca. 38-46px VOR dem Kick-Treffpunkt in Laufrichtung,
@@ -2291,7 +2308,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             "header" in str(f_action).lower()
             or "scissor" in str(f_action).lower()
         )
-        if is_aerial_windup and windup_dur >= 0.08:
+        if is_aerial_windup and (windup_dur >= 0.08 or getattr(state, "aerial_cross_start_t", None) is not None):
+            cross_t_start = float(getattr(state, "aerial_cross_start_t", None) if getattr(state, "aerial_cross_start_t", None) is not None else t_start)
+            state.aerial_cross_start_t = None
+            cross_dur = max(0.08, t_kick - cross_t_start)
             # Echte Flanken-/Pass-Flugbahn aus der Luft (nie senkrecht am Stürmer-Rücken hochziehen):
             # Startpunkt in Welt-Metern seitlich/flankenartig versetzt, bereits in der Luft.
             try:
@@ -2302,14 +2322,14 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             except Exception:
                 _cross_sx = float(shot_pos[0]) - (160.0 if ctx.is_away_goal else -160.0)
                 _cross_sy = float(shot_pos[1]) - 40.0
-            n_roll = max(8, int(round(windup_dur * 30.0)))
+            n_roll = max(8, int(round(cross_dur * 30.0)))
             head_lift_px = max(45.0, float(shot_pos[1]) - float(ball_sy))
             hold_pos = []
             hold_scale = []
             hold_rot = []
             for ri in range(n_roll + 1):
                 u = ri / float(n_roll)
-                tk = round(t_start + windup_dur * u, 4)
+                tk = round(cross_t_start + cross_dur * u, 4)
                 xk = round(_cross_sx + (ball_sx - _cross_sx) * u, 2)
                 gy_k = round(_cross_sy + (float(shot_pos[1]) - _cross_sy) * u, 2)
                 # Flanke startet bereits auf ~0.85x Kopfhöhe, steigt auf ~1.35x (u~0.5) und landet auf ball_sy (1.0x)
@@ -2322,6 +2342,8 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 hold_rot.append({"t": tk, "r": rk})
             hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2)}
             hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
+            state.add_ball_segment(cross_t_start, t_kick, hold_pos, hold_scale, hold_rot)
+            hold_pos = []
         elif windup_dist >= 8.0 and windup_dur >= 0.08:
             n_roll = max(6, int(round(windup_dur * 30.0)))
             rot_sign = -1.0 if windup_dx < -3.0 else 1.0

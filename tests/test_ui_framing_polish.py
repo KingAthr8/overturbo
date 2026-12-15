@@ -103,12 +103,14 @@ def test_act2_player_card_framing_z_order_and_clamped_start_offset():
         compute_closeup_start_frame,
     )
 
-    # 1. TV-Player-Card Framing (9:16): groesser (~63%+) & Unterkante hinter Lower-Third (>= 1946px)
+    # 1. TV-Hero-Closeup (9:16): naeher ran (~78-82%) & Kopf im oberen Drittel, Sprung unterhalb Scorebug (>= 14.5%)
     fr = compute_closeup_crop_and_placement(
         img_w=1024, img_h=1080, bbox=(350, 180, 670, 960),
         out_w=1440, out_h=2560, is_native_closeup=False, action_id="silly_jump_celebrate",
     )
-    assert fr["scaled_h"] >= int(2560 * 0.60)
+    assert fr["scaled_h"] >= int(2560 * 0.72)
+    assert fr["overlay_y"] >= int(2560 * 0.145)
+    assert fr["overlay_y"] <= int(2560 * 0.25)
     assert (fr["overlay_y"] + fr["scaled_h"]) >= 1946
 
     # 2. Z-Order: Spieler-Sprite [spr_cu] wird VOR Lower-Third [card_cu] auf [bg_push] gelegt

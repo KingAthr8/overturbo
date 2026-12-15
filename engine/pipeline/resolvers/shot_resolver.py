@@ -267,6 +267,20 @@ def resolve_shot_physics(
                 return keys[i].get(field, default) + (keys[i + 1].get(field, default) - keys[i].get(field, default)) * p
         return float(keys[-1].get(field, default))
 
+    # Geschlossene C1-Apex-Begrenzung vorab über die gesamte Kurve (kein p>=0.45-Sprung/Flatterball!)
+    eff_zenith_m = zenith_meters
+    if is_goal_val and _use_3d_world_flight:
+        _g2_meta = getattr(pitch, "goal_2", None) or {}
+        _cb_z_m = float(_g2_meta.get("z_max", 2.63))
+        _safe_max_z = max(_end_z_m, _cb_z_m - 0.22)
+        for _pi in range(21):
+            _pp = _pi / 20.0
+            _qq = _pp / (_pp + apex_a * (1.0 - _pp)) if (_pp + apex_a * (1.0 - _pp)) > 0 else 0.0
+            _cs = 4.0 * _qq * (1.0 - _qq)
+            _z_lin = _start_z_m + (_end_z_m - _start_z_m) * _pp
+            if _cs > 1e-4 and _z_lin + eff_zenith_m * _cs > _safe_max_z:
+                eff_zenith_m = min(eff_zenith_m, max(0.0, (_safe_max_z - _z_lin) / _cs))
+
     for t in sorted(list(key_times)):
         if _dribble_segments and t < t_kick:
             continue
@@ -300,14 +314,7 @@ def resolve_shot_physics(
             if _use_3d_world_flight:
                 xm = _start_lx + (_end_lx - _start_lx) * p
                 ym = _start_ly + (_end_ly - _start_ly) * p + (_curve_m * curve_shape)
-                zm = max(0.0, _start_z_m + (_end_z_m - _start_z_m) * p + (zenith_meters * curve_shape))
-                if is_goal_val:
-                    # Tor-Flugkurve strikt unterhalb der Querlatte halten (kein Überfliegen & Durchfallen durch die Latte!)
-                    _g2_meta = getattr(pitch, "goal_2", None) or {}
-                    _cb_z_m = float(_g2_meta.get("z_max", 2.63))
-                    _safe_max_z = max(_end_z_m, _cb_z_m - 0.22)
-                    if p >= 0.45:
-                        zm = min(zm, _safe_max_z)
+                zm = max(0.0, _start_z_m + (_end_z_m - _start_z_m) * p + (eff_zenith_m * curve_shape))
                 _, ys_base = pitch.logical_to_screen(xm, ym)
                 xs, ys, _ = pitch.project_world_to_screen(xm, ym, zm)
             elif is_side_view:
@@ -340,11 +347,6 @@ def resolve_shot_physics(
                 cp = cp_max * curve_shape
                 xs = xs_base + (cp * cp_x_dir)
                 ys = ys_base + (cp * cp_y_dir) - total_height_z
-                if is_goal_val and p >= 0.45:
-                    _lc = (getattr(pitch, "goal_targets", {}) or {}).get("left_crossbar", {})
-                    _rc = (getattr(pitch, "goal_targets", {}) or {}).get("right_crossbar", {})
-                    _cb_y = min(float(_lc.get("y", 375.0)), float(_rc.get("y", 375.0)))
-                    ys = max(ys, _cb_y + 12.0)
             
             # Scale is driven 100% PURELY by pitch depth (ys_base) via scale_from_y projection in front_view,
             # and by get_ball_scale in side_view.

@@ -260,16 +260,16 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by1 + 12)
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        target_h = int(out_h * (0.64 if is_portrait else 0.82))
-        scale = min(1.65, target_h / float(crop_h))
+        target_h = int(out_h * (0.78 if is_portrait else 0.84))
+        scale = min(1.85, target_h / float(crop_h))
     else:
-        # TV-Player-Card-Framing (9:16): ca. 25% groesser (Halbnahe ab Huefte/Oberschenkel),
-        # sodass die Unterkante sauber HINTER der Oberkante des Lower-Thirds verschwindet (keine schwebenden Knie).
+        # TV-Hero-Closeup (9:16): naeher ran (~78-82% Hoehe), Kopf/Augen im oberen Drittel (~32-38%),
+        # Unterkante sauber hinter dem Lower-Third, Sprung-Oberkante strikt unterhalb des Scorebugs (>= 14.5%).
         pad_x = max(24, int(bw * (0.10 if is_jump_act else 0.12)))
         if is_portrait:
             pad_top = max(14, int(bh * 0.04))
-            bottom_frac = 0.74 if is_jump_act else 0.72
-            desired_h = int(out_h * (0.65 if is_jump_act else 0.63))
+            bottom_frac = 0.68
+            desired_h = int(out_h * (0.82 if is_jump_act else 0.78))
         else:
             pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
             bottom_frac = 0.66 if is_jump_act else 0.68
@@ -280,19 +280,19 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by0 + int(bh * bottom_frac))
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        max_scale = 4.60 if is_portrait else 3.40
+        max_scale = 5.40 if is_portrait else 3.40
         scale = min(max_scale, desired_h / float(crop_h))
-        if crop_w * scale > out_w * 0.96:
-            scale = (out_w * 0.96) / float(crop_w)
+        if crop_w * scale > out_w * 0.935:
+            scale = (out_w * 0.935) / float(crop_w)
 
     scaled_w = max(2, int(round(crop_w * scale)) & ~1)
     scaled_h = max(2, int(round(crop_h * scale)) & ~1)
 
     overlay_x = int((out_w - scaled_w) / 2)
     if is_portrait:
-        # Unterkante sauber hinter der Lower-Third-Oberkante (~71..76% -> Anchor bei 80% der Hoehe) verankern
+        # Unterkante hinter Lower-Third (~80%), Oberkante strikt unter Scorebug (>= 14.5%)
         anchor_bottom_y = int(out_h * 0.80)
-        overlay_y = max(int(out_h * 0.14), anchor_bottom_y - scaled_h)
+        overlay_y = max(int(out_h * 0.145), anchor_bottom_y - scaled_h)
     else:
         anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)

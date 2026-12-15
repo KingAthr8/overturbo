@@ -179,3 +179,99 @@ def test_goal_flash_dark_led_banner_contrast_for_bright_clubs():
     assert med[0] < 35 and med[1] < 35 and med[2] < 45
     # Gelber Akzentstreifen oben/unten vorhanden
     assert arr[2, 420, 0] > 200 and arr[2, 420, 1] > 180
+
+
+def test_header_cross_no_ghost_ball_at_striker_foot_before_contact():
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import generate_composite_job
+    import api.main as api_main
+
+    ev = MatchEventPayload(
+        fixture_id=9807,
+        home_team="sc_freiburg",
+        away_team="paderborn",
+        attacking_team="sc_freiburg",
+        score_home=1,
+        score_away=1,
+        minute="68",
+        event_type="open_play",
+        finish_type="header",
+        outcome="goal",
+        shooter_id="hoeler",
+        goalkeeper_id="noll",
+        start_x=90.0,
+        start_y=51.0,
+        target="top_left",
+    )
+    pb = convert_match_event_to_playbook(ev)
+    tl12 = generate_timeline_from_playbook(pb)
+    comp = generate_composite_job(tl12, api_main.load_paths_config(api_main.PATHS_JSON, face_mode="stylized"))
+    t_shot = float(tl12["goal_event"]["t_shot"])
+    pre_pts = []
+    for bl in sorted([L for L in comp["layers"] if str(L.get("name", "")).startswith("ball_")], key=lambda x: float(x.get("t_start", 0.0))):
+        for kp in (bl.get("anim") or {}).get("pos", []):
+            if float(kp["t"]) <= t_shot + 0.001:
+                pre_pts.append((float(kp["t"]), float(kp["x"]), float(kp["y"])))
+    assert len(pre_pts) >= 10
+    # Keine Teleport-Sprünge (> 45 px pro Schritt) vor dem Kopfball-Kontakt!
+    for i in range(1, len(pre_pts)):
+        dt = max(1e-3, pre_pts[i][0] - pre_pts[i - 1][0])
+        if dt < 0.06:
+            step_px = math.hypot(pre_pts[i][1] - pre_pts[i - 1][1], pre_pts[i][2] - pre_pts[i - 1][2])
+            assert step_px < 45.0, f"Ball-Teleport vor Flanke/Kopfball bei t={pre_pts[i][0]}: {step_px:.1f}px"
+
+
+def test_freekick_parabola_c1_smooth_no_zigzag_and_under_crossbar():
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.timeline_to_composite import generate_composite_job
+    import api.main as api_main
+
+    ev = MatchEventPayload(
+        fixture_id=9804,
+        home_team="schalke_04",
+        away_team="rb_leipzig",
+        attacking_team="schalke_04",
+        score_home=1,
+        score_away=1,
+        minute="89",
+        event_type="freekick",
+        shot_type="direct",
+        outcome="goal",
+        shooter_id="aouchiche",
+        goalkeeper_id="vandevoordt",
+        start_x=79.0,
+        start_y=44.0,
+        target="goal_right_corner",
+    )
+    pb = convert_match_event_to_playbook(ev)
+    _, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_fk")
+    comp = generate_composite_job(tl3, api_main.load_paths_config(api_main.PATHS_JSON, face_mode="stylized"))
+    t_goal = float(tl3["goal_event"]["t_goal"])
+    ball_layers = sorted([L for L in comp["layers"] if str(L.get("name", "")).startswith("ball_")], key=lambda x: float(x.get("t_start", 0.0)))
+    flight_layer = [L for L in ball_layers if abs(float(L.get("t_end", 0.0)) - t_goal) < 0.05][0]
+    flight_pts = [
+        (float(kp["t"]), float(kp["x"]), float(kp["y"]))
+        for kp in (flight_layer.get("anim") or {}).get("pos", [])
+    ]
+    assert len(flight_pts) >= 8
+    # Monotoner C1-Bogen: höchstens 1 Vorzeichenwechsel in dy (kein Runter-und-wieder-Hoch-Zickzack!)
+    dys = [flight_pts[i][2] - flight_pts[i - 1][2] for i in range(1, len(flight_pts)) if abs(flight_pts[i][2] - flight_pts[i - 1][2]) > 1.5]
+    sign_changes = sum(1 for i in range(1, len(dys)) if (dys[i] > 0) != (dys[i - 1] > 0))
+    assert sign_changes <= 1, f"Zickzack-Flatterball in Flugkurve: dy={dys}"
+    assert all(y >= 340.0 for _, _, y in flight_pts)
+
+
+def test_goal_review_stadium_backdrop_darkened_behind_net(tmp_path):
+    from pipeline.core.goal_review_assets import build_tinted_crowd_for_club
+
+    p = build_tinted_crowd_for_club("borussia_dortmund", project_root=ROOT, force=True)
+    assert p.is_file()
+    arr = np.array(Image.open(p).convert("RGB"))
+    # Oberer Bereich hinter Netz (y=360..435): kein grelles Neon-Gelb (R>200 & G>200) mehr!
+    med_top = np.median(arr[365:435, 1050:1510], axis=(0, 1))
+    assert med_top[0] < 160 and med_top[1] < 160
+    # Untere Banden-/Betonwand hinter Netz (y=460..630): dunkles Anthrazit (#14181F)
+    med_wall = np.median(arr[465:625, 1050:1510], axis=(0, 1))
+    assert med_wall[0] < 40 and med_wall[1] < 40 and med_wall[2] < 45
