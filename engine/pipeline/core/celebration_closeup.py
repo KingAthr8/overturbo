@@ -1258,8 +1258,8 @@ def apply_celebration_closeup_postpass(
         kit_id,
         scorer_id,
         actions_root=eff_actions_root,
-        celebration_style=job.get("celebration_style"),
-        seed=f"{club_id}:{scorer_id}:{job.get('minute', '')}",
+        celebration_style=cc_cfg.get("celebration_style") or job.get("celebration_style"),
+        seed=f"{club_id}:{scorer_id}:{cc_cfg.get('minute_str') or job.get('minute', '')}",
     )
     if sprite_info is None:
         print(f"[Closeup] WARN: Kein Frontal-Jubel-Sprite für '{club_id}/{kit_id}/{scorer_id}' gefunden -> übersprungen.", flush=True)
