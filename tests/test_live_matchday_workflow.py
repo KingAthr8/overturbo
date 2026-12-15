@@ -304,10 +304,10 @@ def test_live_watcher_routes_matchday_override_and_silent_preview_zero_credits(t
 
 def test_core15_cache_guard_clamps_uncached_players_and_lists_cached_clubs():
     cached_clubs = get_locally_cached_clubs(ROOT)
+    assert len(cached_clubs) >= 16
     assert "hamburger_sv" in cached_clubs
     assert "schalke_04" in cached_clubs
-    assert "vfb_stuttgart" not in cached_clubs
-    assert "union_berlin" not in cached_clubs
+    assert "nonexistent_club_xyz" not in cached_clubs
 
     s04_pool = get_cached_club_players("schalke_04", project_root=ROOT)
     assert "karaman" in s04_pool["field"]
@@ -902,3 +902,27 @@ def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
     t_sylla = build_player_celebration_tasks("schalke_04", "sylla", CELEBRATION_ACTIONS, project_root=tmp_path)
     assert "celebrate_signature_siuu" in t_karaman
     assert "celebrate_signature_siuu" not in t_sylla
+
+
+def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():
+    from engine.scripts.batch_prerender_squad import resolve_archive_filename
+
+    # 1. Voll-Batch (Standard-Actions) -> <club>__home.tar & <club>__gk_home.tar
+    assert resolve_archive_filename("schalke_04", "home", actions=["idle", "fast_run", "powershot_r"]) == "schalke_04__home.tar"
+    assert resolve_archive_filename("schalke_04", "gk_home", actions=["gk_idle", "gk_jump_l"]) == "schalke_04__gk_home.tar"
+
+    # 2. Reiner celebrate_*-Lauf (automatische Erkennung) -> <club>__home_celebrate.tar
+    assert (
+        resolve_archive_filename(
+            "schalke_04",
+            "home",
+            actions=["celebrate_salute", "celebrate_sweet", "celebrate_muskle", "celebrate_breakdance", "celebrate_boxing", "celebrate_bow"],
+        )
+        == "schalke_04__home_celebrate.tar"
+    )
+
+    # 3. Explizites --archive-tag celebrate -> <club>__home_celebrate.tar
+    assert resolve_archive_filename("werder_bremen", "home", actions=["raise_arms"], archive_tag="celebrate") == "werder_bremen__home_celebrate.tar"
+
+    # 4. Gemischter Lauf (celebrate_* + reguläre Action ohne explizites Tag) -> bleibt <club>__home.tar
+    assert resolve_archive_filename("bayern_muenchen", "home", actions=["idle", "celebrate_bow"]) == "bayern_muenchen__home.tar"

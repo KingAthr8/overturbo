@@ -978,6 +978,32 @@ def run_squad_prerender(
     return res
 
 
+def resolve_archive_filename(
+    club_id: str,
+    kit_name: str,
+    actions: Optional[Sequence[str]] = None,
+    archive_tag: Optional[str] = None,
+) -> str:
+    """
+    Bestimmt den sicheren `.tar`-Archivnamen für `Overturbo_Output/actions_stylized_archives/`:
+      - Explizites `archive_tag` (z. B. `--archive-tag celebrate`) -> `<club>__<kit>_<tag>.tar`
+      - Reine `celebrate_*`-Läufe (alle Actions beginnen mit `celebrate_`) bei `kit == "home"` ->
+        `<club>__home_celebrate.tar` (überschreibt NIEMALS das Voll-Archiv `<club>__home.tar`!).
+      - Alle übrigen Voll-Batches -> `<club>__<kit>.tar`.
+    Die interne Ordnerstruktur in der `.tar` bleibt unverändert `<club>/<kit>/<player>/<action>/...`.
+    """
+    cid = str(club_id or "").strip().lower()
+    kit = str(kit_name or "home").strip().lower()
+    tag = str(archive_tag or "").strip().lower().lstrip("_")
+    if not tag and kit == "home" and actions:
+        clean_acts = [str(a).strip().lower() for a in actions if str(a).strip()]
+        if clean_acts and all(a.startswith("celebrate_") for a in clean_acts):
+            tag = "celebrate"
+    if tag:
+        return f"{cid}__{kit}_{tag}.tar"
+    return f"{cid}__{kit}.tar"
+
+
 def main():
     parser = argparse.ArgumentParser(description="OverTurbo 8-Camera Squad Batch Pre-Render Tool")
     parser.add_argument("--club", default=None, help="Single club ID (e.g. werder_bremen, vfb_stuttgart)")
@@ -996,6 +1022,7 @@ def main():
     )
     parser.add_argument("--player", help="Single player ID or comma-separated list of player IDs")
     parser.add_argument("--action", help="Single action ID or comma-separated list of action IDs")
+    parser.add_argument("--archive-tag", default=None, help="Optional archive filename suffix (e.g. 'celebrate' -> <club>__home_celebrate.tar)")
     parser.add_argument("--role", default="all", choices=["all", "outfield", "gk", "starting11"], help="Role filter")
     parser.add_argument("--tier", default=None, help="Filtert strikt nach render_tier (z.B. 'core_15')")
     parser.add_argument("--starting11", action="store_true", help="Filter strictly to the 11 starting players in squad")
