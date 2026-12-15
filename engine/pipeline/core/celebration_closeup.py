@@ -851,6 +851,73 @@ def render_closeup_scorer_card(
     return out_path, pos_x, pos_y
 
 
+_SHOT_ACTION_PREFIXES = (
+    "powershot",
+    "finesse",
+    "free_kick",
+    "header",
+    "chip",
+    "scissor_kick",
+    "volley",
+)
+
+
+def compute_dynamic_celebration_cut(
+    timeline: Dict[str, Any],
+    t_goal: float,
+    explicit_cut_offset: Optional[float] = None,
+) -> float:
+    """
+    Berechnet den Act-1-Cut (`t_cut`) für den Wipe in Act 2 dynamisch anhand des
+    tatsächlichen Ausschwing-Endes der Schuss-Action (`t_finish_end`), sodass der
+    Schütze sauber ausschwingt, abdreht und sichtbar ~1.0-1.3s jubelnd anläuft:
+
+        t_cut = min(t_goal + 2.85, max(t_goal + 1.65, t_finish_end + 1.35))
+    """
+    render = timeline.get("render") or {}
+    goal_event = render.get("goal_event") or timeline.get("goal_event") or {}
+    full_dur = float(timeline.get("duration_sec") or render.get("duration_sec") or 6.0)
+
+    t_finish_end: Optional[float] = None
+    raw_tfe = goal_event.get("t_finish_end")
+    if raw_tfe is not None:
+        try:
+            t_finish_end = float(raw_tfe)
+        except (TypeError, ValueError):
+            t_finish_end = None
+
+    if t_finish_end is None:
+        scorer_eid = str(goal_event.get("scorer_id") or "")
+        scoring_player = str(goal_event.get("scoring_player") or "")
+        best_end: Optional[float] = None
+        for ent in timeline.get("entities") or []:
+            eid = str(ent.get("entity_id") or "")
+            pid = str(ent.get("player_id") or "")
+            if scorer_eid and eid != scorer_eid and (not scoring_player or pid != scoring_player):
+                continue
+            t_acc = 0.0
+            for act in ent.get("actions") or []:
+                aid = str(act.get("action_id") or "").lower()
+                dur = float(act.get("duration_sec", 0.0) or 0.0)
+                t_a_start = t_acc
+                t_a_end = t_acc + dur
+                t_acc = t_a_end
+                if any(aid.startswith(p) for p in _SHOT_ACTION_PREFIXES):
+                    if t_a_start <= t_goal + 0.25 and t_a_end >= t_goal - 0.50:
+                        best_end = t_a_end
+        t_finish_end = best_end
+
+    if t_finish_end is not None and t_finish_end >= t_goal - 0.50:
+        desired_cut = max(t_goal + 1.65, t_finish_end + 1.35)
+        desired_cut = min(desired_cut, t_goal + 2.85)
+    else:
+        eff_off = float(explicit_cut_offset) if explicit_cut_offset is not None else 1.65
+        desired_cut = t_goal + eff_off
+
+    max_safe_cut = max(t_goal + 0.65, full_dur - 0.15)
+    return round(min(max_safe_cut, desired_cut), 3)
+
+
 def build_celebration_closeup_job_config(
     timeline: Dict[str, Any],
     render: Dict[str, Any],
@@ -879,14 +946,14 @@ def build_celebration_closeup_job_config(
     if t_goal <= 0.0:
         return None
 
-    full_dur = float(timeline.get("duration_sec") or render.get("duration_sec") or 6.0)
     pb_dict = timeline.get("playbook") or {}
-    cut_offset = float(
-        render.get("celebration_cut_offset_sec")
-        or pb_dict.get("celebration_cut_offset_sec")
-        or 1.50
+    raw_cut_offset = render.get("celebration_cut_offset_sec") or pb_dict.get("celebration_cut_offset_sec")
+    explicit_cut_offset = float(raw_cut_offset) if raw_cut_offset is not None else None
+    t_cut = compute_dynamic_celebration_cut(
+        timeline=timeline,
+        t_goal=t_goal,
+        explicit_cut_offset=explicit_cut_offset,
     )
-    t_cut = round(min(max(t_goal + 0.65, full_dur - 0.15), t_goal + cut_offset), 3)
     closeup_dur_val = float(
         render.get("celebration_closeup_duration_sec")
         or pb_dict.get("celebration_closeup_duration_sec")

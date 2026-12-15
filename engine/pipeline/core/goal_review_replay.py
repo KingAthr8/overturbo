@@ -320,12 +320,21 @@ def build_deadball_3act_timelines(
         end_zoom=DEFAULT_ACT3_PUSHIN_ZOOM,
     )
 
+    from pipeline.core.celebration_closeup import compute_dynamic_celebration_cut
     act1_t_goal = float((tl_act12.get("goal_event") or {}).get("t_goal") or t_goal_full)
+    act1_t_cut = compute_dynamic_celebration_cut(
+        tl_act12,
+        act1_t_goal,
+        explicit_cut_offset=float(playbook_data["celebration_cut_offset_sec"])
+        if playbook_data.get("celebration_cut_offset_sec") is not None
+        else None,
+    )
+    tl_act12["render"]["celebration_cut_offset_sec"] = round(max(0.65, act1_t_cut - act1_t_goal), 3)
     meta = {
         "goal_side": goal_side,
-        "act1_t_cut_sec": round(act1_t_goal + cut_offset, 3),
+        "act1_t_cut_sec": act1_t_cut,
         "act2_closeup_dur_sec": closeup_dur,
-        "act12_est_dur_sec": round(act1_t_goal + cut_offset + closeup_dur, 3),
+        "act12_est_dur_sec": round(act1_t_cut + closeup_dur, 3),
         "act3_trim_start_sec": t_trim_start,
         "act3_trim_end_sec": t_trim_end,
         "act3_src_dur_sec": replay_src_dur,

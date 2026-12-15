@@ -627,7 +627,7 @@ def test_multistep_flank_aerial_duel_run_finish_sync_and_front_camera():
         f"t_shot={t_shot:.3f}s must match t_finish_start+contact_sec={t_finish_start + shot_contact_sec:.3f}s"
     )
 
-    # 4. Dynamic front_view camera: vertical y tracking + wide-pass auto-zoom opening to [1.20, 1.35]
+    # 4. Dynamic front_view camera: vertical y tracking + wide-pass auto-zoom opening <= 1.08 for wide_pass_dx > 1000px
     cam = tl.get("camera_track") or []
     assert len(cam) >= 4
     pre_shot_cam = [c for c in cam if float(c["t"]) < t_shot]
@@ -635,6 +635,124 @@ def test_multistep_flank_aerial_duel_run_finish_sync_and_front_camera():
     assert max(cam_ys) > 720.0, f"front_view camera y stayed stuck at 685.0: {cam_ys}"
     assert (max(cam_ys) - min(cam_ys)) > 20.0, f"front_view camera y did not track vertically: {cam_ys}"
     init_zoom = float(cam[0]["zoom"])
-    assert 1.20 <= init_zoom <= 1.35, f"Wide flank must open front_view zoom to 1.20-1.35, got {init_zoom}"
+    assert 1.00 <= init_zoom <= 1.08, f"Very wide flank (>1000px) must open front_view zoom <= 1.08, got {init_zoom}"
     shot_cam_zoom = max(float(c["zoom"]) for c in cam if float(c["t"]) >= t_shot - 0.05)
     assert shot_cam_zoom >= 1.75, f"Camera should zoom back in for shot/goal, got max zoom {shot_cam_zoom}"
+
+
+def test_dynamic_celebration_cut_after_follow_through_and_natural_celeb_speed():
+    import math
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.celebration_closeup import (
+        build_celebration_closeup_job_config,
+        compute_dynamic_celebration_cut,
+    )
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.pitch import Pitch
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "zoom_strength": 1.8,
+        "celebration_closeup": True,
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "cast": {
+            "striker": "karaman",
+            "passer": "katic",
+            "gk": "fernandes",
+            "defender": "bornauw",
+        },
+        "steps": [
+            {
+                "step_type": "pass",
+                "actor": "katic",
+                "secondary_actor": "karaman",
+                "start_pos": [-30.0, -10.0],
+                "target_pos": [-42.0, 2.0],
+            },
+            {
+                "step_type": "finish",
+                "actor": "karaman",
+                "start_pos": [-42.0, 2.0],
+                "finish_type": "volley",
+                "finish_target": "goal_middle_high",
+                "outcome": "goal",
+            },
+        ],
+    }
+
+    tl = generate_timeline_from_playbook(pb)
+    tl["render"]["celebration_closeup"] = True
+    ge = tl["goal_event"]
+    t_goal = float(ge["t_goal"])
+    t_finish_end = float(ge["t_finish_end"])
+    assert t_finish_end > t_goal, f"Expected powershot_r follow-through past t_goal ({t_finish_end} vs {t_goal})"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    cc_cfg = build_celebration_closeup_job_config(
+        timeline=tl,
+        render=tl["render"],
+        paths_cfg=paths_cfg,
+        assets_root=ROOT / "assets",
+        out_w=1440,
+        out_h=2560,
+    )
+    assert cc_cfg is not None
+    t_cut = float(cc_cfg["t_cut"])
+    assert t_cut >= t_finish_end + 1.0, (
+        f"t_cut={t_cut:.3f}s must give >=1.0s after follow-through t_finish_end={t_finish_end:.3f}s"
+    )
+    assert t_cut <= t_goal + 2.85 + 1e-3, f"t_cut={t_cut:.3f}s exceeded cap t_goal+2.85={t_goal + 2.85:.3f}s"
+
+    # Verify karaman finishes powershot_r, completes turn_to_run_*, and runs visibly BEFORE t_cut
+    karaman = next(e for e in tl["entities"] if e["entity_id"] == "player_karaman")
+    t_acc = 0.0
+    t_celeb_run_start = None
+    celeb_run_act = None
+    t_raise_end = 0.0
+    for act in karaman["actions"]:
+        aid = act["action_id"]
+        dur = float(act["duration_sec"])
+        if aid == "fast_run" and t_acc >= t_finish_end - 0.05:
+            t_celeb_run_start = t_acc
+            celeb_run_act = act
+        if aid == "raise_arms":
+            t_raise_end = t_acc + dur
+        t_acc += dur
+
+    assert t_celeb_run_start is not None and celeb_run_act is not None
+    assert t_cut - t_celeb_run_start >= 0.35, (
+        f"Visible celebration run before wipe too short: t_cut={t_cut:.3f}s vs run_start={t_celeb_run_start:.3f}s"
+    )
+    assert float(tl["duration_sec"]) >= t_raise_end - 0.05, (
+        f"Timeline duration_sec={tl['duration_sec']} truncated raise_arms ending at {t_raise_end:.3f}s"
+    )
+
+    # Verify celebration run speed <= 6.5 m/s in logical world meters
+    bg_ctx = resolve_background({"view_id": "front_view", "goal_side": "home"}, paths_cfg)
+    pitch = Pitch(bg_ctx=bg_ctx)
+    cur_x = float(karaman["spawn_offset"]["x"])
+    cur_y = float(karaman["spawn_offset"]["y"])
+    for act in karaman["actions"]:
+        if act is celeb_run_act:
+            dx = float(act["routes"][-1]["x"])
+            dy = float(act["routes"][-1]["y"])
+            lx0, ly0 = pitch.screen_to_logical(cur_x, cur_y)
+            lx1, ly1 = pitch.screen_to_logical(cur_x + dx, cur_y + dy)
+            speed_mps = math.hypot(lx1 - lx0, ly1 - ly0) / max(0.1, float(act["duration_sec"]))
+            assert speed_mps <= 6.55, f"Celebration run speed {speed_mps:.2f} m/s exceeded 6.5 m/s cap"
+            break
+        if act.get("routes"):
+            cur_x += float(act["routes"][-1]["x"])
+            cur_y += float(act["routes"][-1]["y"])
+
+    # Verify 3-Act meta["act1_t_cut_sec"] matches compute_dynamic_celebration_cut 1:1
+    tl12, _, meta = build_deadball_3act_timelines(pb, "test_dyn_cut")
+    act1_t_goal = float(tl12["goal_event"]["t_goal"])
+    assert abs(float(meta["act1_t_cut_sec"]) - compute_dynamic_celebration_cut(tl12, act1_t_goal)) <= 1e-3

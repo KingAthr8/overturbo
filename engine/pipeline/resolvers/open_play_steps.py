@@ -2918,6 +2918,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "is_rebound": bool(getattr(state, "is_rebound_sequence", False)),
         "t_kick": t_kick,
         "t_goal": t_goal,
+        "t_finish_end": round(t_start + shot_act_dur, 3),
         "is_goal": is_goal,
         "shooter": shooter,
         "target": target_str,
@@ -3961,9 +3962,15 @@ def execute_play_sequence(
         u = max(0.0, min(1.0, ((px - x1) * sdx + (py - y1) * sdy) / sl2))
         return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
 
-    # Spieler-Entities erzeugen und verbleibende Restzeit auffüllen (Jubel bei Tor / Idle)
+    # Spieler-Entities erzeugen und verbleibende Restzeit auffüllen (Jubel bei Tor / Idle).
+    # Torschütze zuerst verarbeiten, damit total_duration aus dem realen Ende der Post-Goal-Aktionen
+    # (turn + natürlicher Jubellauf <= 6.5 m/s + raise_arms) statt aus einem starren 5s-Korsett folgt.
     celeb_run_vec: Tuple[float, float] = (0.0, 0.0)
-    for actor_id, actions in state.entity_actions.items():
+    ordered_actor_items = list(state.entity_actions.items())
+    if is_goal and shooter and shooter in state.entity_actions:
+        ordered_actor_items.sort(key=lambda kv: 0 if kv[0] == shooter else 1)
+
+    for actor_id, actions in ordered_actor_items:
         spawn_pos = state.entity_spawns.get(actor_id, (1280.0, 720.0))
         cur_end = state.entity_end_times.get(actor_id, total_duration)
         last_view = actions[-1]["view"] if actions else state.entity_views.get(actor_id, "CAM_back" if ctx.is_front else "CAM_front")
@@ -4003,7 +4010,7 @@ def execute_play_sequence(
                     # Im goal_review-Replay kompakter auslaufen (+Y weg vom Tor/Keeper), damit kein
                     # Zusammenstoß zwischen Torschütze und Torwart entsteht.
                     is_goal_review_view = "goal_review" in str(ctx.view_id_str).lower()
-                    base_run_mag = 160.0 if is_goal_review_view else 410.0
+                    base_run_mag = 160.0 if is_goal_review_view else 260.0
                     run_dx = base_run_mag * celeb_dir
                     run_dy = 95.0 if (is_goal_review_view and cur_p[1] < 860.0) else 0.0
                     if is_goal_review_view and cur_p[1] < 860.0:
@@ -4148,9 +4155,11 @@ def execute_play_sequence(
                             turn_view = rot("CAM_front")
 
                 dur_turn = 0.0
+                dx_turn = 0.0
+                eff_dy_turn = 0.0
                 if turn_action_id and pad_dur > 0.4:
                     raw_turn_dur = get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 0.85)
-                    dur_turn = round(min(pad_dur - 0.2, min(0.85, raw_turn_dur)), 3)
+                    dur_turn = round(min(0.85, raw_turn_dur), 3)
                     dx_turn = round(celeb_dir * dx_turn_mag, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
                     eff_dy_turn = round(dy_turn, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
                     actions.append({
@@ -4165,38 +4174,70 @@ def execute_play_sequence(
                         ]
                     })
 
-                rem_after_turn = max(0.0, round(pad_dur - dur_turn, 3))
-                if rem_after_turn > 0.1:
-                    # Mindestens 1.60s Restzeit für bind_run_to_idle (~0.35s) + >= 1.25s sichtbares raise_arms!
-                    min_raise_reserve = 1.60
-                    if rem_after_turn > min_raise_reserve + 0.8:
-                        run_dur = round(min(2.1, rem_after_turn - min_raise_reserve), 3)
-                    else:
-                        run_dur = round(min(1.6, rem_after_turn * 0.55), 3)
-                    eff_run_dy = round(run_dy * min(1.0, run_dur / 1.8), 1)
-                    eff_run_dx = round(run_dx * min(1.0, run_dur / 1.8), 1) if ctx.is_front else run_dx
-                    actions.append({
-                        "action_id": "fast_run",
-                        "duration_sec": run_dur,
-                        "view": celeb_run_view,
-                        "loop_allowed": True,
-                        "routes": [
-                            {"t": 0.0, "x": 0.0, "y": 0.0},
-                            {"t": run_dur, "x": eff_run_dx, "y": eff_run_dy}
-                        ]
-                    })
-                    rem_pad = max(0.0, round(rem_after_turn - run_dur, 3))
-                    if rem_pad > 0.05:
-                        actions.append({
-                            "action_id": "raise_arms",
-                            "duration_sec": rem_pad,
-                            "view": celeb_run_view,
-                            "loop_allowed": False,
-                            "routes": [
-                                {"t": 0.0, "x": 0.0, "y": 0.0},
-                                {"t": rem_pad, "x": 0.0, "y": 0.0}
-                            ]
-                        })
+                # Natürliches Jubellauf-Tempo (<= 6.5 m/s) ohne Pressen in ein fixes 5.0s-Fenster:
+                run_origin_x = float(cur_p[0]) + dx_turn
+                run_origin_y = float(cur_p[1]) + eff_dy_turn
+                eff_run_dx = float(run_dx)
+                eff_run_dy = float(run_dy)
+                try:
+                    lx0_c, ly0_c = ctx.pitch.screen_to_logical(run_origin_x, run_origin_y)
+                    lx1_c, ly1_c = ctx.pitch.screen_to_logical(run_origin_x + eff_run_dx, run_origin_y + eff_run_dy)
+                    celeb_dist_m = math.hypot(lx1_c - lx0_c, ly1_c - ly0_c)
+                except Exception:
+                    p_sc_c = max(0.5, get_player_scale(run_origin_y, ctx.bg_ctx))
+                    celeb_dist_m = math.hypot(eff_run_dx, eff_run_dy) / (52.0 * p_sc_c)
+
+                max_celeb_speed_mps = 6.5
+                run_dur = round(max(1.80, min(2.60, celeb_dist_m / 5.2 if celeb_dist_m > 0.5 else 2.0)), 3)
+                if celeb_dist_m > 0.01 and (celeb_dist_m / run_dur) > max_celeb_speed_mps:
+                    speed_scale = (max_celeb_speed_mps * run_dur) / celeb_dist_m
+                    eff_run_dx = round(eff_run_dx * speed_scale, 1)
+                    eff_run_dy = round(eff_run_dy * speed_scale, 1)
+                else:
+                    eff_run_dx = round(eff_run_dx, 1)
+                    eff_run_dy = round(eff_run_dy, 1)
+
+                celeb_run_vec = (eff_run_dx, eff_run_dy)
+                actions.append({
+                    "action_id": "fast_run",
+                    "duration_sec": run_dur,
+                    "view": celeb_run_view,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": run_dur, "x": eff_run_dx, "y": eff_run_dy}
+                    ]
+                })
+
+                min_raise_reserve = 1.65
+                rem_pad = max(min_raise_reserve, round(total_duration - (cur_end + dur_turn + run_dur), 3))
+                actions.append({
+                    "action_id": "raise_arms",
+                    "duration_sec": rem_pad,
+                    "view": celeb_run_view,
+                    "loop_allowed": False,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": rem_pad, "x": 0.0, "y": 0.0}
+                    ]
+                })
+
+                shooter_post_end = round(cur_end + dur_turn + run_dur + rem_pad, 2)
+                if shooter_post_end > total_duration + 0.01:
+                    total_duration = shooter_post_end
+                    tl["duration_sec"] = total_duration
+                    tl["render"]["duration_sec"] = total_duration
+                    # Bereits angelegte Schiedsrichter-Entities auf die echte Enddauer verlängern
+                    for ref_ent in tl.get("entities", []):
+                        if ref_ent.get("entity_type") == "referee" and ref_ent.get("actions"):
+                            ref_end = sum(float(a.get("duration_sec", 0.0)) for a in ref_ent["actions"])
+                            ref_extra = round(total_duration - ref_end, 3)
+                            if ref_extra > 0.01:
+                                last_ra = ref_ent["actions"][-1]
+                                new_rd = round(float(last_ra.get("duration_sec", 0.0)) + ref_extra, 3)
+                                last_ra["duration_sec"] = new_rd
+                                if last_ra.get("routes"):
+                                    last_ra["routes"][-1]["t"] = new_rd
             elif actions and actions[-1].get("action_id") == "get_tackled":
                 v_behavior = state.victim_behaviors.get(actor_id, "ground_freeze")
                 if v_behavior == "get_up":
@@ -4359,6 +4400,7 @@ def execute_play_sequence(
                 "is_goal": True,
                 "t_shot": round(float(t_kick), 3),
                 "t_goal": finish_result.get("t_goal", 0.0),
+                "t_finish_end": finish_result.get("t_finish_end"),
                 "target": finish_result.get("target", "goal_left_corner"),
                 "is_rebound": is_rebound_seq,
                 "is_deflected": is_deflected_shot,
@@ -4558,15 +4600,18 @@ def execute_play_sequence(
 
         # Paket I2.5 + Front-View Auto-Zoom:
         # - side_view 9:16: offener Start-Zoom (1.00-1.12) bei langen Pässen/Flanken.
-        # - front_view: bei weiten Quer-/Flankenpässen (> 600 px) dynamisch auf 1.20-1.35 öffnen,
-        #   damit Passgeber & Kopfballduell im Bild bleiben, bevor beim Abschluss herangezoomt wird.
+        # - front_view: bei weiten Quer-/Flankenpässen (> 600 px) dynamisch auf 1.16-1.35 öffnen
+        #   und bei sehr weiten Flanken (> 900 px) weich bis 1.00 öffnen (<= 1.08 ab 1000 px),
+        #   damit Passgeber auf dem Flügel & Zielspieler im Strafraum ohne Zwischenschwenk im Frame bleiben.
         if is_side_view and is_portrait_cam and is_long_buildup:
             buildup_zoom = round(max(1.0, min(user_zoom, 1.04)), 2)
         elif is_side_view and is_portrait_cam and first_pass_step is not None and user_zoom > 1.20:
             buildup_zoom = round(min(user_zoom, 1.12), 2)
-        elif (not is_side_view) and wide_pass_dx > 600.0 and user_zoom > 1.20:
-            wide_excess = max(0.0, wide_pass_dx - 600.0)
-            target_wide_zoom = max(1.20, 1.35 - min(0.15, wide_excess / 4000.0))
+        elif (not is_side_view) and wide_pass_dx > 600.0 and user_zoom > 1.00:
+            if wide_pass_dx <= 900.0:
+                target_wide_zoom = 1.35 - 0.19 * ((wide_pass_dx - 600.0) / 300.0)
+            else:
+                target_wide_zoom = max(1.00, 1.16 - 0.16 * ((wide_pass_dx - 900.0) / 200.0))
             buildup_zoom = round(min(user_zoom, target_wide_zoom), 2)
         else:
             buildup_zoom = round(user_zoom, 2)
