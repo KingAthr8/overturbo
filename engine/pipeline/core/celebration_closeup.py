@@ -283,8 +283,8 @@ def compute_closeup_crop_and_placement(
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
         if is_portrait and stand_bbox is not None:
             stand_h = max(1, int(stand_bbox[3]) - int(stand_bbox[1]))
-            # Upper-Third-Geometrie: Kopfspitze bei 25%, Huefte bei 75% -> Ganzkoerper ~ 1.00 * out_h
-            scale = min(6.50, float(out_h) / float(stand_h))
+            # Upper-Third-Sweetspot: Stand-Hoehe ~ 0.87 * out_h (seitlich Luft fuer Arme/Ellbogen)
+            scale = min(7.50, (0.87 * float(out_h)) / float(stand_h))
         else:
             max_scale = 5.40 if is_portrait else 3.40
             scale = min(max_scale, desired_h / float(crop_h))
@@ -297,11 +297,11 @@ def compute_closeup_crop_and_placement(
     overlay_x = int((out_w - scaled_w) / 2)
     if is_portrait:
         if not is_native_closeup and stand_bbox is not None:
-            # Stand-Phase: Haarspitze auf 25% Frame-Hoehe; Fuesse duerfen bis ~1.25*out_h unten rausragen
+            # Stand-Phase: Haarspitze auf 21% Frame-Hoehe (Brust/Wappen komplett ueber Lower-Third < 66%, Fuesse ~1.08*out_h)
             stand_head_in_crop = float(stand_bbox[1]) - float(crop_y0)
-            target_overlay_y = int(round(out_h * 0.25 - stand_head_in_crop * scale))
-            apex_in_crop = float(by0) - float(crop_y0)
-            min_overlay_y = int(round(out_h * 0.135 - apex_in_crop * scale))
+            target_overlay_y = int(round(out_h * 0.21 - stand_head_in_crop * scale))
+            guard_in_crop = (float(by0) - float(crop_y0)) if is_jump_act else stand_head_in_crop
+            min_overlay_y = int(round(out_h * 0.13 - guard_in_crop * scale))
             overlay_y = max(min_overlay_y, target_overlay_y)
         else:
             anchor_bottom_y = int(out_h * 0.80)

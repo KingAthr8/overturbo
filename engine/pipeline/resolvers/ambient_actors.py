@@ -580,6 +580,8 @@ class _BehaviourTrack:
         if total - self.t > 0.05:
             if action_id == "raise_arms":
                 self._append("raise_arms", total - self.t, self.view, loop=False, start_frame=28)
+            elif action_id == "celebrate":
+                self._append("celebrate", total - self.t, self.view, loop=True)
             elif action_id == "idle":
                 self.hold_until(total, look_target)
             else:
@@ -1649,8 +1651,8 @@ def inject_ambient_actors(
             shift = slot.get("shift_vector_m", {"dx": -3.5, "dy": 0.0})
             run_depth = _hash_jitter(seed + "#pen_depth", 2.8, 3.8)
             tgt = (p["pos_l"][0] + direction * run_depth, p["pos_l"][1] * 0.85 + float(shift.get("dy", 0.0)) * 0.3)
-            trk.run_to(t_react, tgt, track_speed, t_latest_end=min(t_goal + 0.35, total_duration - 1.2))
-            trk.hold_until(min(t_goal + 0.3, total_duration), look_target=flight_look)
+            trk.run_to(t_react, tgt, track_speed, t_latest_end=min(t_goal + 0.25, total_duration - 1.2))
+            trk.running = False
         elif is_counter_scene and min(t_goal, total_duration) >= 0.45:
             # Paket H2.6 Konter-Modus:
             # - Die 1-2 ballnächsten Verteidiger nutzen aktives `jockey_defend` mit Blick zum Ball/Schützen
@@ -1902,20 +1904,20 @@ def inject_ambient_actors(
             t_react_goal = round(max(trk.t, min(total_duration - 0.4, t_goal + _hash_jitter(seed + "#goal", 0.22, 0.85))), 3)
         react_look = celeb_l or goal_center_l
         if is_penalty_scene:
-            # Spezifisches Penalty-Outcome:
-            # Bei Tor: Angreifer jubeln (raise_arms), Verteidiger trauern (disappointed)
-            # Bei Fehlschuss / Gehalten: Verteidiger jubeln / Erleichterung (raise_arms), Angreifer trauern (disappointed)
+            # Spezifisches Penalty-Outcome (kein 0.93s run_to_idle-Einfrieren auf Zwischenframe!):
+            # Nach kurzem Nachlaufen direkt sauber in geloopte End-Pose (celebrate / idle).
+            trk.running = False
             t_react_outcome = round(max(trk.t, min(total_duration - 0.35, t_goal + _hash_jitter(seed + "#pen_out", 0.12, 0.45))), 3)
             if is_goal:
                 if role == "attacker":
-                    trk.finish("raise_arms", t_react_outcome, total_duration, look_target=react_look)
+                    trk.finish("celebrate", t_react_outcome, total_duration, look_target=react_look)
                 else:
-                    trk.finish("disappointed", t_react_outcome, total_duration, look_target=goal_center_l)
+                    trk.finish("idle", t_react_outcome, total_duration, look_target=goal_center_l)
             else:
                 if role == "defender":
-                    trk.finish("raise_arms", t_react_outcome, total_duration, look_target=goal_center_l)
+                    trk.finish("celebrate", t_react_outcome, total_duration, look_target=goal_center_l)
                 else:
-                    trk.finish("disappointed", t_react_outcome, total_duration, look_target=goal_center_l)
+                    trk.finish("idle", t_react_outcome, total_duration, look_target=goal_center_l)
         elif is_goal and role == "attacker":
             trk.finish("raise_arms", t_react_goal, total_duration, look_target=react_look)
         elif is_goal:

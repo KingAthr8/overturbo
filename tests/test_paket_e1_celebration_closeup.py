@@ -77,11 +77,23 @@ def test_closeup_upper_third_stand_head_top_geometry():
     )
     scale = f["scaled_h"] / float(f["crop_h"])
     stand_head_top_y = f["overlay_y"] + (stand_bb[1] - f["crop_y"]) * scale
-    apex_top_y = f["overlay_y"] + (union_bb[1] - f["crop_y"]) * scale
-    assert 0.20 * out_h <= stand_head_top_y <= 0.30 * out_h, (
-        f"Expected stand head_top_y in [20%, 30%] of frame_h, got {stand_head_top_y / out_h:.3f}"
+    scaled_stand_h = (stand_bb[3] - stand_bb[1]) * scale
+    assert 0.18 * out_h <= stand_head_top_y <= 0.23 * out_h, (
+        f"Expected stand head_top_y in [18%, 23%] of frame_h, got {stand_head_top_y / out_h:.3f}"
     )
-    assert apex_top_y >= 0.135 * out_h - 2.0
+    assert 0.84 * out_h <= scaled_stand_h <= 0.90 * out_h, (
+        f"Expected scaled stand height in [84%, 90%] of frame_h, got {scaled_stand_h / out_h:.3f}"
+    )
+
+    # Jump celebration still respects top guardrail (>= 13% below scorebug)
+    jump_union_bb = (338, 266, 687, 763)
+    jump_stand_bb = (410, 347, 610, 760)
+    fj = compute_closeup_crop_and_placement(
+        1024, 1080, jump_union_bb, out_w, out_h, is_native_closeup=False, action_id="silly_jump_celebrate", stand_bbox=jump_stand_bb
+    )
+    scale_j = fj["scaled_h"] / float(fj["crop_h"])
+    jump_apex_top_y = fj["overlay_y"] + (jump_union_bb[1] - fj["crop_y"]) * scale_j
+    assert jump_apex_top_y >= 0.13 * out_h - 2.0
 
 
 def test_closeup_bg_custom_slot_priority_and_bokeh_fallback_dimensions(tmp_path):

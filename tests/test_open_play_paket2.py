@@ -239,3 +239,45 @@ def test_worker_composite_places_ball_shadow_before_players(tmp_path):
     player_pos = fc.find("[tmp_0_0]")
     assert bsh_pos != -1, f"Expected pre-player ball shadow [tmp_bsh_*] in filter_complex: {fc}"
     assert bsh_pos < player_pos, "Ball shadow must be overlaid strictly before player sprites!"
+
+
+def test_penalty_act3_ambient_players_end_in_looped_pose_after_goal():
+    ev = {
+        "fixture_id": 9806,
+        "home_team": "borussia_dortmund",
+        "away_team": "werder_bremen",
+        "attacking_team": "werder_bremen",
+        "score_home": 1,
+        "score_away": 1,
+        "minute": "72",
+        "event_type": "penalty",
+        "outcome": "goal",
+        "ticker_text": "Elfmeter fuer Werder, Fuellkrug verwandelt eiskalt!",
+        "shooter_id": "fullkrug",
+        "goalkeeper_id": "kobel",
+        "target": "goal_left_down",
+    }
+    pb = convert_match_event_to_playbook(MatchEventPayload(**ev))
+    tl12, tl3, meta = build_deadball_3act_timelines(pb, base_out_name="test_p2d_pen", eff_face_mode="stylized")
+
+    t_goal_rel = float((tl3.get("goal_event") or {}).get("t_goal") or meta.get("t_goal_act3") or 0.85)
+    t_check = min(float(tl3.get("duration_sec", 2.2)) - 0.05, t_goal_rel + 0.8)
+    ambients = [e for e in tl3["entities"] if str(e.get("entity_id", "")).startswith("player_ambient_")]
+    assert len(ambients) >= 2
+    for ent in ambients:
+        active_act = None
+        for act in ent.get("actions", []):
+            ts = float(act.get("t_start", 0.0))
+            te = ts + float(act.get("duration_sec", 0.0))
+            if ts - 1e-3 <= t_check <= te + 1e-3:
+                active_act = act
+                break
+        if active_act is None and ent.get("actions"):
+            active_act = ent["actions"][-1]
+        assert active_act is not None
+        assert active_act["action_id"] in ("celebrate", "idle"), (
+            f"{ent['entity_id']} stuck in {active_act['action_id']} at t={t_check:.2f}s"
+        )
+        assert active_act.get("loop_allowed") is True, (
+            f"{ent['entity_id']} end action {active_act['action_id']} must be looped"
+        )
