@@ -2137,7 +2137,37 @@ def resolve_goalkeeper(
                      {"t": _jump_dur,                       "x": -10.0, "y": _route_y}
                  ]}
             ]
+        elif is_goal_scored:
+            # Zentral hohe Tore (middle_high / top_center / goal_middle_high):
+            # Kein vorgelagerter gk_jump_short (verhindert Griff in den Ball + Snap beim
+            # Wechsel auf stehendes gk_falling). Stattdessen direkter Übergang gk_idle -> gk_falling
+            # synchron auf den Torlinien-Durchgang (t_goal) + Keeper Freeze Rule am Ende.
+            t_fall_start = round(max(0.0, min(t_goal, max(t_kick + 0.05, t_goal - 0.18))), 3)
+            _fall_route_end = round(16.0 / 30.0, 3)  # Frame 26 of gk_falling (which starts at 10)
+            _freeze_dur = round(max(0.1, total_duration - t_fall_start - _fall_dur), 2)
+            gk_actions_mh = []
+            if t_fall_start > 0.01:
+                gk_actions_mh.append(
+                    {"action_id": "gk_idle", "duration_sec": t_fall_start, "loop_allowed": True,
+                     "start_frame": 0,
+                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_fall_start, "x": 0.0, "y": 0.0}]}
+                )
+            gk_actions_mh.append(
+                {"action_id": _fall_action, "duration_sec": _fall_dur, "loop_allowed": False,
+                 "routes": [
+                     {"t": 0.0, "x": 0.0, "y": 0.0},
+                     {"t": _fall_route_end, "x": 0.0, "y": _route_y},
+                     {"t": _fall_dur, "x": 0.0, "y": _route_y}
+                 ]}
+            )
+            if _freeze_dur > 0.05:
+                gk_actions_mh.append(
+                    {"action_id": _fall_action, "duration_sec": _freeze_dur, "loop_allowed": False,
+                     "freeze": True, "freeze_frame": 69, "start_frame": 69,
+                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _freeze_dur, "x": 0.0, "y": 0.0}]}
+                )
         else:
+            # Gehaltene hohe zentrale Schüsse (is_goal=False, Parade): gk_jump_short_r bleibt aktiv
             _jump_dur = round(max(0.2, t_goal - t_kick), 3)
             _land_dur_actual = _land_dur
             _idle_dur = round(max(0.1, total_duration - t_kick - _jump_dur - _fall_dur - _land_dur), 2)
@@ -2205,7 +2235,10 @@ def resolve_goalkeeper(
             "roll_target_x": (gk_base_x + _mid_x_offset) if _is_side_mh else (GK_CENTER_X + _mid_x_offset),
             "roll_target_y": gk_base_y if _is_side_mh else float(_bimp.get("center", {}).get("roll_target", {}).get("y", 767.9)),
         }
-        print(f"[GK_MIDDLE_HIGH] short_r jump +{_mid_x_offset}px, contact at t={t_goal:.2f}", flush=True)
+        if is_goal_scored and not is_catch:
+            print(f"[GK_MIDDLE_HIGH] direct gk_falling at t={t_fall_start:.2f} (t_goal={t_goal:.2f})", flush=True)
+        else:
+            print(f"[GK_MIDDLE_HIGH] short_r jump +{_mid_x_offset}px, contact at t={t_goal:.2f}", flush=True)
         return gk_entity, ball_impact
 
     import math
