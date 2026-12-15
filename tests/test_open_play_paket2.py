@@ -63,14 +63,32 @@ def test_header_cross_parabola_from_ground_and_no_empty_segments():
     pb = convert_match_event_to_playbook(MatchEventPayload(**_make_freiburg_header_event()))
     tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_p2_header", eff_face_mode="stylized")
 
-    # Act 1+2 (side_view): Cross starts near turf (z ~ 0.1m), arcs high, lands at head
+    # Act 1+2 (side_view): Cross flight (non-resting segment) <= 0.90s (~0.78s), arcs high, lands at head
     ball12 = next(p for p in tl12["props"] if p.get("prop_id") == "ball_standard")
-    cross_pos = ball12["mode_timeline"][0]["anim"]["pos"]
+    cross_seg12 = next(
+        s for s in ball12["mode_timeline"]
+        if abs(s["anim"]["pos"][-1]["x"] - s["anim"]["pos"][0]["x"]) > 20.0
+    )
+    cross_dur12 = float(cross_seg12["t_end"]) - float(cross_seg12["t_start"])
+    assert 0.50 <= cross_dur12 <= 0.90, f"Cross flight must be crisp (<= 0.90s), got {cross_dur12:.3f}s"
+    cross_pos = cross_seg12["anim"]["pos"]
     assert len(cross_pos) >= 10
     start_lift = cross_pos[0]["ground_y"] - cross_pos[0]["y"]
     mid_lift = cross_pos[len(cross_pos) // 2]["ground_y"] - cross_pos[len(cross_pos) // 2]["y"]
     assert 0.0 <= start_lift <= 20.0, f"Cross should start near ground, got lift={start_lift}"
     assert mid_lift > 100.0, f"Cross should reach high parabolic apex, got mid_lift={mid_lift}"
+
+    # Act 3 (front_view replay): Cross whips in from outer edge (< 220px or > frame_w - 220px)
+    ball3 = next(p for p in tl3["props"] if p.get("prop_id") == "ball_standard")
+    cross_seg3 = next(
+        s for s in ball3["mode_timeline"]
+        if abs(s["anim"]["pos"][-1]["x"] - s["anim"]["pos"][0]["x"]) > 50.0
+    )
+    frame_w = float((tl3.get("render") or {}).get("width", 2560) or 2560)
+    x_start3 = float(cross_seg3["anim"]["pos"][0]["x"])
+    assert x_start3 < 220.0 or x_start3 > (frame_w - 220.0), (
+        f"Expected Act-3 cross origin near frame edge, got x_start={x_start3:.1f} (w={frame_w})"
+    )
 
     # All ball segments in Act 1+2 and Act 3 must be non-empty and carry ground_y
     for act_name, tl in [("act12", tl12), ("act3", tl3)]:
@@ -103,6 +121,18 @@ def test_ground_pass_ease_out_deceleration_and_continuity():
     v_start = (p_pos[1]["x"] - p_pos[0]["x"]) / max(1e-4, p_pos[1]["t"] - p_pos[0]["t"])
     v_end = (p_pos[-1]["x"] - p_pos[-2]["x"]) / max(1e-4, p_pos[-1]["t"] - p_pos[-2]["t"])
     assert v_start > 1.35 * v_end, f"Expected Ease-Out v_start ({v_start:.1f}) > 1.35 * v_end ({v_end:.1f})"
+
+    # Pass flight tightened (<= 1.10s) and ball clearly ahead of passer 0.25s after kick
+    pass_dur = float(pass_seg["t_end"]) - float(pass_seg["t_start"])
+    assert pass_dur <= 1.10, f"Expected crisp counter pass <= 1.10s, got {pass_dur:.3f}s"
+    t_rel_check = min(0.25, pass_dur * 0.5)
+    ball_x_025 = next(
+        k["x"] for k in p_pos if float(k["t"]) >= t_rel_check - 1e-4
+    )
+    passer_x_end = float(pass_seg["anim"]["pos"][0]["x"])
+    assert ball_x_025 > passer_x_end + 80.0, (
+        f"Ball must surge ahead of passer after 0.25s: ball_x={ball_x_025:.1f}, passer_x={passer_x_end:.1f}"
+    )
 
     # Every segment carries ground_y
     for tl in (tl12, tl3):

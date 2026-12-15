@@ -274,7 +274,10 @@ def build_deadball_3act_timelines(
 
     t_trim_start = round(max(0.0, t_goal_full - pre_goal_sec), 3)
     if t_kick_full is not None and float(t_kick_full) > 0.0:
-        _lead_in = 0.45 if pb_type == "open_play" else 0.35
+        _is_header_pb = "kopfball" in str((tl_gr_full.get("goal_event") or {}).get("finish_label", "")).lower() or any(
+            "header" in str(_s.get("finish_type", "")).lower() for _s in (pb_gr.get("steps") or []) if isinstance(_s, dict)
+        )
+        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else 0.35
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
     _eff_post = max(float(post_goal_sec), 0.90) if pb_type == "open_play" else float(post_goal_sec)
     t_trim_end = round(min(full_dur, t_goal_full + _eff_post), 3)

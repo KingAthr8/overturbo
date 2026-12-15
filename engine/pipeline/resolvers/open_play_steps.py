@@ -1450,7 +1450,8 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             post_flight_contact = finish_contact_sec if direct_finish_step else 0.0
             min_flight_runner = round(needed_rec_time - pre_kick_rec_avail + post_flight_contact, 3)
             if min_flight_runner > flight_dur:
-                flight_dur = max(flight_dur, min(2.5, min_flight_runner))
+                max_cap = 1.05 if style in ("through_ball", "flat", "square_pass", "cutback") else 2.5
+                flight_dur = max(flight_dur, min(max_cap, min_flight_runner))
 
     t_arrive = round(t_kick + flight_dur, 3)
     t_finish_start = round(t_arrive - finish_contact_sec, 3) if (direct_finish_step or is_aerial_handoff) else t_arrive
@@ -2310,9 +2311,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             or "scissor" in str(f_action).lower()
         )
         if is_aerial_windup and (windup_dur >= 0.08 or getattr(state, "aerial_cross_start_t", None) is not None):
-            cross_t_start = float(getattr(state, "aerial_cross_start_t", None) if getattr(state, "aerial_cross_start_t", None) is not None else t_start)
+            raw_cross_t_start = float(getattr(state, "aerial_cross_start_t", None) if getattr(state, "aerial_cross_start_t", None) is not None else t_start)
             state.aerial_cross_start_t = None
-            cross_dur = max(0.08, t_kick - cross_t_start)
+            cross_dur = round(min(0.78, max(0.08, t_kick - raw_cross_t_start)), 4)
+            cross_t_start = round(t_kick - cross_dur, 4)
             # Echte Flanken-/Pass-Flugbahn vom Außenflügel (Boden z=0.1m -> Apex ~2.85m -> Kopfball):
             _slx_w, _sly_w = (0.0, 0.0)
             _wing_lx, _wing_ly = (0.0, 0.0)
@@ -2323,20 +2325,27 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                     _slx_w, _sly_w = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
                     _dir_w = 1.0 if (not ctx.is_front and ctx.is_away_goal) else -1.0
                     _wing_lx = _slx_w - _dir_w * 4.2
-                    _wing_ly = -18.5 if _sly_w >= 0.0 else 18.5
+                    _wing_ly = -28.0 if _sly_w >= 0.0 else 28.0
                     _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_wing_lx, _wing_ly)
                     if ctx.is_front:
-                        _lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
-                        _rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
-                        _gmid_x = (float(_lp.get("x", 1090.5)) + float(_rp.get("x", 1468.0))) / 2.0 if ("x" in _lp and "x" in _rp) else 1280.0
-                        if abs(_cross_sx - _gmid_x) < 220.0:
-                            _wing_ly = -22.5 if _wing_ly < 0.0 else 22.5
+                        _frame_w = float(getattr(ctx.pitch, "width", 2560) or 2560)
+                        if 180.0 <= _cross_sx <= (_frame_w - 180.0):
+                            _wing_ly = -33.5 if _wing_ly < 0.0 else 33.5
                             _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_wing_lx, _wing_ly)
                 except Exception:
                     _has_world = False
             if not _has_world:
                 _cross_sx = float(shot_pos[0]) - (220.0 if ctx.is_away_goal else -220.0)
                 _cross_sy = float(shot_pos[1]) - 60.0
+            if cross_t_start > raw_cross_t_start + 0.01:
+                _b_sc_wing = round(get_step_ball_scale(_cross_sy, ctx), 4)
+                _pre_pos = [
+                    {"t": round(raw_cross_t_start, 4), "x": round(float(_cross_sx), 2), "y": round(float(_cross_sy), 2), "ground_y": round(float(_cross_sy), 2)},
+                    {"t": cross_t_start, "x": round(float(_cross_sx), 2), "y": round(float(_cross_sy), 2), "ground_y": round(float(_cross_sy), 2)},
+                ]
+                _pre_sc = [{"t": round(raw_cross_t_start, 4), "s": _b_sc_wing}, {"t": cross_t_start, "s": _b_sc_wing}]
+                _pre_rot = [{"t": round(raw_cross_t_start, 4), "r": 0.0}, {"t": cross_t_start, "r": 0.0}]
+                state.add_ball_segment(raw_cross_t_start, cross_t_start, _pre_pos, _pre_sc, _pre_rot)
             n_roll = max(10, int(round(cross_dur * 30.0)))
             head_lift_px = max(45.0, float(shot_pos[1]) - float(ball_sy))
             z_start_m = 0.10
