@@ -337,6 +337,57 @@ def find_prebaked_club_stadium_asset(
     return None
 
 
+def _draw_front_goalline_ad_boards(
+    canvas_rgba: Image.Image,
+    prim_rgb: Tuple[int, int, int],
+    club_slug: str,
+) -> Image.Image:
+    """Bemalt die beiden vorderen Werbebanden links und rechts vom Tor in `front_view` dunkel (#14181F) mit Club-Akzent."""
+    from PIL import ImageDraw, ImageFont
+
+    w_px, h_px = canvas_rgba.size
+    out = canvas_rgba.copy()
+    draw = ImageDraw.Draw(out)
+
+    y0 = int(round(647 * h_px / 1440.0))
+    y1 = int(round(684 * h_px / 1440.0))
+    boards = (
+        (int(round(239 * w_px / 2560.0)), int(round(1013 * w_px / 2560.0))),
+        (int(round(1528 * w_px / 2560.0)), int(round(2303 * w_px / 2560.0))),
+    )
+    pr, pg, pb = prim_rgb
+    line_h = max(2, int(round(2 * h_px / 1440.0)))
+
+    font = None
+    f_sz = max(12, int(round(20 * h_px / 1440.0)))
+    for fp in (Path("assets/fonts/bahnschrift.ttf"), Path("C:/overturbo/assets/fonts/bahnschrift.ttf")):
+        if fp.is_file():
+            try:
+                font = ImageFont.truetype(str(fp), f_sz)
+                break
+            except Exception:
+                pass
+    if font is None:
+        font = ImageFont.load_default()
+
+    club_lbl = str(club_slug or "BUNDESLIGA").replace("_", " ").upper()
+    label = f"OVERTURBO  •  {club_lbl}"
+    cy = (y0 + y1) // 2
+
+    for bx0, bx1 in boards:
+        # Immer dunkler Anthrazit-Grund (#14181F) fuer 100% Kontrast (auch bei BVB-Gelb!)
+        draw.rectangle([bx0, y0, bx1, y1], fill=(20, 24, 31, 255))
+        draw.rectangle([bx0, y0, bx1, y0 + line_h], fill=(pr, pg, pb, 255))
+        draw.rectangle([bx0, y1 - line_h, bx1, y1], fill=(pr, pg, pb, 255))
+        # Modul-Trenner & Text zentriert
+        mid_x = (bx0 + bx1) // 2
+        draw.line([(mid_x, y0 + line_h), (mid_x, y1 - line_h)], fill=(36, 42, 54, 255), width=2)
+        draw.text(((bx0 + mid_x) // 2, cy), label, fill=(242, 245, 248, 245), font=font, anchor="mm")
+        draw.text(((mid_x + bx1) // 2, cy), label, fill=(242, 245, 248, 245), font=font, anchor="mm")
+
+    return out
+
+
 def _apply_led_boards_np(
     skinned_rgba: np.ndarray,
     led_rgba: Optional[np.ndarray],
@@ -355,9 +406,9 @@ def _apply_led_boards_np(
     ys, xs = np.where(a > 0.25)
     out = skinned_rgba.copy()
 
-    # Dunkles LED-Panel-Overlay mit leichtem Modul-Raster & Club-Akzentstreifen
+    # Dunkles LED-Panel-Overlay (#14181F) mit Modul-Raster & feinen Club-Akzentlinien (immer dunkel!)
     from PIL import ImageDraw
-    led_overlay = Image.new("RGBA", (w_px, h_px), (12, 16, 26, 255))
+    led_overlay = Image.new("RGBA", (w_px, h_px), (20, 24, 31, 255))
     draw = ImageDraw.Draw(led_overlay)
     pr, pg, pb = prim_rgb
     sr, sg, sb = sec_rgb
@@ -443,7 +494,7 @@ def get_or_build_stadium_master_plate(
                 "club": club_slug,
                 "primary": rgb_to_hex(prim_rgb),
                 "secondary": rgb_to_hex(sec_rgb),
-                "mode": "3d_tribune_v2",
+                "mode": "3d_tribune_v3",
             },
         )
         plate_path = cache_dir / f"{safe_view}_{club_slug}_{int(w)}x{int(h)}_{plate_hash}.png"
@@ -465,6 +516,8 @@ def get_or_build_stadium_master_plate(
                 if layer_rgba.size != (int(w), int(h)):
                     layer_rgba = layer_rgba.resize((int(w), int(h)), resample_mode)
             canvas_rgba = Image.alpha_composite(canvas_rgba, layer_rgba)
+        if "front" in safe_view:
+            canvas_rgba = _draw_front_goalline_ad_boards(canvas_rgba, prim_rgb, club_slug)
     else:
         plate_hash = compute_stadium_plate_hash(bg_files, w, h)
         if home_club:
@@ -547,7 +600,7 @@ def get_or_build_stadium_crowd_loop_mp4(
             "secondary": rgb_to_hex(sec_rgb),
             "fps": fps_int,
             "frames": num_frames,
-            "mode": "stadium_loop4s_v1",
+            "mode": "stadium_loop4s_v2",
         },
     )
 
@@ -574,6 +627,8 @@ def get_or_build_stadium_crowd_loop_mp4(
     master_canvas = Image.new("RGBA", (w_even, h_even), (0, 0, 0, 255))
     master_canvas = Image.alpha_composite(master_canvas, Image.fromarray(skinned_rgba, mode="RGBA"))
     master_canvas = Image.alpha_composite(master_canvas, pitch_canvas)
+    if "front" in safe_view:
+        master_canvas = _draw_front_goalline_ad_boards(master_canvas, prim_rgb, club_slug)
     static_master_rgb = np.array(master_canvas.convert("RGB"), dtype=np.uint8)
 
     crowd_a = (_load_resized_rgba_np(mask_crowd_p, w_even, h_even)[..., 3].astype(np.float32) / 255.0) if mask_crowd_p.is_file() else np.zeros((h_even, w_even), dtype=np.float32)
@@ -607,7 +662,8 @@ def get_or_build_stadium_crowd_loop_mp4(
 
     prim_vec = np.array(prim_rgb, dtype=np.float32)
     sec_vec = np.array(sec_rgb, dtype=np.float32)
-    led_accent = 0.35 * prim_vec + 0.65 * sec_vec
+    # Kontrast-Fix (auch fuer BVB-Gelb): LED-Bande im Hintergrund bleibt immer dunkel (#14181F)
+    led_accent = np.array([20.0, 24.0, 31.0], dtype=np.float32) * 0.72 + prim_vec * 0.28
 
     _, enc_args = get_optimal_encoder_args(ffmpeg_cmd, job or {}, paths or {})
     tmp_mp4 = cache_dir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:8]}_{loop_path.name}"

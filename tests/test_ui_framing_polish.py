@@ -284,3 +284,56 @@ def test_unique_jersey_numbers_across_all_16_local_clubs_and_gk_clash_guard():
     sc_tsg = build_lineup_commentary_script("tsg_hoffenheim", tsg_sq, is_home=False, project_root=ROOT)
     assert "Zaufal" in sc_tsg["beats"]["defense"]
     assert resolve_tv_surname("coufal", ROOT) == "COUFAL"
+
+
+def test_front_view_goalline_ad_boards_dark_and_hoffenheim_lineup_numbers_unique(tmp_path):
+    import json
+    import re
+    import numpy as np
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.worker_composite_layers import get_or_build_stadium_master_plate
+
+    # 1. Pixel-Assertion auf echter gerenderter front_view-Plate (auch für helles BVB-Gelb dunkel!)
+    bg_dir = ROOT / "assets" / "backgrounds" / "front_view"
+    plate_p = get_or_build_stadium_master_plate(
+        "front_view",
+        [bg_dir / "1.png", bg_dir / "2.png", bg_dir / "3.png"],
+        2560,
+        1440,
+        tmp_path / "plates",
+        stadium_layers_dir=bg_dir / "stadium_layers",
+        home_club="borussia_dortmund",
+    )
+    arr = np.array(Image.open(plate_p).convert("RGB"))
+    # Linke & Rechte vordere Werbebande: Median-Farbe dunkel (#14181F), kein blankes Hellgrau (>150)
+    for x0, x1 in ((242, 1010), (1532, 2300)):
+        med = np.median(arr[651:680, x0:x1], axis=(0, 1))
+        assert med[0] < 40 and med[1] < 40 and med[2] < 45, f"Bande [{x0}..{x1}] noch zu hell: {med}"
+    # Weißer Schriftzug ist ebenfalls vorhanden
+    assert np.any((arr[654:676, 250:1000, 0] > 235) & (arr[654:676, 250:1000, 2] > 235))
+
+    # 2. Hoffenheim liefert über lineup_timeline.py exakt 11 eindeutige Nummern (Machida #28, Burger #18)
+    tsg_sq = json.loads((ROOT / "config" / "clubs" / "tsg_hoffenheim.json").read_text(encoding="utf-8-sig"))["squad"]
+    cast_tsg = {
+        "home_team": {"gk": tsg_sq["gk"], "players": tsg_sq["defense"] + tsg_sq["midfield"] + tsg_sq["attack"], "formation": tsg_sq["formation"]},
+        "away_team": {"gk": tsg_sq["gk"], "players": tsg_sq["defense"] + tsg_sq["midfield"] + tsg_sq["attack"], "formation": tsg_sq["formation"]},
+    }
+    tl = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "front_view:away",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "koeln",
+        "away_team": "tsg_hoffenheim",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": {"view1_sec": 13.0, "view2_sec": 3.5},
+        "cast": cast_tsg,
+    })
+    badges = [b for b in tl["render"]["badge_layers"] if str(b.get("name", "")).startswith("badge_")]
+    assert len(badges) == 11
+    nums = [int(re.search(r"_(\d+)_v2\.png$", b["png"]).group(1)) for b in badges]
+    assert len(nums) == len(set(nums))
+    assert any("machida_28_v2.png" in b["png"] for b in badges)
+    assert any("burger_18_v2.png" in b["png"] for b in badges)
