@@ -86,13 +86,13 @@ def _resolve_gk_club_and_kit(
         gk_cfg = load_player_config(gk_id) or {}
 
     if def_club and def_club == home_club:
-        gk_kit_id = pb_get("home_gk_kit", "") or pb_get("gk_kit", "") or "gk"
+        gk_kit_id = pb_get("home_gk_kit", "") or pb_get("gk_kit", "") or "gk_home"
     else:
-        gk_kit_id = pb_get("away_gk_kit", "") or pb_get("gk_kit", "") or "gk_away"
+        gk_kit_id = pb_get("away_gk_kit", "") or pb_get("gk_kit", "") or "gk_home"
 
     root_val = (bg_ctx or {}).get("paths_cfg", {}).get("project_root")
     project_root = Path(root_val) if root_val else Path(__file__).resolve().parents[3]
-    act_dir = project_root / "assets" / "actions"
+    act_dirs = [project_root / "assets" / "actions_stylized", project_root / "assets" / "actions"]
 
     club_candidates = []
     for c in (def_club, gk_cfg.get("club_id", "")):
@@ -100,19 +100,20 @@ def _resolve_gk_club_and_kit(
             club_candidates.append(c)
 
     kit_candidates = []
-    for k in (gk_kit_id, "gk_away", "gk_home", "gk"):
+    for k in (gk_kit_id, "gk_home", "gk_away", "gk"):
         if k and k not in kit_candidates:
             kit_candidates.append(k)
 
     def _has_rendered_actions(path: Path) -> bool:
         return path.exists() and sum(1 for d in path.iterdir() if d.is_dir()) >= 5
 
-    for c in club_candidates:
-        for k in kit_candidates:
-            if _has_rendered_actions(act_dir / c / k / gk_id):
-                return gk_id, c, k, gk_cfg
-        if _has_rendered_actions(act_dir / c / gk_id):
-            return gk_id, c, gk_kit_id, gk_cfg
+    for act_dir in act_dirs:
+        for c in club_candidates:
+            for k in kit_candidates:
+                if _has_rendered_actions(act_dir / c / k / gk_id):
+                    return gk_id, c, k, gk_cfg
+            if _has_rendered_actions(act_dir / c / gk_id):
+                return gk_id, c, gk_kit_id, gk_cfg
 
     if def_club:
         for k in kit_candidates:

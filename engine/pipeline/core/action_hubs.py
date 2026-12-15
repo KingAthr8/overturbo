@@ -234,8 +234,20 @@ def insert_hub_bridges_into_timeline(tl: Dict[str, Any]) -> Dict[str, Any]:
         if ent.get("entity_type") != "player":
             continue
         eid = str(ent.get("entity_id") or "")
-        is_gk = (eid == "player_gk" or ent.get("role") in ("gk", "keeper", "goalkeeper"))
         actions = ent.get("actions")
+        kit_l = str(ent.get("kit_id") or "").lower()
+        role_l = str(ent.get("role") or "").lower()
+        has_gk_act = isinstance(actions, list) and any(
+            str(a.get("action_id") or "").lower().startswith("gk_")
+            for a in actions
+            if isinstance(a, dict)
+        )
+        is_gk = (
+            eid == "player_gk"
+            or role_l in ("gk", "keeper", "goalkeeper")
+            or kit_l.startswith("gk")
+            or has_gk_act
+        )
         if isinstance(actions, list) and len(actions) >= 2:
             ent["actions"] = insert_hub_bridges_into_actions(
                 actions,

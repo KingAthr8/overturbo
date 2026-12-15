@@ -1162,3 +1162,27 @@ def test_goal_relative_ssot_front_and_side_broadcast_highlight_and_closeup_no_fr
     tl_tracks = generate_timeline_from_playbook(pb_tracks)
     assert tl_tracks["goal_event"]["is_goal"] is True
     assert float(tl_tracks["goal_event"]["distance_m"]) < 20.0
+
+    # 5. Goalkeeper guard: insert_hub_bridges_into_timeline must NEVER add bind_run_to_idle to a GK
+    from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
+    gk_tl = {
+        "entities": [
+            {
+                "entity_id": "player_fernandes",
+                "entity_type": "player",
+                "player_id": "fernandes",
+                "role": "support",
+                "kit_id": "gk_home",
+                "view": "CAM_side_right",
+                "actions": [
+                    {"action_id": "fast_run", "duration_sec": 1.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.0, "x": 50.0, "y": 0.0}]},
+                    {"action_id": "idle", "duration_sec": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 0.0, "y": 0.0}]},
+                ],
+            }
+        ]
+    }
+    insert_hub_bridges_into_timeline(gk_tl)
+    gk_act_ids = [a["action_id"] for a in gk_tl["entities"][0]["actions"]]
+    assert "bind_run_to_idle" not in gk_act_ids and "bind_idle_to_run" not in gk_act_ids, (
+        f"Goalkeeper must never receive field-player hub bridges: {gk_act_ids}"
+    )
