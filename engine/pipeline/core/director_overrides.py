@@ -16,7 +16,7 @@ from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to
 
 TARGET_GRID_MAP: Dict[str, Tuple[str, float, float]] = {
     "top_left": ("goal_left_corner", 22.0, 2.05),
-    "top_center": ("goal_middle_high", 50.0, 2.05),
+    "top_center": ("goal_middle_high", 50.0, 1.88),
     "top_right": ("goal_right_corner", 78.0, 2.05),
     "bottom_left": ("goal_left_down", 22.0, 0.55),
     "bottom_center": ("goal_middle", 50.0, 0.55),

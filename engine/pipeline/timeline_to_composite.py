@@ -487,7 +487,7 @@ def _build_goal_and_net_layers(
         goal_path = assets_root / "backgrounds" / "front_view" / "goal.png"
         wobble_root = assets_root / "backgrounds" / "front_view" / "net_wobble"
         z_net = 1750.0
-        z_goal = 1800.0
+        z_goal = 1950.0
         goal_frame_name = f"bg_goal_frame_{bg_view}"
         if not (net_path.exists() and goal_path.exists()):
             old_layer = _build_goal_mask_layer(bg_view, assets_root, duration_sec)

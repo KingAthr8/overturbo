@@ -10,8 +10,11 @@ if str(ROOT / "engine") not in sys.path:
     sys.path.insert(0, str(ROOT / "engine"))
 
 from api.routes_live_watcher import (
+    InboxImportJsonRequest,
     InboxRenderRequest,
+    get_live_watcher_status,
     get_matchday_ssot,
+    import_live_watcher_inbox_json,
     override_inbox_item,
     render_inbox_item,
     save_matchday_ssot_endpoint,
@@ -323,3 +326,124 @@ def test_core15_cache_guard_clamps_uncached_players_and_lists_cached_clubs():
     assert "katic" in sanitized
     assert "unknown_1" not in sanitized
     assert all((p in s04_pool["field"] or p in s04_pool["gk"]) for p in sanitized)
+
+
+def test_live_inbox_persistence_reload_and_st13_import(tmp_path):
+    inbox_file = tmp_path / "live_watcher_inbox.json"
+    sample_json = tmp_path / "matchday_goals.json"
+    sample_json.write_text(
+        json.dumps(
+            {
+                "goals": [
+                    {
+                        "goal_nr": 1,
+                        "fixture_id": 19735084,
+                        "home_team": "Hamburger SV",
+                        "away_team": "FC Schalke 04",
+                        "minute": "10",
+                        "scorer_name": "Kenan Karaman",
+                        "assister_name": "Nikola Katic",
+                        "scoring_team_name": "FC Schalke 04",
+                        "score_before": "0:0",
+                        "score_after": "0:1",
+                        "commentary": "Goal! Hamburger SV 0, FC Schalke 04 1. Kenan Karaman (FC Schalke 04) shot to the high centre of the goal. Assisted by Nikola Katic.",
+                        "inbox_draft": {
+                            "event_payload": {
+                                "event_type": "open_play",
+                                "play_pattern": "regular_play",
+                                "home_team": "hamburger_sv",
+                                "away_team": "schalke_04",
+                                "attacking_team": "schalke_04",
+                                "defending_team": "hamburger_sv",
+                                "shooter_id": "karaman",
+                                "passer_id": "katic",
+                                "goalkeeper_id": "fernandes",
+                                "minute": "10",
+                                "score_home": 0,
+                                "score_away": 0,
+                                "target": "goal_middle_high",
+                                "goal_mouth_z": 1.88,
+                                "run_mode": "competitive_mode",
+                            }
+                        },
+                    },
+                    {
+                        "goal_nr": 2,
+                        "fixture_id": 19735099,
+                        "home_team": "VfB Stuttgart",
+                        "away_team": "1. FC Union Berlin",
+                        "minute": "42",
+                        "scorer_name": "Deniz Undav",
+                        "scoring_team_name": "VfB Stuttgart",
+                        "score_before": "0:0",
+                        "score_after": "1:0",
+                        "inbox_draft": {
+                            "event_payload": {
+                                "event_type": "open_play",
+                                "play_pattern": "regular_play",
+                                "home_team": "vfb_stuttgart",
+                                "away_team": "union_berlin",
+                                "attacking_team": "vfb_stuttgart",
+                                "defending_team": "union_berlin",
+                                "shooter_id": "undav",
+                                "goalkeeper_id": "roennow",
+                                "minute": "42",
+                                "score_home": 0,
+                                "score_away": 0,
+                                "run_mode": "competitive_mode",
+                            }
+                        },
+                    },
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    # Writer instance (simulating external CLI script or POST /inbox/import-json)
+    writer = LiveMatchdayWatcher(project_root=ROOT, state_file=inbox_file)
+    # Reader instance (simulating already-running FastAPI server)
+    reader = LiveMatchdayWatcher(project_root=ROOT, state_file=inbox_file)
+    assert reader.get_status_payload()["inbox"] == []
+
+    set_live_watcher(writer)
+    try:
+        res = asyncio.run(
+            import_live_watcher_inbox_json(InboxImportJsonRequest(path=str(sample_json)))
+        )
+        assert res["ok"] is True
+        assert res["imported"] == 2
+        assert inbox_file.exists()
+    finally:
+        set_live_watcher(None)
+
+    # Reader auto-reloads from disk when mtime changes (browser Strg+F5 -> GET /state)
+    set_live_watcher(reader)
+    try:
+        status_payload = asyncio.run(get_live_watcher_status())
+        items = status_payload["inbox"]
+        assert len(items) == 2
+        ids = {it["item_id"]: it for it in items}
+        assert "goal_01_hsv_s04" in ids
+        g1 = reader.get_inbox_item_hydration("goal_01_hsv_s04")
+        assert g1 is not None
+        ep1 = g1["hydration"]["event_payload"]
+        assert ep1["home_team"] == "hamburger_sv"
+        assert ep1["away_team"] == "schalke_04"
+        assert ep1["shooter_id"] == "karaman"
+        assert ep1["passer_id"] == "katic"
+        assert ep1["goalkeeper_id"] == "fernandes"
+        assert g1["hydration"]["director_overrides"]["scene_origin"] == "long_freekick_layoff"
+        assert g1["hydration"]["director_overrides"]["finish_type"] == "volley"
+        assert g1["hydration"]["director_overrides"]["target_grid"] == "top_center"
+
+        # Uncached clubs (vfb_stuttgart, union_berlin) must be clamped to cached Core-15 clubs
+        g2_id = [k for k in ids if k != "goal_01_hsv_s04"][0]
+        g2 = reader.get_inbox_item_hydration(g2_id)
+        ep2 = g2["hydration"]["event_payload"]
+        cached = set(get_locally_cached_clubs(ROOT))
+        assert ep2["home_team"] in cached
+        assert ep2["away_team"] in cached
+    finally:
+        set_live_watcher(None)

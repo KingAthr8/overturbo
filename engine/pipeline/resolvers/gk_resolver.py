@@ -2006,6 +2006,27 @@ def resolve_goalkeeper(
     if is_chip and is_goal_scored and not has_explicit_dive:
         return _resolve_chip_goalkeeper(playbook, shot_context, pitch, bg_ctx, gk_base_x, gk_base_y, gk_view)
 
+    # Hohe zentrale Schüsse (goal_middle_high / top_center / goal_mouth_z >= 1.55)
+    # dürfen NICHT im flachen GK_MIDDLE-Idle landen, sondern aktivieren gk_jump_short_r.
+    _pb_target_str = str(
+        shot_context.get("target")
+        or (getattr(playbook, "target", None) if not isinstance(playbook, dict) else playbook.get("target"))
+        or ""
+    ).lower()
+    _gm_z = shot_context.get("goal_mouth_z")
+    if _gm_z is None:
+        _gm_z = getattr(playbook, "goal_mouth_z", None) if not isinstance(playbook, dict) else playbook.get("goal_mouth_z")
+    try:
+        _gm_z_val = float(_gm_z) if _gm_z is not None else 0.0
+    except (TypeError, ValueError):
+        _gm_z_val = 0.0
+    if target_side in ("middle", "center") and (
+        bool(is_high)
+        or any(tok in _pb_target_str for tok in ("high", "top_center", "top_middle", "crossbar"))
+        or _gm_z_val >= 1.55
+    ):
+        target_side = "middle_high"
+
     # 🚀 EARLY EXIT: target_side == 'middle' 🚀
     # GK bleibt in idle an x=gk_base_x, y=gk_base_y
     if target_side in ("middle", "center") and is_goal_scored and not has_explicit_dive:
@@ -2096,8 +2117,9 @@ def resolve_goalkeeper(
         _land_action  = "gk_landing"
         _land_dur     = get_action_duration(_land_action, 0.6)
         
+        _is_side_mh = "side" in str(bg_ctx.get("view_id", "")).lower()
         is_catch = (gk_behavior == "catch" and not getattr(playbook, 'is_goal', True))
-        _route_y = round(GK_LANDING_Y - GK_SPAWN_Y, 1)
+        _route_y = 0.0 if _is_side_mh else round(GK_LANDING_Y - GK_SPAWN_Y, 1)
         
         if is_catch:
             _jump_action_catch = "gk_jump_short_catch_l"
@@ -2144,13 +2166,12 @@ def resolve_goalkeeper(
             if _freeze_dur > 0.05:
                 gk_actions_mh.append(
                     {"action_id": _fall_action,  "duration_sec": _freeze_dur, "loop_allowed": False,
-                     "start_frame": 69,
+                     "freeze": True, "freeze_frame": 69, "start_frame": 69,
                      "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _freeze_dur, "x": 0.0, "y": 0.0}]}
                 )
 
-        gk_id = getattr(playbook.cast, "gk", "none")
+        gk_id = getattr(getattr(playbook, "cast", None), "gk", "none") if hasattr(playbook, "cast") else (playbook.get("cast", {}).get("gk", "none") if isinstance(playbook, dict) else "none")
         gk_cfg = load_player_config(gk_id)
-        _is_side_mh = "side" in str(bg_ctx.get("view_id", "")).lower()
         for act in gk_actions_mh:
             if not act.get("view"):
                 act["view"] = gk_view

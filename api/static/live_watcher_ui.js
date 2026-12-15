@@ -110,6 +110,13 @@
                 </button>
             </div>
 
+            <div style="margin-bottom:8px;">
+                <button type="button" id="lw_btn_import_st13"
+                    style="width:100%; padding:5px 8px; font-size:10.5px; font-weight:700; border-radius:6px; border:1px solid rgba(0,229,255,0.45); background:rgba(0,229,255,0.10); color:#7dd3fc; cursor:pointer;">
+                    📥 Spieltag-13-Tore in Inbox laden
+                </button>
+            </div>
+
             <div style="display:grid; grid-template-columns: 1fr 1fr; gap:6px; margin-bottom:6px;">
                 <div>
                     <label style="display:block; font-size:10px; color:var(--text-dim); margin-bottom:2px;">Modus</label>
@@ -154,12 +161,14 @@
         const btnToggle = document.getElementById('lw_btn_toggle');
         const btnSim = document.getElementById('lw_btn_sim');
         const btnReset = document.getElementById('lw_btn_reset');
+        const btnImportSt13 = document.getElementById('lw_btn_import_st13');
         const btnMdPrefill = document.getElementById('lw_btn_md_prefill');
         const btnMdSave = document.getElementById('lw_btn_md_save');
 
         if (btnToggle) btnToggle.addEventListener('click', toggleWatcher);
         if (btnSim) btnSim.addEventListener('click', toggleSimulation);
         if (btnReset) btnReset.addEventListener('click', resetWatcher);
+        if (btnImportSt13) btnImportSt13.addEventListener('click', importMatchdayGoalsJson);
         if (btnMdPrefill) btnMdPrefill.addEventListener('click', prefillMatchdaySsot);
         if (btnMdSave) btnMdSave.addEventListener('click', saveMatchdaySsot);
 
@@ -407,6 +416,30 @@
             } else {
                 setMsg('❌ SportmonksPrefill nicht geladen.', true);
             }
+        } catch (err) {
+            setMsg(`❌ ${err.message}`, true);
+        }
+    }
+
+    async function importMatchdayGoalsJson() {
+        try {
+            setMsg('📥 Lade Spieltag-13-Tore in Live-Inbox...', false);
+            const res = await fetch('/api/live-watcher/inbox/import-json', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({}),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) {
+                throw new Error(data.detail || `HTTP ${res.status}`);
+            }
+            if (data.status) {
+                uiState.lastStatus = data.status;
+                renderStatus(data.status);
+            } else {
+                await fetchStatus();
+            }
+            setMsg(`✅ ${data.imported_count ?? data.imported ?? 0} Spieltag-13-Tore in die Live-Inbox geladen.`, false);
         } catch (err) {
             setMsg(`❌ ${err.message}`, true);
         }

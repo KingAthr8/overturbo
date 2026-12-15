@@ -67,6 +67,8 @@ scratch/
 debug/
 data/statsbomb_cache/
 data/matchdays/
+data/live_watcher_inbox.json
+data/live_watcher_inbox.json.tmp
 
 # --- Assets: Binaer-Assets komplett raus, nur leichte Text-/Doku-Dateien & stilisierte Wappen erlauben ---
 assets/*

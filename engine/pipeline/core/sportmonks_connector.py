@@ -708,7 +708,7 @@ def _parse_goal_mouth_from_comment(comment_text: str) -> Tuple[float, float, str
     if "bottom right corner" in t or "low right" in t:
         return 53.2, 0.45, "goal_right_down"
     if "high centre" in t or "high center" in t or "top centre" in t or "top center" in t:
-        return 50.0, 2.10, "goal_middle_high"
+        return 50.0, 1.88, "goal_middle_high"
     if "centre of the goal" in t or "center of the goal" in t or "bottom centre" in t or "bottom center" in t:
         return 50.0, 0.65, "goal_middle"
     # Fallback: leichter Winkel unten rechts

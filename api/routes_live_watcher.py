@@ -67,6 +67,7 @@ class WatcherSimulateRequest(BaseModel):
 
 
 @router.get("/status")
+@router.get("/state")
 async def get_live_watcher_status(include_dismissed: bool = False) -> Dict[str, Any]:
     watcher = get_live_watcher()
     return watcher.get_status_payload(include_dismissed=include_dismissed)
@@ -161,6 +162,27 @@ class MatchdayPrefillRequest(BaseModel):
 class InboxRenderRequest(BaseModel):
     silent_preview: bool = True
     overrides: Optional[DirectorOverrideRequest] = None
+
+
+class InboxImportJsonRequest(BaseModel):
+    path: Optional[str] = None
+    apply_goal01_volley_preset: bool = True
+
+
+@router.post("/inbox/import-json")
+async def import_live_watcher_inbox_json(req: Optional[InboxImportJsonRequest] = None) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    body = req or InboxImportJsonRequest()
+    try:
+        summary = watcher.import_matchday_goals_json(
+            json_path=body.path,
+            apply_goal01_volley_preset=body.apply_goal01_volley_preset,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=400, detail=f"Import fehlgeschlagen: {exc}")
+    return {"ok": True, **summary, "status": watcher.get_status_payload()}
 
 
 @router.get("/matchday")

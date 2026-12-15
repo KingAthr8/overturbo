@@ -386,3 +386,88 @@ def test_event_ingest_regular_play_cross_keeps_passer():
         assert steps[2]["step_type"] == "finish"
         assert steps[2]["finish_type"] == expected_ft
         assert pb["finish_type"] == expected_ft
+
+
+def test_top_center_triggers_gk_jump_short_under_crossbar_and_behind_frame():
+    from pipeline.core.director_overrides import (
+        DirectorOverrideRequest,
+        TARGET_GRID_MAP,
+        build_director_override_playbook,
+    )
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.sportmonks_connector import _parse_goal_mouth_from_comment
+    from pipeline.timeline_to_composite import _build_goal_and_net_layers
+
+    # 1. SSOT height for top_center / high centre is 1.88m (cleanly under 2.63m crossbar)
+    assert TARGET_GRID_MAP["top_center"] == ("goal_middle_high", 50.0, 1.88)
+    _, gm_z, gm_slot = _parse_goal_mouth_from_comment("shot to the high centre of the goal")
+    assert gm_slot == "goal_middle_high"
+    assert abs(gm_z - 1.88) < 1e-6
+
+    # 2. Full 3-Act HSV vs Schalke top_center volley: gk_jump_short_r in Act 1 AND Act 3,
+    #    and Act-3 ball_ty cleanly below the 337px crossbar (> 380px).
+    base_payload = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "shooter_id": "karaman",
+        "passer_id": "katic",
+        "goalkeeper_id": "fernandes",
+        "minute": "10",
+        "score_home": 0,
+        "score_away": 0,
+        "run_mode": "competitive_mode",
+    }
+    ov = DirectorOverrideRequest(
+        scene_origin="long_freekick_layoff",
+        assist_type="header_layoff",
+        assist_side="center",
+        passer_id="katic",
+        finish_type="volley",
+        target_grid="top_center",
+    )
+    _, pb = build_director_override_playbook(base_payload, ov, project_root=ROOT)
+
+    tl_act12, tl_act3, _ = build_deadball_3act_timelines(pb, "test_top_center")
+
+    for label, tl in (("Act1 side_view", tl_act12), ("Act3 goal_review", tl_act3)):
+        gk_ent = next(e for e in tl.get("entities", []) if e.get("entity_id") == "player_gk")
+        act_ids = [a.get("action_id") for a in gk_ent.get("actions", [])]
+        assert "gk_jump_short_r" in act_ids, f"{label} expected gk_jump_short_r, got {act_ids}"
+        assert "gk_falling" in act_ids, f"{label} expected gk_falling follow-up, got {act_ids}"
+
+    # Verify Act-3 shot impact Y sits cleanly below crossbar (337px) at ~411px (~1.88m)
+    # and the subsequent in-net drop segment sits at z_index=1900.0 (behind bg_goal_frame z=1950.0).
+    ball_ent_3 = next(p for p in tl_act3.get("props", []) if p.get("prop_entity_id") == "ball")
+    shot_segs = [
+        s for s in ball_ent_3.get("mode_timeline", [])
+        if s.get("prop_mode_id") == "ball_flight" and float(s.get("z_index", 0.0)) > 2000.0
+    ]
+    in_net_segs = [
+        s for s in ball_ent_3.get("mode_timeline", [])
+        if float(s.get("z_index", 9999.0)) <= 1900.0
+    ]
+    assert shot_segs, "Expected shot ball_flight segment (z > 2000) in Act 3"
+    assert in_net_segs, "Expected in-net ball segment (z <= 1900) in Act 3"
+    impact_y = float(shot_segs[-1]["anim"]["pos"][-1]["y"])
+    assert 390.0 <= impact_y <= 520.0, f"Act-3 top_center impact_y={impact_y} must sit cleanly below crossbar (337px)"
+
+    # 3. Crossbar/goal frame Z-order strictly above ball_in_net (1900.0) in both front_view and goal_review
+    assets_root = ROOT / "assets"
+    for view_name in ("front_view", "goal_review"):
+        layers = _build_goal_and_net_layers(
+            bg_view=view_name,
+            assets_root=assets_root,
+            duration_sec=5.0,
+            prop_layers=[],
+            render_cfg={"view": view_name},
+            timeline={"goal_event": {"t_goal": 2.0, "target": "goal_middle_high"}},
+        )
+        frame_layers = [ly for ly in layers if str(ly.get("name", "")).startswith("bg_goal_frame_")]
+        assert frame_layers, f"Missing bg_goal_frame layer for {view_name}"
+        frame_z = float(frame_layers[0]["placement"]["z_index"])
+        assert frame_z == 1950.0
+        assert frame_z > 1900.0

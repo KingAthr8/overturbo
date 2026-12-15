@@ -209,8 +209,9 @@ class LiveMatchdayWatcher:
         self.state_file = (
             Path(state_file)
             if state_file is not None
-            else (self.project_root / "cache" / "sportmonks" / "live_watcher_state.json")
+            else (self.project_root / "data" / "live_watcher_inbox.json")
         )
+        self._state_mtime_ns: int = 0
         self.config: LiveWatcherConfig = (config or LiveWatcherConfig()).normalized()
         self._inplay_fetcher = inplay_fetcher
         self._fixture_fetcher = fixture_fetcher
@@ -244,19 +245,36 @@ class LiveMatchdayWatcher:
         if not self.state_file.is_file():
             return
         try:
+            st = self.state_file.stat()
             raw = json.loads(self.state_file.read_text(encoding="utf-8"))
             if not isinstance(raw, dict):
                 return
             self.seen_keys = set(str(k) for k in (raw.get("seen_keys") or []))
             loaded_inbox = raw.get("inbox") or {}
             if isinstance(loaded_inbox, dict):
+                new_inbox: Dict[str, Dict[str, Any]] = {}
+                new_key_map: Dict[str, str] = {}
                 for item_id, item in loaded_inbox.items():
                     if isinstance(item, dict) and item.get("goal_key"):
-                        self.inbox[str(item_id)] = item
-                        self._key_to_item_id[str(item["goal_key"])] = str(item_id)
+                        new_inbox[str(item_id)] = item
+                        new_key_map[str(item["goal_key"])] = str(item_id)
+                self.inbox = new_inbox
+                self._key_to_item_id = new_key_map
+            self._state_mtime_ns = int(st.st_mtime_ns)
         except Exception:
             # Korruptes Cache-File darf Startup nie brechen
             pass
+
+    def _reload_if_changed(self) -> None:
+        """Lädt `data/live_watcher_inbox.json` neu, falls ein externes Skript sie geändert hat."""
+        if not self.state_file.is_file():
+            return
+        try:
+            mtime_ns = int(self.state_file.stat().st_mtime_ns)
+        except OSError:
+            return
+        if mtime_ns != self._state_mtime_ns:
+            self._load_state()
 
     def _save_state(self) -> None:
         try:
@@ -270,6 +288,10 @@ class LiveMatchdayWatcher:
             tmp_path = self.state_file.with_suffix(".json.tmp")
             tmp_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
             os.replace(str(tmp_path), str(self.state_file))
+            try:
+                self._state_mtime_ns = int(self.state_file.stat().st_mtime_ns)
+            except OSError:
+                pass
         except OSError:
             pass
 
@@ -1047,13 +1069,172 @@ class LiveMatchdayWatcher:
 
     def get_inbox_item_hydration(self, item_id: str) -> Optional[Dict[str, Any]]:
         with self._lock:
+            self._reload_if_changed()
             item = self.inbox.get(item_id)
             if not item:
                 return None
             return copy.deepcopy(item)
 
+    def import_matchday_goals_json(
+        self,
+        json_path: Optional[Path | str] = None,
+        apply_goal01_volley_preset: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Importiert Tore aus `tmp/last_matchday_goals/matchday_goals.json` (Spieltag 13)
+        in die persistente Live-Inbox — automatisch auf lokal gecachte Core-15-Klubs & Spieler gemappt.
+        """
+        from pipeline.core.director_overrides import DirectorOverrideRequest
+        from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+        from pipeline.core.matchday_ssot import (
+            clamp_player_to_cached_roster,
+            get_locally_cached_clubs,
+            resolve_fixture_context,
+        )
+
+        src = Path(json_path) if json_path else (self.project_root / "tmp" / "last_matchday_goals" / "matchday_goals.json")
+        if not src.is_file():
+            raise FileNotFoundError(f"Matchday-Goals-JSON nicht gefunden: {src}")
+
+        data = json.loads(src.read_text(encoding="utf-8"))
+        goals = list(data.get("goals") or [])
+        cached_clubs = set(get_locally_cached_clubs(self.project_root))
+        imported_ids: List[str] = []
+        now_ts = round(float(self._clock()), 3)
+
+        for idx, g in enumerate(goals, start=1):
+            raw_draft = g.get("inbox_draft") or {}
+            ev = dict(raw_draft.get("event_payload") if isinstance(raw_draft.get("event_payload"), dict) else raw_draft)
+            fid = int(g.get("fixture_id") or ev.get("fixture_id") or (99000 + idx))
+            ht = str(ev.get("home_team") or "bayer_leverkusen").strip().lower()
+            at = str(ev.get("away_team") or "werder_bremen").strip().lower()
+            atk = str(ev.get("attacking_team") or ht).strip().lower()
+            is_home_atk = (atk == ht)
+
+            # Nur lokal gecachte Core-15-Klubs zulassen (0 Blender-Fallbacks!)
+            if cached_clubs and ht not in cached_clubs:
+                ht = "bayer_leverkusen" if at != "bayer_leverkusen" else "borussia_dortmund"
+            if cached_clubs and at not in cached_clubs:
+                at = "werder_bremen" if ht != "werder_bremen" else "sc_freiburg"
+            atk = ht if is_home_atk else at
+            def_t = at if is_home_atk else ht
+
+            ev["home_team"] = ht
+            ev["away_team"] = at
+            ev["attacking_team"] = atk
+            ev["defending_team"] = def_t
+            ev["home_kit"] = "home"
+            ev["away_kit"] = "home"
+            ev["run_mode"] = "competitive_mode"
+
+            if ev.get("shooter_id"):
+                ev["shooter_id"] = clamp_player_to_cached_roster(ev["shooter_id"], atk, is_gk=False, project_root=self.project_root)
+            if ev.get("passer_id"):
+                ev["passer_id"] = clamp_player_to_cached_roster(
+                    ev["passer_id"], atk, is_gk=False, project_root=self.project_root, exclude={str(ev.get("shooter_id") or "")}
+                )
+            if ev.get("goalkeeper_id"):
+                ev["goalkeeper_id"] = clamp_player_to_cached_roster(ev["goalkeeper_id"], def_t, is_gk=True, project_root=self.project_root)
+            if ev.get("defender_id"):
+                ev["defender_id"] = clamp_player_to_cached_roster(ev["defender_id"], def_t, is_gk=False, project_root=self.project_root)
+
+            allowed = set(MatchEventPayload.model_fields.keys())
+            clean_ev = {k: v for k, v in ev.items() if k in allowed and v is not None}
+            try:
+                pb_dict = convert_match_event_to_playbook(MatchEventPayload(**clean_ev), project_root=self.project_root)
+            except Exception:
+                pb_dict = {"playbook_type": str(ev.get("event_type") or "open_play")}
+
+            is_goal_01 = (idx == 1 and ht == "hamburger_sv" and at == "schalke_04")
+            item_id = "goal_01_hsv_s04" if is_goal_01 else f"st13_goal_{idx:02d}"
+            goal_key = f"{fid}:{idx}"
+            fx_ctx = resolve_fixture_context(fid, project_root=self.project_root)
+
+            match_name = str(g.get("match") or f"{ht} vs {at}")
+            parts_m = match_name.split(" vs. ") if " vs. " in match_name else [ht, at]
+            home_name = parts_m[0]
+            away_name = parts_m[1] if len(parts_m) > 1 else at
+            scoring_side = "home" if is_home_atk else "away"
+            scoring_team_name = home_name if is_home_atk else away_name
+            score_before = f"{ev.get('score_home', 0)}:{ev.get('score_away', 0)}"
+            score_after = str(g.get("score_after") or score_before)
+
+            preview_rel: Optional[str] = None
+            if is_goal_01:
+                cand_prev = self.project_root / "output" / "live_matchday" / str(fid) / "goal_01_hsv_s04_10_kenan_karaman_preview.mp4"
+                if cand_prev.is_file():
+                    preview_rel = f"/output/live_matchday/{fid}/{cand_prev.name}"
+
+            with self._lock:
+                self.seen_keys.add(goal_key)
+                self._key_to_item_id[goal_key] = item_id
+                self.inbox[item_id] = {
+                    "item_id": item_id,
+                    "goal_key": goal_key,
+                    "fixture_id": fid,
+                    "match_name": match_name,
+                    "home_name": home_name,
+                    "away_name": away_name,
+                    "minute": str(g.get("minute") or ev.get("minute") or ""),
+                    "scorer_name": str(g.get("scorer_real") or ev.get("shooter_id") or "Scorer"),
+                    "scoring_team_name": scoring_team_name,
+                    "scoring_side": scoring_side,
+                    "score_before": score_before,
+                    "score_after": score_after,
+                    "status": "RENDERED" if preview_rel else "READY",
+                    "first_seen_ts": round(now_ts + (len(goals) - idx) * 0.01, 3),
+                    "updated_ts": now_ts,
+                    "ready_ts": now_ts,
+                    "ready_reason": "st13_import",
+                    "commentary": str(g.get("comment") or ev.get("ticker_text") or ""),
+                    "playbook_type": pb_dict.get("playbook_type"),
+                    "badge": str(ev.get("play_pattern") or "regular_play"),
+                    "label": f"{g.get('minute', '')} · {score_after} · {g.get('scorer_real', '')}",
+                    "video_url": preview_rel,
+                    "last_silent_preview": True if preview_rel else None,
+                    "render_error": None,
+                    "dismissed": False,
+                    "hydration": {
+                        "fixture_id": fid,
+                        "index": idx,
+                        "home_team": ht,
+                        "away_team": at,
+                        "scoring_side": scoring_side,
+                        "event_payload": clean_ev,
+                        "playbook": pb_dict,
+                        "playbook_type": pb_dict.get("playbook_type"),
+                        "fixture_ssot": fx_ctx,
+                        "commentary": str(g.get("comment") or ""),
+                        "pre_events": [],
+                        "context_hint": f"ST 13 · {match_name} ({g.get('minute', '')}) · {ev.get('body_part', '')} / {ev.get('shot_modifier', 'solo')}",
+                        "director_overrides": None,
+                    },
+                }
+
+            if is_goal_01 and apply_goal01_volley_preset:
+                self.apply_inbox_item_overrides(
+                    item_id,
+                    DirectorOverrideRequest(
+                        scene_origin="long_freekick_layoff",
+                        assist_type="header_layoff",
+                        assist_side="left",
+                        passer_id="katic",
+                        finish_type="volley",
+                        target_grid="top_center",
+                        commentary_note="Langer Freistoß von der Mittellinie, Katic legt per Kopf ab und Karaman nimmt ihn volley!",
+                        commentary_energy="standard",
+                    ),
+                )
+            imported_ids.append(item_id)
+
+        with self._lock:
+            self._save_state()
+
+        return {"ok": True, "imported": len(imported_ids), "imported_count": len(imported_ids), "item_ids": imported_ids, "state_file": str(self.state_file)}
+
     def get_status_payload(self, include_dismissed: bool = False) -> Dict[str, Any]:
         with self._lock:
+            self._reload_if_changed()
             items_summary: List[Dict[str, Any]] = []
             for item in self.inbox.values():
                 if not include_dismissed and item.get("dismissed"):

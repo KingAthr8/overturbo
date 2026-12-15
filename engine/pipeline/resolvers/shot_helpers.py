@@ -147,7 +147,13 @@ def resolve_ball_target(
             left_high = get_anchor("left_crossbar")
             right_high = get_anchor("right_crossbar")
             ball_tx = (left_high["x"] + right_high["x"]) / 2.0
-            ball_ty = (left_high["y"] + right_high["y"]) / 2.0
+            crossbar_y = (left_high["y"] + right_high["y"]) / 2.0
+            if is_goal:
+                # 1.88 m unter der 2.63 m Querlatte (~72 % Torhöhe), damit der Ball
+                # sauber unter der Latte im oberen Netz einschlägt statt auf der Latte.
+                ball_ty = round(ball_ty_low - (ball_ty_low - crossbar_y) * 0.72, 2)
+            else:
+                ball_ty = crossbar_y
         else:
             ball_tx = ball_tx_low
             ball_ty = ball_ty_low
