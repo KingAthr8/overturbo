@@ -281,3 +281,32 @@ def test_penalty_act3_ambient_players_end_in_looped_pose_after_goal():
         assert active_act.get("loop_allowed") is True, (
             f"{ent['entity_id']} end action {active_act['action_id']} must be looped"
         )
+        # No moonwalking: running right must never pick *left* cam, running left must never pick *right* cam
+        for act in ent.get("actions", []):
+            if act.get("action_id") in ("fast_run", "jog") and act.get("routes"):
+                r_dx = float(act["routes"][-1].get("x", 0.0))
+                v = str(act.get("view", ""))
+                if r_dx > 40.0:
+                    assert "left" not in v.lower(), f"{ent['entity_id']} moves right ({r_dx:.1f}px) with {v}"
+                elif r_dx < -40.0:
+                    assert "right" not in v.lower(), f"{ent['entity_id']} moves left ({r_dx:.1f}px) with {v}"
+
+
+def test_cam_view_selection_all_4_directions_front_goal_review_and_side():
+    from pipeline.core.vector_math import resolve_actor_view_from_vectors
+
+    # front_view and goal_review must have identical 4-direction logical -> CAM_* mapping
+    for cam in ("front_view", "goal_review"):
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (-5.0, 0.0), camera_view=cam, coord_system="logical") == "CAM_back"
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (5.0, 0.0), camera_view=cam, coord_system="logical") == "CAM_front"
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, 5.0), camera_view=cam, coord_system="logical") == "CAM_side_left"
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, -5.0), camera_view=cam, coord_system="logical") == "CAM_side_right"
+        # Diagonals towards goal
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (-5.0, 5.0), camera_view=cam, coord_system="logical") == "CAM_back_left"
+        assert resolve_actor_view_from_vectors((0.0, 0.0), (-5.0, -5.0), camera_view=cam, coord_system="logical") == "CAM_back_right"
+
+    # side_view: +lx right, -lx left, -ly away (back), +ly towards camera (front)
+    assert resolve_actor_view_from_vectors((0.0, 0.0), (5.0, 0.0), camera_view="side_view", coord_system="logical") == "CAM_side_right"
+    assert resolve_actor_view_from_vectors((0.0, 0.0), (-5.0, 0.0), camera_view="side_view", coord_system="logical") == "CAM_side_left"
+    assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, -5.0), camera_view="side_view", coord_system="logical") == "CAM_back"
+    assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, 5.0), camera_view="side_view", coord_system="logical") == "CAM_front"

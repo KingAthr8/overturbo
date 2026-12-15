@@ -103,7 +103,7 @@ def resolve_actor_view_from_vectors(
     # In Screen-Space gilt: +X = rechts, +Y = unten (in den Vordergrund zur Kamera).
     # Die Standard-Kamera schaut in den Bildschirm hinein (von +Y nach -Y), theta_cam = -90.0°.
     cam_str = camera_view.lower()
-    is_front = any(k in cam_str for k in ("front", "home_goal_view", "away_goal_view"))
+    is_front = any(k in cam_str for k in ("front", "home_goal_view", "away_goal_view", "goal_view", "goal_review"))
 
     if coord_system == "logical":
         # Logical pitch meters (SSOT Pitch Homography):

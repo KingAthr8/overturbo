@@ -335,7 +335,7 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
     else:
         view_id_str = str(view_id)
 
-    is_front = ("front" in view_id_str or "goal_view" in view_id_str)
+    is_front = ("front" in view_id_str or "goal_view" in view_id_str or "goal_review" in view_id_str)
     is_away_goal = bool(
         "away_goal" in str(playbook.view)
         or getattr(playbook, "is_away", False)

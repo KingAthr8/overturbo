@@ -77,7 +77,7 @@ def calculate_sideline_target_x(bg_ctx: dict, run_dir: float, player_y: float, p
     Liest sideline_padding aus config/pitch_anchors.json (SSOT).
     """
     view_id = str(bg_ctx.get("view_id", "")).lower() if bg_ctx else ""
-    is_front = "front" in view_id or "back" in view_id or "goal_view" in view_id
+    is_front = "front" in view_id or "back" in view_id or "goal_view" in view_id or "goal_review" in view_id
     
     if padding is not None and padding > 0 and padding not in (60.0, 300.0, 150.0):
         effective_padding = float(padding)
@@ -132,7 +132,7 @@ def calculate_sideline_target_x(bg_ctx: dict, run_dir: float, player_y: float, p
 
 def get_camera_preset(view_id: str, style: str, paths_cfg: dict, default_fallback: dict = None) -> dict:
     preset_path = Path(paths_cfg.get("camera_presets_json", "")) if paths_cfg else None
-    view_key = "front_view" if ("front" in view_id or "striker" in view_id) else "side_view"
+    view_key = "front_view" if ("front" in view_id or "striker" in view_id or "goal_review" in view_id) else "side_view"
     
     _fb_front = {"zoom_start": 1.4, "zoom_contact": 1.45, "zoom_ball": 1.4, "zoom_celebration_start": 1.45, "zoom_celebration_end": 1.5}
     _fb_side  = {"zoom_start": 1.4, "zoom_contact_start": 1.6, "zoom_contact_ball": 1.8, "zoom_ball_flight": 1.3, "zoom_celebration_start": 1.5, "zoom_celebration_end": 1.6}
@@ -860,7 +860,7 @@ def resolve_run_route(intent: str, view_id: str, distance: float, play_direction
       - "run_sideline_right"
       - "run_towards_camera"
     """
-    is_front = "front" in str(view_id).lower()
+    is_front = "front" in str(view_id).lower() or "goal_review" in str(view_id).lower()
     
     if intent == "run_sideline_left":
         if is_front:

@@ -1138,7 +1138,8 @@ def calculate_scene_depth(
     - Berücksichtigt die echte Tiefe auf dem Rasen (ground_y): Größeres ground_y = näher an der Kamera.
     - Behandelt Sonderzonen: Tornetz (in_net), Torpfosten (far_post in side_view) und offenes Spielfeld.
     """
-    is_front = ("front" in normalize_view_id(str(view_id or "")))
+    _norm_v = normalize_view_id(str(view_id or ""))
+    is_front = ("front" in _norm_v or "goal_review" in _norm_v)
     if in_net:
         return 1900.0 if is_front else 2900.0
 
@@ -1287,7 +1288,8 @@ def _resolve_dynamic_ball_z_sorting(
     - Im Tornetz (z_index < net_threshold) bleibt der Ball hinter Torlinie/Netzmaske (1900.0 front, 2900.0 side).
     """
     view_id = str(bg_ctx.get("view_id") or bg_ctx.get("view") or "front_view")
-    is_front_view = ("front" in normalize_view_id(view_id))
+    _norm_v2 = normalize_view_id(view_id)
+    is_front_view = ("front" in _norm_v2 or "goal_review" in _norm_v2)
     is_side_view = ("side" in normalize_view_id(view_id))
 
     t_shot_ref: Optional[float] = None
