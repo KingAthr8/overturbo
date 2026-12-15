@@ -529,6 +529,169 @@ def transform_point_between_views(
     return round(float(to_sx), 2), round(float(to_sy), 2)
 
 
+def logical_to_goal_relative(
+    lx: float,
+    ly: float,
+    view_id: str,
+    goal_side: str = "home",
+) -> tuple[float, float]:
+    """Konvertiert logische Spielfeldmeter `(lx, ly)` in kanonische torrelative Weltmeter
+    `(goal_dist_m, lateral_m)`:
+      - `goal_dist_m` in `[0..105]`: Abstand vor der angegriffenen Torlinie
+      - `lateral_m` in `[-34..+34]`: Querposition relativ zur Torachse (aus Angreifer-POV)
+    """
+    is_away_side = ("side" in str(view_id or "").lower()) and (str(goal_side or "home").lower() == "away")
+    if is_away_side:
+        return round(52.5 - float(lx), 2), round(-float(ly), 2)
+    return round(52.5 + float(lx), 2), round(float(ly), 2)
+
+
+def goal_relative_to_logical(
+    goal_dist_m: float,
+    lateral_m: float,
+    view_id: str,
+    goal_side: str = "home",
+) -> tuple[float, float]:
+    """Konvertiert kanonische torrelative Weltmeter `(goal_dist_m, lateral_m)` in
+    view-kompatible logische Spielfeldmeter `(lx, ly)`:
+      - `side_view` + `away` -> Zieltor bei `+52.5 m`
+      - `front_view`, `goal_review`, `side_view` + `home` -> Zieltor bei `-52.5 m`
+    """
+    gd = max(0.0, min(105.0, float(goal_dist_m)))
+    lat = max(-34.0, min(34.0, float(lateral_m)))
+    is_away_side = ("side" in str(view_id or "").lower()) and (str(goal_side or "home").lower() == "away")
+    if is_away_side:
+        return round(52.5 - gd, 2), round(-lat, 2)
+    return round(-52.5 + gd, 2), round(lat, 2)
+
+
+def normalize_playbook_positions_for_view(
+    playbook_data: dict,
+    target_view: str,
+    target_goal_side: str = "home",
+    paths_cfg: dict = None,
+) -> dict:
+    """Normalisiert alle Playbook-Positionen (`steps` & `player_tracks`) über torrelative
+    Weltkoordinaten `(goal_dist_m, lateral_m)` auf die Zielkamera `(target_view, target_goal_side)`:
+      1. Explizite `{goal_dist_m, lateral_m}`-Positionen werden kanonisch in `[lx, ly]`
+         (für `steps`) bzw. Screen-Pixel (für `player_tracks`) projiziert.
+      2. Falls ein Playbook mit `front_view`-Koordinaten (`lx < 0` in `steps` oder
+         `front_view`-Screen-Pixel in `player_tracks`) als `side_view` (`away`) / Broadcast
+         Highlight gerendert wird, werden alle Akteurs-Positionen automatisch auf das
+         angegriffene `+52.5 m`-Tor gespiegelt/re-projiziert (niemals `x < 0` Off-Screen).
+    """
+    import copy
+
+    pb = copy.deepcopy(playbook_data) if isinstance(playbook_data, dict) else playbook_data
+    if not isinstance(pb, dict):
+        return pb
+
+    to_v = normalize_view_id(str(target_view or pb.get("view") or "front_view"))
+    to_gs = "away" if str(target_goal_side or pb.get("goal_side") or "home").lower() == "away" else "home"
+    is_away_side = (to_v == "side_view" and to_gs == "away")
+
+    _pitch_cache = {"pitch": None}
+
+    def _get_target_pitch():
+        if _pitch_cache["pitch"] is None:
+            from pipeline.core.background import resolve_background
+            cfg = paths_cfg
+            if cfg is None:
+                from config.path_resolver import load_paths_config
+                cfg = load_paths_config(Path(__file__).resolve().parents[3] / "config" / "paths_config.json")
+            bg_c = resolve_background({"view_id": to_v, "goal_side": to_gs}, cfg)
+            _pitch_cache["pitch"] = Pitch(bg_ctx=bg_c)
+        return _pitch_cache["pitch"]
+
+    def _is_goal_rel_dict(val) -> bool:
+        return isinstance(val, dict) and ("goal_dist_m" in val and "lateral_m" in val)
+
+    def _project_goal_rel(val: dict, as_screen: bool = False):
+        lx, ly = goal_relative_to_logical(val["goal_dist_m"], val["lateral_m"], to_v, to_gs)
+        if not as_screen:
+            return [lx, ly]
+        sx, sy = _get_target_pitch().logical_to_screen(lx, ly)
+        return {"x": round(float(sx), 1), "y": round(float(sy), 1)}
+
+    # 1. Steps normalisieren
+    steps = pb.get("steps")
+    if isinstance(steps, list) and steps:
+        # Erst explizite {goal_dist_m, lateral_m} oder world_pos auflösen
+        had_explicit_goal_rel = False
+        for st in steps:
+            if not isinstance(st, dict):
+                continue
+            for pk in ("start_pos", "target_pos", "pass_target", "spawn_pos", "receiver_start_pos", "pos"):
+                pv = st.get(pk)
+                if _is_goal_rel_dict(pv):
+                    st[pk] = _project_goal_rel(pv, as_screen=False)
+                    had_explicit_goal_rel = True
+                elif isinstance(pv, dict) and _is_goal_rel_dict(pv.get("world_pos")):
+                    st[pk] = _project_goal_rel(pv["world_pos"], as_screen=False)
+                    had_explicit_goal_rel = True
+
+        # Falls front_view-lokale negative lx-Koordinaten direkt als side_view(away) gerendert werden:
+        if is_away_side and not had_explicit_goal_rel:
+            fin_st = next(
+                (s for s in steps if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish")),
+                None,
+            )
+            fin_sp = fin_st.get("start_pos") if isinstance(fin_st, dict) else None
+            if isinstance(fin_sp, (list, tuple)) and len(fin_sp) >= 2:
+                try:
+                    if float(fin_sp[0]) < 0.0:
+                        for st in steps:
+                            if not isinstance(st, dict):
+                                continue
+                            for pk in ("start_pos", "target_pos", "pass_target", "spawn_pos", "receiver_start_pos", "pos"):
+                                pv = st.get(pk)
+                                if isinstance(pv, (list, tuple)) and len(pv) >= 2:
+                                    gd, lat = logical_to_goal_relative(float(pv[0]), float(pv[1]), "front_view", "home")
+                                    nlx, nly = goal_relative_to_logical(gd, lat, to_v, to_gs)
+                                    st[pk] = [nlx, nly]
+                except (TypeError, ValueError):
+                    pass
+
+    # 2. Player-Tracks normalisieren
+    ptracks = pb.get("player_tracks")
+    if isinstance(ptracks, dict) and ptracks:
+        for _, tr in ptracks.items():
+            if not isinstance(tr, dict):
+                continue
+            sp = tr.get("spawn_pos")
+            if _is_goal_rel_dict(sp):
+                tr["spawn_pos"] = _project_goal_rel(sp, as_screen=True)
+            elif isinstance(sp, dict) and _is_goal_rel_dict(sp.get("world_pos")):
+                tr["spawn_pos"] = _project_goal_rel(sp["world_pos"], as_screen=True)
+            elif isinstance(sp, (list, tuple)) and len(sp) >= 2 and is_away_side:
+                try:
+                    if -55.0 <= float(sp[0]) < 0.0 and abs(float(sp[1])) <= 36.0:
+                        gd, lat = logical_to_goal_relative(float(sp[0]), float(sp[1]), "front_view", "home")
+                        nlx, nly = goal_relative_to_logical(gd, lat, to_v, to_gs)
+                        tr["spawn_pos"] = [nlx, nly]
+                except (TypeError, ValueError):
+                    pass
+            for act in (tr.get("actions") or []):
+                if not isinstance(act, dict):
+                    continue
+                for pk in ("target_pos", "pass_target"):
+                    pv = act.get(pk)
+                    if _is_goal_rel_dict(pv):
+                        act[pk] = _project_goal_rel(pv, as_screen=True)
+                    elif isinstance(pv, dict) and _is_goal_rel_dict(pv.get("world_pos")):
+                        act[pk] = _project_goal_rel(pv["world_pos"], as_screen=True)
+                    elif isinstance(pv, (list, tuple)) and len(pv) >= 2 and is_away_side:
+                        try:
+                            if -55.0 <= float(pv[0]) < 0.0 and abs(float(pv[1])) <= 36.0:
+                                gd, lat = logical_to_goal_relative(float(pv[0]), float(pv[1]), "front_view", "home")
+                                nlx, nly = goal_relative_to_logical(gd, lat, to_v, to_gs)
+                                act[pk] = [nlx, nly]
+                        except (TypeError, ValueError):
+                            pass
+
+    return pb
+
+
 def transform_logical_point_between_views(
     lx: float,
     ly: float,

@@ -992,3 +992,141 @@ def test_multistep_3act_side_view_focus_and_goal_review_continuity():
                     float(amb_plan_3[i]["ly"]) - float(amb_plan_3[j]["ly"]),
                 )
                 assert d_m >= 2.2, f"Act-3 ambient players clumped ({d_m:.2f}m < 2.2m)"
+
+
+def test_goal_relative_ssot_front_and_side_broadcast_highlight_and_closeup_no_freeze():
+    from pipeline.core.celebration_closeup import compute_effective_closeup_duration
+    from pipeline.core.pitch import (
+        goal_relative_to_logical,
+        logical_to_goal_relative,
+    )
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    # 1. Exact round-trip of canonical (goal_dist_m, lateral_m) across all 4 view/side combinations
+    for view_id, gs in (
+        ("front_view", "home"),
+        ("front_view", "away"),
+        ("goal_review", "away"),
+        ("side_view", "away"),
+        ("side_view", "home"),
+    ):
+        lx, ly = goal_relative_to_logical(10.5, 2.0, view_id, gs)
+        gd_back, lat_back = logical_to_goal_relative(lx, ly, view_id, gs)
+        assert abs(gd_back - 10.5) < 1e-6 and abs(lat_back - 2.0) < 1e-6
+        if view_id == "side_view" and gs == "away":
+            assert lx > 0.0, f"side_view(away) must map to +lx half, got {lx}"
+        else:
+            assert lx < 0.0, f"{view_id}({gs}) must map to -lx half, got {lx}"
+
+    # 2. Multi-step chain resolved in BOTH front_view AND side_view (Broadcast Highlight, goal_side=away)
+    #    using canonical {goal_dist_m, lateral_m} as well as raw front_view coordinates:
+    #    EVERY active actor must lie cleanly inside [0 .. 2560] (never x < 0!) in front of the attacked goal.
+    base_cast = {
+        "striker": "karaman",
+        "passer": "vitalie_becker",
+        "gk": "fernandes",
+        "defender": "bornauw",
+    }
+    goal_rel_steps = [
+        {
+            "step_type": "flank",
+            "actor": "vitalie_becker",
+            "secondary_actor": "katic",
+            "start_pos": {"goal_dist_m": 26.0, "lateral_m": 20.0},
+            "target_pos": {"goal_dist_m": 12.5, "lateral_m": -8.0},
+        },
+        {
+            "step_type": "aerial_duel",
+            "actor": "katic",
+            "challenger_id": "bornauw",
+            "secondary_actor": "karaman",
+            "start_pos": {"goal_dist_m": 12.5, "lateral_m": -8.0},
+            "target_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+            "winner": "actor",
+        },
+        {
+            "step_type": "run",
+            "actor": "karaman",
+            "start_pos": {"goal_dist_m": 17.5, "lateral_m": 4.0},
+            "target_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+        },
+        {
+            "step_type": "finish",
+            "actor": "karaman",
+            "start_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0},
+            "finish_type": "volley",
+            "finish_target": "goal_middle_high",
+            "outcome": "goal",
+        },
+    ]
+    raw_front_steps = [
+        {
+            "step_type": "flank",
+            "actor": "vitalie_becker",
+            "secondary_actor": "katic",
+            "start_pos": [-26.5, 20.0],
+            "target_pos": [-40.0, -8.0],
+        },
+        {
+            "step_type": "aerial_duel",
+            "actor": "katic",
+            "challenger_id": "bornauw",
+            "secondary_actor": "karaman",
+            "start_pos": [-40.0, -8.0],
+            "target_pos": [-42.0, 2.0],
+            "winner": "actor",
+        },
+        {
+            "step_type": "run",
+            "actor": "karaman",
+            "start_pos": [-35.0, 4.0],
+            "target_pos": [-42.0, 2.0],
+        },
+        {
+            "step_type": "finish",
+            "actor": "karaman",
+            "start_pos": [-42.0, 2.0],
+            "finish_type": "volley",
+            "finish_target": "goal_middle_high",
+            "outcome": "goal",
+        },
+    ]
+
+    for label, view_name, gs, steps_in in (
+        ("front_view goal_rel", "front_view", "away", goal_rel_steps),
+        ("side_view broadcast goal_rel", "side_view", "away", goal_rel_steps),
+        ("side_view broadcast raw_front_auto_norm", "side_view", "away", raw_front_steps),
+    ):
+        pb = {
+            "playbook_type": "open_play",
+            "view": view_name,
+            "goal_side": gs,
+            "is_away_goal": (gs == "away"),
+            "aspect_ratio": "9:16",
+            "home_team": "hamburger_sv",
+            "away_team": "schalke_04",
+            "attacking_team": "schalke_04",
+            "defending_team": "hamburger_sv",
+            "cast": base_cast,
+            "steps": steps_in,
+        }
+        tl = generate_timeline_from_playbook(pb)
+        assert float(tl["goal_event"]["distance_m"]) < 20.0, (
+            f"{label}: shot distance_m={tl['goal_event']['distance_m']}m must be in front of attacked goal"
+        )
+        active_ids = {"player_vitalie_becker", "player_katic", "player_bornauw", "player_karaman", "player_gk"}
+        found = {}
+        for ent in tl.get("entities", []):
+            eid = ent.get("entity_id")
+            if eid in active_ids:
+                sx = float((ent.get("spawn_offset") or {}).get("x", -999.0))
+                sy = float((ent.get("spawn_offset") or {}).get("y", -999.0))
+                found[eid] = (sx, sy)
+                assert 0.0 <= sx <= 2560.0, f"{label}: {eid} out-of-bounds x={sx:.1f}"
+                assert 0.0 <= sy <= 1440.0, f"{label}: {eid} out-of-bounds y={sy:.1f}"
+        assert found.keys() == active_ids, f"{label}: missing actors {active_ids - set(found.keys())}"
+
+    # 3. Act-2 closeup dynamic duration eliminates 1.5s end freeze
+    eff_dur, pad_dur = compute_effective_closeup_duration(requested_dur=3.50, frame_count=48, fps=30)
+    assert 1.80 <= eff_dur <= 2.10, f"Expected dynamic closeup duration in [1.80, 2.10], got {eff_dur}"
+    assert pad_dur <= 0.65, f"Expected minimal freeze pad <= 0.65s, got {pad_dur}"

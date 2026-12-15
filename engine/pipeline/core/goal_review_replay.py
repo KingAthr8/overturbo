@@ -14,7 +14,7 @@ from typing import Any, Dict, List, Tuple
 
 
 DEFAULT_ACT1_CUT_OFFSET_SEC = 1.40
-DEFAULT_ACT2_CLOSEUP_DURATION_SEC = 2.50
+DEFAULT_ACT2_CLOSEUP_DURATION_SEC = 2.00
 DEFAULT_ACT3_PRE_GOAL_SEC = 0.85
 DEFAULT_ACT3_POST_GOAL_SEC = 1.35
 DEFAULT_ACT3_SLOWMO_SPEED = 0.55
@@ -228,7 +228,11 @@ def build_deadball_3act_timelines(
                    mit `REPLAY`-Badge, Scorebug Vor-Tor-Stand -> Flip bei Einschlag,
                    Push-in-Zoom `1.0 -> 1.12` und 0.7x Slow-Mo-Metadata).
     """
-    from pipeline.core.pitch import resolve_physical_source_view, transform_playbook_between_views
+    from pipeline.core.pitch import (
+        normalize_playbook_positions_for_view,
+        resolve_physical_source_view,
+        transform_playbook_between_views,
+    )
     from pipeline.playbook_to_timeline import generate_timeline_from_playbook
     from pipeline.playbook_helpers import trim_timeline_for_replay
 
@@ -285,6 +289,7 @@ def build_deadball_3act_timelines(
     pb_act12["celebration_closeup_duration_sec"] = closeup_dur
     pb_act12["use_animated_lower_third"] = True
     pb_act12["keep_scorebug_in_closeup"] = True
+    pb_act12 = normalize_playbook_positions_for_view(pb_act12, act1_view_id, goal_side)
 
     tl_act12 = generate_timeline_from_playbook(pb_act12)
     tl_act12.setdefault("render", {})
@@ -362,6 +367,7 @@ def build_deadball_3act_timelines(
                             aj["end_ly"] = round(max(-22.0, min(22.0, float(aj["end_ly"]) + uy * push)), 2)
         pb_gr["shared_ambient_world_plan"] = transformed_amb
 
+    pb_gr = normalize_playbook_positions_for_view(pb_gr, "goal_review", goal_side)
     tl_gr_full = generate_timeline_from_playbook(pb_gr)
     goal_evt_full = tl_gr_full.get("goal_event") or {}
     t_goal_full = float(goal_evt_full.get("t_goal") or 2.4)

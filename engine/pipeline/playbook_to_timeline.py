@@ -25,7 +25,19 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     playbook_type = playbook_data.get("playbook_type")
     if not playbook_type:
         raise ValueError("Playbook JSON fehlt 'playbook_type'")
-        
+
+    # Kanonische torrelative Normalisierung ({goal_dist_m, lateral_m} & front->side_away)
+    # noch vor der Pydantic-Validierung anwenden, damit alle Views konsistente Koordinaten erhalten.
+    raw_v = playbook_data.get("view", "side_view")
+    if isinstance(raw_v, list):
+        raw_v = raw_v[0] if raw_v else "side_view"
+    pre_resolved_view = normalize_view_id(str(raw_v or "side_view"))
+    pre_gs = playbook_data.get("goal_side")
+    if not pre_gs or (pre_gs == "home" and ("away" in str(raw_v).lower() or bool(playbook_data.get("is_away_goal")))):
+        pre_gs = "away" if (bool(playbook_data.get("is_away_goal")) or "away" in str(raw_v).lower()) else "home"
+    from pipeline.core.pitch import normalize_playbook_positions_for_view
+    playbook_data = normalize_playbook_positions_for_view(playbook_data, pre_resolved_view, str(pre_gs))
+
     model_class = get_playbook_model(playbook_type)
     try:
         pb = model_class.model_validate(playbook_data)

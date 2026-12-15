@@ -11736,38 +11736,92 @@ function drawMarker(rawX, rawY) {
             return { x: 1280.0, y: 870.0 };
         }
 
+        function logicalToGoalRelativeJS(lx, ly, viewId, goalSide) {
+            const isAwaySide = String(viewId || '').toLowerCase().includes('side') && String(goalSide || 'home').toLowerCase() === 'away';
+            if (isAwaySide) {
+                return {
+                    goal_dist_m: Math.round((52.5 - Number(lx)) * 100) / 100,
+                    lateral_m: Math.round((-Number(ly)) * 100) / 100,
+                };
+            }
+            return {
+                goal_dist_m: Math.round((52.5 + Number(lx)) * 100) / 100,
+                lateral_m: Math.round(Number(ly) * 100) / 100,
+            };
+        }
+
+        function goalRelativeToLogicalJS(goalDistM, lateralM, viewId, goalSide) {
+            const gd = Math.max(0.0, Math.min(105.0, Number(goalDistM)));
+            const lat = Math.max(-34.0, Math.min(34.0, Number(lateralM)));
+            const isAwaySide = String(viewId || '').toLowerCase().includes('side') && String(goalSide || 'home').toLowerCase() === 'away';
+            if (isAwaySide) {
+                return {
+                    lx: Math.round((52.5 - gd) * 100) / 100,
+                    ly: Math.round((-lat) * 100) / 100,
+                };
+            }
+            return {
+                lx: Math.round((-52.5 + gd) * 100) / 100,
+                ly: Math.round(lat * 100) / 100,
+            };
+        }
+
+        function _normalizeViewSidePairJS(viewId, goalSide) {
+            let v = String(viewId || 'front_view');
+            let s = String(goalSide || 'home');
+            if (v.includes(':')) {
+                const parts = v.split(':');
+                v = parts[0];
+                s = parts[1];
+            } else if (v.includes('away')) {
+                v = v.replace('_away', '').replace('away_', '');
+                s = 'away';
+            }
+            if (v === 'side_view' || v === 'front_view' || v === 'goal_review') s = 'away';
+            return { v, s };
+        }
+
         function transformPointBetweenViewsJS(x, y, fromView, fromSide, toView, toSide) {
-            let fv = fromView || 'front_view';
-            let fs = fromSide || 'home';
-            if (fv.includes(':')) {
-                const parts = fv.split(':');
-                fv = parts[0];
-                fs = parts[1];
-            } else if (fv.includes('away')) {
-                fv = fv.replace('_away', '').replace('away_', '');
-                fs = 'away';
-            }
-            let tv = toView || 'front_view';
-            let ts = toSide || 'home';
-            if (tv.includes(':')) {
-                const parts = tv.split(':');
-                tv = parts[0];
-                ts = parts[1];
-            } else if (tv.includes('away')) {
-                tv = tv.replace('_away', '').replace('away_', '');
-                ts = 'away';
-            }
-            if (fv === 'side_view' || fv === 'front_view') fs = 'away';
-            if (tv === 'side_view' || tv === 'front_view') ts = 'away';
+            const { v: fv, s: fs } = _normalizeViewSidePairJS(fromView, fromSide);
+            const { v: tv, s: ts } = _normalizeViewSidePairJS(toView, toSide);
             if (fv === tv && fs === ts) return { x, y };
-            if (fv === 'front_view' && tv === 'front_view') return { x, y };
             const fromLog = screenToLogicalPitch(x, y, fv, fs);
             if (!fromLog || isNaN(fromLog.lx) || isNaN(fromLog.ly)) return { x, y };
-            const to_lx = fromLog.lx;
-            const to_ly = fromLog.ly;
-            const toScr = logicalToScreenPitch(to_lx, to_ly, tv, ts);
+            const gr = logicalToGoalRelativeJS(fromLog.lx, fromLog.ly, fv, fs);
+            const toLog = goalRelativeToLogicalJS(gr.goal_dist_m, gr.lateral_m, tv, ts);
+            const toScr = logicalToScreenPitch(toLog.lx, toLog.ly, tv, ts);
             if (!toScr || isNaN(toScr.x) || isNaN(toScr.y)) return { x, y };
-            return { x: Math.round(toScr.x * 10) / 10, y: Math.round(toScr.y * 10) / 10 };
+            const cx = Math.max(40.0, Math.min(2520.0, toScr.x));
+            const cy = Math.max(120.0, Math.min(1400.0, toScr.y));
+            return {
+                x: Math.round(cx * 10) / 10,
+                y: Math.round(cy * 10) / 10,
+                world_pos: gr,
+            };
+        }
+
+        function reprojectPosObjWithWorldSSOT(posObj, oldView, oldSide, newView, newSide) {
+            if (!posObj || typeof posObj !== 'object' || Array.isArray(posObj)) return posObj;
+            const { v: fv, s: fs } = _normalizeViewSidePairJS(oldView, oldSide);
+            const { v: tv, s: ts } = _normalizeViewSidePairJS(newView, newSide);
+            let wp = (posObj.world_pos && typeof posObj.world_pos.goal_dist_m === 'number' && typeof posObj.world_pos.lateral_m === 'number')
+                ? posObj.world_pos
+                : null;
+            if (!wp && typeof posObj.x === 'number' && typeof posObj.y === 'number') {
+                const fromLog = screenToLogicalPitch(posObj.x, posObj.y, fv, fs);
+                if (fromLog && !isNaN(fromLog.lx) && !isNaN(fromLog.ly)) {
+                    wp = logicalToGoalRelativeJS(fromLog.lx, fromLog.ly, fv, fs);
+                }
+            }
+            if (!wp) return posObj;
+            const toLog = goalRelativeToLogicalJS(wp.goal_dist_m, wp.lateral_m, tv, ts);
+            const toScr = logicalToScreenPitch(toLog.lx, toLog.ly, tv, ts);
+            if (toScr && !isNaN(toScr.x) && !isNaN(toScr.y)) {
+                posObj.x = Math.round(Math.max(40.0, Math.min(2520.0, toScr.x)) * 10) / 10;
+                posObj.y = Math.round(Math.max(120.0, Math.min(1400.0, toScr.y)) * 10) / 10;
+            }
+            posObj.world_pos = wp;
+            return posObj;
         }
 
         function transformCamBetweenViewsJS(camView, fromView, fromSide, toView, toSide) {
@@ -11796,8 +11850,10 @@ function drawMarker(rawX, rawY) {
             if (!camView || (fv === tv && fs === ts)) return camView;
             if (fv === 'front_view' && tv === 'front_view') return camView;
             const cv = String(camView).trim().toUpperCase();
-            const fromKey = `${fv}:${fs}`;
-            const toKey = `${tv}:${ts}`;
+            const fvNorm = (fv === 'goal_review') ? 'front_view' : fv;
+            const tvNorm = (tv === 'goal_review') ? 'front_view' : tv;
+            const fromKey = `${fvNorm}:${fs}`;
+            const toKey = `${tvNorm}:${ts}`;
 
             const camToRel = {
                 'front_view:home': {
@@ -11881,9 +11937,7 @@ function drawMarker(rawX, rawY) {
                     if (!track) continue;
                     if (track.spawn_pos) {
                         if (typeof track.spawn_pos.x === 'number' && typeof track.spawn_pos.y === 'number') {
-                            const sp = transformPointBetweenViewsJS(track.spawn_pos.x, track.spawn_pos.y, oldView, oldSide, newView, newSide);
-                            track.spawn_pos.x = sp.x;
-                            track.spawn_pos.y = sp.y;
+                            reprojectPosObjWithWorldSSOT(track.spawn_pos, oldView, oldSide, newView, newSide);
                         } else if (Array.isArray(track.spawn_pos) && track.spawn_pos.length >= 2) {
                             const sp = transformPointBetweenViewsJS(track.spawn_pos[0], track.spawn_pos[1], oldView, oldSide, newView, newSide);
                             track.spawn_pos[0] = sp.x;
@@ -11898,9 +11952,7 @@ function drawMarker(rawX, rawY) {
                             if (!act) continue;
                             if (act.target_pos) {
                                 if (typeof act.target_pos.x === 'number' && typeof act.target_pos.y === 'number') {
-                                    const tp = transformPointBetweenViewsJS(act.target_pos.x, act.target_pos.y, oldView, oldSide, newView, newSide);
-                                    act.target_pos.x = tp.x;
-                                    act.target_pos.y = tp.y;
+                                    reprojectPosObjWithWorldSSOT(act.target_pos, oldView, oldSide, newView, newSide);
                                 } else if (Array.isArray(act.target_pos) && act.target_pos.length >= 2) {
                                     const tp = transformPointBetweenViewsJS(act.target_pos[0], act.target_pos[1], oldView, oldSide, newView, newSide);
                                     act.target_pos[0] = tp.x;
@@ -11909,9 +11961,7 @@ function drawMarker(rawX, rawY) {
                             }
                             if (act.pass_target) {
                                 if (typeof act.pass_target.x === 'number' && typeof act.pass_target.y === 'number') {
-                                    const pt = transformPointBetweenViewsJS(act.pass_target.x, act.pass_target.y, oldView, oldSide, newView, newSide);
-                                    act.pass_target.x = pt.x;
-                                    act.pass_target.y = pt.y;
+                                    reprojectPosObjWithWorldSSOT(act.pass_target, oldView, oldSide, newView, newSide);
                                 }
                             }
                             if (act.view) {
@@ -11931,9 +11981,7 @@ function drawMarker(rawX, rawY) {
                     if (!step) continue;
                     for (const pk of ['start_pos', 'target_pos', 'pass_target', 'spawn_pos', 'receiver_start_pos', 'pos']) {
                         if (step[pk] && typeof step[pk].x === 'number' && typeof step[pk].y === 'number') {
-                            const p = transformPointBetweenViewsJS(step[pk].x, step[pk].y, oldView, oldSide, newView, newSide);
-                            step[pk].x = p.x;
-                            step[pk].y = p.y;
+                            reprojectPosObjWithWorldSSOT(step[pk], oldView, oldSide, newView, newSide);
                         }
                     }
                     if (step.view) {

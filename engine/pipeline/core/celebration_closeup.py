@@ -918,6 +918,36 @@ def compute_dynamic_celebration_cut(
     return round(min(max_safe_cut, desired_cut), 3)
 
 
+def compute_effective_closeup_duration(
+    requested_dur: float,
+    frame_count: int,
+    start_number: int = 1,
+    fps: int = 30,
+    skip_sec: float = 0.55,
+    slowmo_factor: float = 0.85,
+) -> Tuple[float, float]:
+    """
+    Begrenzt die Act-2-Closeup-Dauer dynamisch auf die tatsächliche Bewegungsdauer der
+    Jubel-Action (ca. 1.80-2.10 s inkl. Wipe), damit am Ende kein 1.5-s-Standbild entsteht.
+    Gibt `(effective_closeup_dur, pad_dur)` zurück.
+    """
+    eff_start_num = compute_closeup_start_frame(
+        start_number=int(start_number),
+        frame_count=max(1, int(frame_count)),
+        fps=int(fps),
+        skip_sec=float(skip_sec),
+    )
+    avail_frames = max(1, int(frame_count) - (eff_start_num - int(start_number)))
+    played_dur = (avail_frames / float(max(1, fps))) / max(0.25, float(slowmo_factor))
+    req = max(0.4, float(requested_dur))
+    if req > played_dur + 0.35:
+        eff_dur = round(min(req, max(1.80, min(2.10, played_dur + 0.15))), 3)
+    else:
+        eff_dur = round(req, 3)
+    pad_dur = max(0.0, round(eff_dur - played_dur + 0.10, 3))
+    return eff_dur, pad_dur
+
+
 def build_celebration_closeup_job_config(
     timeline: Dict[str, Any],
     render: Dict[str, Any],
@@ -954,11 +984,33 @@ def build_celebration_closeup_job_config(
         t_goal=t_goal,
         explicit_cut_offset=explicit_cut_offset,
     )
-    closeup_dur_val = float(
-        render.get("celebration_closeup_duration_sec")
-        or pb_dict.get("celebration_closeup_duration_sec")
-        or CLOSEUP_DURATION_SEC
-    )
+    raw_closeup_dur = render.get("celebration_closeup_duration_sec") or pb_dict.get("celebration_closeup_duration_sec")
+    if raw_closeup_dur is not None:
+        closeup_dur_val = float(raw_closeup_dur)
+    else:
+        closeup_dur_val = float(CLOSEUP_DURATION_SEC)
+        try:
+            from config.path_resolver import resolve_actions_output_dir
+            eff_ar = resolve_actions_output_dir(paths_cfg, face_mode=timeline.get("face_mode"))
+            mc_pre = render.get("match_context") or {}
+            home_pre = str(mc_pre.get("home_team") or render.get("home_team") or "werder_bremen").strip()
+            away_pre = str(mc_pre.get("away_team") or render.get("away_team") or "vfb_stuttgart").strip()
+            from pipeline.resolvers.ui_resolver import _is_away_scorer as _is_away_pre
+            is_aw_pre = _is_away_pre(render, goal_event)
+            club_pre = away_pre if is_aw_pre else home_pre
+            kit_pre = str(render.get("away_kit" if is_aw_pre else "home_kit") or "home")
+            sc_pre = str(goal_event.get("scoring_player") or "").strip().replace("player_", "")
+            if sc_pre:
+                sp_pre = resolve_scorer_closeup_sprite(assets_root, club_pre, kit_pre, sc_pre, actions_root=eff_ar)
+                if sp_pre and sp_pre.get("frame_count"):
+                    closeup_dur_val, _ = compute_effective_closeup_duration(
+                        requested_dur=closeup_dur_val,
+                        frame_count=int(sp_pre["frame_count"]),
+                        start_number=int(sp_pre.get("start_number", 1)),
+                        fps=30,
+                    )
+        except Exception:
+            pass
     use_animated_lt = bool(
         render.get("use_animated_lower_third")
         or pb_dict.get("use_animated_lower_third")
@@ -1249,10 +1301,9 @@ def apply_celebration_closeup_postpass(
     #    [3:v] Broadcast Scorer Card PNG OR Animated 105-frame Lower Third
     #    [4:v] (optional) 11-frame diagonal Wipe centered EXACTLY at t_cut
     #    [5:v] (optional) Scorebug base overlay for continuous clock & score in Act 3
-    n_closeup_frames = max(1, int(round(closeup_dur * fps)))
-    # Kein Doppel-Sprung-Loop und kein Mid-Air-Cut:
+    # Kein Doppel-Sprung-Loop, kein Mid-Air-Cut und kein 1.5-s-Standbild am Ende:
     # - Einmalige Action-Wiedergabe (ohne -stream_loop -1!) mit leichtem cineastischem 0.85x Slow-Mo-Hauch.
-    # - Am Ende der Action wird der gelandete Standframe via tpad=stop_mode=clone sauber bis closeup_dur gehalten.
+    # - closeup_dur wird dynamisch an die echte Bewegungsdauer der Jubel-Action (1.80-2.10s) angepasst.
     start_num = int(sprite_info["start_number"])
     eff_start_num = compute_closeup_start_frame(
         start_number=start_num,
@@ -1261,10 +1312,16 @@ def apply_celebration_closeup_postpass(
         skip_sec=0.55,
     )
 
-    slowmo_factor = 0.85  # Leichter TV-Slow-Mo-Hauch fuer Gewicht (66f -> 2.59s, 90f -> 3.53s)
-    avail_frames = max(1, int(sprite_info["frame_count"]) - (eff_start_num - start_num))
-    played_dur = (avail_frames / float(fps)) / slowmo_factor
-    pad_dur = max(0.0, round(closeup_dur - played_dur + 0.15, 3))
+    slowmo_factor = 0.85  # Leichter TV-Slow-Mo-Hauch fuer Gewicht
+    closeup_dur, pad_dur = compute_effective_closeup_duration(
+        requested_dur=closeup_dur,
+        frame_count=int(sprite_info["frame_count"]),
+        start_number=start_num,
+        fps=fps,
+        skip_sec=0.55,
+        slowmo_factor=slowmo_factor,
+    )
+    n_closeup_frames = max(1, int(round(closeup_dur * fps)))
 
     cmd: List[str] = [
         ffmpeg_cmd, "-y", "-nostdin", "-v", "warning",

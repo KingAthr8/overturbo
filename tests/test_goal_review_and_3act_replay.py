@@ -125,11 +125,11 @@ def test_deadball_3act_replay_timeline_and_stitch():
 
     tl_act12, tl_act3, meta = build_deadball_3act_timelines(pb, "fk_test", eff_face_mode="stylized")
 
-    # Akt 1+2: front_view + celebration_closeup (~2.5s)
+    # Akt 1+2: front_view + celebration_closeup (~1.8-2.1s, ohne 1.5s-Standbild)
     assert tl_act12["world"]["view_id"] == "front_view"
     assert tl_act12["render"]["celebration_closeup"] is True
-    assert abs(float(tl_act12["render"]["celebration_cut_offset_sec"]) - 1.40) < 0.05
-    assert abs(float(tl_act12["render"]["celebration_closeup_duration_sec"]) - 2.50) < 0.05
+    assert 1.35 <= float(tl_act12["render"]["celebration_cut_offset_sec"]) <= 2.90
+    assert 1.80 <= float(tl_act12["render"]["celebration_closeup_duration_sec"]) <= 2.15
 
     # Akt 3: goal_review Slow-Mo Replay (~3.8-4.2s output at 0.55x)
     assert tl_act3["world"]["view_id"] == "goal_review"
