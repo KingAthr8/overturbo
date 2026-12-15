@@ -7,12 +7,13 @@ Trikotsatz, Stadion, Kader/Startelf und chronologischen Spielstand aus dieser SS
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import urllib.parse
 import urllib.request
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pipeline.core.sportmonks_connector import (
     SPORTMONKS_BASE_URL,
@@ -61,6 +62,102 @@ def _load_club_cfg(club_id: str, root: Path) -> Dict[str, Any]:
         return {}
 
 
+def get_locally_cached_clubs(project_root: Optional[Path | str] = None) -> List[str]:
+    """Liefert alle lokal vollständig gecachten Core-15-Klubs unter `assets/actions_stylized/`."""
+    root = _root_path(project_root)
+    base = root / "assets" / "actions_stylized"
+    if not base.is_dir():
+        return []
+    clubs: List[str] = []
+    for d in sorted(base.iterdir()):
+        if not d.is_dir() or d.name.startswith(".") or d.name in ("preview", "tmp"):
+            continue
+        home_d = d / "home"
+        gk_d = d / "gk_home"
+        if (
+            home_d.is_dir()
+            and gk_d.is_dir()
+            and any(p.is_dir() and not p.name.startswith(".") for p in home_d.iterdir())
+            and any(p.is_dir() and not p.name.startswith(".") for p in gk_d.iterdir())
+        ):
+            clubs.append(d.name)
+    return clubs
+
+
+def get_cached_club_players(
+    club_id: str,
+    project_root: Optional[Path | str] = None,
+) -> Dict[str, List[str]]:
+    """Liefert die lokal gecachten Feldspieler (`home`) und Torhüter (`gk_home`) eines Klubs."""
+    root = _root_path(project_root)
+    base = root / "assets" / "actions_stylized" / str(club_id or "").strip().lower()
+    field_p: List[str] = []
+    gk_p: List[str] = []
+    if (base / "home").is_dir():
+        field_p = sorted(p.name for p in (base / "home").iterdir() if p.is_dir() and not p.name.startswith("."))
+    if (base / "gk_home").is_dir():
+        gk_p = sorted(p.name for p in (base / "gk_home").iterdir() if p.is_dir() and not p.name.startswith("."))
+    return {"field": field_p, "gk": gk_p}
+
+
+def clamp_player_to_cached_roster(
+    player_id: Optional[str],
+    club_id: str,
+    is_gk: bool = False,
+    project_root: Optional[Path | str] = None,
+    exclude: Optional[Set[str]] = None,
+) -> Optional[str]:
+    """
+    Garantiert 0 Blender-Fallbacks: Mappt Spieler außerhalb der 15 lokal gecachten
+    Kader-Spieler deterministisch (SHA256) auf einen gecachten Mannschaftskollegen derselben Rolle.
+    """
+    if not player_id:
+        return None
+    pid = str(player_id).strip().lower()
+    cached = get_cached_club_players(club_id, project_root=project_root)
+    pool = cached["gk"] if is_gk else cached["field"]
+    if not pool:
+        return pid
+    if pid in pool:
+        return pid
+    excl = {str(x).strip().lower() for x in (exclude or set()) if x}
+    cands = [p for p in pool if p not in excl] or pool
+    h_idx = int(hashlib.sha256(f"{club_id}:{pid}:{int(is_gk)}".encode("utf-8")).hexdigest()[:8], 16)
+    return cands[h_idx % len(cands)]
+
+
+def sanitize_lineup_to_cached(
+    lineup: List[str],
+    club_id: str,
+    project_root: Optional[Path | str] = None,
+) -> List[str]:
+    """Filtert/ersetzt eine Startelf strikt auf die lokal gecachten Core-15-Spieler des Klubs."""
+    cached = get_cached_club_players(club_id, project_root=project_root)
+    if not cached["field"] and not cached["gk"]:
+        return [str(p).strip().lower() for p in lineup if str(p).strip()]
+    out: List[str] = []
+    if cached["gk"]:
+        out.append(cached["gk"][0])
+    seen = set(out)
+    for raw in lineup or []:
+        sp = str(raw).strip().lower()
+        if not sp or sp in seen:
+            continue
+        if sp in cached["gk"]:
+            continue
+        mapped = clamp_player_to_cached_roster(sp, club_id, is_gk=False, project_root=project_root, exclude=seen)
+        if mapped and mapped not in seen:
+            out.append(mapped)
+            seen.add(mapped)
+    for fp in cached["field"]:
+        if len(out) >= 11:
+            break
+        if fp not in seen:
+            out.append(fp)
+            seen.add(fp)
+    return out
+
+
 def _default_club_lineup(club_id: str, root: Path) -> List[str]:
     cfg = _load_club_cfg(club_id, root)
     sq = cfg.get("squad") or {}
@@ -79,7 +176,7 @@ def _default_club_lineup(club_id: str, root: Path) -> List[str]:
                 sp = str(pid).strip().lower()
                 if sp and sp not in out:
                     out.append(sp)
-    return out
+    return sanitize_lineup_to_cached(out, club_id, project_root=root)
 
 
 def auto_resolve_kits_for_fixture(
@@ -106,15 +203,14 @@ def auto_resolve_kits_for_fixture(
     warnings: List[str] = []
     if dist < 95.0:
         has_away_cached = (root / "assets" / "actions_stylized" / away_club / "away").is_dir()
-        has_away_cfg = isinstance(a_kits.get("away"), dict)
-        if has_away_cached or has_away_cfg:
+        if has_away_cached:
             away_kit = "away"
             warnings.append(
-                f"Kit-Clash erkannt ({home_club} {h_prim} vs. {away_club} {a_prim}, dist={dist}) -> Auswärts auf 'away' gestellt."
+                f"Kit-Clash erkannt ({home_club} {h_prim} vs. {away_club} {a_prim}, dist={dist}) -> Auswärts auf lokal gecachtes 'away' gestellt."
             )
         else:
             warnings.append(
-                f"Kit-Clash erkannt ({home_club} {h_prim} vs. {away_club} {a_prim}, dist={dist}); kein 'away'-Kit konfiguriert."
+                f"Kit-Clash erkannt ({home_club} {h_prim} vs. {away_club} {a_prim}, dist={dist}); kein lokales 'away'-Kit gecacht -> bleibe sicher bei 'home' (0 Blender-Fallbacks)."
             )
 
     return {
@@ -223,21 +319,23 @@ def resolve_fixture_context(
             elif side == "away":
                 score_a += 1
 
+    home_club = str(home.get("club") or "").strip().lower()
+    away_club = str(away.get("club") or "").strip().lower()
     return {
         "matchday": ssot.get("matchday"),
         "fixture_id": fid,
         "kickoff": fx.get("kickoff") or "",
         "stadium": fx.get("stadium") or "",
-        "home_club": str(home.get("club") or "").strip().lower(),
-        "away_club": str(away.get("club") or "").strip().lower(),
+        "home_club": home_club,
+        "away_club": away_club,
         "home_name": str(home.get("name") or home.get("club") or ""),
         "away_name": str(away.get("name") or away.get("club") or ""),
         "home_kit": str(home.get("kit") or "home"),
         "away_kit": str(away.get("kit") or "home"),
         "home_gk_kit": str(home.get("gk_kit") or "gk_home"),
         "away_gk_kit": str(away.get("gk_kit") or "gk_home"),
-        "home_lineup": list(home.get("lineup") or []),
-        "away_lineup": list(away.get("lineup") or []),
+        "home_lineup": sanitize_lineup_to_cached(list(home.get("lineup") or []), home_club, project_root=project_root),
+        "away_lineup": sanitize_lineup_to_cached(list(away.get("lineup") or []), away_club, project_root=project_root),
         "score_home": score_h,
         "score_away": score_a,
         "goals_count": len(goals),

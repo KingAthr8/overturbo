@@ -25,9 +25,13 @@ from pipeline.core.director_overrides import (
 from pipeline.core.live_watcher import LiveMatchdayWatcher
 from pipeline.core.matchday_ssot import (
     auto_resolve_kits_for_fixture,
+    clamp_player_to_cached_roster,
+    get_cached_club_players,
+    get_locally_cached_clubs,
     load_matchday_ssot,
     record_fixture_goal,
     resolve_fixture_context,
+    sanitize_lineup_to_cached,
     save_matchday_ssot,
 )
 from pipeline.core.sportmonks_connector import sportmonks_fixture_to_goal_records
@@ -292,3 +296,30 @@ def test_live_watcher_routes_matchday_override_and_silent_preview_zero_credits(t
         assert captured_pb["pb"]["tts_provider"] == "none"
     finally:
         set_live_watcher(None)
+
+
+def test_core15_cache_guard_clamps_uncached_players_and_lists_cached_clubs():
+    cached_clubs = get_locally_cached_clubs(ROOT)
+    assert "hamburger_sv" in cached_clubs
+    assert "schalke_04" in cached_clubs
+    assert "vfb_stuttgart" not in cached_clubs
+    assert "union_berlin" not in cached_clubs
+
+    s04_pool = get_cached_club_players("schalke_04", project_root=ROOT)
+    assert "karaman" in s04_pool["field"]
+    assert "katic" in s04_pool["field"]
+    assert "karius" in s04_pool["gk"]
+
+    assert clamp_player_to_cached_roster("karaman", "schalke_04", is_gk=False, project_root=ROOT) == "karaman"
+    fb1 = clamp_player_to_cached_roster("unknown_youth_player", "schalke_04", is_gk=False, project_root=ROOT)
+    fb2 = clamp_player_to_cached_roster("unknown_youth_player", "schalke_04", is_gk=False, project_root=ROOT)
+    assert fb1 == fb2
+    assert fb1 in s04_pool["field"]
+    assert clamp_player_to_cached_roster("unknown_gk", "hamburger_sv", is_gk=True, project_root=ROOT) == "fernandes"
+
+    sanitized = sanitize_lineup_to_cached(["unknown_1", "karaman", "katic"], "schalke_04", project_root=ROOT)
+    assert "karius" in sanitized
+    assert "karaman" in sanitized
+    assert "katic" in sanitized
+    assert "unknown_1" not in sanitized
+    assert all((p in s04_pool["field"] or p in s04_pool["gk"]) for p in sanitized)

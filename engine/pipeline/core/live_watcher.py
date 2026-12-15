@@ -439,7 +439,7 @@ class LiveMatchdayWatcher:
         ev_payload = matched_rec["event_payload"]
 
         # Spieltags-SSOT (`data/matchdays/md_<nr>.json`) für Trikotsatz, Stadion & Spielstand anwenden
-        from pipeline.core.matchday_ssot import resolve_fixture_context
+        from pipeline.core.matchday_ssot import clamp_player_to_cached_roster, resolve_fixture_context
         fx_ctx = resolve_fixture_context(
             int(fx.get("id") or 0),
             project_root=self.project_root,
@@ -457,6 +457,20 @@ class LiveMatchdayWatcher:
             if fx_ctx.get("goals_count", 0) >= int(matched_rec["index"]):
                 ev_payload.score_home = int(fx_ctx["score_home"])
                 ev_payload.score_away = int(fx_ctx["score_away"])
+
+        # Core-15 Cache-Guard: niemals uncached Spieler-IDs durchrutschen lassen (0 Blender-Fallbacks)
+        atk_c = str(ev_payload.attacking_team or home_club_id).strip().lower()
+        def_c = str(ev_payload.defending_team or (away_club_id if atk_c == home_club_id else home_club_id)).strip().lower()
+        if ev_payload.shooter_id:
+            ev_payload.shooter_id = clamp_player_to_cached_roster(ev_payload.shooter_id, atk_c, is_gk=False, project_root=self.project_root)
+        if ev_payload.passer_id:
+            ev_payload.passer_id = clamp_player_to_cached_roster(
+                ev_payload.passer_id, atk_c, is_gk=False, project_root=self.project_root, exclude={ev_payload.shooter_id or ""}
+            )
+        if ev_payload.goalkeeper_id:
+            ev_payload.goalkeeper_id = clamp_player_to_cached_roster(ev_payload.goalkeeper_id, def_c, is_gk=True, project_root=self.project_root)
+        if ev_payload.defender_id:
+            ev_payload.defender_id = clamp_player_to_cached_roster(ev_payload.defender_id, def_c, is_gk=False, project_root=self.project_root)
 
         pb_dict = convert_sportmonks_goal_to_playbook(ev_payload, project_root=self.project_root)
         pb_dict.setdefault("home_gk_kit", h_gk_kit)
@@ -733,7 +747,7 @@ class LiveMatchdayWatcher:
     ) -> Optional[Dict[str, Any]]:
         """Wendet die 5 Regiepult-Steuerungen auf einen Inbox-Entwurf an und regeneriert das Playbook."""
         from pipeline.core.director_overrides import DirectorOverrideRequest, build_director_override_playbook
-        from pipeline.core.matchday_ssot import resolve_fixture_context
+        from pipeline.core.matchday_ssot import clamp_player_to_cached_roster, resolve_fixture_context
 
         with self._lock:
             item = self.inbox.get(item_id)
@@ -745,8 +759,26 @@ class LiveMatchdayWatcher:
 
         ov_req = overrides if isinstance(overrides, DirectorOverrideRequest) else DirectorOverrideRequest(**dict(overrides))
         fx_ctx = resolve_fixture_context(fid, project_root=self.project_root, goal_index=goal_idx) or hyd.get("fixture_ssot")
+        base_ev = dict(hyd.get("event_payload") or {})
+        atk_c = str(base_ev.get("attacking_team") or base_ev.get("home_team") or "").strip().lower()
+        def_c = str(base_ev.get("defending_team") or base_ev.get("away_team") or "").strip().lower()
+        if atk_c:
+            if base_ev.get("shooter_id"):
+                base_ev["shooter_id"] = clamp_player_to_cached_roster(base_ev["shooter_id"], atk_c, is_gk=False, project_root=self.project_root)
+            if ov_req.passer_id:
+                ov_req = ov_req.model_copy(update={
+                    "passer_id": clamp_player_to_cached_roster(
+                        ov_req.passer_id, atk_c, is_gk=False, project_root=self.project_root, exclude={str(base_ev.get("shooter_id") or "")}
+                    )
+                })
+        if def_c:
+            if base_ev.get("goalkeeper_id"):
+                base_ev["goalkeeper_id"] = clamp_player_to_cached_roster(base_ev["goalkeeper_id"], def_c, is_gk=True, project_root=self.project_root)
+            if base_ev.get("defender_id"):
+                base_ev["defender_id"] = clamp_player_to_cached_roster(base_ev["defender_id"], def_c, is_gk=False, project_root=self.project_root)
+
         new_ev, new_pb = build_director_override_playbook(
-            base_event=hyd.get("event_payload") or {},
+            base_event=base_ev,
             overrides=ov_req,
             fixture_ctx=fx_ctx,
             project_root=self.project_root,

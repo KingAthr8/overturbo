@@ -66,6 +66,7 @@ jobs/
 scratch/
 debug/
 data/statsbomb_cache/
+data/matchdays/
 
 # --- Assets: Binaer-Assets komplett raus, nur leichte Text-/Doku-Dateien & stilisierte Wappen erlauben ---
 assets/*
