@@ -185,7 +185,7 @@ def build_commentary_script(
     scoring_team = str(ge.get("scoring_team") or mc.get("attacking_team") or mc.get("home_team") or "").lower()
     home_team = str(mc.get("home_team") or "").lower()
     away_team = str(mc.get("away_team") or "").lower()
-    is_own_goal = bool(ge.get("is_own_goal", False))
+    is_own_goal = bool(ge.get("is_own_goal", False) or mc.get("is_own_goal", False) or (playbook or {}).get("is_own_goal", False))
     scoring_is_away = bool(scoring_team and away_team and scoring_team == away_team)
 
     benefiting_team = str(ge.get("benefiting_team") or scoring_team or home_team).lower()
@@ -217,42 +217,62 @@ def build_commentary_script(
     is_comeback = bool(is_goal and scoring_sc < other_sc)
     player_goal_count = int(ge.get("player_goal_count") or 1)
 
+    director_note = str(
+        mc.get("commentary_note")
+        or (playbook or {}).get("commentary_note")
+        or ge.get("commentary_note")
+        or ""
+    ).strip()
+    director_energy = str(
+        mc.get("commentary_energy")
+        or (playbook or {}).get("commentary_energy")
+        or ge.get("commentary_energy")
+        or "standard"
+    ).strip().lower()
+    if director_energy not in ("standard", "traumtor", "last_minute"):
+        director_energy = "standard"
+
     seed_raw = f"{mc.get('fixture_id', '')}|{mc.get('minute', '')}|{scorer_pid}|{pb_type}|{ge.get('target', '')}|{int(is_own_goal)}"
+    if director_energy != "standard" or director_note:
+        seed_raw += f"|{director_energy}|{director_note}"
     variant = int(hashlib.sha256(seed_raw.encode("utf-8")).hexdigest()[:8], 16)
 
     setup_beat: Optional[str] = None
     if t_goal_1 >= 1.8:
-        if is_own_goal:
-            cands = [
-                "[like a sports commentator, speeding up] Gefährlicher Ball in den Strafraum...",
-                "[like a sports commentator, speeding up] Scharfe Hereingabe vor das Tor...",
-            ]
-        elif is_header:
-            cands = [
-                f"[like a sports commentator, speeding up] Flanke rein auf {shooter_last}...",
-                f"[like a sports commentator, speeding up] Hoher Ball auf {shooter_last}...",
-            ]
-        elif pb_type == "freekick":
-            cands = [
-                f"[like a sports commentator, speeding up] {shooter_last} läuft an...",
-                f"[like a sports commentator, speeding up] Direkter Freistoß, {shooter_last}...",
-            ]
-        elif pb_type == "penalty":
-            cands = [
-                f"[like a sports commentator, speeding up] {shooter_last} vom Punkt...",
-                f"[like a sports commentator, speeding up] Elfmeter für {club_call}...",
-            ]
-        elif pb_type == "corner":
-            cands = [
-                f"[like a sports commentator, speeding up] Ecke rein in den Strafraum...",
-                f"[like a sports commentator, speeding up] Hohe Ecke auf {shooter_last}...",
-            ]
+        if director_note:
+            setup_beat = f"[like a sports commentator, speeding up] {director_note.rstrip('.!')}..."
         else:
-            cands = [
-                f"[like a sports commentator, speeding up] Steilpass auf {shooter_last}...",
-                f"[like a sports commentator, speeding up] {shooter_last} hat Platz...",
-            ]
-        setup_beat = cands[variant % len(cands)]
+            if is_own_goal:
+                cands = [
+                    "[like a sports commentator, speeding up] Gefährlicher Ball in den Strafraum...",
+                    "[like a sports commentator, speeding up] Scharfe Hereingabe vor das Tor...",
+                ]
+            elif is_header:
+                cands = [
+                    f"[like a sports commentator, speeding up] Flanke rein auf {shooter_last}...",
+                    f"[like a sports commentator, speeding up] Hoher Ball auf {shooter_last}...",
+                ]
+            elif pb_type == "freekick":
+                cands = [
+                    f"[like a sports commentator, speeding up] {shooter_last} läuft an...",
+                    f"[like a sports commentator, speeding up] Direkter Freistoß, {shooter_last}...",
+                ]
+            elif pb_type == "penalty":
+                cands = [
+                    f"[like a sports commentator, speeding up] {shooter_last} vom Punkt...",
+                    f"[like a sports commentator, speeding up] Elfmeter für {club_call}...",
+                ]
+            elif pb_type == "corner":
+                cands = [
+                    f"[like a sports commentator, speeding up] Ecke rein in den Strafraum...",
+                    f"[like a sports commentator, speeding up] Hohe Ecke auf {shooter_last}...",
+                ]
+            else:
+                cands = [
+                    f"[like a sports commentator, speeding up] Steilpass auf {shooter_last}...",
+                    f"[like a sports commentator, speeding up] {shooter_last} hat Platz...",
+                ]
+            setup_beat = cands[variant % len(cands)]
 
     if is_header:
         action_desc = "Kopfball"
@@ -294,7 +314,19 @@ def build_commentary_script(
             goal_beat = pen_cands[variant % len(pen_cands)]
         else:
             # Normale Tore (Open Play, Kopfball, Freistoß, Ecke) mit Match-Kontext & 8+ Varianten
-            if is_equalizer:
+            if director_energy == "traumtor":
+                traum_cands = [
+                    f"[excited, shouts] WAS FÜR EIN TRAUMTOR! {shooter_full}! {score_txt} für {club_call}! [like a sports commentator] Unfassbarer {action_desc} aus {dist_words} Metern!",
+                    f"[excited, shouts] TRAUMTOR! {shooter_last} hämmert ihn rein! {score_txt} für {club_call}! [like a sports commentator] {gk_last} kann nur hinterherschauen!",
+                ]
+                goal_beat = traum_cands[variant % len(traum_cands)]
+            elif director_energy == "last_minute":
+                lm_cands = [
+                    f"[excited, shouts] WAHNSINN IN DER SCHLUSSPHASE! TOOR! {shooter_full}! {score_txt} für {club_call}!",
+                    f"[excited, shouts] EKSTASE IN LETZTER MINUTE! {shooter_last} macht das {score_txt} für {club_call}!",
+                ]
+                goal_beat = lm_cands[variant % len(lm_cands)]
+            elif is_equalizer:
                 ctx_cands = [
                     f"[excited, shouts] AUSGLEICH! {shooter_full}! {score_txt}! [like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!",
                     f"[excited, shouts] TOOR! {score_txt}! {club_nom_cap} gleicht aus durch {shooter_last}!",
@@ -359,6 +391,8 @@ def build_commentary_script(
         "is_go_ahead": is_go_ahead,
         "is_comeback": is_comeback,
         "is_late_goal": is_late_goal,
+        "director_note": director_note,
+        "director_energy": director_energy,
     }
 
 

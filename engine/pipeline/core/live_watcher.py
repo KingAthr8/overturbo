@@ -437,6 +437,27 @@ class LiveMatchdayWatcher:
             raise RuntimeError(f"Konnte kein Goal-Record für {goal_key} hydrieren.")
 
         ev_payload = matched_rec["event_payload"]
+
+        # Spieltags-SSOT (`data/matchdays/md_<nr>.json`) für Trikotsatz, Stadion & Spielstand anwenden
+        from pipeline.core.matchday_ssot import resolve_fixture_context
+        fx_ctx = resolve_fixture_context(
+            int(fx.get("id") or 0),
+            project_root=self.project_root,
+            goal_index=matched_rec["index"],
+        )
+        if fx_ctx:
+            if fx_ctx.get("home_kit"):
+                ev_payload.home_kit = fx_ctx["home_kit"]
+            if fx_ctx.get("away_kit"):
+                ev_payload.away_kit = fx_ctx["away_kit"]
+            if fx_ctx.get("home_gk_kit"):
+                h_gk_kit = fx_ctx["home_gk_kit"]
+            if fx_ctx.get("away_gk_kit"):
+                a_gk_kit = fx_ctx["away_gk_kit"]
+            if fx_ctx.get("goals_count", 0) >= int(matched_rec["index"]):
+                ev_payload.score_home = int(fx_ctx["score_home"])
+                ev_payload.score_away = int(fx_ctx["score_away"])
+
         pb_dict = convert_sportmonks_goal_to_playbook(ev_payload, project_root=self.project_root)
         pb_dict.setdefault("home_gk_kit", h_gk_kit)
         pb_dict.setdefault("away_gk_kit", a_gk_kit)
@@ -444,6 +465,8 @@ class LiveMatchdayWatcher:
             pb_dict["gk_kit"] = h_gk_kit
         else:
             pb_dict["gk_kit"] = a_gk_kit
+        if fx_ctx and fx_ctx.get("stadium"):
+            pb_dict.setdefault("match_context", {})["stadium"] = fx_ctx["stadium"]
 
         badge = _pattern_badge(
             str(ev_payload.event_type or "open_play"),
@@ -473,6 +496,10 @@ class LiveMatchdayWatcher:
             "score_after": matched_rec["score_after"],
             "commentary": matched_rec["commentary"],
             "pre_context_comments": matched_rec["pre_context_comments"],
+            "pre_events": matched_rec.get("pre_events") or [],
+            "context_hint": matched_rec.get("context_hint") or "",
+            "fixture_ssot": fx_ctx,
+            "director_overrides": None,
             "playbook_type": pb_dict.get("playbook_type"),
             "event_payload": ev_payload.model_dump(mode="json"),
             "playbook": pb_dict,
@@ -699,6 +726,136 @@ class LiveMatchdayWatcher:
             raise RuntimeError(f"Auto-Render fehlgeschlagen (rc={proc.returncode}): {(proc.stderr or proc.stdout)[-400:]}")
         return out_mp4
 
+    def apply_inbox_item_overrides(
+        self,
+        item_id: str,
+        overrides: Any,
+    ) -> Optional[Dict[str, Any]]:
+        """Wendet die 5 Regiepult-Steuerungen auf einen Inbox-Entwurf an und regeneriert das Playbook."""
+        from pipeline.core.director_overrides import DirectorOverrideRequest, build_director_override_playbook
+        from pipeline.core.matchday_ssot import resolve_fixture_context
+
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or not item.get("hydration"):
+                return None
+            hyd = copy.deepcopy(item["hydration"])
+            fid = int(item.get("fixture_id") or hyd.get("fixture_id") or 0)
+            goal_idx = int(hyd.get("index") or 1)
+
+        ov_req = overrides if isinstance(overrides, DirectorOverrideRequest) else DirectorOverrideRequest(**dict(overrides))
+        fx_ctx = resolve_fixture_context(fid, project_root=self.project_root, goal_index=goal_idx) or hyd.get("fixture_ssot")
+        new_ev, new_pb = build_director_override_playbook(
+            base_event=hyd.get("event_payload") or {},
+            overrides=ov_req,
+            fixture_ctx=fx_ctx,
+            project_root=self.project_root,
+        )
+        seq_tracks = build_sequencer_tracks_from_playbook(new_pb, project_root=self.project_root)
+        canvas_anchors = _build_canvas_anchors(new_pb)
+
+        hyd["event_payload"] = new_ev
+        hyd["playbook"] = new_pb
+        hyd["playbook_type"] = new_pb.get("playbook_type")
+        hyd["sequencer_tracks"] = seq_tracks
+        hyd["canvas_anchors"] = canvas_anchors
+        hyd["director_overrides"] = ov_req.model_dump()
+        hyd["fixture_ssot"] = fx_ctx
+
+        with self._lock:
+            if item_id in self.inbox:
+                self.inbox[item_id]["hydration"] = hyd
+                self.inbox[item_id]["playbook_type"] = new_pb.get("playbook_type")
+                self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                self._save_state()
+
+        steps = new_pb.get("steps") or []
+        return {
+            "item_id": item_id,
+            "playbook_type": new_pb.get("playbook_type"),
+            "finish_type": new_pb.get("finish_type"),
+            "steps_summary": [
+                {
+                    "step_type": s.get("step_type"),
+                    "actor": s.get("actor"),
+                    "secondary_actor": s.get("secondary_actor"),
+                    "pass_style": s.get("pass_style"),
+                    "finish_type": s.get("finish_type"),
+                }
+                for s in steps
+            ],
+            "director_overrides": ov_req.model_dump(),
+            "event_payload": new_ev,
+            "playbook": new_pb,
+        }
+
+    def render_inbox_item_with_mode(
+        self,
+        item_id: str,
+        silent_preview: bool = True,
+        overrides: Optional[Any] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """
+        Rendert einen Inbox-Entwurf entweder als stumme 0-Credit-Vorschau (`silent_preview=True`)
+        oder als finalen Clip inkl. ElevenLabs-Kommentar (`silent_preview=False`).
+        """
+        if overrides is not None:
+            ov_res = self.apply_inbox_item_overrides(item_id, overrides)
+            if ov_res is None:
+                return None
+
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
+                return None
+            item["status"] = "RENDERING"
+            item["updated_ts"] = round(float(self._clock()), 3)
+            pb = copy.deepcopy(item["hydration"]["playbook"])
+            pb["commentary_enabled"] = not bool(silent_preview)
+            pb["tts_provider"] = "none" if silent_preview else "elevenlabs"
+            fid = int(item.get("fixture_id") or 0)
+            slug = _slugify_filename(f"{item.get('minute', '')}_{item.get('scorer_name', 'goal')}")
+            suffix = "_preview.mp4" if silent_preview else "_final.mp4"
+            out_dir = self.project_root / "output" / "live_matchday" / str(fid)
+            out_mp4 = out_dir / f"{item_id}_{slug}{suffix}"
+            self._save_state()
+
+        try:
+            rfn = self._render_fn or self._default_render_item
+            final_path = rfn(pb, out_mp4)
+            rel_url = f"/output/live_matchday/{fid}/{Path(final_path).name}"
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["status"] = "RENDERED"
+                    self.inbox[item_id]["video_url"] = rel_url
+                    self.inbox[item_id]["last_silent_preview"] = bool(silent_preview)
+                    self.inbox[item_id]["render_error"] = None
+                    self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                    self._save_state()
+            return {
+                "ok": True,
+                "item_id": item_id,
+                "status": "RENDERED",
+                "silent_preview": bool(silent_preview),
+                "tts_provider": pb["tts_provider"],
+                "tts_credits": 0 if silent_preview else None,
+                "video_url": rel_url,
+            }
+        except Exception as exc:
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["status"] = "ERROR"
+                    self.inbox[item_id]["render_error"] = str(exc)[:300]
+                    self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                    self._save_state()
+            return {
+                "ok": False,
+                "item_id": item_id,
+                "status": "ERROR",
+                "silent_preview": bool(silent_preview),
+                "error": str(exc)[:300],
+            }
+
     def _render_inbox_item_sync(self, item_id: str) -> Optional[str]:
         with self._lock:
             item = self.inbox.get(item_id)
@@ -869,6 +1026,10 @@ class LiveMatchdayWatcher:
             for item in self.inbox.values():
                 if not include_dismissed and item.get("dismissed"):
                     continue
+                hyd = item.get("hydration") or {}
+                fx_ssot = hyd.get("fixture_ssot") or {}
+                atk_side = str(item.get("scoring_side") or hyd.get("scoring_side") or "home").lower()
+                atk_lineup = list(fx_ssot.get("away_lineup" if atk_side == "away" else "home_lineup") or [])
                 items_summary.append({
                     "item_id": item["item_id"],
                     "goal_key": item["goal_key"],
@@ -887,7 +1048,12 @@ class LiveMatchdayWatcher:
                     "updated_ts": item["updated_ts"],
                     "ready_ts": item.get("ready_ts"),
                     "ready_reason": item.get("ready_reason"),
-                    "commentary": item.get("commentary") or "",
+                    "commentary": item.get("commentary") or hyd.get("commentary") or "",
+                    "pre_events": hyd.get("pre_events") or [],
+                    "context_hint": hyd.get("context_hint") or "",
+                    "director_overrides": hyd.get("director_overrides"),
+                    "attacking_lineup": atk_lineup,
+                    "last_silent_preview": item.get("last_silent_preview"),
                     "playbook_type": item.get("playbook_type"),
                     "badge": item.get("badge"),
                     "label": item.get("label") or "",

@@ -12,7 +12,13 @@ from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from pipeline.core.director_overrides import DirectorOverrideRequest
 from pipeline.core.live_watcher import LiveMatchdayWatcher, LiveWatcherConfig
+from pipeline.core.matchday_ssot import (
+    load_matchday_ssot,
+    prefill_matchday_ssot_from_sportmonks,
+    save_matchday_ssot,
+)
 
 router = APIRouter(prefix="/api/live-watcher", tags=["live-watcher"])
 
@@ -145,6 +151,70 @@ async def dismiss_live_watcher_inbox_item(item_id: str) -> Dict[str, Any]:
     if not ok:
         raise HTTPException(status_code=404, detail=f"Inbox-Eintrag '{item_id}' nicht gefunden.")
     return {"ok": True, "item_id": item_id, "status": "DISMISSED"}
+
+
+class MatchdayPrefillRequest(BaseModel):
+    round_id: Optional[int] = None
+    league_id: int = 82
+
+
+class InboxRenderRequest(BaseModel):
+    silent_preview: bool = True
+    overrides: Optional[DirectorOverrideRequest] = None
+
+
+@router.get("/matchday")
+async def get_matchday_ssot(matchday: Optional[int] = None) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    data = load_matchday_ssot(matchday=matchday, project_root=watcher.project_root)
+    return {"exists": data is not None, "matchday_ssot": data}
+
+
+@router.post("/matchday")
+async def save_matchday_ssot_endpoint(payload: Dict[str, Any]) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    out_path = save_matchday_ssot(payload, project_root=watcher.project_root)
+    return {"ok": True, "path": str(out_path), "matchday_ssot": payload}
+
+
+@router.post("/matchday/prefill")
+async def prefill_matchday_ssot_endpoint(req: Optional[MatchdayPrefillRequest] = None) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    body = req or MatchdayPrefillRequest()
+    try:
+        ssot = prefill_matchday_ssot_from_sportmonks(
+            round_id=body.round_id,
+            league_id=body.league_id,
+            project_root=watcher.project_root,
+        )
+        return {"ok": True, "matchday_ssot": ssot}
+    except Exception as exc:
+        raise HTTPException(status_code=503, detail=f"Sportmonks-Spieltags-Prefill fehlgeschlagen: {exc}")
+
+
+@router.post("/inbox/{item_id}/override")
+async def override_inbox_item(item_id: str, req: DirectorOverrideRequest) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    res = watcher.apply_inbox_item_overrides(item_id, req)
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Inbox-Eintrag '{item_id}' nicht gefunden oder nicht hydriert.")
+    return {"ok": True, **res}
+
+
+@router.post("/inbox/{item_id}/render")
+async def render_inbox_item(item_id: str, req: Optional[InboxRenderRequest] = None) -> Dict[str, Any]:
+    watcher = get_live_watcher()
+    body = req or InboxRenderRequest(silent_preview=True)
+    res = watcher.render_inbox_item_with_mode(
+        item_id=item_id,
+        silent_preview=body.silent_preview,
+        overrides=body.overrides,
+    )
+    if res is None:
+        raise HTTPException(status_code=404, detail=f"Inbox-Eintrag '{item_id}' nicht gefunden oder nicht bereit.")
+    if not res.get("ok"):
+        raise HTTPException(status_code=500, detail=res.get("error") or "Render fehlgeschlagen")
+    return res
 
 
 @router.post("/reset")

@@ -13,7 +13,35 @@
     const uiState = {
         timerId: null,
         lastStatus: null,
+        matchdaySsot: null,
+        openConsoleIds: {},
+        draftOverrides: {},
     };
+
+    const TARGET_GRID_CELLS = [
+        { id: 'top_left', label: '↖ LO' },
+        { id: 'top_center', label: '↑ MO' },
+        { id: 'top_right', label: '↗ RO' },
+        { id: 'bottom_left', label: '↙ LU' },
+        { id: 'bottom_center', label: '↓ MU' },
+        { id: 'bottom_right', label: '↘ RU' },
+    ];
+
+    function defaultOverrideForItem(item) {
+        const existing = uiState.draftOverrides[item.item_id] || item.director_overrides;
+        if (existing) return Object.assign({}, existing);
+        const pbt = String(item.playbook_type || 'open_play').toLowerCase();
+        return {
+            scene_origin: pbt === 'penalty' ? 'penalty' : (pbt === 'corner' ? 'corner' : (pbt === 'freekick' ? 'direct_freekick' : 'open_play')),
+            assist_type: 'solo',
+            assist_side: 'center',
+            passer_id: '',
+            finish_type: 'finesse',
+            target_grid: 'top_right',
+            commentary_note: '',
+            commentary_energy: 'standard',
+        };
+    }
 
     function esc(str) {
         return String(str == null ? '' : str)
@@ -104,6 +132,21 @@
             </div>
 
             <div id="lw_msg" style="font-size:10px; color:#94a3b8; margin-bottom:6px; min-height:13px;"></div>
+
+            <details id="lw_matchday_setup" style="margin-bottom:8px; padding:6px 8px; border-radius:6px; background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.08);">
+                <summary style="cursor:pointer; font-size:10px; font-weight:700; color:#cbd5e1; list-style:none; display:flex; justify-content:space-between; align-items:center;">
+                    <span>📋 Spieltags-Setup (spieltags.json)</span>
+                    <span id="lw_md_badge" style="font-size:9px; color:var(--text-dim);">Nicht geladen</span>
+                </summary>
+                <div style="margin-top:6px;">
+                    <div style="display:flex; gap:5px; margin-bottom:6px;">
+                        <button type="button" id="lw_btn_md_prefill" style="flex:1; padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(0,229,255,0.45); background:rgba(0,229,255,0.12); color:#7dd3fc; cursor:pointer;">🔄 Von Sportmonks</button>
+                        <button type="button" id="lw_btn_md_save" style="padding:4px 8px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(0,230,118,0.45); background:rgba(0,230,118,0.12); color:#4ade80; cursor:pointer;">💾 Speichern</button>
+                    </div>
+                    <div id="lw_md_fixtures" style="display:flex; flex-direction:column; gap:4px; max-height:180px; overflow-y:auto; font-size:10px;"></div>
+                </div>
+            </details>
+
             <div id="lw_live_games" style="display:none; padding:6px 8px; margin-bottom:8px; border-radius:6px; background:rgba(255,255,255,0.03); border:1px solid rgba(255,255,255,0.08); font-size:10px;"></div>
             <div id="lw_inbox_list" style="display:flex; flex-direction:column; gap:6px;"></div>
         `;
@@ -111,11 +154,16 @@
         const btnToggle = document.getElementById('lw_btn_toggle');
         const btnSim = document.getElementById('lw_btn_sim');
         const btnReset = document.getElementById('lw_btn_reset');
+        const btnMdPrefill = document.getElementById('lw_btn_md_prefill');
+        const btnMdSave = document.getElementById('lw_btn_md_save');
 
         if (btnToggle) btnToggle.addEventListener('click', toggleWatcher);
         if (btnSim) btnSim.addEventListener('click', toggleSimulation);
         if (btnReset) btnReset.addEventListener('click', resetWatcher);
+        if (btnMdPrefill) btnMdPrefill.addEventListener('click', prefillMatchdaySsot);
+        if (btnMdSave) btnMdSave.addEventListener('click', saveMatchdaySsot);
 
+        fetchMatchdaySsot();
         fetchStatus();
     }
 
@@ -237,13 +285,17 @@
                     <div style="font-size:11px; color:#e2e8f0; font-weight:600;">
                         ${esc(item.scorer_name)} <span style="font-weight:400; color:#94a3b8;">(${esc(item.scoring_team_name)})</span>
                     </div>
-                    ${item.commentary ? `<div style="font-size:10px; color:#cbd5e1; margin-top:3px; line-height:1.35;">${esc(item.commentary)}</div>` : ''}
+                    ${item.context_hint ? `<div style="font-size:9.5px; color:#fde047; background:rgba(250,204,21,0.09); border:1px solid rgba(250,204,21,0.28); border-radius:4px; padding:3px 5px; margin-top:4px; line-height:1.3;">📌 ${esc(item.context_hint)}</div>` : (item.commentary ? `<div style="font-size:10px; color:#cbd5e1; margin-top:3px; line-height:1.35;">${esc(item.commentary)}</div>` : '')}
                     ${item.render_error ? `<div style="font-size:10px; color:#f87171; margin-top:3px;">${esc(item.render_error)}</div>` : ''}
                     <div style="display:flex; gap:5px; margin-top:6px;">
                         ${canOpen ? `
+                            <button type="button" data-lw-console="${esc(item.item_id)}"
+                                style="flex:1; padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(168,85,247,0.55); background:rgba(168,85,247,0.16); color:#e9d5ff; cursor:pointer;">
+                                🎛️ 5-Regler-Pult
+                            </button>
                             <button type="button" data-lw-open="${esc(item.item_id)}"
-                                style="flex:1; padding:4px 7px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid var(--accent); background:rgba(0,229,255,0.14); color:var(--accent); cursor:pointer;">
-                                🎬 In Director-UI öffnen
+                                style="padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid var(--accent); background:rgba(0,229,255,0.14); color:var(--accent); cursor:pointer;">
+                                🎬 UI
                             </button>
                         ` : ''}
                         ${item.video_url ? `
@@ -253,6 +305,8 @@
                             </a>
                         ` : ''}
                     </div>
+                    ${uiState.openConsoleIds[item.item_id] ? renderDirectorConsoleHtml(item) : ''}
+                    ${item.video_url ? `<video src="${esc(item.video_url)}" controls muted playsinline style="width:100%; max-height:190px; margin-top:6px; border-radius:5px; background:#000;"></video>` : ''}
                 </div>
             `;
         }).join('');
@@ -263,6 +317,14 @@
         inboxBox.querySelectorAll('button[data-lw-dismiss]').forEach(btn => {
             btn.addEventListener('click', () => dismissInboxItem(btn.dataset.lwDismiss));
         });
+        inboxBox.querySelectorAll('button[data-lw-console]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.dataset.lwConsole;
+                uiState.openConsoleIds[id] = !uiState.openConsoleIds[id];
+                renderStatus(uiState.lastStatus);
+            });
+        });
+        bindDirectorConsoleEvents(inboxBox);
     }
 
     async function toggleWatcher() {
@@ -358,6 +420,231 @@
         } catch (err) {
             setMsg(`❌ ${err.message}`, true);
         }
+    }
+
+    function renderDirectorConsoleHtml(item) {
+        const id = esc(item.item_id);
+        const ov = defaultOverrideForItem(item);
+        const lineup = Array.isArray(item.attacking_lineup) ? item.attacking_lineup : [];
+        const passerOpts = ['<option value="">(Automatisch / Kein)</option>']
+            .concat(lineup.map(p => `<option value="${esc(p)}" ${ov.passer_id === p ? 'selected' : ''}>${esc(p)}</option>`))
+            .join('');
+        const gridBtns = TARGET_GRID_CELLS.map(c => {
+            const active = ov.target_grid === c.id;
+            return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:4px 2px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
+        }).join('');
+
+        return `
+            <div data-ov-panel="${id}" style="margin-top:7px; padding:7px; border-radius:6px; background:rgba(15,23,42,0.75); border:1px solid rgba(168,85,247,0.35); display:flex; flex-direction:column; gap:6px; font-size:10px;">
+                <div>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung</label>
+                    <select data-ov-field="${id}" data-field="scene_origin" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <option value="open_play" ${ov.scene_origin === 'open_play' ? 'selected' : ''}>Open Play</option>
+                        <option value="long_freekick_layoff" ${ov.scene_origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Freistoß (Ablage)</option>
+                        <option value="counter" ${ov.scene_origin === 'counter' ? 'selected' : ''}>Konter</option>
+                        <option value="corner" ${ov.scene_origin === 'corner' ? 'selected' : ''}>Ecke</option>
+                        <option value="direct_freekick" ${ov.scene_origin === 'direct_freekick' ? 'selected' : ''}>Direkter Freistoß</option>
+                        <option value="penalty" ${ov.scene_origin === 'penalty' ? 'selected' : ''}>Elfmeter</option>
+                        <option value="rebound" ${ov.scene_origin === 'rebound' ? 'selected' : ''}>Abstauber</option>
+                        <option value="own_goal" ${ov.scene_origin === 'own_goal' ? 'selected' : ''}>Eigentor</option>
+                    </select>
+                </div>
+                <div style="display:grid; grid-template-columns:1.2fr 0.8fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2a. Vorlage-Art</label>
+                        <select data-ov-field="${id}" data-field="assist_type" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Solo</option>
+                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass / Cutback</option>
+                            <option value="through_ball" ${ov.assist_type === 'through_ball' ? 'selected' : ''}>Steilpass</option>
+                            <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Hohe Flanke</option>
+                            <option value="header_layoff" ${ov.assist_type === 'header_layoff' ? 'selected' : ''}>Kopfball-Ablage</option>
+                            <option value="rebound_deflect" ${ov.assist_type === 'rebound_deflect' ? 'selected' : ''}>Abpraller (TW / Pfosten)</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2b. Seite</label>
+                        <select data-ov-field="${id}" data-field="assist_side" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
+                            <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
+                            <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${passerOpts}</select>
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">3. Abschluss-Art</label>
+                        <select data-ov-field="${id}" data-field="finish_type" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="finesse" ${ov.finish_type === 'finesse' ? 'selected' : ''}>Finesse</option>
+                            <option value="power" ${ov.finish_type === 'power' ? 'selected' : ''}>Powershot</option>
+                            <option value="volley" ${ov.finish_type === 'volley' ? 'selected' : ''}>Volley</option>
+                            <option value="header" ${ov.finish_type === 'header' ? 'selected' : ''}>Kopfball</option>
+                            <option value="tap_in" ${ov.finish_type === 'tap_in' ? 'selected' : ''}>Tap-in</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">4. Tor-Zielraster (3×2)</label>
+                    <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:3px; padding:4px; border:1px dashed rgba(255,255,255,0.22); border-radius:5px; background:rgba(0,0,0,0.25);">
+                        ${gridBtns}
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1.3fr 0.7fr; gap:4px;">
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">5. Kommentator-Hinweis</label>
+                        <input type="text" data-ov-field="${id}" data-field="commentary_note" value="${esc(ov.commentary_note || '')}" placeholder="z.B. Kopfball-Ablage auf Volley" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                    </div>
+                    <div>
+                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Energie</label>
+                        <select data-ov-field="${id}" data-field="commentary_energy" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="standard" ${ov.commentary_energy === 'standard' ? 'selected' : ''}>Standard</option>
+                            <option value="traumtor" ${ov.commentary_energy === 'traumtor' ? 'selected' : ''}>Traumtor</option>
+                            <option value="last_minute" ${ov.commentary_energy === 'last_minute' ? 'selected' : ''}>Last-Minute-Ekstase</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:flex; gap:5px; margin-top:2px;">
+                    <button type="button" data-ov-render-silent="${id}" style="flex:1; padding:5px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #38bdf8; background:rgba(56,189,248,0.16); color:#7dd3fc; cursor:pointer;">🎬 Stumme Vorschau (0 Credits)</button>
+                    <button type="button" data-ov-render-final="${id}" style="flex:1; padding:5px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #4ade80; background:rgba(34,197,94,0.18); color:#86efac; cursor:pointer;">🎙️ Final mit Audio rendern</button>
+                </div>
+            </div>
+        `;
+    }
+
+    function bindDirectorConsoleEvents(rootEl) {
+        rootEl.querySelectorAll('[data-ov-field]').forEach(el => {
+            el.addEventListener('change', () => {
+                const id = el.dataset.ovField;
+                const field = el.dataset.field;
+                const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === id);
+                if (!item) return;
+                const ov = defaultOverrideForItem(item);
+                ov[field] = el.value;
+                uiState.draftOverrides[id] = ov;
+            });
+        });
+        rootEl.querySelectorAll('button[data-ov-grid]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const id = btn.dataset.ovGrid;
+                const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === id);
+                if (!item) return;
+                const ov = defaultOverrideForItem(item);
+                ov.target_grid = btn.dataset.gridVal;
+                uiState.draftOverrides[id] = ov;
+                renderStatus(uiState.lastStatus);
+            });
+        });
+        rootEl.querySelectorAll('button[data-ov-render-silent]').forEach(btn => {
+            btn.addEventListener('click', () => renderInboxItemWithConsole(btn.dataset.ovRenderSilent, true));
+        });
+        rootEl.querySelectorAll('button[data-ov-render-final]').forEach(btn => {
+            btn.addEventListener('click', () => renderInboxItemWithConsole(btn.dataset.ovRenderFinal, false));
+        });
+    }
+
+    async function renderInboxItemWithConsole(itemId, silentPreview) {
+        const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === itemId);
+        const ov = item ? defaultOverrideForItem(item) : null;
+        if (ov && !ov.passer_id) ov.passer_id = null;
+        setMsg(silentPreview ? '🎬 Rendere stumme Vorschau (0 Credits)...' : '🎙️ Rendere Final-Clip inkl. Audio...', false);
+        try {
+            const res = await fetch(`/api/live-watcher/inbox/${encodeURIComponent(itemId)}/render`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ silent_preview: Boolean(silentPreview), overrides: ov }),
+            });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail || `HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            setMsg(silentPreview ? `✅ Stumme Vorschau fertig (0 Credits): ${data.video_url}` : `✅ Final mit Audio fertig: ${data.video_url}`, false);
+            await fetchStatus();
+        } catch (err) {
+            setMsg(`❌ Render-Fehler: ${err.message}`, true);
+        }
+    }
+
+    async function fetchMatchdaySsot() {
+        try {
+            const res = await fetch('/api/live-watcher/matchday');
+            if (!res.ok) return;
+            const data = await res.json();
+            uiState.matchdaySsot = data.matchday_ssot || null;
+            renderMatchdaySsot();
+        } catch (_) {}
+    }
+
+    async function prefillMatchdaySsot() {
+        setMsg('🔄 Lade Spieltag von Sportmonks...', false);
+        try {
+            const res = await fetch('/api/live-watcher/matchday/prefill', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+            if (!res.ok) {
+                const err = await res.json().catch(() => ({}));
+                throw new Error(err.detail || `HTTP ${res.status}`);
+            }
+            const data = await res.json();
+            uiState.matchdaySsot = data.matchday_ssot;
+            renderMatchdaySsot();
+            setMsg(`✅ Spieltag ${uiState.matchdaySsot?.matchday || ''} aus Sportmonks geladen.`, false);
+        } catch (err) {
+            setMsg(`❌ ${err.message}`, true);
+        }
+    }
+
+    async function saveMatchdaySsot() {
+        if (!uiState.matchdaySsot) return;
+        try {
+            const res = await fetch('/api/live-watcher/matchday', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(uiState.matchdaySsot),
+            });
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            setMsg('💾 Spieltags-SSOT gespeichert.', false);
+        } catch (err) {
+            setMsg(`❌ Speichern fehlgeschlagen: ${err.message}`, true);
+        }
+    }
+
+    function renderMatchdaySsot() {
+        const badge = document.getElementById('lw_md_badge');
+        const list = document.getElementById('lw_md_fixtures');
+        const ssot = uiState.matchdaySsot;
+        if (!ssot || !Array.isArray(ssot.fixtures)) {
+            if (badge) badge.textContent = 'Nicht geladen';
+            if (list) list.innerHTML = '<div style="color:var(--text-dim);">Noch kein Spieltag geladen.</div>';
+            return;
+        }
+        if (badge) badge.textContent = `ST ${ssot.matchday || '?'} · ${ssot.fixtures.length} Spiele`;
+        if (!list) return;
+        list.innerHTML = ssot.fixtures.map((fx, i) => `
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; padding:3px 4px; border-radius:4px; background:rgba(255,255,255,0.03);">
+                <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap; flex:1;" title="${esc(fx.stadium || '')}">
+                    ${fx.clash ? '⚠️ ' : ''}${esc(fx.home?.name || fx.home?.club)} – ${esc(fx.away?.name || fx.away?.club)}
+                </span>
+                <select data-md-kit="${i}" data-side="home" style="font-size:9px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:3px;">
+                    <option value="home" ${fx.home?.kit === 'home' ? 'selected' : ''}>H:Home</option>
+                    <option value="away" ${fx.home?.kit === 'away' ? 'selected' : ''}>H:Away</option>
+                </select>
+                <select data-md-kit="${i}" data-side="away" style="font-size:9px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:3px;">
+                    <option value="home" ${fx.away?.kit === 'home' ? 'selected' : ''}>A:Home</option>
+                    <option value="away" ${fx.away?.kit === 'away' ? 'selected' : ''}>A:Away</option>
+                </select>
+            </div>
+        `).join('');
+        list.querySelectorAll('select[data-md-kit]').forEach(sel => {
+            sel.addEventListener('change', () => {
+                const idx = Number(sel.dataset.mdKit);
+                const side = sel.dataset.side;
+                if (uiState.matchdaySsot?.fixtures?.[idx]?.[side]) {
+                    uiState.matchdaySsot.fixtures[idx][side].kit = sel.value;
+                }
+            });
+        });
     }
 
     async function resetWatcher() {

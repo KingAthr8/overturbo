@@ -1,0 +1,294 @@
+import asyncio
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "engine") not in sys.path:
+    sys.path.insert(0, str(ROOT / "engine"))
+
+from api.routes_live_watcher import (
+    InboxRenderRequest,
+    get_matchday_ssot,
+    override_inbox_item,
+    render_inbox_item,
+    save_matchday_ssot_endpoint,
+    set_live_watcher,
+)
+from pipeline.core.commentary_director import build_commentary_script
+from pipeline.core.director_overrides import (
+    DirectorOverrideRequest,
+    build_director_override_playbook,
+)
+from pipeline.core.live_watcher import LiveMatchdayWatcher
+from pipeline.core.matchday_ssot import (
+    auto_resolve_kits_for_fixture,
+    load_matchday_ssot,
+    record_fixture_goal,
+    resolve_fixture_context,
+    save_matchday_ssot,
+)
+from pipeline.core.sportmonks_connector import sportmonks_fixture_to_goal_records
+
+
+def test_matchday_ssot_save_load_kits_and_chronological_score(tmp_path):
+    # Kit clash check against real repo club configs (e.g. Bayern red vs Leverkusen red/black or Mainz red vs Freiburg red)
+    kit_res = auto_resolve_kits_for_fixture("mainz_05", "sc_freiburg", project_root=ROOT)
+    assert kit_res["home_kit"] == "home"
+    assert kit_res["clash"] is True
+    assert kit_res["away_kit"] in ("home", "away")
+
+    ssot = {
+        "matchday": 14,
+        "season_id": 28321,
+        "round_id": 409199,
+        "fixtures": [
+            {
+                "fixture_id": 555001,
+                "kickoff": "2026-12-19T14:30:00Z",
+                "stadium": "BayArena",
+                "home": {
+                    "club": "bayer_leverkusen",
+                    "name": "Bayer 04 Leverkusen",
+                    "kit": "home",
+                    "gk_kit": "gk_home",
+                    "lineup": ["flekken", "tapsoba", "garcia", "schick"],
+                },
+                "away": {
+                    "club": "werder_bremen",
+                    "name": "SV Werder Bremen",
+                    "kit": "away",
+                    "gk_kit": "gk_home",
+                    "lineup": ["hein", "friedl", "fullkrug"],
+                },
+                "goals": [],
+            }
+        ],
+    }
+    saved = save_matchday_ssot(ssot, project_root=tmp_path)
+    assert saved.name == "md_14.json"
+    loaded = load_matchday_ssot(project_root=tmp_path)
+    assert loaded["matchday"] == 14
+
+    # Record Goal 1 (Home) and Goal 2 (Away) chronologically
+    r1 = record_fixture_goal(555001, "home", "12'", "schick", project_root=tmp_path)
+    assert (r1["before_home"], r1["before_away"]) == (0, 0)
+    assert (r1["after_home"], r1["after_away"]) == (1, 0)
+
+    r2 = record_fixture_goal(555001, "away", "44'", "fullkrug", project_root=tmp_path)
+    assert (r2["before_home"], r2["before_away"]) == (1, 0)
+    assert (r2["after_home"], r2["after_away"]) == (1, 1)
+
+    # Resolve context before Goal 2 -> must return 1:0, BayArena, away kit = "away"
+    ctx_g2 = resolve_fixture_context(555001, project_root=tmp_path, goal_index=2)
+    assert ctx_g2["stadium"] == "BayArena"
+    assert ctx_g2["home_kit"] == "home"
+    assert ctx_g2["away_kit"] == "away"
+    assert (ctx_g2["score_home"], ctx_g2["score_away"]) == (1, 0)
+    assert "garcia" in ctx_g2["home_lineup"]
+
+
+def test_sportmonks_context_boost_extracts_pre_events_and_hint():
+    fake_fx = {
+        "id": 777001,
+        "name": "Bayer 04 Leverkusen vs SV Werder Bremen",
+        "participants": [
+            {"id": 100, "name": "Bayer 04 Leverkusen", "meta": {"location": "home"}},
+            {"id": 200, "name": "SV Werder Bremen", "meta": {"location": "away"}},
+        ],
+        "events": [
+            {
+                "id": 1,
+                "participant_id": 100,
+                "minute": 64,
+                "sort_order": 1,
+                "type_id": 100,
+                "type": {"code": "freekick", "name": "Free Kick"},
+                "player_name": "Aleix Garcia",
+            },
+            {
+                "id": 2,
+                "participant_id": 100,
+                "minute": 65,
+                "sort_order": 2,
+                "type_id": 14,
+                "type": {"code": "goal", "name": "Goal"},
+                "player_name": "Patrik Schick",
+                "related_player_name": "Aleix Garcia",
+                "result": "1-0",
+            },
+        ],
+        "comments": [
+            {"minute": 65, "comment": "Goal! Patrik Schick volley from the centre of the box to the top right corner."}
+        ],
+        "lineups": [],
+    }
+    recs = sportmonks_fixture_to_goal_records(fake_fx, project_root=ROOT)
+    assert len(recs) == 1
+    rec = recs[0]
+    assert len(rec["pre_events"]) == 1
+    assert rec["pre_events"][0]["code"] == "freekick"
+    assert "Free Kick" in rec["context_hint"]
+    assert "Ticker:" in rec["context_hint"]
+
+
+def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_credits():
+    base_ev = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "bayer_leverkusen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayer_leverkusen",
+        "defending_team": "werder_bremen",
+        "shooter_id": "schick",
+        "goalkeeper_id": "hein",
+        "minute": "71",
+        "score_home": 1,
+        "score_away": 1,
+        "run_mode": "competitive_mode",
+    }
+    ov = DirectorOverrideRequest(
+        scene_origin="long_freekick_layoff",
+        assist_type="header_layoff",
+        assist_side="left",
+        passer_id="garcia",
+        finish_type="volley",
+        target_grid="top_right",
+        commentary_note="Langer Freistoß, Kopfball-Ablage auf den Volley",
+        commentary_energy="traumtor",
+    )
+    ev_out, pb = build_director_override_playbook(
+        base_ev,
+        ov,
+        fixture_ctx={"home_kit": "home", "away_kit": "away", "stadium": "BayArena"},
+        project_root=ROOT,
+    )
+    assert pb["playbook_type"] == "open_play"
+    assert pb["away_kit"] == "away"
+    assert pb["target"] == "goal_right_corner"
+    steps = pb["steps"]
+    assert len(steps) == 3
+    assert steps[1]["step_type"] == "pass"
+    assert steps[1]["actor"] == "garcia"
+    assert steps[1]["pass_style"] == "cross"
+    assert steps[2]["step_type"] == "finish"
+    assert steps[2]["finish_type"] == "volley"
+
+    # Commentary director must incorporate director note & Traumtor energy with 0 ElevenLabs calls
+    fake_tl = {
+        "render": {"match_context": pb["match_context"], "playbook_type": "open_play"},
+        "goal_event": {
+            "is_goal": True,
+            "t_goal": 2.6,
+            "scoring_player": "schick",
+            "scoring_team": "bayer_leverkusen",
+            "distance_m": 11.0,
+            "target": "goal_right_corner",
+        },
+        "entities": [{"entity_id": "player_gk", "player_id": "hein"}],
+    }
+    script = build_commentary_script(fake_tl, playbook=pb, project_root=ROOT)
+    assert "Kopfball-Ablage auf den Volley" in (script["setup_beat"] or "")
+    assert "TRAUMTOR" in script["goal_beat"].upper()
+    assert script["director_energy"] == "traumtor"
+
+    # Own-goal + last_minute check
+    ov_og = DirectorOverrideRequest(
+        scene_origin="own_goal",
+        assist_type="high_cross",
+        assist_side="right",
+        finish_type="tap_in",
+        target_grid="bottom_left",
+        commentary_energy="last_minute",
+    )
+    _, pb_og = build_director_override_playbook(base_ev, ov_og, project_root=ROOT)
+    assert pb_og["is_own_goal"] is True
+    fake_tl_og = {
+        "render": {"match_context": pb_og["match_context"], "playbook_type": "open_play"},
+        "goal_event": {"is_goal": True, "t_goal": 2.4, "scoring_player": "schick", "scoring_team": "bayer_leverkusen", "distance_m": 6.0},
+        "entities": [{"entity_id": "player_gk", "player_id": "hein"}],
+    }
+    sc_og = build_commentary_script(fake_tl_og, playbook=pb_og, project_root=ROOT)
+    assert "EIGENTOR" in sc_og["goal_beat"].upper()
+
+
+def test_live_watcher_routes_matchday_override_and_silent_preview_zero_credits(tmp_path):
+    captured_pb = {}
+
+    def fake_render(pb, out_mp4):
+        captured_pb["pb"] = pb
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        out_mp4.write_bytes(b"FAKE_MP4")
+        return out_mp4
+
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "watcher_state.json", render_fn=fake_render)
+    # Redirect matchdays dir by setting project_root? Keep ROOT for configs, test matchday route directly on isolated tmp watcher
+    # Create one hydrated inbox item directly
+    watcher.inbox["goal_01"] = {
+        "item_id": "goal_01",
+        "goal_key": "555001:1",
+        "fixture_id": 555001,
+        "match_name": "Bayer 04 Leverkusen vs SV Werder Bremen",
+        "home_name": "Bayer 04 Leverkusen",
+        "away_name": "SV Werder Bremen",
+        "minute": "71'",
+        "scorer_name": "Patrik Schick",
+        "scoring_team_name": "Bayer 04 Leverkusen",
+        "scoring_side": "home",
+        "score_before": "1:1",
+        "score_after": "2:1",
+        "status": "READY",
+        "first_seen_ts": 1000.0,
+        "updated_ts": 1000.0,
+        "playbook_type": "open_play",
+        "hydration": {
+            "fixture_id": 555001,
+            "index": 1,
+            "event_payload": {
+                "event_type": "open_play",
+                "play_pattern": "regular_play",
+                "home_team": "bayer_leverkusen",
+                "away_team": "werder_bremen",
+                "attacking_team": "bayer_leverkusen",
+                "defending_team": "werder_bremen",
+                "shooter_id": "schick",
+                "goalkeeper_id": "hein",
+                "minute": "71",
+                "score_home": 1,
+                "score_away": 1,
+                "run_mode": "competitive_mode",
+            },
+            "playbook": {"playbook_type": "open_play"},
+        },
+    }
+
+    set_live_watcher(watcher)
+    try:
+        # 1. Apply 5-control override via router handler
+        ov_req = DirectorOverrideRequest(
+            scene_origin="counter",
+            assist_type="through_ball",
+            assist_side="right",
+            passer_id="garcia",
+            finish_type="power",
+            target_grid="bottom_right",
+            commentary_note="Konter ueber rechts",
+            commentary_energy="last_minute",
+        )
+        ov_data = asyncio.run(override_inbox_item("goal_01", ov_req))
+        assert ov_data["ok"] is True
+        assert ov_data["playbook"]["target"] == "goal_right_down"
+        assert len(ov_data["steps_summary"]) == 3
+
+        # 2. Render silent preview (0 credits!) via router handler
+        ren_data = asyncio.run(render_inbox_item("goal_01", InboxRenderRequest(silent_preview=True)))
+        assert ren_data["ok"] is True
+        assert ren_data["silent_preview"] is True
+        assert ren_data["tts_provider"] == "none"
+        assert ren_data["tts_credits"] == 0
+        assert captured_pb["pb"]["commentary_enabled"] is False
+        assert captured_pb["pb"]["tts_provider"] == "none"
+    finally:
+        set_live_watcher(None)

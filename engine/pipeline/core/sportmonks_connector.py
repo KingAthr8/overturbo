@@ -1189,6 +1189,43 @@ def sportmonks_fixture_to_goal_records(
             team_display_overrides=team_disp_ov or None,
             celebration_closeup=celebration_closeup,
         )
+        # Kontext-Boost: unmittelbar vorausgegangene Events (z.B. Freistoß/Ecke/Parade <= 1 Min vor Tor)
+        ev_min_eff = _effective_minute(ev.get("minute"), ev.get("extra_minute"))
+        ev_sort_key = (ev_min_eff, int(ev.get("sort_order") or 0), int(ev.get("id") or 0))
+        _pre_event_ignore = {"goal", "own-goal", "owngoal", "substitution", "var", "yellowcard", "redcard", "yellowredcard"}
+        pre_events: List[Dict[str, Any]] = []
+        for cand in events:
+            if not isinstance(cand, dict) or cand.get("id") == ev.get("id"):
+                continue
+            c_min_eff = _effective_minute(cand.get("minute"), cand.get("extra_minute"))
+            if not (ev_min_eff - 1 <= c_min_eff <= ev_min_eff):
+                continue
+            c_sort_key = (c_min_eff, int(cand.get("sort_order") or 0), int(cand.get("id") or 0))
+            if c_sort_key >= ev_sort_key:
+                continue
+            ct_obj = cand.get("type") if isinstance(cand.get("type"), dict) else {}
+            ct_code = str(ct_obj.get("code") or ct_obj.get("developer_name") or ct_obj.get("name") or "").strip().lower()
+            if not ct_code or any(ig in ct_code for ig in _pre_event_ignore):
+                continue
+            pre_events.append({
+                "minute": _format_sportmonks_minute(cand.get("minute"), cand.get("extra_minute")),
+                "type": str(ct_obj.get("name") or ct_code),
+                "code": ct_code,
+                "player_name": str(cand.get("player_name") or ""),
+                "detail": str(cand.get("addition") or cand.get("info") or ""),
+            })
+        pre_events = pre_events[-3:]
+
+        hint_parts: List[str] = []
+        if pre_events:
+            last_pe = pre_events[-1]
+            hint_parts.append(f"Vor-Event: {last_pe['type']} ({last_pe['minute']})")
+        elif pre_context:
+            hint_parts.append(f"Vor-Kontext: {str(pre_context[-1].get('comment') or '')[:90]}")
+        if g_txt:
+            hint_parts.append(f"Ticker: {g_txt[:140]}")
+        context_hint = " · ".join(hint_parts)
+
         records.append({
             "index": idx_g,
             "minute": minute_str,
@@ -1200,6 +1237,8 @@ def sportmonks_fixture_to_goal_records(
             "score_after": f"{running_h}:{running_a}",
             "commentary": g_txt,
             "pre_context_comments": [str(c.get("comment") or "") for c in pre_context if c.get("comment")],
+            "pre_events": pre_events,
+            "context_hint": context_hint,
             "event_payload": payload,
         })
 
