@@ -310,3 +310,79 @@ def test_cam_view_selection_all_4_directions_front_goal_review_and_side():
     assert resolve_actor_view_from_vectors((0.0, 0.0), (-5.0, 0.0), camera_view="side_view", coord_system="logical") == "CAM_side_left"
     assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, -5.0), camera_view="side_view", coord_system="logical") == "CAM_back"
     assert resolve_actor_view_from_vectors((0.0, 0.0), (0.0, 5.0), camera_view="side_view", coord_system="logical") == "CAM_front"
+
+
+def test_event_ingest_regular_play_pass_header_keeps_passer_and_header():
+    ev_base = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "coord_system": "normalized_100",
+        "start_x": 79.0,
+        "start_y": 38.0,
+        "end_x": 89.0,
+        "end_y": 50.0,
+        "target": "goal_middle_high",
+        "outcome": "goal",
+        "body_part": "head",
+        "shot_modifier": "pass",
+        "finish_type": "header",
+        "passer_id": "garcia",
+        "shooter_id": "schick",
+        "goalkeeper_id": "hein",
+        "home_team": "bayer_leverkusen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayer_leverkusen",
+        "run_mode": "competitive_mode",
+    }
+    for explicit_ft in ("header", None):
+        ev = dict(ev_base)
+        ev["finish_type"] = explicit_ft
+        pb = convert_match_event_to_playbook(MatchEventPayload(**ev))
+        assert pb["playbook_type"] == "open_play"
+        assert pb["finish_type"] == "header"
+        steps = pb["steps"]
+        assert len(steps) == 3
+        assert steps[0]["step_type"] == "carry" and steps[0]["actor"] == "garcia"
+        assert steps[1]["step_type"] == "pass"
+        assert steps[1]["actor"] == "garcia"
+        assert steps[1]["secondary_actor"] == "schick"
+        assert steps[1]["pass_style"] == "cross"
+        assert steps[2]["step_type"] == "finish"
+        assert steps[2]["actor"] == "schick"
+        assert steps[2]["finish_type"] == "header"
+        assert steps[2]["action_override"] == "header"
+
+
+def test_event_ingest_regular_play_cross_keeps_passer():
+    for bp, expected_ft in (("right_foot", "power"), ("head", "header")):
+        ev = {
+            "event_type": "open_play",
+            "play_pattern": "regular_play",
+            "coord_system": "normalized_100",
+            "start_x": 82.0,
+            "start_y": 15.0,
+            "end_x": 91.0,
+            "end_y": 48.0,
+            "target": "goal_left_corner",
+            "outcome": "goal",
+            "body_part": bp,
+            "shot_modifier": "cross",
+            "passer_id": "garcia",
+            "shooter_id": "schick",
+            "goalkeeper_id": "hein",
+            "home_team": "bayer_leverkusen",
+            "away_team": "werder_bremen",
+            "attacking_team": "bayer_leverkusen",
+            "run_mode": "competitive_mode",
+        }
+        pb = convert_match_event_to_playbook(MatchEventPayload(**ev))
+        assert pb["playbook_type"] == "open_play"
+        steps = pb["steps"]
+        assert len(steps) == 3
+        assert steps[1]["step_type"] == "pass"
+        assert steps[1]["actor"] == "garcia"
+        assert steps[1]["secondary_actor"] == "schick"
+        assert steps[1]["pass_style"] == "cross"
+        assert steps[2]["step_type"] == "finish"
+        assert steps[2]["finish_type"] == expected_ft
+        assert pb["finish_type"] == expected_ft

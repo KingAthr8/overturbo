@@ -1833,6 +1833,15 @@ def convert_match_event_to_playbook(
             and passer != shooter
         )
     )
+    is_assisted_open_play = bool(
+        passer
+        and passer != shooter
+        and mod in ("pass", "cross", "cutback", "square_pass", "lob", "chip")
+    )
+    is_header_open_play = bool(
+        eff_body_part == "head"
+        or eff_finish_type in ("header", "flying_header")
+    )
     is_tackle = (mod == "tackle" or ev_type == "tackle")
     is_deflected_shot = bool(event.is_deflected or mod == "deflected" or getattr(event, "shot_modifier", "") == "deflected")
 
@@ -1945,7 +1954,7 @@ def convert_match_event_to_playbook(
             outcome="won",
             duration=1.4,
         ))
-    elif is_through_ball:
+    elif is_through_ball or is_assisted_open_play:
         is_counter_shot = (
             ev_type == "shot"
             and pattern == "from_counter"
@@ -2018,20 +2027,26 @@ def convert_match_event_to_playbook(
                     rec_start_lx = round(eff_end_lx - step_dir * 2.5, 2)
                 rec_start_ly = round(ly * 0.4, 2)
 
+            pass_style_val = (
+                "cross"
+                if (mod == "cross" or is_header_open_play)
+                else ("through_ball" if (mod == "through_ball" or pattern == "from_counter") else "flat")
+            )
+            pass_flight_dur = 0.78 if pass_style_val == "cross" else 0.65
             steps.append(PlayStep(
                 step_type="pass",
                 actor=passer,
                 secondary_actor=receiver,
-                pass_style="through_ball",
+                pass_style=pass_style_val,
                 receiver_action="fast_run",
                 receiver_start_pos=[rec_start_lx, rec_start_ly],
                 start_pos=[lx, ly],
                 target_pos=[eff_end_lx, eff_end_ly],
-                flight_dur=0.65,
+                flight_dur=pass_flight_dur,
             ))
         # Step 3: Finish on goal
         is_chip = (mod in ("chip", "lob") or getattr(event, "finish_type", None) in ("chip", "lob"))
-        f_type_val = "chip" if is_chip else (getattr(event, "finish_type", None) or "power")
+        f_type_val = "header" if is_header_open_play else ("chip" if is_chip else (eff_finish_type or "power"))
         gk_beh_val = getattr(event, "gk_behavior", None) or ("rush_out" if is_chip else "stay_on_line")
         finish_act, finish_foot_val = _resolve_open_play_finish_action(
             eff_body_part, is_chip, atk_team, shooter, root
@@ -2062,7 +2077,7 @@ def convert_match_event_to_playbook(
     else:
         # Standard Open Play Shot
         is_chip = (mod in ("chip", "lob") or getattr(event, "finish_type", None) in ("chip", "lob"))
-        f_type_val = "chip" if is_chip else (getattr(event, "finish_type", None) or "power")
+        f_type_val = "header" if is_header_open_play else ("chip" if is_chip else (eff_finish_type or "power"))
         gk_beh_val = getattr(event, "gk_behavior", None) or ("rush_out" if is_chip else "stay_on_line")
         finish_act, finish_foot_val = _resolve_open_play_finish_action(
             eff_body_part, is_chip, atk_team, shooter, root
@@ -2101,8 +2116,18 @@ def convert_match_event_to_playbook(
             duration=1.8,
         ))
 
+    _valid_op_finishes = {
+        "finesse", "power", "volley", "header", "chip", "lob",
+        "lob_finish", "receive", "flying_header", "scissor_kick", "tap_in",
+    }
+    _last_fin_step = next((s.finish_type for s in reversed(steps) if s.step_type == "finish" and s.finish_type), None)
+    _op_finish_type = (
+        "header" if is_header_open_play
+        else (_last_fin_step if _last_fin_step in _valid_op_finishes else "finesse")
+    )
     open_play_pb = OpenPlayPlaybook(
         playbook_type="open_play",
+        finish_type=_op_finish_type,
         view=chosen_view if chosen_view else "side_view",
         goal_side=target_goal_side,
         is_away_goal=(target_goal_side == "away"),
