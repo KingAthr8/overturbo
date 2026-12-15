@@ -1130,3 +1130,35 @@ def test_goal_relative_ssot_front_and_side_broadcast_highlight_and_closeup_no_fr
     eff_dur, pad_dur = compute_effective_closeup_duration(requested_dur=3.50, frame_count=48, fps=30)
     assert 1.80 <= eff_dur <= 2.10, f"Expected dynamic closeup duration in [1.80, 2.10], got {eff_dur}"
     assert pad_dur <= 0.65, f"Expected minimal freeze pad <= 0.65s, got {pad_dur}"
+
+    # 4. Schema compatibility: player_tracks carrying flat {x, y, goal_dist_m, lateral_m} OR legacy nested world_pos
+    pb_tracks = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "cast": base_cast,
+        "player_tracks": {
+            "p1": {
+                "player_id": "karaman",
+                "role": "striker",
+                "spawn_pos": {"x": 1836.0, "y": 843.0, "goal_dist_m": 10.5, "lateral_m": 2.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "volley",
+                        "finish_target": "goal_middle_high",
+                        "outcome": "goal",
+                        "target_pos": {"x": 1836.0, "y": 843.0, "world_pos": {"goal_dist_m": 10.5, "lateral_m": 2.0}},
+                    }
+                ],
+            }
+        },
+    }
+    tl_tracks = generate_timeline_from_playbook(pb_tracks)
+    assert tl_tracks["goal_event"]["is_goal"] is True
+    assert float(tl_tracks["goal_event"]["distance_m"]) < 20.0

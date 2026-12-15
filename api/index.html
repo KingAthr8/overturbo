@@ -11796,7 +11796,8 @@ function drawMarker(rawX, rawY) {
             return {
                 x: Math.round(cx * 10) / 10,
                 y: Math.round(cy * 10) / 10,
-                world_pos: gr,
+                goal_dist_m: gr.goal_dist_m,
+                lateral_m: gr.lateral_m,
             };
         }
 
@@ -11804,9 +11805,12 @@ function drawMarker(rawX, rawY) {
             if (!posObj || typeof posObj !== 'object' || Array.isArray(posObj)) return posObj;
             const { v: fv, s: fs } = _normalizeViewSidePairJS(oldView, oldSide);
             const { v: tv, s: ts } = _normalizeViewSidePairJS(newView, newSide);
-            let wp = (posObj.world_pos && typeof posObj.world_pos.goal_dist_m === 'number' && typeof posObj.world_pos.lateral_m === 'number')
-                ? posObj.world_pos
-                : null;
+            let wp = null;
+            if (typeof posObj.goal_dist_m === 'number' && typeof posObj.lateral_m === 'number') {
+                wp = { goal_dist_m: posObj.goal_dist_m, lateral_m: posObj.lateral_m };
+            } else if (posObj.world_pos && typeof posObj.world_pos.goal_dist_m === 'number' && typeof posObj.world_pos.lateral_m === 'number') {
+                wp = { goal_dist_m: posObj.world_pos.goal_dist_m, lateral_m: posObj.world_pos.lateral_m };
+            }
             if (!wp && typeof posObj.x === 'number' && typeof posObj.y === 'number') {
                 const fromLog = screenToLogicalPitch(posObj.x, posObj.y, fv, fs);
                 if (fromLog && !isNaN(fromLog.lx) && !isNaN(fromLog.ly)) {
@@ -11820,7 +11824,9 @@ function drawMarker(rawX, rawY) {
                 posObj.x = Math.round(Math.max(40.0, Math.min(2520.0, toScr.x)) * 10) / 10;
                 posObj.y = Math.round(Math.max(120.0, Math.min(1400.0, toScr.y)) * 10) / 10;
             }
-            posObj.world_pos = wp;
+            posObj.goal_dist_m = wp.goal_dist_m;
+            posObj.lateral_m = wp.lateral_m;
+            if ('world_pos' in posObj) delete posObj.world_pos;
             return posObj;
         }
 

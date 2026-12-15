@@ -713,11 +713,11 @@ class PlayStep(BaseModel):
     # Explizite Empfänger-Steuerung (für Pass & Flanke)
     receiver_view: Optional[str] = "auto"   # 'auto', 'CAM_front', 'CAM_front_left', 'CAM_side_left', 'CAM_back_left', 'CAM_back', 'CAM_back_right', 'CAM_side_right', 'CAM_front_right'
     receiver_action: Optional[str] = "fast_run" # 'fast_run', 'idle', 'receive_l', etc.
-    receiver_start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    receiver_start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
 
     # Raum-Koordinaten: Entweder logische Meter [x, y] oder Screen-Pixel {"x": ..., "y": ...}
-    start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
-    target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
+    target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
     duration: Optional[float] = None       # explizite Dauer in Sekunden (optional)
 
     # Spezifische Parameter je nach step_type:
@@ -762,8 +762,8 @@ class PlayerAction(BaseModel):
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"
     turn_transition: Optional[Union[str, bool]] = "auto"
-    start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
-    target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
+    target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
     duration: Optional[float] = None
     speed: Optional[float] = None
     # Interaktion (Pass / Flanke / Tackling):
@@ -807,7 +807,7 @@ class PlayerTrack(BaseModel):
     team_role: Literal["attack", "defense"] = "attack"
     label: Optional[str] = ""
     color: Optional[str] = "#00e676"
-    spawn_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    spawn_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
     initial_view: Optional[str] = "auto"
     actions: List[PlayerAction] = Field(default_factory=list)
 
