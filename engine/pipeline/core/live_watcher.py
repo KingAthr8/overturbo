@@ -1073,7 +1073,20 @@ class LiveMatchdayWatcher:
             item = self.inbox.get(item_id)
             if not item:
                 return None
-            return copy.deepcopy(item)
+            out_item = copy.deepcopy(item)
+        # Stelle sicher, dass open_play-Hydrations immer echte sequencer_tracks aus pb.steps liefern
+        hyd = out_item.get("hydration")
+        if isinstance(hyd, dict):
+            pb_h = hyd.get("playbook") or {}
+            if str(pb_h.get("playbook_type") or "") == "open_play" and not hyd.get("sequencer_tracks"):
+                try:
+                    from pipeline.core.director_prefill import build_sequencer_tracks_from_playbook
+                    hyd["sequencer_tracks"] = build_sequencer_tracks_from_playbook(pb_h, project_root=self.project_root)
+                except Exception:
+                    pass
+            if not hyd.get("label") and out_item.get("label"):
+                hyd["label"] = out_item["label"]
+        return out_item
 
     def import_matchday_goals_json(
         self,
@@ -1165,6 +1178,12 @@ class LiveMatchdayWatcher:
                 if cand_prev.is_file():
                     preview_rel = f"/output/live_matchday/{fid}/{cand_prev.name}"
 
+            try:
+                from pipeline.core.director_prefill import build_sequencer_tracks_from_playbook
+                seq_tracks = build_sequencer_tracks_from_playbook(pb_dict, project_root=self.project_root) if pb_dict.get("playbook_type") == "open_play" else {}
+            except Exception:
+                seq_tracks = {}
+
             with self._lock:
                 self.seen_keys.add(goal_key)
                 self._key_to_item_id[goal_key] = item_id
@@ -1197,12 +1216,16 @@ class LiveMatchdayWatcher:
                     "hydration": {
                         "fixture_id": fid,
                         "index": idx,
+                        "label": f"{g.get('minute', '')} · {score_after} · {g.get('scorer_real', '')}",
                         "home_team": ht,
                         "away_team": at,
+                        "attacking_team": atk,
+                        "defending_team": def_t,
                         "scoring_side": scoring_side,
                         "event_payload": clean_ev,
                         "playbook": pb_dict,
                         "playbook_type": pb_dict.get("playbook_type"),
+                        "sequencer_tracks": seq_tracks,
                         "fixture_ssot": fx_ctx,
                         "commentary": str(g.get("comment") or ""),
                         "pre_events": [],

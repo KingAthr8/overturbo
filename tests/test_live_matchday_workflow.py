@@ -673,3 +673,97 @@ def test_seven_new_celebration_actions_jsons_hubs_and_closeup_fallback(tmp_path)
     ov = DirectorOverrideRequest(celebration_style="celebrate_muskle")
     _, pb = build_director_override_playbook(base_ev, ov, project_root=ROOT)
     assert pb["celebration_style"] == "celebrate_muskle"
+
+
+def test_goal_02_sylla_gosens_pass_assist_and_live_inbox_sequencer_tracks(tmp_path):
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+
+    # Exakter Datensatz aus sm_19735084_goal_2_158944883 (assister_real=None, aber passer_id=gosens + shot_modifier=pass + Pass-Vektor)
+    ev_g2 = {
+        "event_id": "sm_19735084_goal_2_158944883",
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "coord_system": "normalized_100",
+        "start_x": 85.0,
+        "start_y": 38.0,
+        "end_x": 95.0,
+        "end_y": 50.0,
+        "goal_mouth_y": 53.2,
+        "goal_mouth_z": 0.45,
+        "target": "goal_right_down",
+        "outcome": "goal",
+        "shooter_id": "sylla",
+        "passer_id": "gosens",
+        "goalkeeper_id": "fernandes",
+        "defender_id": "adeline",
+        "body_part": "right_foot",
+        "shot_modifier": "pass",
+        "finish_type": "tap_in",
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "run_mode": "competitive_mode",
+        "home_kit": "home",
+        "away_kit": "home",
+        "score_home": 0,
+        "score_away": 1,
+        "minute": "11'",
+        "target_goal_side": "home",
+    }
+
+    # 1. Mit shot_modifier="pass" -> pass(gosens -> sylla) -> finish(sylla, tap_in)
+    pb = convert_match_event_to_playbook(MatchEventPayload(**ev_g2), project_root=ROOT)
+    step_types = [s["step_type"] for s in pb["steps"]]
+    assert "pass" in step_types and step_types[-1] == "finish"
+    pass_step = next(s for s in pb["steps"] if s["step_type"] == "pass")
+    fin_step = pb["steps"][-1]
+    assert pass_step["actor"] == "gosens"
+    assert pass_step["secondary_actor"] == "sylla"
+    assert fin_step["actor"] == "sylla"
+    assert fin_step["finish_type"] == "tap_in"
+
+    # 2. Auch wenn shot_modifier fehlt (None), aber passer_id != shooter_id UND deutlicher Pass-Vektor (85,38)->(95,50) vorhanden ist
+    ev_g2_nomod = dict(ev_g2, shot_modifier=None)
+    pb_nomod = convert_match_event_to_playbook(MatchEventPayload(**ev_g2_nomod), project_root=ROOT)
+    assert any(s["step_type"] == "pass" and s["actor"] == "gosens" and s["secondary_actor"] == "sylla" for s in pb_nomod["steps"])
+
+    # 3. Live-Inbox-Import -> get_inbox_item_hydration liefert echte sequencer_tracks (sylla + gosens, niemals Aouchiche/Adamu)
+    sample_json = tmp_path / "md_g2.json"
+    sample_json.write_text(
+        json.dumps(
+            {
+                "goals": [
+                    {
+                        "index": 2,
+                        "fixture_id": 19735084,
+                        "match": "Hamburger SV vs. Schalke 04",
+                        "minute": "11'",
+                        "scorer_real": "Moussa Sylla",
+                        "assister_real": None,
+                        "score_after": "0:2",
+                        "inbox_draft": ev_g2,
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "inbox.json")
+    res = watcher.import_matchday_goals_json(sample_json, apply_goal01_volley_preset=False)
+    assert res["imported"] == 1
+    item_id = res["item_ids"][0]
+    hyd_item = watcher.get_inbox_item_hydration(item_id)
+    assert hyd_item is not None
+    hyd = hyd_item["hydration"]
+    assert hyd["home_team"] == "hamburger_sv"
+    assert hyd["away_team"] == "schalke_04"
+    assert hyd["attacking_team"] == "schalke_04"
+    tracks = hyd.get("sequencer_tracks") or {}
+    assert len(tracks) >= 2, f"Expected sequencer_tracks for gosens & sylla, got {tracks}"
+    track_pids = {str(t.get("player_id") or "") for t in tracks.values()}
+    assert "sylla" in track_pids
+    assert "gosens" in track_pids
+    assert "aouchiche" not in track_pids
+    assert "adamu" not in track_pids

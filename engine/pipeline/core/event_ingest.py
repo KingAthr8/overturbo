@@ -1833,10 +1833,18 @@ def convert_match_event_to_playbook(
             and passer != shooter
         )
     )
+    has_distinct_pass_vec = bool(
+        end_lx is not None
+        and end_ly is not None
+        and math.hypot(float(end_lx) - float(lx), float(end_ly) - float(ly)) >= 2.5
+    )
     is_assisted_open_play = bool(
         passer
         and passer != shooter
-        and mod in ("pass", "cross", "cutback", "square_pass", "lob", "chip")
+        and (
+            mod in ("pass", "cross", "cutback", "square_pass", "lob", "chip")
+            or has_distinct_pass_vec
+        )
     )
     is_header_open_play = bool(
         eff_body_part == "head"

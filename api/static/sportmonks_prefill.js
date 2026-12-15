@@ -365,9 +365,16 @@
     function hydrateCommonTeamsAndContext(pb) {
         if (pb.home_team) setSelectValue('global_home_team', pb.home_team);
         if (pb.away_team) setSelectValue('global_away_team', pb.away_team);
+        if (pb.attacking_team) {
+            setSelectValue('global_attacking_team', pb.attacking_team);
+            setSelectValue('f_attacking_team', pb.attacking_team);
+            if (typeof window.setAttackingTeam === 'function') {
+                window.setAttackingTeam(pb.attacking_team);
+            }
+        }
         if (typeof populateGlobalKits === 'function') {
-            populateGlobalKits('home', pb.home_kit || 'home', pb.home_gk_kit || 'gk');
-            populateGlobalKits('away', pb.away_kit || 'away', pb.away_gk_kit || 'gk_away');
+            populateGlobalKits('home', pb.home_kit || 'home', pb.home_gk_kit || 'gk_home');
+            populateGlobalKits('away', pb.away_kit || 'home', pb.away_gk_kit || 'gk_home');
         }
 
         const pbTypeSel = document.getElementById('playbookType');
@@ -666,12 +673,57 @@
             if (typeof _updateFreekickPositionUI === 'function') _updateFreekickPositionUI();
             if (typeof drawMarker === 'function') drawMarker(currentClickX, currentClickY);
         } else if (pbType === 'open_play') {
+            // Alle aktiven 1-Klick-Template-Markierungen (z.B. 'Doppelpass & Flanke') zurücksetzen,
+            // damit kein Demo-Preset (Aouchiche / Adamu) die echte Tor-Szene überschreibt!
+            document.querySelectorAll('.btn-seq-tpl').forEach(btn => {
+                btn.classList.remove('active');
+                btn.style.borderColor = '';
+                btn.style.color = '';
+                btn.style.fontWeight = '';
+                btn.style.background = '';
+            });
+            if (typeof window.activePlaymakerPreset !== 'undefined') {
+                window.activePlaymakerPreset = null;
+            }
+
             const useEightWayEl = document.getElementById('f_use_eight_way');
             if (useEightWayEl && pb.use_eight_way !== undefined) {
                 useEightWayEl.checked = Boolean(pb.use_eight_way);
             }
-            const tracks = deepClone(goal.sequencer_tracks || {});
-            const trackKeys = Object.keys(tracks);
+            let tracks = deepClone(goal.sequencer_tracks || {});
+            let trackKeys = Object.keys(tracks);
+            // Fallback: falls sequencer_tracks fehlen, Spuren deterministisch aus pb.steps + pb.cast bauen
+            if (trackKeys.length === 0 && Array.isArray(pb.steps) && pb.steps.length > 0) {
+                const actorMap = {};
+                let tIdx = 0;
+                pb.steps.forEach((st) => {
+                    const aid = String(st.actor || '').trim();
+                    if (!aid || aid === 'gk') return;
+                    if (!actorMap[aid]) {
+                        tIdx += 1;
+                        const k = `p${tIdx}`;
+                        actorMap[aid] = k;
+                        tracks[k] = {
+                            id: k,
+                            player_id: aid,
+                            label: aid,
+                            team_role: 'attack',
+                            spawn_pos: { x: 1180 + (tIdx - 1) * 160, y: 920 },
+                            actions: [],
+                        };
+                    }
+                    tracks[actorMap[aid]].actions.push({
+                        action_type: st.step_type || 'carry',
+                        target_pos: { x: 1280, y: 840 },
+                        finish_type: st.finish_type || 'finesse',
+                        finish_target: st.finish_target || pb.target || 'goal_right_down',
+                        outcome: st.outcome || 'goal',
+                        pass_style: st.pass_style || 'flat',
+                        pass_target: st.secondary_actor ? (actorMap[st.secondary_actor] || null) : null,
+                    });
+                });
+                trackKeys = Object.keys(tracks);
+            }
             trackKeys.forEach(k => {
                 if (tracks[k]) {
                     tracks[k].team_role = (tracks[k].team_role === 'defense') ? 'defense' : 'attack';
