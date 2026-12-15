@@ -320,3 +320,26 @@ def test_lineup_long_beats_attack_visibility_and_single_club_side_view():
     texts = [str(u.get("text", "")) for u in ui_els if u.get("type") == "drawtext"]
     assert any("Werder Bremen" in t and "4-3-3" in t for t in texts)
     assert all(t.count("Werder Bremen") <= 1 for t in texts)
+
+
+def test_koeln_and_hoffenheim_pronunciation_and_tv_surnames():
+    from pipeline.core.commentary_director import build_lineup_commentary_script
+    from pipeline.core.live_ingest_helpers import resolve_tv_surname
+
+    k_sq = run_lineup._load_club_squad("koeln", ROOT)
+    h_sq = run_lineup._load_club_squad("tsg_hoffenheim", ROOT)
+    sc_k = build_lineup_commentary_script("koeln", k_sq, is_home=True, project_root=ROOT)
+    sc_h = build_lineup_commentary_script("tsg_hoffenheim", h_sq, is_home=False, project_root=ROOT)
+
+    assert "Lochoschwili" in sc_k["beats"]["defense"]
+    assert "Bülter, Said El Mala und Malek El Mala." in sc_k["beats"]["attack"]
+    assert "Zoufal" in sc_h["beats"]["defense"] and "Matschida" in sc_h["beats"]["defense"]
+    assert "Kramaritsch" in sc_h["beats"]["midfield"]
+    assert "Hloschek" in sc_h["beats"]["attack"]
+
+    assert resolve_tv_surname("mala", ROOT) == "MALEK EL MALA"
+    assert resolve_tv_surname("lochoshvili", ROOT) == "LOCHOSHVILI"
+    assert resolve_tv_surname("coufal", ROOT) == "COUFAL"
+    assert resolve_tv_surname("machida", ROOT) == "MACHIDA"
+    assert resolve_tv_surname("kramaric", ROOT) == "KRAMARIC"
+    assert resolve_tv_surname("hlozek", ROOT) == "HLOŽEK"

@@ -169,7 +169,13 @@ def normalize_display_overrides(
     return out
 
 
-_PHONETIC_ONLY_TV_EXCLUDE = {"aouchiche", "burkardt", "dinkci", "guirassy", "oermann"}
+_PHONETIC_ONLY_TV_EXCLUDE = {
+    "aouchiche", "burkardt", "coufal", "dinkci", "guirassy",
+    "hlozek", "kramaric", "lochoshvili", "machida", "oermann",
+}
+_TV_SURNAME_OVERRIDES = {
+    "hlozek": "HLOŽEK",
+}
 
 
 def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:
@@ -183,6 +189,8 @@ def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:
         pid = pid[len("player_"):]
     if not pid:
         return ""
+    if pid in _TV_SURNAME_OVERRIDES:
+        return _TV_SURNAME_OVERRIDES[pid]
 
     root = base_dir if base_dir is not None else Path(__file__).resolve().parent.parent.parent.parent
     pfile = root / "config" / "engine" / "pronunciation.json"
