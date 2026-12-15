@@ -276,7 +276,8 @@ def build_deadball_3act_timelines(
     if t_kick_full is not None and float(t_kick_full) > 0.0:
         _lead_in = 0.45 if pb_type == "open_play" else 0.35
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
-    t_trim_end = round(min(full_dur, t_goal_full + post_goal_sec), 3)
+    _eff_post = max(float(post_goal_sec), 0.90) if pb_type == "open_play" else float(post_goal_sec)
+    t_trim_end = round(min(full_dur, t_goal_full + _eff_post), 3)
     if t_trim_end - t_trim_start < 1.6:
         t_trim_end = round(t_trim_start + 2.1, 3)
 

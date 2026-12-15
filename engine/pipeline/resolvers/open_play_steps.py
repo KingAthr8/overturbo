@@ -1129,6 +1129,16 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
 
     pass_target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (pass_start_pos[0] + 180.0, pass_start_pos[1]))
     style = step.pass_style or "flat"
+    if style in ("through_ball", "square_pass", "cutback") and hasattr(ctx.pitch, "screen_to_logical"):
+        try:
+            _plx, _ply = ctx.pitch.screen_to_logical(float(pass_target_pos[0]), float(pass_target_pos[1]))
+            _gx = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            _dir = 1.0 if _gx > 0 else -1.0
+            if abs(_gx - _plx) < 8.0 and abs(_ply) <= 14.0:
+                _plx = _gx - _dir * 8.0
+                pass_target_pos = ctx.pitch.logical_to_screen(_plx, _ply)
+        except Exception:
+            pass
 
     # 🚀 Lead Target (Vorhaltepunkt) Berechnung für Schnittstellenpass (through_ball) / Querpass (square_pass) / Cutback
     # Nur berechnen, wenn explizit gewünscht (use_lead_target) oder kein festes Ziel (target_pos) vorgegeben ist.
@@ -1783,6 +1793,18 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     else:
         shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
 
+    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart (>= 8.0 m vor Torlinie, nie in den Keeper!)
+    if hasattr(ctx.pitch, "screen_to_logical"):
+        try:
+            _slx_c, _sly_c = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+            _gx_c = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            _dir_c = 1.0 if _gx_c > 0 else -1.0
+            if abs(_gx_c - _slx_c) < 8.0 and abs(_sly_c) <= 14.0:
+                _slx_c = _gx_c - _dir_c * 8.0
+                shot_pos = ctx.pitch.logical_to_screen(_slx_c, _sly_c)
+        except Exception:
+            pass
+
     f_type = (step.finish_type or "power").lower()
     f_foot = getattr(step, "finish_foot", None) or "right"
     f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
@@ -1813,6 +1835,43 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     anc_x, anc_y = get_action_contact_screen_offset(
         f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"
     )
+    if "header" in str(f_action).lower():
+        # Kopfbälle exakt an die reale Kopf-Koordinate (Stirn/Scheitel) des gecachten Sprites binden
+        try:
+            from PIL import Image as _PILImage
+            import numpy as _np
+            _act_cfg_p = ctx.project_root / "config" / "actions" / "shoots" / "header.json"
+            _act_cfg = json.loads(_act_cfg_p.read_text(encoding="utf-8-sig")) if _act_cfg_p.is_file() else {}
+            _cframe = int((_act_cfg.get("timing") or {}).get("contact_frame", 30))
+            _s_anc = ((_act_cfg.get("anchors_by_view") or {}).get(shooter_view) or {}).get("start_anchor") or {}
+            _sole_x = float(_s_anc.get("x", 515.2))
+            _sole_y = float(_s_anc.get("y", 749.2))
+            _cw = float(_s_anc.get("canvas_w", 1024.0))
+            _ch = float(_s_anc.get("canvas_h", 1080.0))
+            _club_atk = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", "")
+            _kit_atk = getattr(ctx.playbook, "home_kit", "home")
+            _spr_dir = ctx.project_root / "assets" / "actions_stylized" / str(_club_atk) / str(_kit_atk) / str(shooter) / str(f_action) / str(shooter_view)
+            _cand_f = _spr_dir / f"{_cframe:04d}.webp"
+            if _cand_f.is_file():
+                with _PILImage.open(_cand_f) as _him:
+                    _ha = _np.array(_him.convert("RGBA"))[..., 3]
+                _hys, _hxs = _np.where(_ha > 20)
+                if len(_hys) > 0:
+                    _y_top = int(_hys.min())
+                    _head_xs = _hxs[_hys < _y_top + 18]
+                    _hx_px = float(_np.mean(_head_xs)) if len(_head_xs) > 0 else float(_sole_x)
+                    _hy_px = float(_y_top + 18)  # Stirn-Kontakt leicht unter Scheitel
+                    _img_w, _img_h = _him.size
+                    _sx_fac = float(_img_w) / _cw if _cw > 0 else 1.0
+                    _sy_fac = float(_img_h) / _ch if _ch > 0 else 1.0
+                    _eff_sc = float(p_sc)
+                    if ctx.is_front and hasattr(ctx.pitch, "project_world_to_screen"):
+                        # In 3D-Kameraprojektion entspricht scale_from_y der echten Darstellungsgröße
+                        _eff_sc = max(0.50, min(1.05, float(p_sc) * 0.65 if float(p_sc) > 0.90 else float(p_sc)))
+                    anc_x = (_hx_px / _sx_fac - _sole_x) * _eff_sc
+                    anc_y = (_hy_px / _sy_fac - _sole_y) * _eff_sc
+        except Exception:
+            pass
     ball_sx = round(shot_pos[0] + anc_x, 1)
     ball_sy = round(shot_pos[1] + anc_y, 1)
 
@@ -1991,6 +2050,18 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     else:
         shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
 
+    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart (>= 8.0 m vor Torlinie, nie in den Keeper!)
+    if hasattr(ctx.pitch, "screen_to_logical"):
+        try:
+            _slx_c, _sly_c = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+            _gx_c = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            _dir_c = 1.0 if _gx_c > 0 else -1.0
+            if abs(_gx_c - _slx_c) < 8.0 and abs(_sly_c) <= 14.0:
+                _slx_c = _gx_c - _dir_c * 8.0
+                shot_pos = ctx.pitch.logical_to_screen(_slx_c, _sly_c)
+        except Exception:
+            pass
+
     direct_flank = getattr(state, "direct_flank_finish", None)
     is_direct_flank = bool(direct_flank and direct_flank.get("shooter") == shooter)
 
@@ -2139,6 +2210,43 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     anc_x, anc_y = get_action_contact_screen_offset(
         f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"
     )
+    if "header" in str(f_action).lower():
+        # Kopfbälle exakt an die reale Kopf-Koordinate (Stirn/Scheitel) des gecachten Sprites binden
+        try:
+            from PIL import Image as _PILImage
+            import numpy as _np
+            _act_cfg_p = ctx.project_root / "config" / "actions" / "shoots" / "header.json"
+            _act_cfg = json.loads(_act_cfg_p.read_text(encoding="utf-8-sig")) if _act_cfg_p.is_file() else {}
+            _cframe = int((_act_cfg.get("timing") or {}).get("contact_frame", 30))
+            _s_anc = ((_act_cfg.get("anchors_by_view") or {}).get(shooter_view) or {}).get("start_anchor") or {}
+            _sole_x = float(_s_anc.get("x", 515.2))
+            _sole_y = float(_s_anc.get("y", 749.2))
+            _cw = float(_s_anc.get("canvas_w", 1024.0))
+            _ch = float(_s_anc.get("canvas_h", 1080.0))
+            _club_atk = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", "")
+            _kit_atk = getattr(ctx.playbook, "home_kit", "home")
+            _spr_dir = ctx.project_root / "assets" / "actions_stylized" / str(_club_atk) / str(_kit_atk) / str(shooter) / str(f_action) / str(shooter_view)
+            _cand_f = _spr_dir / f"{_cframe:04d}.webp"
+            if _cand_f.is_file():
+                with _PILImage.open(_cand_f) as _him:
+                    _ha = _np.array(_him.convert("RGBA"))[..., 3]
+                _hys, _hxs = _np.where(_ha > 20)
+                if len(_hys) > 0:
+                    _y_top = int(_hys.min())
+                    _head_xs = _hxs[_hys < _y_top + 18]
+                    _hx_px = float(_np.mean(_head_xs)) if len(_head_xs) > 0 else float(_sole_x)
+                    _hy_px = float(_y_top + 18)  # Stirn-Kontakt leicht unter Scheitel
+                    _img_w, _img_h = _him.size
+                    _sx_fac = float(_img_w) / _cw if _cw > 0 else 1.0
+                    _sy_fac = float(_img_h) / _ch if _ch > 0 else 1.0
+                    _eff_sc = float(p_sc)
+                    if ctx.is_front and hasattr(ctx.pitch, "project_world_to_screen"):
+                        # In 3D-Kameraprojektion entspricht scale_from_y der echten Darstellungsgröße
+                        _eff_sc = max(0.50, min(1.05, float(p_sc) * 0.65 if float(p_sc) > 0.90 else float(p_sc)))
+                    anc_x = (_hx_px / _sx_fac - _sole_x) * _eff_sc
+                    anc_y = (_hy_px / _sy_fac - _sole_y) * _eff_sc
+        except Exception:
+            pass
 
     b_sc_shot = get_step_ball_scale(shot_pos[1], ctx)
     if is_direct_flank:

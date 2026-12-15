@@ -1999,6 +1999,9 @@ def convert_match_event_to_playbook(
             goal_x_tb = -52.5 if target_goal_side == "home" else 52.5
             eff_end_lx = float(end_lx if end_lx is not None else lx)
             eff_end_ly = float(end_ly if end_ly is not None else ly)
+            # Harter Strafraum-/Fünfer-Clamp vor dem Torwart (>= 8.0 m vor Torlinie bei Konter/Steilpass)
+            if abs(goal_x_tb - eff_end_lx) < 8.0:
+                eff_end_lx = round(goal_x_tb - step_dir * 8.0, 2)
             raw_rec_lx = lx + step_dir * 3.0
             is_cutback_or_near_goalline = (
                 abs(lx - goal_x_tb) < 7.5
@@ -2011,6 +2014,8 @@ def convert_match_event_to_playbook(
                 rec_start_ly = round(eff_end_ly * 0.55, 2)
             else:
                 rec_start_lx = round(max(-48.5, min(48.5, raw_rec_lx)), 2)
+                if step_dir * (eff_end_lx - rec_start_lx) < 2.0:
+                    rec_start_lx = round(eff_end_lx - step_dir * 2.5, 2)
                 rec_start_ly = round(ly * 0.4, 2)
 
             steps.append(PlayStep(
@@ -2070,6 +2075,9 @@ def convert_match_event_to_playbook(
         )
         shot_lx = float(end_lx) if is_assist_shot else lx
         shot_ly = float(end_ly) if is_assist_shot else ly
+        goal_x_op = -52.5 if target_goal_side == "home" else 52.5
+        if abs(goal_x_op - shot_lx) < 8.0 and abs(shot_ly) <= 14.0:
+            shot_lx = round(goal_x_op - step_dir * 8.0, 2)
         steps.append(PlayStep(
             step_type="carry",
             actor=shooter,

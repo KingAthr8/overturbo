@@ -301,6 +301,13 @@ def resolve_shot_physics(
                 xm = _start_lx + (_end_lx - _start_lx) * p
                 ym = _start_ly + (_end_ly - _start_ly) * p + (_curve_m * curve_shape)
                 zm = max(0.0, _start_z_m + (_end_z_m - _start_z_m) * p + (zenith_meters * curve_shape))
+                if is_goal_val:
+                    # Tor-Flugkurve strikt unterhalb der Querlatte halten (kein Überfliegen & Durchfallen durch die Latte!)
+                    _g2_meta = getattr(pitch, "goal_2", None) or {}
+                    _cb_z_m = float(_g2_meta.get("z_max", 2.63))
+                    _safe_max_z = max(_end_z_m, _cb_z_m - 0.22)
+                    if p >= 0.45:
+                        zm = min(zm, _safe_max_z)
                 _, ys_base = pitch.logical_to_screen(xm, ym)
                 xs, ys, _ = pitch.project_world_to_screen(xm, ym, zm)
             elif is_side_view:
@@ -333,6 +340,11 @@ def resolve_shot_physics(
                 cp = cp_max * curve_shape
                 xs = xs_base + (cp * cp_x_dir)
                 ys = ys_base + (cp * cp_y_dir) - total_height_z
+                if is_goal_val and p >= 0.45:
+                    _lc = (getattr(pitch, "goal_targets", {}) or {}).get("left_crossbar", {})
+                    _rc = (getattr(pitch, "goal_targets", {}) or {}).get("right_crossbar", {})
+                    _cb_y = min(float(_lc.get("y", 375.0)), float(_rc.get("y", 375.0)))
+                    ys = max(ys, _cb_y + 12.0)
             
             # Scale is driven 100% PURELY by pitch depth (ys_base) via scale_from_y projection in front_view,
             # and by get_ball_scale in side_view.
@@ -348,12 +360,12 @@ def resolve_shot_physics(
             vkey = "side_view" if is_side_view else "front_view"
             cfg_v = post_cfg.get(vkey, {})
 
-            t_cush = float(cfg_v.get("t_cushion", 0.16))
+            t_cush = min(0.12, float(cfg_v.get("t_cushion", 0.16)))
             h_drop = max(0.0, ball_ty_low - ball_ty)
 
-            # Fallzeit dynamisch skaliert anhand der Fallhoehe (oben im Tor faellt der Ball laenger)
-            t_fall_min = float(cfg_v.get("t_fall_min", 0.12))
-            t_fall_max = float(cfg_v.get("t_fall_max", 0.42))
+            # Fallzeit dynamisch skaliert anhand der Fallhoehe, sodass jeder Torball in <= 0.40s im Netz landet
+            t_fall_min = min(0.10, float(cfg_v.get("t_fall_min", 0.12)))
+            t_fall_max = min(0.28, float(cfg_v.get("t_fall_max", 0.42)))
             t_fall = max(t_fall_min, min(t_fall_max, t_fall_min + (h_drop / 114.0) * (t_fall_max - t_fall_min)))
             t_land = t_goal + t_cush + t_fall
 

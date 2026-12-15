@@ -572,6 +572,66 @@ def _draw_scorebug_crest_plaque(
         im.alpha_composite(resized, (cx - nw // 2, cy - nh // 2))
 
 
+def get_or_create_goal_flash_banner(
+    scoring_team: str,
+    assets_root: Path,
+    base_dir: Path,
+    badge_mode: str = "stylized",
+) -> Path:
+    """
+    Erzeugt und cacht ein dunkles TV-LED-Tor-Banner (`#14181F` + Teamfarbe-Akzent + weißes `TOR! • <CLUB>`)
+    als hochkontrastigen Fallback, falls `scorebug/goal_flash/%04d.webp` nicht vorhanden ist.
+    """
+    from PIL import Image, ImageDraw
+
+    clean_team = str(scoring_team or "team").lower().strip()
+    out_dir = assets_root / "ui" / "broadcast_pack" / "cache"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_p = out_dir / f"goal_flash_led_v2_{clean_team}_{badge_mode}.png"
+    if out_p.is_file() and out_p.stat().st_size > 0:
+        return out_p
+
+    accent_rgb = (227, 6, 19)
+    club_disp = _resolve_canonical_club_display_upper(clean_team, base_dir)
+    c_json = base_dir / "config" / "clubs" / f"{clean_team}.json"
+    if c_json.is_file():
+        try:
+            c_dat = json.loads(c_json.read_text(encoding="utf-8-sig"))
+            hex_c = c_dat.get("stadium_colors", {}).get("primary") or c_dat.get("kits", {}).get("home", {}).get("shirt")
+            if hex_c and str(hex_c).startswith("#") and len(str(hex_c)) == 7:
+                accent_rgb = tuple(int(str(hex_c)[k:k+2], 16) for k in (1, 3, 5))
+        except Exception:
+            pass
+
+    scale = 2
+    w_tgt, h_tgt = 840, 88
+    w, h = w_tgt * scale, h_tgt * scale
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+
+    radius = int(12 * scale)
+    # Dunkler Anthrazit-Grund (#14181F, 92% Deckkraft) -> 100% Lesbarkeit auch bei BVB-Gelb
+    d.rounded_rectangle([0, 0, w - 1, h - 1], radius=radius, fill=(20, 24, 31, 235), outline=(255, 255, 255, 45), width=2)
+    bar_h = int(5 * scale)
+    ar, ag, ab = accent_rgb
+    d.rectangle([radius, 0, w - radius, bar_h], fill=(ar, ag, ab, 255))
+    d.rectangle([radius, h - bar_h, w - radius, h], fill=(ar, ag, ab, 255))
+
+    logo_p = resolve_club_logo_path(assets_root, clean_team, badge_mode=badge_mode)
+    if logo_p and logo_p.is_file():
+        try:
+            logo_im = Image.open(logo_p).convert("RGBA")
+            _draw_scorebug_crest_plaque(im, logo_im, cx=int(56 * scale), cy=h // 2, plaque_size=int(50 * scale), logo_box=int(36 * scale), radius=int(10 * scale))
+        except Exception:
+            pass
+
+    font_tor = load_ui_font(int(34 * scale), project_root=base_dir)
+    d.text((w // 2 + int(18 * scale), h // 2), f"TOR!  •  {club_disp}", fill=(248, 250, 252, 255), font=font_tor, anchor="mm")
+
+    im.resize((w_tgt, h_tgt), Image.Resampling.LANCZOS).save(out_p, "PNG", compress_level=1)
+    return out_p
+
+
 def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
     """
     Erzeugt und cacht die 90-Frame Looping-Sequenz des Bundesliga Creator Scorebugs.
@@ -986,20 +1046,41 @@ def build_creator_broadcast_elements(
 
     # 4. Energetic Goal Flash Sequence at t = t_goal (Duration: 1.5s)
     if is_goal and t_goal > 0.0 and not is_replay:
-        gf_pattern = ui_pack / "scorebug" / "goal_flash" / "%04d.webp"
-        gf_h = int(140 * s)
-        ui_elements.append({
-            "type": "overlay",
-            "sub_type": "creator_goal_flash",
-            "src": gf_pattern.as_posix(),
-            "x": str(sb_x),
-            "y": str(sb_y),
-            "scale_w": str(sb_w),
-            "scale_h": str(gf_h),
-            "t_start": round(t_goal, 3),
-            "eof_action": "pass",
-            "enable": f"between(t,{round(t_goal, 3)},{round(t_goal + 1.5, 3)})",
-        })
+        gf_first = ui_pack / "scorebug" / "goal_flash" / "0001.webp"
+        if gf_first.is_file():
+            gf_pattern = ui_pack / "scorebug" / "goal_flash" / "%04d.webp"
+            gf_h = int(140 * s)
+            ui_elements.append({
+                "type": "overlay",
+                "sub_type": "creator_goal_flash",
+                "src": gf_pattern.as_posix(),
+                "x": str(sb_x),
+                "y": str(sb_y),
+                "scale_w": str(sb_w),
+                "scale_h": str(gf_h),
+                "t_start": round(t_goal, 3),
+                "eof_action": "pass",
+                "enable": f"between(t,{round(t_goal, 3)},{round(t_goal + 1.5, 3)})",
+            })
+        else:
+            gf_team = str(goal_event.get("scoring_team") or (away_team if is_away_scorer else home_team))
+            gf_banner = get_or_create_goal_flash_banner(gf_team, assets_root, base_dir, badge_mode=badge_mode)
+            gf_h = int(88 * s)
+            ui_elements.append({
+                "type": "overlay",
+                "sub_type": "creator_goal_flash",
+                "style": "dark_led",
+                "src": gf_banner.as_posix(),
+                "x": str(sb_x),
+                "y": str(sb_y + sb_h + int(8 * s)),
+                "scale_w": str(sb_w),
+                "scale_h": str(gf_h),
+                "t_start": round(t_goal, 3),
+                "t_end": round(t_goal + 1.5, 3),
+                "fade_in_sec": 0.12,
+                "fade_out_sec": 0.25,
+                "enable": f"between(t,{round(t_goal, 3)},{round(t_goal + 1.5, 3)})",
+            })
 
     # 5. 3-Stufen-Bauchbinde (Lower Third) bei Torerfolg (3.5s @ 30fps)
     if is_goal and not is_replay:

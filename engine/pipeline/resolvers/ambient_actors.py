@@ -1200,6 +1200,21 @@ def inject_ambient_actors(
                 safe_sx = bx + ux * (br + 18.0)
                 safe_sy = by + uy * (br + 18.0)
 
+        # Welt-Meter-Separation (insb. Freekick-Box-Spieler; Mauer bleibt als Hindernis fixiert)
+        try:
+            _nlx, _nly = pitch.screen_to_logical(safe_sx, safe_sy)
+            _nlx, _nly = enforce_world_anti_clumping(
+                _nlx, _nly, placed_world_pts, [],
+                goal_x, direction, min_player_dist_m=2.0, min_corridor_dist_m=2.0,
+            )
+            safe_sx, safe_sy = pitch.logical_to_screen(_nlx, _nly)
+            placed_world_pts.append((round(float(_nlx), 2), round(float(_nly), 2)))
+        except Exception:
+            pass
+        _min_sep_px = 52.0 if is_front else 42.0
+        if any(math.hypot(safe_sx - ex, safe_sy - ey) < _min_sep_px for ex, ey in existing_spawn_positions):
+            continue
+
         # ── Harte Torraum- / GK-Hechtzonen-Sperre (5m-Raum + GK-Hechtkorridor) ──
         def _clamp_out_of_goal_area(sx_in: float, sy_in: float) -> Tuple[float, float, Tuple[float, float]]:
             cx_s, cy_s = sx_in, sy_in
