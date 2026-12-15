@@ -874,6 +874,20 @@ def transform_playbook_between_views(
 
     # 3. Sequencer steps (if separate list)
     if "steps" in pb and isinstance(pb["steps"], list):
+        # Falls ein hand-authored front_view-Playbook mit goal_side=='away' negative front_view-lx
+        # (z.B. finish.start_pos=[-42, 2]) liefert, für side_view (away = +52.5m) sauber spiegeln!
+        _flip_wrong_half_away = False
+        if to_v == "side_view" and to_gs == "away":
+            _fin_step = next(
+                (s for s in pb["steps"] if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish")),
+                None,
+            )
+            if _fin_step and isinstance(_fin_step.get("start_pos"), (list, tuple)) and len(_fin_step["start_pos"]) >= 2:
+                try:
+                    if float(_fin_step["start_pos"][0]) < 0.0:
+                        _flip_wrong_half_away = True
+                except (TypeError, ValueError):
+                    pass
         for step in pb["steps"]:
             if not isinstance(step, dict):
                 continue
@@ -889,6 +903,8 @@ def transform_playbook_between_views(
                         nx, ny = transform_logical_point_between_views(
                             p[0], p[1], from_view, from_goal_side, to_v, to_gs, paths_cfg
                         )
+                        if _flip_wrong_half_away:
+                            nx, ny = round(-float(nx), 2), round(-float(ny), 2)
                         step[pos_key] = [nx, ny]
             if "view" in step:
                 step["view"] = transform_cam_between_views(

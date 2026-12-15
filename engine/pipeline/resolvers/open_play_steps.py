@@ -1144,6 +1144,28 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     else:
         pass_start_pos = user_start
 
+    # Kompakterer Flanken-/Passgeber-Spawn in side_view (nur beim initialen stehenden Start-Pass,
+    # niemals mitten in einer Kette nach einem Carry!):
+    # Vorgeschaltete Passgeber max. 28 m vor der Torlinie (statt Mittelkreis), damit Passgeber,
+    # Kopfball-Ablage und Vollstrecker eine geschlossene Sequenz im Kamerabild bilden.
+    if (
+        not ctx.is_front
+        and not state.mode_timeline
+        and passer_cur_pos is None
+        and hasattr(ctx.pitch, "screen_to_logical")
+        and hasattr(ctx.pitch, "logical_to_screen")
+    ):
+        try:
+            _ps_lx, _ps_ly = ctx.pitch.screen_to_logical(float(pass_start_pos[0]), float(pass_start_pos[1]))
+            _goal_lx = 52.5 if ctx.is_away_goal else -52.5
+            _dir_to_goal = 1.0 if _goal_lx > 0 else -1.0
+            _dist_to_goal = abs(_goal_lx - _ps_lx)
+            if _dist_to_goal > 28.0:
+                _clamped_lx = _goal_lx - _dir_to_goal * 28.0
+                pass_start_pos = ctx.pitch.logical_to_screen(_clamped_lx, _ps_ly)
+        except Exception:
+            pass
+
     pass_target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (pass_start_pos[0] + 180.0, pass_start_pos[1]))
     style = step.pass_style or "flat"
     if style in ("through_ball", "square_pass", "cutback") and hasattr(ctx.pitch, "screen_to_logical"):
@@ -3363,6 +3385,24 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         actor_lookup[k.lower()] = k
         actor_lookup[p_id] = k
         actor_lookup[p_id.lower()] = k
+        # Rollen-Hygiene: nur der echte Abschlussspieler (finish/lob_finish) behält role == 'striker'.
+        has_finish_act = any(
+            str(get_val(a, "action_type", "")).lower() in ("finish", "lob_finish")
+            for a in actions_map[k]
+        )
+        has_pass_act = any(
+            str(get_val(a, "action_type", "")).lower() in ("pass", "flank", "aerial_duel")
+            for a in actions_map[k]
+        )
+        if role and str(role).lower() == "striker" and has_pass_act and not has_finish_act:
+            role = "passer"
+            if isinstance(tracks[k], dict):
+                tracks[k]["role"] = "passer"
+            elif hasattr(tracks[k], "role"):
+                try:
+                    setattr(tracks[k], "role", "passer")
+                except Exception:
+                    pass
         if role:
             actor_lookup[role] = k
             actor_lookup[role.lower()] = k
@@ -4549,10 +4589,30 @@ def execute_play_sequence(
             gt = getattr(ctx.pitch, "goal_targets", {})
             far_post_y = min([float(v["y"]) for k, v in gt.items() if "post_goalline" in k] or [825.0])
             player_z_index = round((1500.0 if y_ref < far_post_y else 3200.0) + y_ref * 0.1, 2)
+        # Rollen-Hygiene auf Entity-Ebene: ausschließlich der echte Torschütze trägt role == 'striker',
+        # vorgeschaltete Pass-/Flankengeber erhalten 'passer', Herausforderer 'defender'.
+        if shooter and actor_id == shooter:
+            eff_role = "striker"
+        elif any(
+            getattr(st, "step_type", "") in ("pass", "flank") and resolve_actor_id(st.actor, playbook, "passer") == actor_id
+            for st in steps
+        ):
+            eff_role = "passer"
+        elif any(
+            getattr(st, "step_type", "") == "aerial_duel" and resolve_actor_id(st.actor, playbook, "passer") == actor_id
+            for st in steps
+        ):
+            eff_role = "creator"
+        elif state._actor_team_roles.get(actor_id) == "defending":
+            eff_role = "defender"
+        else:
+            eff_role = "support"
+
         tl["entities"].append({
             "entity_id": f"player_{actor_id}",
             "entity_type": "player",
             "player_id": actor_id,
+            "role": eff_role,
             "club_id": eff_club,
             "kit_id": eff_kit,
             "view": initial_view,
@@ -5118,6 +5178,15 @@ def execute_play_sequence(
                     aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
                     is_side_view=True
                 )
+                # Bei t_kick Schütze + Tor im 9:16-Frame halten (Schütze darf nicht links/rechts abgeschnitten werden)
+                r_half_shot_sv = (
+                    ((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, user_zoom)
+                ) / 2.0
+                shot_margin_sv = min(110.0, max(55.0, r_half_shot_sv * 0.25))
+                if kick_bx < smart_kx - r_half_shot_sv + shot_margin_sv:
+                    smart_kx = round(kick_bx - shot_margin_sv + r_half_shot_sv, 1)
+                elif kick_bx > smart_kx + r_half_shot_sv - shot_margin_sv:
+                    smart_kx = round(kick_bx + shot_margin_sv - r_half_shot_sv, 1)
             else:
                 impact_zoom_side = None
                 goal_center_x = (
@@ -5189,7 +5258,9 @@ def execute_play_sequence(
 
             # 2. Paket D: Dynamischer 3-Phasen-TV-Torjubel-Kameraschwenk
             #    (Impact Hold t_goal..t_goal+0.50s in side_view -> Smooth Pan/Zoom -> Aktives Mitziehen)
-            target_entity = f"player_{shooter}" if (is_goal and shooter) else "player_gk"
+            #    Nach t_goal strikt dem echten Torschützen (goal_event["scoring_player"]) folgen!
+            scoring_player_id = str((tl.get("goal_event") or {}).get("scoring_player") or shooter or "").strip()
+            target_entity = f"player_{scoring_player_id}" if (is_goal and scoring_player_id) else "player_gk"
             celeb_kfs = build_celebration_camera_keyframes(
                 t_goal=t_g,
                 total_duration=total_duration,

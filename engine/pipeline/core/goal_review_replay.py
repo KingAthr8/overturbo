@@ -92,13 +92,93 @@ def build_goal_review_replay_camera_track(
                     if ref_x is not None:
                         break
         if ref_x is not None:
-            shift = max(-145.0, min(145.0, (ref_x - center_x) * 0.35))
+            if pb_type_cam == "open_play":
+                shift = max(-240.0, min(240.0, (ref_x - center_x) * 0.48))
+            else:
+                shift = max(-145.0, min(145.0, (ref_x - center_x) * 0.35))
             start_cx = round(center_x + shift, 1)
 
     tx, ty = _resolve_impact_corner_xy(tl_gr)
     t_push_start = round(max(0.05, t_goal_rel - 0.45), 3)
     t_push_end = round(min(max(t_push_start + 0.35, t_goal_rel + 0.25), max(t_push_start + 0.4, replay_src_duration - 0.05)), 3)
     t_end = round(max(t_push_end + 0.05, replay_src_duration), 3)
+
+    # Bei mehrstufigen Replays mit sichtbarer Vorlage vor t_shot: sanfter Schwenk von
+    # der Vorlagen-Position (z. B. Katic-Kopfball) zur Schussposition (Karaman) und ins Tor!
+    t_shot_rel = float((tl_gr.get("goal_event") or {}).get("t_shot") or 0.0)
+    assist_cx = start_cx
+    if use_dynamic_start_cx and t_shot_rel >= 0.70:
+        ball_assist_x = None
+        for prop in tl_gr.get("props") or []:
+            if prop.get("prop_entity_id") == "ball" or "ball" in str(prop.get("prop_id", "")).lower():
+                for m in prop.get("mode_timeline") or []:
+                    ms = float(m.get("t_start", 0.0))
+                    me = float(m.get("t_end", 0.0))
+                    pos = (m.get("anim") or {}).get("pos") or []
+                    if pos and ms <= 0.30 and me >= 0.10 and (me - ms) >= 0.35:
+                        ball_assist_x = float(pos[0]["x"])
+                        break
+                if ball_assist_x is not None:
+                    break
+        if ball_assist_x is not None and abs(ball_assist_x - start_cx) > 300.0:
+            # 9:16-Viewport bei zoom=1.0 ist 810 px breit (half=405 px) -> bis ±420 px schwenken,
+            # sodass Vorlagengeber (z.B. Katic bei x=1969) sauber im Start-Frame sichtbar ist!
+            assist_shift = max(-420.0, min(420.0, (ball_assist_x - center_x) * 0.65))
+            assist_cx = round(center_x + assist_shift, 1)
+
+    if abs(assist_cx - start_cx) > 40.0 and t_shot_rel >= 0.70 and t_push_start > 0.45:
+        t_hold_assist = round(min(0.25, t_shot_rel * 0.20), 3)
+        t_arrive_shooter = round(max(t_hold_assist + 0.25, min(t_push_start - 0.08, t_shot_rel - 0.15)), 3)
+        return [
+            {
+                "t": 0.0,
+                "x": assist_cx,
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "linear",
+                "pin_camera": True,
+            },
+            {
+                "t": t_hold_assist,
+                "x": assist_cx,
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "ease_in_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_arrive_shooter,
+                "x": start_cx,
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "ease_in_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_push_start,
+                "x": start_cx,
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "ease_in_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_push_end,
+                "x": round(tx, 1),
+                "y": round(ty, 1),
+                "zoom": float(end_zoom),
+                "ease": "ease_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_end,
+                "x": round(tx, 1),
+                "y": round(ty, 1),
+                "zoom": float(end_zoom),
+                "ease": "linear",
+                "pin_camera": True,
+            },
+        ]
 
     return [
         {
@@ -248,7 +328,39 @@ def build_deadball_3act_timelines(
     if tl_act12.get("shared_shot_target_world"):
         pb_gr["shared_shot_target_world"] = list(tl_act12["shared_shot_target_world"])
     if tl_act12.get("ambient_world_plan"):
-        pb_gr["shared_ambient_world_plan"] = copy.deepcopy(tl_act12["ambient_world_plan"])
+        transformed_amb = copy.deepcopy(tl_act12["ambient_world_plan"])
+        # Entzerrung passiver/ambient Spieler in goal_review NUR wenn wirklich geklumpt (d_m < 2.2 m),
+        # damit bereits sauber separierte Act-1-Ambients 1:1 welt-paritätisch bleiben.
+        min_pair_m = 2.2
+        def _clamp_lx_keep_sign(val: float) -> float:
+            sgn = -1.0 if val < 0.0 else 1.0
+            return round(sgn * max(12.0, min(50.5, abs(val))), 2)
+        for _ in range(4):
+            for i in range(len(transformed_amb)):
+                for j in range(i + 1, len(transformed_amb)):
+                    ai, aj = transformed_amb[i], transformed_amb[j]
+                    if "lx" not in ai or "lx" not in aj:
+                        continue
+                    dx_m = float(aj["lx"]) - float(ai["lx"])
+                    dy_m = float(aj["ly"]) - float(ai["ly"])
+                    d_m = (dx_m * dx_m + dy_m * dy_m) ** 0.5
+                    if d_m < min_pair_m:
+                        if d_m < 1e-4:
+                            ux, uy = 0.0, 1.0
+                        else:
+                            ux, uy = dx_m / d_m, dy_m / d_m
+                        push = (min_pair_m - d_m) * 0.52
+                        ai["lx"] = _clamp_lx_keep_sign(float(ai["lx"]) - ux * push)
+                        ai["ly"] = round(max(-22.0, min(22.0, float(ai["ly"]) - uy * push)), 2)
+                        aj["lx"] = _clamp_lx_keep_sign(float(aj["lx"]) + ux * push)
+                        aj["ly"] = round(max(-22.0, min(22.0, float(aj["ly"]) + uy * push)), 2)
+                        if "end_lx" in ai and "end_ly" in ai:
+                            ai["end_lx"] = _clamp_lx_keep_sign(float(ai["end_lx"]) - ux * push)
+                            ai["end_ly"] = round(max(-22.0, min(22.0, float(ai["end_ly"]) - uy * push)), 2)
+                        if "end_lx" in aj and "end_ly" in aj:
+                            aj["end_lx"] = _clamp_lx_keep_sign(float(aj["end_lx"]) + ux * push)
+                            aj["end_ly"] = round(max(-22.0, min(22.0, float(aj["end_ly"]) + uy * push)), 2)
+        pb_gr["shared_ambient_world_plan"] = transformed_amb
 
     tl_gr_full = generate_timeline_from_playbook(pb_gr)
     goal_evt_full = tl_gr_full.get("goal_event") or {}
@@ -279,6 +391,29 @@ def build_deadball_3act_timelines(
         )
         _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else 0.35
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
+        # Bei mehrstufigen Open-Play-Szenen (z. B. Kopfball-Ablage -> Volley) die eingehende
+        # Vorlagen-/Ablage-Ballflugbahn direkt vor t_shot lückenlos mit in Act 3 aufnehmen!
+        if pb_type == "open_play":
+            assist_start_cand = None
+            for _bp in tl_gr_full.get("props", []):
+                if _bp.get("prop_entity_id") == "ball" or "ball" in str(_bp.get("prop_id", "")).lower():
+                    for _m in _bp.get("mode_timeline", []):
+                        _pm = str(_m.get("prop_mode_id", ""))
+                        _ms = float(_m.get("t_start", 0.0))
+                        _me = float(_m.get("t_end", 0.0))
+                        _pos = (_m.get("anim") or {}).get("pos") or []
+                        if (
+                            "flight" in _pm
+                            and _me <= float(t_kick_full) + 0.05
+                            and _me >= float(t_kick_full) - 0.65
+                            and _ms < float(t_kick_full) - 0.30
+                            and len(_pos) >= 2
+                        ):
+                            _dpx = ((float(_pos[-1]["x"]) - float(_pos[0]["x"])) ** 2 + (float(_pos[-1]["y"]) - float(_pos[0]["y"])) ** 2) ** 0.5
+                            if _dpx > 40.0:
+                                assist_start_cand = _ms if assist_start_cand is None else min(assist_start_cand, _ms)
+            if assist_start_cand is not None:
+                t_trim_start = round(max(0.0, min(t_trim_start, max(float(t_kick_full) - 1.65, assist_start_cand - 0.15))), 3)
     _eff_post = max(float(post_goal_sec), 0.90) if pb_type == "open_play" else float(post_goal_sec)
     t_trim_end = round(min(full_dur, t_goal_full + _eff_post), 3)
     if t_trim_end - t_trim_start < 1.6:
@@ -310,6 +445,8 @@ def build_deadball_3act_timelines(
     # Scorebug im Replay: Vor-Tor-Stand bis t_goal_rel, dann erneuter Flip beim Einschlag
     if tl_act3.get("goal_event"):
         tl_act3["goal_event"]["t_goal"] = t_goal_rel
+        if t_kick_full is not None:
+            tl_act3["goal_event"]["t_shot"] = round(max(0.0, float(t_kick_full) - t_trim_start), 3)
 
     # Zentrierte Tor-Kamera (zoom 1.0 = beide Pfosten + Netzstangen) mit sanftem Push-in (1.0 -> 1.12)
     tl_act3["camera_track"] = build_goal_review_replay_camera_track(

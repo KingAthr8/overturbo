@@ -866,3 +866,129 @@ def test_post_goal_turn_in_place_ease_in_and_obstacle_avoidance():
     olx, oly = pitch.screen_to_logical(obstacle_mid[0], obstacle_mid[1])
     clearance_m = _seg_point_dist_2d(olx, oly, lx0, ly0, lx1, ly1)
     assert clearance_m >= 1.20, f"Celebration run failed to clear obstacle: clearance={clearance_m:.2f}m"
+
+
+def test_multistep_3act_side_view_focus_and_goal_review_continuity():
+    import math
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.pitch import Pitch
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "aspect_ratio": "9:16",
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "cast": {
+            "striker": "karaman",
+            "passer": "vitalie_becker",
+            "gk": "fernandes",
+            "defender": "bornauw",
+        },
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "vitalie_becker",
+                "secondary_actor": "katic",
+                "start_pos": [-15.0, 22.0],
+                "target_pos": [-40.0, -8.0],
+            },
+            {
+                "step_type": "aerial_duel",
+                "actor": "katic",
+                "challenger_id": "bornauw",
+                "secondary_actor": "karaman",
+                "start_pos": [-40.0, -8.0],
+                "target_pos": [-42.0, 2.0],
+                "winner": "actor",
+            },
+            {
+                "step_type": "run",
+                "actor": "karaman",
+                "start_pos": [-35.0, 4.0],
+                "target_pos": [-42.0, 2.0],
+            },
+            {
+                "step_type": "finish",
+                "actor": "karaman",
+                "start_pos": [-42.0, 2.0],
+                "finish_type": "volley",
+                "finish_target": "goal_middle_high",
+                "outcome": "goal",
+            },
+        ],
+    }
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, "test_multistep_3act")
+
+    # 1. Act 1 (side_view, away): role hygiene, compact flank spawn (<= 30 m), realistic shot distance,
+    #    and post-goal camera tracks player_karaman (never vitalie_becker).
+    ents12 = {e["entity_id"]: e for e in tl12.get("entities", [])}
+    strikers = [e["entity_id"] for e in tl12.get("entities", []) if e.get("role") == "striker"]
+    assert strikers == ["player_karaman"], f"Only true finisher may carry role=='striker', got {strikers}"
+    assert ents12["player_vitalie_becker"].get("role") == "passer"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_sv = resolve_background({"view_id": "side_view", "goal_side": "away"}, paths_cfg)
+    pitch_sv = Pitch(bg_ctx=bg_sv)
+    vb_sp = ents12["player_vitalie_becker"]["spawn_offset"]
+    vb_lx, _ = pitch_sv.screen_to_logical(float(vb_sp["x"]), float(vb_sp["y"]))
+    assert abs(52.5 - vb_lx) <= 30.0, f"Flank passer spawned too far from goal line: {abs(52.5 - vb_lx):.1f}m"
+
+    assert float(tl12["goal_event"]["distance_m"]) < 25.0, (
+        f"Expected realistic away shot distance (<25m), got {tl12['goal_event']['distance_m']}m"
+    )
+    t_goal_1 = float(tl12["goal_event"]["t_goal"])
+    post_goal_targets = [
+        c.get("target_id") for c in (tl12.get("camera_track") or [])
+        if float(c.get("t", 0.0)) > t_goal_1 and c.get("target_id")
+    ]
+    assert post_goal_targets and all(t == "player_karaman" for t in post_goal_targets), (
+        f"Post-goal camera must track player_karaman, got {post_goal_targets}"
+    )
+
+    # 2. Act 3 (goal_review): both katic and karaman present, continuous pre-shot layoff ball_flight
+    #    leading into karaman's shot, and de-clumped ambient players (>= 2.2 m).
+    ents3 = {e["entity_id"]: e for e in tl3.get("entities", [])}
+    assert "player_katic" in ents3, "player_katic missing from Act-3 goal_review"
+    assert "player_karaman" in ents3, "player_karaman missing from Act-3 goal_review"
+
+    t_shot_3 = float(tl3["goal_event"]["t_shot"])
+    ball3 = next(p for p in tl3.get("props", []) if p.get("prop_entity_id") == "ball")
+    pre_shot_flights = [
+        s for s in ball3["mode_timeline"]
+        if "flight" in str(s.get("prop_mode_id", ""))
+        and float(s["t_end"]) <= t_shot_3 + 0.02
+        and (float(s["t_end"]) - float(s["t_start"])) >= 0.35
+    ]
+    assert pre_shot_flights, f"Expected continuous pre-shot layoff ball_flight before t_shot={t_shot_3}s"
+    # Verify pre-shot ball connects continuously into shot start position
+    shot_seg_3 = next(
+        s for s in ball3["mode_timeline"]
+        if abs(float(s["t_start"]) - t_shot_3) <= 0.05 and float(s.get("z_index", 0.0)) > 2000.0
+    )
+    prev_seg_3 = next(
+        s for s in ball3["mode_timeline"]
+        if abs(float(s["t_end"]) - float(shot_seg_3["t_start"])) <= 0.05
+    )
+    gap_px = math.hypot(
+        float(prev_seg_3["anim"]["pos"][-1]["x"]) - float(shot_seg_3["anim"]["pos"][0]["x"]),
+        float(prev_seg_3["anim"]["pos"][-1]["y"]) - float(shot_seg_3["anim"]["pos"][0]["y"]),
+    )
+    assert gap_px <= 5.0, f"Ball teleported before Act-3 shot: gap={gap_px:.1f}px"
+
+    amb_plan_3 = tl3.get("ambient_world_plan") or []
+    for i in range(len(amb_plan_3)):
+        for j in range(i + 1, len(amb_plan_3)):
+            if "lx" in amb_plan_3[i] and "lx" in amb_plan_3[j]:
+                d_m = math.hypot(
+                    float(amb_plan_3[i]["lx"]) - float(amb_plan_3[j]["lx"]),
+                    float(amb_plan_3[i]["ly"]) - float(amb_plan_3[j]["ly"]),
+                )
+                assert d_m >= 2.2, f"Act-3 ambient players clumped ({d_m:.2f}m < 2.2m)"
