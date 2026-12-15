@@ -1628,8 +1628,20 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
 
             h_name = _pretty_club_label(raw_h, str(render_cfg.get("home_team") or raw_h))
             a_name = _pretty_club_label(raw_a, str(render_cfg.get("away_team") or raw_a))
-            
-            if show_team_names:
+            is_single_club = bool(render_cfg.get("single_club_mode")) or (
+                bool(raw_h) and str(raw_h).strip().lower() == str(raw_a).strip().lower()
+            )
+            if is_single_club:
+                flag_a_path = None
+                if show_team_names and show_formation and h_form:
+                    matchup_text = f"{h_name} · {h_form}".strip()
+                elif show_team_names:
+                    matchup_text = h_name
+                elif show_formation:
+                    matchup_text = h_form
+                else:
+                    matchup_text = ""
+            elif show_team_names:
                 if show_formation:
                     h_str = f"{h_name}  {h_form}".strip()
                     a_str = f"{a_name}  {a_form}".strip()

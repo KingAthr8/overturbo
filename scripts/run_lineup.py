@@ -188,7 +188,18 @@ async def run_lineup_live(
 
     view_clips: List[Path] = []
     for idx, (cid, is_home) in enumerate(clubs):
-        tim = ctrack["timings"][idx] if idx < len(ctrack.get("timings", [])) else {"view1_sec": 6.0, "view2_sec": 6.0}
+        tim = ctrack["timings"][idx] if idx < len(ctrack.get("timings", [])) else {"view1_sec": 12.0, "view2_sec": 3.5}
+        bw = tim.get("beat_windows") or {}
+        if bw:
+            bw_str = ", ".join(
+                f"{k}={bw[k]['start_sec']:.2f}-{bw[k]['end_sec']:.2f}s"
+                for k in ("gk_intro", "defense", "midfield", "attack")
+                if k in bw
+            )
+            print(
+                f"[LineupTiming] {cid}: {bw_str} | view1_sec={tim.get('view1_sec')}s | view2_sec={tim.get('view2_sec')}s",
+                flush=True,
+            )
         for v_idx, view_id in enumerate(("front_view", "side_view"), start=1):
             out_name = f"lineup_{cid}_v{v_idx}"
             pb_dict = {
@@ -202,8 +213,9 @@ async def run_lineup_live(
                 "away_team": away_cid,
                 "home_gk_kit": "gk_home",
                 "away_gk_kit": "gk_home",
+                "audio_enabled": False,
                 "view_durations": tim,
-                "beat_windows": tim.get("beat_windows"),
+                "beat_windows": bw,
                 "cast": {
                     "home_team": {"gk": home_sq["gk"], "players": home_sq["defense"] + home_sq["midfield"] + home_sq["attack"], "formation": home_sq["formation"]},
                     "away_team": {"gk": away_sq["gk"], "players": away_sq["defense"] + away_sq["midfield"] + away_sq["attack"], "formation": away_sq["formation"]},
@@ -225,6 +237,16 @@ async def run_lineup_live(
                     if not hits:
                         raise FileNotFoundError(f"Lineup View-Clip nicht gefunden: {v_mp4}")
                     v_mp4 = hits[0]
+            try:
+                _pr = subprocess.run(
+                    [ffprobe_exe, "-v", "error", "-show_entries", "format=duration", "-of", "default=noprint_wrappers=1:nokey=1", str(v_mp4)],
+                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=10,
+                )
+                _actual_d = (_pr.stdout or "").strip()
+                if _actual_d:
+                    print(f"[LineupTiming] {v_mp4.name} ffprobe duration={float(_actual_d):.3f}s", flush=True)
+            except Exception:
+                pass
             view_clips.append(v_mp4)
 
     # Video-only concat -> Master 3-Bus Audio Mux

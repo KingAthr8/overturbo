@@ -248,3 +248,75 @@ def test_lineup_calm_front_view_choreography_umlauts_and_no_8s_cap():
     badge_names = {b["name"]: b["png"] for b in tl_front["render"]["badge_layers"]}
     assert any("f_llkrug" in p or "füllkrug" in p for p in badge_names.values())
     assert any("dinkci" in p for p in badge_names.values())
+
+
+def test_lineup_long_beats_attack_visibility_and_single_club_side_view():
+    from pipeline.core.commentary_director import compute_lineup_view_timings
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.resolvers.ui_resolver import build_ui_elements
+
+    wb_sq = run_lineup._load_club_squad("werder_bremen", ROOT)
+    tim = compute_lineup_view_timings({"gk_intro": 3.8, "defense": 4.5, "midfield": 4.0, "attack": 4.0})
+    att_s = tim["beat_windows"]["attack"]["start_sec"]
+    att_e = tim["beat_windows"]["attack"]["end_sec"]
+    assert att_s < tim["view1_sec"] - 4.0
+    assert tim["view1_sec"] >= att_e + 0.79
+    assert tim["view2_sec"] == 3.5
+
+    cast_1club = {
+        "home_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+        "away_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+    }
+    tl_front = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "front_view:home",
+        "goal_side": "home",
+        "home_team": "werder_bremen",
+        "away_team": "werder_bremen",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": tim,
+        "beat_windows": tim["beat_windows"],
+        "cast": cast_1club,
+    })
+    assert tl_front["duration_sec"] == tim["view1_sec"]
+    att_ids = set(wb_sq["attack"])
+    att_ents = [e for e in tl_front["entities"] if e.get("player_id") in att_ids]
+    assert len(att_ents) == 3
+    for ae in att_ents:
+        vw = ae.get("visibility_windows") or []
+        assert len(vw) == 1
+        assert abs(vw[0]["t_start"] - att_s) < 0.02
+        assert vw[0]["t_end"] >= tim["view1_sec"]
+
+    tl_side = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "side_view:home",
+        "goal_side": "home",
+        "home_team": "werder_bremen",
+        "away_team": "werder_bremen",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": tim,
+        "cast": cast_1club,
+    })
+    side_players = [e for e in tl_side["entities"] if e.get("entity_type") == "player"]
+    assert len(side_players) == 11
+    assert tl_side["duration_sec"] == 3.5
+    side_badges = tl_side["render"]["badge_layers"]
+    assert len(side_badges) == 11
+    assert all(b["t_start"] == 0.0 and b["t_end"] == 3.5 for b in side_badges)
+
+    # Single-Club-Header darf Klubnamen nicht doppelt anzeigen
+    tl_side["render"]["overlay_style"] = "lineup"
+    ui_els = build_ui_elements(
+        render_cfg=tl_side["render"],
+        paths_cfg={"fonts": {}},
+        assets_root=ROOT / "assets",
+        bg_ctx={"view_id": "side_view", "goal_side": "home"},
+    )
+    texts = [str(u.get("text", "")) for u in ui_els if u.get("type") == "drawtext"]
+    assert any("Werder Bremen" in t and "4-3-3" in t for t in texts)
+    assert all(t.count("Werder Bremen") <= 1 for t in texts)

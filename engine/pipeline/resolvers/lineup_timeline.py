@@ -755,11 +755,15 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "number": _load_player_number(home_club, p_id, i),
         })
 
-    # ── 2. AWAY TEAM GENERATION (Strikt isoliert aus Formation) ─────────────
+    # ── 2. AWAY TEAM GENERATION (Strikt isoliert aus Formation; im 1-Klub-Modus weglassen) ─
+    is_single_club = bool(getattr(playbook, "single_club_mode", False)) or (
+        str(home_club or "").strip().lower() == str(away_club or "").strip().lower()
+    )
+    timeline["render"]["single_club_mode"] = is_single_club
     away_form = getattr(playbook.cast.away_team, "formation", "4-3-3")
     away_pos = get_formation_positions(away_form, "away")
 
-    away_cast = [playbook.cast.away_team.gk] + playbook.cast.away_team.players
+    away_cast = [] if is_single_club else ([playbook.cast.away_team.gk] + playbook.cast.away_team.players)
     for i, p_id in enumerate(away_cast):
         if i >= len(away_pos):
             break
@@ -882,13 +886,15 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "zoom": float(_sc_l.get("zoom", 1.0)), "ease": "linear"
         })
 
-    # ── 6. DEZENTE NAMENS-BADGES IN SIDE_VIEW (zeitlich ans Kamera-Passierfenster gekoppelt) ──
+    # ── 6. DEZENTE NAMENS-BADGES IN SIDE_VIEW (ruhig über gesamte Dauer sichtbar) ──
+    audio_driven_dur = timeline.get("render", {}).get("audio_driven_duration_sec")
+    if audio_driven_dur is not None and float(audio_driven_dur) > 0.5:
+        total_duration = round(float(audio_driven_dur), 3)
+        if timeline.get("camera_track"):
+            timeline["camera_track"][-1]["t"] = total_duration
+
     badges_dir = _BASE_DIR.parent / "output" / "ui" / "name_badges"
     side_badge_layers = []
-    pan_span_x = max(1.0, x_end - x_start)
-    pan_span_t = max(0.5, t_pan_end - t_pan_start)
-    half_pass_window = 1.45
-
     for pm in side_players_meta:
         badge_png = get_or_create_name_badge(
             pm["display_name"],
@@ -897,17 +903,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             club_color=pm.get("club_color"),
             club_id=pm.get("club_id", ""),
         )
-        if is_portrait:
-            u_pos = max(0.0, min(1.0, (pm["off_x"] - x_start) / pan_span_x))
-            t_pass = t_pan_start + u_pos * pan_span_t
-            b_start = round(max(0.0, t_pass - half_pass_window), 2)
-            b_end = round(min(total_duration, t_pass + half_pass_window), 2)
-        else:
-            half_dur = round(total_duration / 2.0, 2)
-            if pm["side"] == "home":
-                b_start, b_end = 0.4, round(max(1.0, half_dur - 0.2), 2)
-            else:
-                b_start, b_end = round(half_dur + 0.2, 2), round(max(half_dur + 1.0, total_duration - 0.4), 2)
+        b_start, b_end = 0.0, total_duration
 
         badge_y = round(pm["off_y"] + 38.0 * pm["scale_mul"], 1)
         side_badge_layers.append({
@@ -930,12 +926,6 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     timeline["render"]["badge_layers"] = side_badge_layers
     timeline["render"]["home_gk_x"] = home_gk_x
     timeline["render"]["away_gk_x"] = away_gk_x
-
-    audio_driven_dur = timeline.get("render", {}).get("audio_driven_duration_sec")
-    if audio_driven_dur is not None and float(audio_driven_dur) > 0.5:
-        total_duration = round(float(audio_driven_dur), 3)
-        if timeline.get("camera_track"):
-            timeline["camera_track"][-1]["t"] = total_duration
 
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration

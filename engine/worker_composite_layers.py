@@ -1988,10 +1988,24 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     return args, filter_complex_cmd, out_file
 
 
-def _probe_video_duration_sec(video_path: str) -> Optional[float]:
+def _probe_video_duration_sec(video_path: str, ffmpeg_cmd: str = "") -> Optional[float]:
     """Quickly reads the exact video duration via ffprobe (for clean ambient loop & fade-out)."""
     import shutil
-    ffprobe = shutil.which("ffprobe")
+    ffprobe = None
+    if ffmpeg_cmd:
+        ff_p = Path(ffmpeg_cmd)
+        for cand_name in ("ffprobe.exe", "ffprobe"):
+            cand = ff_p.with_name(cand_name)
+            if cand.is_file():
+                ffprobe = str(cand)
+                break
+    if not ffprobe:
+        ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        for cand in (Path("C:/tools/ffmpeg/bin/ffprobe.exe"), Path("C:/ffmpeg/bin/ffprobe.exe")):
+            if cand.is_file():
+                ffprobe = str(cand)
+                break
     if not ffprobe or not os.path.isfile(video_path):
         return None
     try:
@@ -2011,7 +2025,13 @@ def _probe_video_duration_sec(video_path: str) -> Optional[float]:
         return None
 
 
-def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, out_path: str) -> None:
+def mix_audio_into_video(
+    ffmpeg_cmd: str,
+    video_path: str,
+    audio_entries: list,
+    out_path: str,
+    fallback_duration_sec: Optional[float] = None,
+) -> None:
     """
     Zweistufiger Audio-Mix: Video bleibt unverändert (c:v copy), nur Audio wird gemischt.
     Normalisiert alle Inputs (.wav/.mp3) auf 44.1 kHz Stereo (fltp), loopt Ambient-Spuren
@@ -2043,7 +2063,9 @@ def mix_audio_into_video(ffmpeg_cmd: str, video_path: str, audio_entries: list, 
     if not valid:
         return
 
-    vid_dur = _probe_video_duration_sec(video_path)
+    vid_dur = _probe_video_duration_sec(video_path, ffmpeg_cmd=ffmpeg_cmd)
+    if vid_dur is None and fallback_duration_sec is not None and float(fallback_duration_sec) > 0.0:
+        vid_dur = float(fallback_duration_sec)
 
     # Temp-Pfad für den Misch-Output
     tmp_path = out_path + ".audio_tmp.mp4"
@@ -2233,6 +2255,7 @@ def main() -> None:
             video_path=out_file,
             audio_entries=audio_entries,
             out_path=out_file,
+            fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
         )
 
     print("COMPOSITE OK")
