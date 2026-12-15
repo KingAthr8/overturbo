@@ -1870,6 +1870,9 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                     is_loop = bool(ui.get("loop", False) or ui.get("is_loop", False))
                     t_start = float(ui.get("t_start", 0.0) or ui.get("itsoffset", 0.0))
 
+                    ui_fade_in = float(ui.get("fade_in_sec", 0.0) or 0.0)
+                    ui_fade_out = float(ui.get("fade_out_sec", 0.0) or 0.0)
+                    needs_ui_fade = (ui_fade_in > 0.005) or (ui_fade_out > 0.005)
                     if is_seq:
                         seq_args = []
                         if is_loop:
@@ -1879,14 +1882,22 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                         seq_args += ["-framerate", str(fps), "-start_number", str(start_num), "-i", src_path]
                         args += seq_args
                     else:
-                        if _has_time_var(ui_sw) or _has_time_var(ui_sh) or is_loop:
-                            args += ["-loop", "1", "-i", src_path]
+                        if _has_time_var(ui_sw) or _has_time_var(ui_sh) or is_loop or needs_ui_fade:
+                            args += ["-loop", "1", "-framerate", str(fps), "-i", src_path]
                         else:
                             args += ["-i", src_path]
 
                     enable_str = f":enable={safe_expr(ui['enable'])}" if "enable" in ui else ""
                     eof_action = ui.get("eof_action", "pass" if (is_seq and not is_loop) else "repeat")
-                    fg.append(f"[{idx_ui}:v]format=rgba,scale={safe_expr(ui_sw)}:{safe_expr(ui_sh)}[ui_src_{idx}]")
+                    ui_fade_parts: List[str] = []
+                    if ui_fade_in > 0.005:
+                        ui_fade_parts.append(f"fade=t=in:st={t_start:.3f}:d={ui_fade_in:.3f}:alpha=1")
+                    if ui_fade_out > 0.005:
+                        ui_t_end = float(ui.get("t_end", duration) or duration)
+                        fo_st = max(0.0, ui_t_end - ui_fade_out)
+                        ui_fade_parts.append(f"fade=t=out:st={fo_st:.3f}:d={ui_fade_out:.3f}:alpha=1")
+                    ui_fade_str = ("," + ",".join(ui_fade_parts)) if ui_fade_parts else ""
+                    fg.append(f"[{idx_ui}:v]format=rgba,scale={safe_expr(ui_sw)}:{safe_expr(ui_sh)}{ui_fade_str}[ui_src_{idx}]")
                     fg.append(f"{current}[ui_src_{idx}]overlay=x={safe_expr(ui['x'])}:y={safe_expr(ui['y'])}:eof_action={eof_action}{enable_str}[with_ui_{idx}]")
                     current = f"[with_ui_{idx}]"
                 else:

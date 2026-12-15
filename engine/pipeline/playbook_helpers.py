@@ -1465,19 +1465,16 @@ def trim_timeline_for_replay(
             ne["enable"] = re.sub(r"(gte|lte|gt|lt)\(t,\s*([0-9.]+)\)", _shift_enable, ne["enable"])
         new_ui.append(ne)
 
-    replay_badge = {
-        "type": "drawtext",
-        "fontfile": "assets/fonts/impact.ttf",
-        "text": "REPLAY",
-        "fontcolor": "white",
-        "fontsize": "36",
-        "x": "w-tw-60",
-        "y": "50",
-        "box": 1,
-        "boxcolor": "black@0.6",
-        "boxborderw": 10,
-        "sub_type": "replay_badge",
-    }
+    from pathlib import Path as _Path
+    from pipeline.resolvers.ui_resolver import build_replay_badge_element
+
+    _base_dir = _Path(__file__).resolve().parents[2]
+    _ar = str((tl.get("render") or {}).get("aspect_ratio") or "9:16")
+    replay_badge = build_replay_badge_element(
+        assets_root=_base_dir / "assets",
+        base_dir=_base_dir,
+        is_portrait=("9:16" in _ar),
+    )
     new_ui.append(replay_badge)
     tl["ui_elements"] = new_ui
 

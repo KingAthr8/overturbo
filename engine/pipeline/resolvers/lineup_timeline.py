@@ -463,10 +463,10 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         player_windows[p_idx] = (b_s, b_e)
         player_intros.append({"name": player_info[p_idx]["display_name"], "t_start": b_s, "t_end": b_e})
 
-    t_zoom_out_start = round(att_s, 3)
+    t_zoom_out_start = 2.0
     timeline["duration_sec"] = total_duration
     timeline["render"]["duration_sec"] = total_duration
-    timeline["render"]["title_intro_sec"] = t_overview_hold
+    timeline["render"]["title_intro_sec"] = 2.2
     timeline["render"]["row_appear_times"] = {
         "gk_intro": 0.0,
         "defense": round(def_s, 3),

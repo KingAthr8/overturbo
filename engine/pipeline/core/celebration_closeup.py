@@ -260,16 +260,16 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by1 + 12)
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        target_h = int(out_h * (0.50 if is_portrait else 0.80))
-        scale = min(1.45, target_h / float(crop_h))
+        target_h = int(out_h * (0.64 if is_portrait else 0.82))
+        scale = min(1.65, target_h / float(crop_h))
     else:
-        # Vertikal zentriertes 9:16 Closeup-Framing (Kopf/Haende bis Knie/Schuhe)
-        # sauber im freien Fenster zwischen Top-Scoreboard (~15%) und unterer Tor-Card (~75%).
+        # TV-Player-Card-Framing (9:16): ca. 25% groesser (Halbnahe ab Huefte/Oberschenkel),
+        # sodass die Unterkante sauber HINTER der Oberkante des Lower-Thirds verschwindet (keine schwebenden Knie).
         pad_x = max(24, int(bw * (0.10 if is_jump_act else 0.12)))
         if is_portrait:
             pad_top = max(14, int(bh * 0.04))
-            bottom_frac = 0.86
-            desired_h = int(out_h * (0.51 if is_jump_act else 0.49))
+            bottom_frac = 0.74 if is_jump_act else 0.72
+            desired_h = int(out_h * (0.65 if is_jump_act else 0.63))
         else:
             pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
             bottom_frac = 0.66 if is_jump_act else 0.68
@@ -280,7 +280,7 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by0 + int(bh * bottom_frac))
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        max_scale = 4.20 if is_portrait else 3.40
+        max_scale = 4.60 if is_portrait else 3.40
         scale = min(max_scale, desired_h / float(crop_h))
         if crop_w * scale > out_w * 0.96:
             scale = (out_w * 0.96) / float(crop_w)
@@ -290,11 +290,9 @@ def compute_closeup_crop_and_placement(
 
     overlay_x = int((out_w - scaled_w) / 2)
     if is_portrait:
-        # Im 9:16-Format vertikal mittig ins freie Fenster (~20%..72%, Mitte ~45.5%) setzen
-        free_top_y = int(out_h * 0.20)
-        free_bottom_y = int(out_h * 0.72)
-        free_center_y = int(out_h * 0.455)
-        overlay_y = max(free_top_y, min(free_bottom_y - scaled_h, free_center_y - (scaled_h // 2)))
+        # Unterkante sauber hinter der Lower-Third-Oberkante (~71..76% -> Anchor bei 80% der Hoehe) verankern
+        anchor_bottom_y = int(out_h * 0.80)
+        overlay_y = max(int(out_h * 0.14), anchor_bottom_y - scaled_h)
     else:
         anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)
@@ -997,6 +995,23 @@ def build_celebration_closeup_job_config(
     }
 
 
+def compute_closeup_start_frame(
+    start_number: int,
+    frame_count: int,
+    fps: int = 30,
+    skip_sec: float = 0.55,
+) -> int:
+    """
+    Überspringt den langsamen, gebückten Anlauf (~0.55 s) einer Akt-2-Jubel-Action,
+    sauber geclamped an die verfügbare Frame-Anzahl (behält mind. 45% bzw. 12 Frames).
+    """
+    fc = max(1, int(frame_count))
+    desired_skip = max(0, int(round(float(skip_sec) * int(fps))))
+    min_keep = max(12, int(round(fc * 0.45)))
+    max_skip = max(0, fc - min_keep)
+    return int(start_number) + min(desired_skip, max_skip)
+
+
 def apply_celebration_closeup_postpass(
     ffmpeg_cmd: str,
     part1_mp4_path: str,
@@ -1157,11 +1172,12 @@ def apply_celebration_closeup_postpass(
     # - Einmalige Action-Wiedergabe (ohne -stream_loop -1!) mit leichtem cineastischem 0.85x Slow-Mo-Hauch.
     # - Am Ende der Action wird der gelandete Standframe via tpad=stop_mode=clone sauber bis closeup_dur gehalten.
     start_num = int(sprite_info["start_number"])
-    is_jump_act = "jump" in str(sprite_info.get("action_id", "")).lower()
-    if (not is_jump_act) and sprite_info["frame_count"] >= 75 and closeup_dur <= 2.5:
-        eff_start_num = start_num + 24
-    else:
-        eff_start_num = start_num
+    eff_start_num = compute_closeup_start_frame(
+        start_number=start_num,
+        frame_count=int(sprite_info["frame_count"]),
+        fps=fps,
+        skip_sec=0.55,
+    )
 
     slowmo_factor = 0.85  # Leichter TV-Slow-Mo-Hauch fuer Gewicht (66f -> 2.59s, 90f -> 3.53s)
     avail_frames = max(1, int(sprite_info["frame_count"]) - (eff_start_num - start_num))

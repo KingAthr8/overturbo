@@ -534,17 +534,55 @@ def _resolve_match_scorebug_colors(
     return col_h, col_a
 
 
+def _draw_scorebug_crest_plaque(
+    im: Any,
+    logo_img: Any,
+    cx: int,
+    cy: int,
+    plaque_size: int = 54,
+    logo_box: int = 40,
+    radius: int = 12,
+) -> None:
+    """Zeichnet eine helle, dezent gerahmte Kontrast-Plakette hinter ein Scoreboard-Vereinswappen."""
+    from PIL import Image, ImageDraw
+
+    half = plaque_size // 2
+    x0, y0 = cx - half, cy - half
+    x1, y1 = x0 + plaque_size - 1, y0 + plaque_size - 1
+
+    overlay = Image.new("RGBA", im.size, (0, 0, 0, 0))
+    od = ImageDraw.Draw(overlay)
+    # Dezenter Schatten + helle Kontrast-Plakette mit feinem 1px-Rahmen
+    od.rounded_rectangle([x0, y0 + 1, x1, y1 + 1], radius=radius, fill=(8, 12, 20, 90))
+    od.rounded_rectangle(
+        [x0, y0, x1, y1],
+        radius=radius,
+        fill=(248, 250, 252, 240),
+        outline=(15, 23, 42, 185),
+        width=1,
+    )
+    im.alpha_composite(overlay)
+
+    if logo_img is not None:
+        lw, lh_px = logo_img.size
+        scale = min(logo_box / max(1, lw), logo_box / max(1, lh_px))
+        nw = max(1, int(round(lw * scale)))
+        nh = max(1, int(round(lh_px * scale)))
+        resized = logo_img.resize((nw, nh), Image.Resampling.LANCZOS)
+        im.alpha_composite(resized, (cx - nw // 2, cy - nh // 2))
+
+
 def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_root: Path, base_dir: Path, badge_mode: str = "stylized") -> Path:
     """
     Erzeugt und cacht die 90-Frame Looping-Sequenz des Bundesliga Creator Scorebugs.
-    Tönt die Vereinsflügel links/rechts in den Club-Farben und platziert Logos + Team-Kürzel.
+    Tönt die Vereinsflügel links/rechts in den Club-Farben und platziert Logos auf Kontrast-Plaketten + Team-Kürzel.
     """
-    from PIL import Image, ImageDraw, ImageFont
+    from PIL import Image, ImageDraw
     clean_h = str(home_team).lower().strip()
     clean_a = str(away_team).lower().strip()
     code_h = resolve_club_short_code(clean_h, project_root=base_dir)
     code_a = resolve_club_short_code(clean_a, project_root=base_dir)
-    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_{clean_h}_{code_h}_{clean_a}_{code_a}_{badge_mode}"
+    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_v2_{clean_h}_{code_h}_{clean_a}_{code_a}_{badge_mode}"
     target_pattern = cache_dir / "%04d.png"
     if (cache_dir / "0090.png").exists():
         return target_pattern
@@ -571,10 +609,8 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
 
     logo_h_p = resolve_club_logo_path(assets_root, clean_h, badge_mode=badge_mode)
     logo_a_p = resolve_club_logo_path(assets_root, clean_a, badge_mode=badge_mode)
-    lh = Image.open(logo_h_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_h_p and logo_h_p.exists()) else None
-    la = Image.open(logo_a_p).convert("RGBA").resize((46, 46), Image.Resampling.LANCZOS) if (logo_a_p and logo_a_p.exists()) else None
-
-    # Resolved above via resolve_club_short_code
+    lh = Image.open(logo_h_p).convert("RGBA") if (logo_h_p and logo_h_p.exists()) else None
+    la = Image.open(logo_a_p).convert("RGBA") if (logo_a_p and logo_a_p.exists()) else None
 
     f_team = load_ui_font(28, project_root=assets_root.parent)
 
@@ -583,10 +619,10 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
         im = Image.open(bf).convert("RGBA") if bf.exists() else Image.new("RGBA", (840, 100), (20, 24, 31, 240))
         im.paste(tint_l, (0, 0), mask=ml)
         im.paste(tint_r, (0, 0), mask=mr)
-        if lh:
-            im.paste(lh, (155, 27), mask=lh)
-        if la:
-            im.paste(la, (635, 27), mask=la)
+        if lh is not None:
+            _draw_scorebug_crest_plaque(im, lh, cx=178, cy=50, plaque_size=54, logo_box=40, radius=12)
+        if la is not None:
+            _draw_scorebug_crest_plaque(im, la, cx=658, cy=50, plaque_size=54, logo_box=40, radius=12)
         d = ImageDraw.Draw(im)
         def _text_color_for_tint(col):
             r, g, b, _ = col
@@ -1053,6 +1089,85 @@ def build_creator_broadcast_elements(
             })
 
     return ui_elements
+
+def get_or_create_replay_badge_png(
+    assets_root: Path,
+    base_dir: Path,
+    is_portrait: bool = True,
+) -> Path:
+    """
+    Erzeugt und cacht ein dunkles Glassmorphism `● REPLAY`-Badge im einheitlichen Lower-Third-Stil
+    (`bahnschrift.ttf`, roter Indikator-Punkt, dezenter heller Rahmen).
+    """
+    from PIL import Image, ImageDraw
+
+    mode_tag = "9x16" if is_portrait else "16x9"
+    out_dir = assets_root / "ui" / "broadcast_pack" / "cache"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_p = out_dir / f"replay_badge_glass_v1_{mode_tag}.png"
+    if out_p.is_file() and out_p.stat().st_size > 0:
+        return out_p
+
+    scale = 2
+    w_tgt, h_tgt = (212, 54) if is_portrait else (196, 48)
+    w, h = w_tgt * scale, h_tgt * scale
+    im = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+
+    radius = int(12 * scale)
+    # Dunkler Glassmorphism-Balken + dezenter heller Rahmen
+    d.rounded_rectangle(
+        [2, 2, w - 3, h - 3],
+        radius=radius,
+        fill=(11, 15, 25, 226),
+        outline=(255, 255, 255, 58),
+        width=max(2, int(1.5 * scale)),
+    )
+    # Roter Broadcast-Indikator-Punkt mit weichem Glow
+    dot_cx = int(28 * scale)
+    dot_cy = h // 2
+    glow_r = int(11 * scale)
+    dot_r = int(6.5 * scale)
+    d.ellipse(
+        [dot_cx - glow_r, dot_cy - glow_r, dot_cx + glow_r, dot_cy + glow_r],
+        fill=(227, 24, 55, 72),
+    )
+    d.ellipse(
+        [dot_cx - dot_r, dot_cy - dot_r, dot_cx + dot_r, dot_cy + dot_r],
+        fill=(239, 35, 60, 255),
+    )
+    font_sz = int((26 if is_portrait else 23) * scale)
+    font = load_ui_font(font_sz, project_root=base_dir)
+    d.text(
+        (int(48 * scale), dot_cy),
+        "REPLAY",
+        fill=(248, 250, 252, 255),
+        font=font,
+        anchor="lm",
+    )
+
+    final_im = im.resize((w_tgt, h_tgt), Image.Resampling.LANCZOS)
+    final_im.save(out_p, "PNG", compress_level=1)
+    return out_p
+
+
+def build_replay_badge_element(
+    assets_root: Path,
+    base_dir: Path,
+    is_portrait: bool = True,
+) -> dict[str, Any]:
+    """Liefert das einheitliche dunkle Glassmorphism `● REPLAY`-Overlay-Element für Akt 3."""
+    badge_png = get_or_create_replay_badge_png(assets_root, base_dir, is_portrait=is_portrait)
+    return {
+        "type": "overlay",
+        "sub_type": "replay_badge",
+        "style": "dark_glass",
+        "src": badge_png.as_posix(),
+        "x": "W-w-56" if is_portrait else "W-w-60",
+        "y": "175" if is_portrait else "52",
+        "eof_action": "repeat",
+    }
+
 
 def build_goal_lower_third(
     render_cfg: dict[str, Any],
@@ -1565,13 +1680,15 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             raw_team = mc.get(f"{focus_team}_team") or render_cfg.get(f"{focus_team}_team") or "Team"
             team_display = raw_team.replace("_", " ").upper()
             formation_display = render_cfg.get(f"{focus_team}_formation") or "4-3-3"
-            title_intro_sec = float(render_cfg.get("title_intro_sec", 1.5))
-            raw_summary_t = float(summary_start_t or 0.0)
-            # Verhindert Doppel-Rendering / Überlagerung von Hero-Card (t=0..intro) und Top-Bar (Overview)
-            effective_summary_t = raw_summary_t if raw_summary_t > title_intro_sec else round(title_intro_sec + 0.1, 2)
+            title_intro_sec = float(render_cfg.get("title_intro_sec", 2.2))
+            if title_intro_sec < 1.8:
+                title_intro_sec = 2.2
+            # Nahtlose Übergabe: große Start-Karte 0.0..2.2s (sanfter Fade-out),
+            # schmale Kopfzeile direkt ab 2.0s (Crossfade) bis Ende von front_view (kein 12s-Loch!)
+            effective_summary_t = round(max(0.0, title_intro_sec - 0.2), 2)
             
             is_p = (out_h > out_w)
-            # 1. Grosse TV-Broadcast Matchday Hero-Card fuer die Startsequenz
+            # 1. Grosse TV-Broadcast Matchday Hero-Card fuer die Startsequenz (Home UND Away)
             hero_png = get_or_create_hero_start_card(
                 team_name=raw_team,
                 formation=formation_display,
@@ -1582,13 +1699,17 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             )
             ui_elements.append({
                 "type": "overlay",
+                "sub_type": "lineup_hero_card",
                 "src": str(hero_png).replace("\\", "/"),
                 "x": "0",
                 "y": "140" if is_p else "80",
+                "t_start": 0.0,
+                "t_end": title_intro_sec,
+                "fade_out_sec": 0.35,
                 "enable": f"between(t,0,{title_intro_sec})"
             })
 
-            # 2. Schlanke Broadcast Top-Bar fuer den finalen Overview (streng disjunkt zur Hero-Card)
+            # 2. Schlanke Broadcast Top-Bar durchgaengig ab 2.0s bis Ende von front_view
             top_bar_png = get_or_create_formation_intro_card(
                 team_name=raw_team,
                 formation=formation_display,
@@ -1599,9 +1720,12 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
             )
             ui_elements.append({
                 "type": "overlay",
+                "sub_type": "lineup_top_bar",
                 "src": str(top_bar_png).replace("\\", "/"),
                 "x": "0",
                 "y": "160" if is_p else "100",
+                "t_start": effective_summary_t,
+                "fade_in_sec": 0.30,
                 "enable": f"gte(t,{effective_summary_t})"
             })
         else: # Side view
