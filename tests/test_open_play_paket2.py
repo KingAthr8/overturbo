@@ -756,3 +756,113 @@ def test_dynamic_celebration_cut_after_follow_through_and_natural_celeb_speed():
     tl12, _, meta = build_deadball_3act_timelines(pb, "test_dyn_cut")
     act1_t_goal = float(tl12["goal_event"]["t_goal"])
     assert abs(float(meta["act1_t_cut_sec"]) - compute_dynamic_celebration_cut(tl12, act1_t_goal)) <= 1e-3
+
+
+def test_post_goal_turn_in_place_ease_in_and_obstacle_avoidance():
+    import math
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.resolvers.open_play_steps import (
+        _seg_point_dist_2d,
+        deflect_celebration_run_around_obstacles,
+    )
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "zoom_strength": 1.8,
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "cast": {
+            "striker": "karaman",
+            "passer": "katic",
+            "gk": "fernandes",
+            "defender": "bornauw",
+        },
+        "steps": [
+            {
+                "step_type": "pass",
+                "actor": "katic",
+                "secondary_actor": "karaman",
+                "start_pos": [-30.0, -10.0],
+                "target_pos": [-42.0, 2.0],
+            },
+            {
+                "step_type": "finish",
+                "actor": "karaman",
+                "start_pos": [-42.0, 2.0],
+                "finish_type": "volley",
+                "finish_target": "goal_middle_high",
+                "outcome": "goal",
+            },
+        ],
+    }
+
+    tl = generate_timeline_from_playbook(pb)
+    t_finish_end = float(tl["goal_event"]["t_finish_end"])
+    karaman = next(e for e in tl["entities"] if e["entity_id"] == "player_karaman")
+
+    turn_act = None
+    celeb_run_act = None
+    t_acc = 0.0
+    for act in karaman["actions"]:
+        aid = act["action_id"]
+        if aid.startswith("turn_to_run_") and t_acc >= t_finish_end - 0.05:
+            turn_act = act
+        if aid == "fast_run" and t_acc >= t_finish_end - 0.05:
+            celeb_run_act = act
+        t_acc += float(act["duration_sec"])
+
+    # 1. Turn in place: <= 20px total displacement, with >= 70% occurring in the final third
+    assert turn_act is not None, "Expected post-goal turn_to_run_* action"
+    t_routes = turn_act["routes"]
+    assert len(t_routes) >= 3
+    turn_total = math.hypot(float(t_routes[-1]["x"]), float(t_routes[-1]["y"]))
+    turn_mid = math.hypot(float(t_routes[1]["x"]), float(t_routes[1]["y"]))
+    assert turn_total <= 20.0, f"turn_to_run displacement {turn_total:.1f}px exceeded 20px cap"
+    if turn_total > 1.0:
+        assert (turn_mid / turn_total) <= 0.30, (
+            f"Expected >= 70% of pivot step in final third, got mid ratio {turn_mid / turn_total:.2f}"
+        )
+
+    # 2. Ease-in on post-goal fast_run: >= 8 keyframes and slower start than linear
+    assert celeb_run_act is not None, "Expected post-goal fast_run action"
+    r_routes = celeb_run_act["routes"]
+    assert len(r_routes) >= 8, f"Expected multi-keyframe ease-in fast_run, got {len(r_routes)} points"
+    end_mag = math.hypot(float(r_routes[-1]["x"]), float(r_routes[-1]["y"]))
+    dur_run = float(celeb_run_act["duration_sec"])
+    assert end_mag > 10.0
+    # Find keyframe closest to 25% of run duration
+    q_kf = min(r_routes[1:-1], key=lambda r: abs(float(r["t"]) - dur_run * 0.25))
+    u_actual = float(q_kf["t"]) / dur_run
+    prog_actual = math.hypot(float(q_kf["x"]), float(q_kf["y"])) / end_mag
+    assert prog_actual < u_actual * 0.78, (
+        f"Expected ease-in acceleration at u={u_actual:.2f}, got linear/fast progress={prog_actual:.3f}"
+    )
+
+    # 3. Obstacle avoidance around a standing defender (< 1.2 m on celebration path)
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_ctx = resolve_background({"view_id": "front_view", "goal_side": "home"}, paths_cfg)
+    pitch = Pitch(bg_ctx=bg_ctx)
+    origin = pitch.logical_to_screen(-42.0, 2.0)
+    raw_target = pitch.logical_to_screen(-42.0, 12.0)
+    obstacle_mid = pitch.logical_to_screen(-42.0, 7.0)  # Standing right in the middle of the path!
+    raw_vec = (raw_target[0] - origin[0], raw_target[1] - origin[1])
+
+    new_dx, new_dy = deflect_celebration_run_around_obstacles(
+        run_origin=origin,
+        run_vec=raw_vec,
+        obstacles=[obstacle_mid],
+        pitch=pitch,
+        min_clear_m=1.35,
+    )
+    lx0, ly0 = pitch.screen_to_logical(origin[0], origin[1])
+    lx1, ly1 = pitch.screen_to_logical(origin[0] + new_dx, origin[1] + new_dy)
+    olx, oly = pitch.screen_to_logical(obstacle_mid[0], obstacle_mid[1])
+    clearance_m = _seg_point_dist_2d(olx, oly, lx0, ly0, lx1, ly1)
+    assert clearance_m >= 1.20, f"Celebration run failed to clear obstacle: clearance={clearance_m:.2f}m"

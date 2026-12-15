@@ -350,12 +350,17 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
     has_tracks = bool(getattr(playbook, "player_tracks", None) and len(playbook.player_tracks) > 0)
     has_steps = bool(getattr(playbook, "steps", None) and len(playbook.steps) > 0)
     if has_tracks or has_steps:
-        from pipeline.resolvers.open_play_steps import execute_play_sequence
+        from pipeline.resolvers.open_play_steps import (
+            avoid_ambient_obstacles_in_celebration,
+            execute_play_sequence,
+        )
         seq_tl = execute_play_sequence(playbook, getattr(playbook, "steps", None) or [], pitch, view_id_str, bg_ctx)
         if getattr(playbook, "ambient_crowd", "off") != "off":
             from pipeline.resolvers.ambient_actors import inject_ambient_actors
             inject_ambient_actors(seq_tl, playbook, pitch, bg_ctx)
-        return insert_hub_bridges_into_timeline(seq_tl)
+        seq_tl = insert_hub_bridges_into_timeline(seq_tl)
+        avoid_ambient_obstacles_in_celebration(seq_tl, pitch)
+        return seq_tl
 
     # 1. Base Timeline initialisieren (playbook, duration_sec, view_id)
     tl = init_base_timeline(playbook, 6.0, view_id_str)
