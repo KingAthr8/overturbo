@@ -34,6 +34,7 @@ WIPE_PEAK_FRAME_IDX = 5  # 0-based index 5 = frame 0006 (exact 100% opaque cover
 WIPE_HALF_SEC = WIPE_PEAK_FRAME_IDX / 30.0  # ~0.167s before cut
 CLOSEUP_DURATION_SEC = 2.20
 DEADBALL_CLOSEUP_DURATION_SEC = 3.50
+DEFAULT_STANDARD_CELEBRATION = "raise_arms"
 
 NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = (
     "celebrate_salute",
@@ -189,6 +190,53 @@ def _detect_sequence_info(cam_dir: Path) -> Optional[Dict[str, Any]]:
     }
 
 
+def load_player_celebration_prefs(
+    club_id: str,
+    player_id: str,
+    project_root: Optional[Path] = None,
+) -> Dict[str, Optional[str]]:
+    """
+    Liest optionale Jubel-Einstellungen (`signature_celebration`, `celebration_fallback`)
+    abwärtskompatibel aus der SSOT `player.json` (`leagues/**/configs/players/` -> `config/players/`).
+    Fehlende Keys oder Dateien liefern sicher `{"signature_celebration": None, "celebration_fallback": "random"}`.
+    """
+    cid = str(club_id or "").strip().lower()
+    pid = str(player_id or "").strip().lower()
+    out: Dict[str, Optional[str]] = {
+        "signature_celebration": None,
+        "celebration_fallback": "random",
+    }
+    if not pid:
+        return out
+
+    root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[3]
+    cand_paths: List[Path] = []
+    leagues_dir = root / "leagues"
+    if leagues_dir.is_dir() and cid:
+        cand_paths.extend(sorted(leagues_dir.glob(f"*/{cid}/configs/players/{pid}.json")))
+    if cid:
+        cand_paths.append(root / "config" / "players" / cid / f"{pid}.json")
+    cand_paths.append(root / "config" / "players" / f"{pid}.json")
+
+    for p in cand_paths:
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8-sig"))
+            if not isinstance(data, dict):
+                continue
+            sig = data.get("signature_celebration")
+            if isinstance(sig, str) and sig.strip():
+                out["signature_celebration"] = sig.strip()
+            fb = data.get("celebration_fallback")
+            if isinstance(fb, str) and fb.strip().lower() in ("standard", "random"):
+                out["celebration_fallback"] = fb.strip().lower()
+            break
+        except Exception:
+            continue
+    return out
+
+
 def resolve_scorer_closeup_sprite(
     assets_root: Path,
     club_id: str,
@@ -198,39 +246,22 @@ def resolve_scorer_closeup_sprite(
     actions_root: Optional[Path] = None,
     celebration_style: Optional[str] = None,
     seed: Optional[str] = None,
+    project_root: Optional[Path] = None,
 ) -> Optional[Dict[str, Any]]:
     """
-    Auto-detects the best frontal celebration sprite sequence for a scorer:
-      1. Honors explicit `celebration_style` (e.g. `celebrate_salute`, `celebrate_muskle`, `raise_arms`)
-         with automatic fallback to `raise_arms` / cached pool if not yet rendered.
-      2. In `auto` mode, checks the 7 new `celebrate_*` actions (deterministically rotated by `seed`
-         when available) before falling back to `silly_jump_celebrate`, `celebrate`, `raise_arms`.
-      3. Strictly prioritizes `CAM_closeup` over `CAM_front` (never requests `CAM_side_*` or diagonals).
+    3-Stufen-Priorität für Act-2-Jubel-Sprites (immer mit lokalem Cache-Check `CAM_closeup` -> `CAM_front`):
+      1. Regiepult-Override (`celebration_style != "auto"`), falls lokal gecacht.
+      2. `signature_celebration` aus `player.json`, falls lokal gecacht.
+      3. Fallback anhand `celebration_fallback` aus `player.json`:
+         - `"standard"`: `DEFAULT_STANDARD_CELEBRATION` (`"raise_arms"`) mit sicherem Cache-Fallback.
+         - `"random"` (Default bei `null`): deterministische Auswahl aus allen für diesen Spieler
+           lokal gecachten `CAM_front`-Actions des Pools (`celebrate_*` + `raise_arms`).
     """
     import hashlib
 
     eff_actions_root = Path(actions_root) if actions_root is not None else (assets_root / "actions")
     club_dir = eff_actions_root / str(club_id)
-
-    style_key = str(celebration_style or "auto").strip().lower()
-    ordered_actions: List[str] = []
-    if style_key and style_key != "auto":
-        mapped = CELEBRATION_STYLE_MAP.get(style_key, style_key)
-        ordered_actions.append(mapped)
-        # Fallback auf raise_arms und restlichen Pool, falls Spieler noch nicht gerendert ist
-        if "raise_arms" not in ordered_actions:
-            ordered_actions.append("raise_arms")
-        for a in preferred_actions:
-            if a not in ordered_actions:
-                ordered_actions.append(a)
-    else:
-        base_list = list(preferred_actions)
-        new_in_list = [a for a in base_list if a in NEW_CELEBRATION_ACTIONS]
-        rest_in_list = [a for a in base_list if a not in NEW_CELEBRATION_ACTIONS]
-        if new_in_list and seed:
-            h_idx = int(hashlib.sha256(str(seed).encode("utf-8")).hexdigest()[:8], 16) % len(new_in_list)
-            new_in_list = new_in_list[h_idx:] + new_in_list[:h_idx]
-        ordered_actions = new_in_list + rest_in_list
+    eff_root = Path(project_root) if project_root is not None else Path(assets_root).parent
 
     kits_to_try: List[str] = []
     if kit_id:
@@ -244,22 +275,72 @@ def resolve_scorer_closeup_sprite(
                 if sub.name not in kits_to_try:
                     kits_to_try.append(sub.name)
 
-    # Pass 1: Strictly prefer CAM_closeup over CAM_front across ordered actions!
-    for cam_name in ("CAM_closeup", "CAM_front"):
-        for kit in kits_to_try:
-            for act in ordered_actions:
-                cand_dir = club_dir / kit / str(player_id) / act / cam_name
+    def _find_cached(act_id: str) -> Optional[Dict[str, Any]]:
+        for cam_name in ("CAM_closeup", "CAM_front"):
+            for kit in kits_to_try:
+                cand_dir = club_dir / kit / str(player_id) / act_id / cam_name
                 seq = _detect_sequence_info(cand_dir)
                 if seq is not None:
                     return {
                         **seq,
                         "camera": cam_name,
                         "is_native_closeup": (cam_name == "CAM_closeup"),
-                        "action_id": act,
+                        "action_id": act_id,
                         "kit_id": kit,
                         "club_id": str(club_id),
                         "player_id": str(player_id),
                     }
+        return None
+
+    # Stufe 1: Regiepult-Override (höchste Priorität)
+    style_key = str(celebration_style or "auto").strip().lower()
+    if style_key and style_key != "auto":
+        mapped = CELEBRATION_STYLE_MAP.get(style_key, style_key)
+        hit = _find_cached(mapped)
+        if hit is not None:
+            return hit
+
+    # Spieler-SSOT-Präferenzen laden (`signature_celebration`, `celebration_fallback`)
+    prefs = load_player_celebration_prefs(club_id, player_id, project_root=eff_root)
+    sig_act = prefs.get("signature_celebration")
+    fallback_mode = str(prefs.get("celebration_fallback") or "random").strip().lower()
+
+    # Stufe 2: `signature_celebration` aus player.json (nur wenn kein expliziter Override oder Override uncached)
+    if sig_act:
+        hit = _find_cached(sig_act)
+        if hit is not None:
+            return hit
+
+    # Stufe 3: Fallback (`standard` vs `random`)
+    if fallback_mode == "standard":
+        hit_std = _find_cached(DEFAULT_STANDARD_CELEBRATION)
+        if hit_std is not None:
+            return hit_std
+        for act in preferred_actions:
+            hit = _find_cached(act)
+            if hit is not None:
+                return hit
+        return None
+
+    # `random` (Default): deterministische Auswahl über alle lokal gecachten Pool-Actions dieses Spielers
+    random_pool = list(NEW_CELEBRATION_ACTIONS)
+    if DEFAULT_STANDARD_CELEBRATION not in random_pool:
+        random_pool.append(DEFAULT_STANDARD_CELEBRATION)
+    cached_hits: List[Dict[str, Any]] = []
+    for act in random_pool:
+        hit = _find_cached(act)
+        if hit is not None:
+            cached_hits.append(hit)
+    if cached_hits:
+        eff_seed = str(seed or f"{club_id}:{player_id}")
+        h_idx = int(hashlib.sha256(eff_seed.encode("utf-8")).hexdigest()[:8], 16) % len(cached_hits)
+        return cached_hits[h_idx]
+
+    # Letzter Fallback: übrige preferred_actions (z. B. silly_jump_celebrate / celebrate / raise_arms)
+    for act in preferred_actions:
+        hit = _find_cached(act)
+        if hit is not None:
+            return hit
     return None
 
 

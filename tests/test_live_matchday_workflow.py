@@ -783,3 +783,122 @@ def test_goal_02_sylla_gosens_pass_assist_and_live_inbox_sequencer_tracks(tmp_pa
     assert "gosens" in track_pids
     assert "aouchiche" not in track_pids
     assert "adamu" not in track_pids
+
+
+def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
+    from pipeline.core.celebration_closeup import (
+        DEFAULT_STANDARD_CELEBRATION,
+        load_player_celebration_prefs,
+        resolve_scorer_closeup_sprite,
+    )
+    from scripts.render_celebrations_batch import CELEBRATION_ACTIONS, build_player_celebration_tasks
+
+    assert DEFAULT_STANDARD_CELEBRATION == "raise_arms"
+
+    # Temporäre SSOT-Struktur mit 3 Spielern anlegen
+    p_dir = tmp_path / "leagues" / "bundesliga" / "schalke_04" / "configs" / "players"
+    p_dir.mkdir(parents=True)
+    # 1) Spieler mit exklusivem signature_celebration
+    (p_dir / "karaman.json").write_text(
+        json.dumps({"player_id": "karaman", "signature_celebration": "celebrate_signature_siuu", "celebration_fallback": "standard"}),
+        encoding="utf-8",
+    )
+    # 2) Spieler mit celebration_fallback="standard" ohne signature_celebration
+    (p_dir / "sylla.json").write_text(
+        json.dumps({"player_id": "sylla", "signature_celebration": None, "celebration_fallback": "standard"}),
+        encoding="utf-8",
+    )
+    # 3) Legacy-Spieler komplett ohne die beiden neuen Keys (Abwärtskompatibilität -> Default "random")
+    (p_dir / "katic.json").write_text(
+        json.dumps({"player_id": "katic"}),
+        encoding="utf-8",
+    )
+
+    assert load_player_celebration_prefs("schalke_04", "katic", project_root=tmp_path) == {
+        "signature_celebration": None,
+        "celebration_fallback": "random",
+    }
+
+    actions_root = tmp_path / "assets" / "actions_stylized"
+    for pid, acts in (
+        ("karaman", ("celebrate_salute", "celebrate_signature_siuu", "raise_arms")),
+        ("sylla", ("celebrate_boxing", "celebrate_salute", "raise_arms")),
+        ("katic", ("celebrate_boxing", "celebrate_salute", "celebrate_bow", "raise_arms")),
+    ):
+        for act in acts:
+            d = actions_root / "schalke_04" / "home" / pid / act / "CAM_front"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / "0001.webp").write_bytes(b"RIFF")
+
+    # Prio 1: Regiepult-Override schlägt signature_celebration
+    r1 = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path / "assets",
+        club_id="schalke_04",
+        kit_id="home",
+        player_id="karaman",
+        actions_root=actions_root,
+        celebration_style="celebrate_salute",
+        project_root=tmp_path,
+    )
+    assert r1 is not None and r1["action_id"] == "celebrate_salute"
+
+    # Prio 2: signature_celebration aus player.json greift bei celebration_style="auto"
+    r2 = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path / "assets",
+        club_id="schalke_04",
+        kit_id="home",
+        player_id="karaman",
+        actions_root=actions_root,
+        celebration_style="auto",
+        project_root=tmp_path,
+    )
+    assert r2 is not None and r2["action_id"] == "celebrate_signature_siuu"
+
+    # Prio 2 -> Fallback: Fehlt der Cache für signature_celebration, greift celebration_fallback ("standard" -> raise_arms)
+    (actions_root / "schalke_04" / "home" / "karaman" / "celebrate_signature_siuu" / "CAM_front" / "0001.webp").unlink()
+    r2_fb = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path / "assets",
+        club_id="schalke_04",
+        kit_id="home",
+        player_id="karaman",
+        actions_root=actions_root,
+        celebration_style="auto",
+        project_root=tmp_path,
+    )
+    assert r2_fb is not None and r2_fb["action_id"] == DEFAULT_STANDARD_CELEBRATION
+
+    # Prio 3a: celebration_fallback == "standard" -> immer DEFAULT_STANDARD_CELEBRATION (trotz anderer gecachter Actions)
+    r3_std = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path / "assets",
+        club_id="schalke_04",
+        kit_id="home",
+        player_id="sylla",
+        actions_root=actions_root,
+        celebration_style="auto",
+        seed="seed_any",
+        project_root=tmp_path,
+    )
+    assert r3_std is not None and r3_std["action_id"] == DEFAULT_STANDARD_CELEBRATION
+
+    # Prio 3b: celebration_fallback == "random" (oder None) -> deterministische Auswahl aus gecachtem Pool
+    picks = {
+        resolve_scorer_closeup_sprite(
+            assets_root=tmp_path / "assets",
+            club_id="schalke_04",
+            kit_id="home",
+            player_id="katic",
+            actions_root=actions_root,
+            celebration_style="auto",
+            seed=f"goal_seed_{i}",
+            project_root=tmp_path,
+        )["action_id"]
+        for i in range(12)
+    }
+    assert picks.issubset({"celebrate_boxing", "celebrate_salute", "celebrate_bow", "raise_arms"})
+    assert len(picks) >= 2, f"Expected deterministic variety across cached pool, got {picks}"
+
+    # Batch-Skript: exklusives signature_celebration nur für karaman, nicht für sylla/katic
+    t_karaman = build_player_celebration_tasks("schalke_04", "karaman", CELEBRATION_ACTIONS, project_root=tmp_path)
+    t_sylla = build_player_celebration_tasks("schalke_04", "sylla", CELEBRATION_ACTIONS, project_root=tmp_path)
+    assert "celebrate_signature_siuu" in t_karaman
+    assert "celebrate_signature_siuu" not in t_sylla

@@ -79,6 +79,29 @@ def _is_cached(club_id: str, kit_id: str, player_id: str, action_id: str) -> boo
     return vdir.is_dir() and any(vdir.glob("*.webp"))
 
 
+def build_player_celebration_tasks(
+    club_id: str,
+    player_id: str,
+    base_actions: List[str],
+    project_root: Path = ROOT,
+) -> List[str]:
+    """
+    Erzeugt die Action-Liste für genau einen Spieler (CAM_front only).
+    Ist in der player.json ein exklusives `signature_celebration` hinterlegt, wird es
+    ausschließlich für diesen einen Spieler ergänzt (nicht für alle anderen Spieler).
+    """
+    if str(project_root / "engine") not in sys.path:
+        sys.path.insert(0, str(project_root / "engine"))
+    from pipeline.core.celebration_closeup import load_player_celebration_prefs
+
+    tasks = list(base_actions)
+    prefs = load_player_celebration_prefs(club_id, player_id, project_root=project_root)
+    sig = prefs.get("signature_celebration")
+    if sig and sig not in tasks:
+        tasks.append(sig)
+    return tasks
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description="Render 7 Act-2 celebration actions (CAM_front only, stylized)")
     ap.add_argument("--clubs", default="", help="Komma-getrennte Club-IDs (z.B. schalke_04,werder_bremen)")
@@ -114,9 +137,10 @@ def main() -> int:
         if player_filter is not None:
             players = [p for p in players if p in player_filter] or sorted(player_filter)
         for pid in players:
-            pending = [a for a in actions if args.force or not _is_cached(club_id, args.kit, pid, a)]
+            player_actions = build_player_celebration_tasks(club_id, pid, actions, project_root=ROOT)
+            pending = [a for a in player_actions if args.force or not _is_cached(club_id, args.kit, pid, a)]
             if not pending:
-                print(f"[SKIP] {club_id}/{args.kit}/{pid}: alle {len(actions)} Actions bereits gecacht.", flush=True)
+                print(f"[SKIP] {club_id}/{args.kit}/{pid}: alle {len(player_actions)} Actions bereits gecacht.", flush=True)
                 continue
             total_jobs += 1
             print(f"[RENDER] {club_id}/{args.kit}/{pid}: {len(pending)} Actions ({', '.join(pending)}) [CAM_front]", flush=True)
