@@ -1506,9 +1506,10 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
 
     for i in range(flight_keys + 1):
         p = float(i) / flight_keys
+        p_pos = (1.0 - math.pow(1.0 - p, 1.75)) if is_ground_pass else p
         t_curr = round(t_kick + (p * flight_dur), 4)
-        cur_x = kick_ball_pos[0] + p * (ball_target_x - kick_ball_pos[0])
-        ground_y = kick_ball_pos[1] + p * (pass_target_pos[1] - kick_ball_pos[1])
+        cur_x = kick_ball_pos[0] + p_pos * (ball_target_x - kick_ball_pos[0])
+        ground_y = kick_ball_pos[1] + p_pos * (pass_target_pos[1] - kick_ball_pos[1])
         z_arc = (1.0 - p) * start_z + p * landing_z + math.sin(p * math.pi) * apex_height
 
         # Authentischer Rasen-Bounce / Skip-Effekt für flache Pässe
@@ -1520,7 +1521,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         b_sc = get_step_ball_scale(ground_y, ctx)
         p2_pos.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(ground_y, 2)})
         p2_scale.append({"t": t_curr, "s": round(b_sc, 3)})
-        p2_rot.append({"t": t_curr, "r": round(rot_sign * p * spin_deg, 1)})
+        p2_rot.append({"t": t_curr, "r": round(rot_sign * p_pos * spin_deg, 1)})
 
     state.add_ball_segment(t_kick, t_arrive, p2_pos, p2_scale, p2_rot)
     if is_aerial_handoff:
@@ -2312,31 +2313,58 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             cross_t_start = float(getattr(state, "aerial_cross_start_t", None) if getattr(state, "aerial_cross_start_t", None) is not None else t_start)
             state.aerial_cross_start_t = None
             cross_dur = max(0.08, t_kick - cross_t_start)
-            # Echte Flanken-/Pass-Flugbahn aus der Luft (nie senkrecht am Stürmer-Rücken hochziehen):
-            # Startpunkt in Welt-Metern seitlich/flankenartig versetzt, bereits in der Luft.
-            try:
-                _slx_w, _sly_w = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
-                _dir_w = 1.0 if (not ctx.is_front and ctx.is_away_goal) else -1.0
-                _flank_lat = -8.5 if _sly_w >= 0.0 else 8.5
-                _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_slx_w - _dir_w * 4.2, _sly_w + _flank_lat)
-            except Exception:
-                _cross_sx = float(shot_pos[0]) - (160.0 if ctx.is_away_goal else -160.0)
-                _cross_sy = float(shot_pos[1]) - 40.0
-            n_roll = max(8, int(round(cross_dur * 30.0)))
+            # Echte Flanken-/Pass-Flugbahn vom Außenflügel (Boden z=0.1m -> Apex ~2.85m -> Kopfball):
+            _slx_w, _sly_w = (0.0, 0.0)
+            _wing_lx, _wing_ly = (0.0, 0.0)
+            _has_world = hasattr(ctx.pitch, "screen_to_logical") and hasattr(ctx.pitch, "logical_to_screen")
+            _use_3d_proj = bool(ctx.is_front and hasattr(ctx.pitch, "project_world_to_screen"))
+            if _has_world:
+                try:
+                    _slx_w, _sly_w = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+                    _dir_w = 1.0 if (not ctx.is_front and ctx.is_away_goal) else -1.0
+                    _wing_lx = _slx_w - _dir_w * 4.2
+                    _wing_ly = -18.5 if _sly_w >= 0.0 else 18.5
+                    _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_wing_lx, _wing_ly)
+                    if ctx.is_front:
+                        _lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+                        _rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
+                        _gmid_x = (float(_lp.get("x", 1090.5)) + float(_rp.get("x", 1468.0))) / 2.0 if ("x" in _lp and "x" in _rp) else 1280.0
+                        if abs(_cross_sx - _gmid_x) < 220.0:
+                            _wing_ly = -22.5 if _wing_ly < 0.0 else 22.5
+                            _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_wing_lx, _wing_ly)
+                except Exception:
+                    _has_world = False
+            if not _has_world:
+                _cross_sx = float(shot_pos[0]) - (220.0 if ctx.is_away_goal else -220.0)
+                _cross_sy = float(shot_pos[1]) - 60.0
+            n_roll = max(10, int(round(cross_dur * 30.0)))
             head_lift_px = max(45.0, float(shot_pos[1]) - float(ball_sy))
+            z_start_m = 0.10
+            z_apex_m = 2.85
+            z_head_m = 1.85
+            px_per_m = head_lift_px / z_head_m if z_head_m > 0 else 45.0
+            rot_sign = -1.0 if (ball_sx - _cross_sx) < -3.0 else 1.0
             hold_pos = []
             hold_scale = []
             hold_rot = []
             for ri in range(n_roll + 1):
                 u = ri / float(n_roll)
                 tk = round(cross_t_start + cross_dur * u, 4)
-                xk = round(_cross_sx + (ball_sx - _cross_sx) * u, 2)
-                gy_k = round(_cross_sy + (float(shot_pos[1]) - _cross_sy) * u, 2)
-                # Flanke startet bereits auf ~0.85x Kopfhöhe, steigt auf ~1.35x (u~0.5) und landet auf ball_sy (1.0x)
-                arc_h = head_lift_px * (0.85 + 0.15 * u + 1.40 * u * (1.0 - u))
-                yk = round(gy_k - arc_h, 2)
+                z_m = (1.0 - u) * z_start_m + u * z_head_m + 4.0 * u * (1.0 - u) * (z_apex_m - 0.5 * (z_start_m + z_head_m))
+                if _use_3d_proj and _has_world:
+                    lx_u = _wing_lx + (_slx_w - _wing_lx) * u
+                    ly_u = _wing_ly + (_sly_w - _wing_ly) * u
+                    gx_u, gy_u, _ = ctx.pitch.project_world_to_screen(lx_u, ly_u, 0.0)
+                    ax_u, ay_u, _ = ctx.pitch.project_world_to_screen(lx_u, ly_u, z_m)
+                    xk = round(float(ax_u) + (ball_sx - float(ax_u)) * (u ** 2), 2)
+                    yk = round(float(ay_u) + (ball_sy - float(ay_u)) * (u ** 2), 2)
+                    gy_k = round(float(gy_u) + (float(shot_pos[1]) - float(gy_u)) * (u ** 2), 2)
+                else:
+                    xk = round(_cross_sx + (ball_sx - _cross_sx) * u, 2)
+                    gy_k = round(_cross_sy + (float(shot_pos[1]) - _cross_sy) * u, 2)
+                    yk = round(gy_k - z_m * px_per_m, 2)
                 sck = round(get_step_ball_scale(gy_k, ctx), 4)
-                rk = round(360.0 * u, 1)
+                rk = round(rot_sign * 540.0 * u, 1)
                 hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gy_k})
                 hold_scale.append({"t": tk, "s": sck})
                 hold_rot.append({"t": tk, "r": rk})
@@ -2373,7 +2401,8 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             ]
             hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
             hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
-        state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
+        if hold_pos:
+            state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
 
     # Tor-Target auflösen
     target_str = step.finish_target or "goal_left_corner"

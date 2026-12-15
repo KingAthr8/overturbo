@@ -1703,7 +1703,8 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
 
         kind_str = meta["kind"]
         entity_id_str = str(L.get("entity_id", "")).strip().lower()
-        is_ball_prop = (kind_str == "prop_bg") or ("ball" in entity_id_str)
+        layer_name_str = str(L.get("name", "")).strip().lower()
+        is_ball_prop = (kind_str == "prop_bg") or ("ball" in entity_id_str) or ("ball" in layer_name_str)
         pos_anim = meta["pos"]
         has_ground_y = bool(pos_anim and isinstance(pos_anim, list) and len(pos_anim) > 0 and "ground_y" in pos_anim[0])
         needs_shadow = any(k in kind_str for k in ("player", "shooter", "goalkeeper", "gk")) or (is_ball_prop and has_ground_y)
@@ -1715,7 +1716,9 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     if culled_layers > 0:
         print(f"[Compositor] Frustum-Culling: {culled_layers} Off-Screen-Layer uebersprungen.", flush=True)
 
-    # Layer bauen
+    # Layer bauen (Schatten des Balls strikt im Pre-Player-Layer vor allen Spieler-Overlays!)
+    deferred_ball_shadows = []
+    layer_overlays = []
     for i, (L, meta) in enumerate(valid_layers):
         idx = L["input_idx"]
         needs_shadow = bool(L.get("needs_shadow", False))
@@ -1973,30 +1976,54 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                     sh_y = safe_expr(f"({sh_foot_y}) - ({anchor_y})*({final_scale_expr})*({shadow_squash}) + ({shadow_y_offset})*({final_scale_expr})")
 
                 sh_ov_eval = ":eval=init" if (not is_dynamic_scale and not _has_time_var(sh_x) and not _has_time_var(sh_y)) else ""
-                fg.append(
-                    f"{current}{sh_stream}overlay="
-                    f"x={sh_x}:"
-                    f"y={sh_y}:"
-                    f"format=yuv420:"
-                    f"eof_action=repeat{sh_ov_eval}:"
-                    f"enable={enable_safe}"
-                    f"[tmp_sh_{i}_{e}]"
-                )
-                current = f"[tmp_sh_{i}_{e}]"
+                sh_spec = (sh_stream, sh_x, sh_y, sh_ov_eval, enable_safe, i, e)
+                if is_ball_prop:
+                    deferred_ball_shadows.append(sh_spec)
+                    sh_spec_inline = None
+                else:
+                    sh_spec_inline = sh_spec
+            else:
+                sh_spec_inline = None
 
             # Jeder Layer wird auf den [main] Stream gelegt und das Ergebnis in [tmpX] gespeichert.
             ov_eval = ":eval=init" if (not is_dynamic_scale and not _has_time_var(x_safe) and not _has_time_var(y_safe)) else ""
-            fg.append(
-                f"{current}{stream_to_overlay}overlay="
-                f"x={x_safe}:"
-                f"y={y_safe}:"
-                f"format=yuv420:"
-                f"eof_action=repeat{ov_eval}:"
-                f"enable={enable_safe}"
-                f"[tmp_{i}_{e}]"
-            )
+            layer_overlays.append((sh_spec_inline, (stream_to_overlay, x_safe, y_safe, ov_eval, enable_safe, i, e)))
 
-            current = f"[tmp_{i}_{e}]"
+    for sh_stream, sh_x, sh_y, sh_ov_eval, enable_safe, li, le in deferred_ball_shadows:
+        fg.append(
+            f"{current}{sh_stream}overlay="
+            f"x={sh_x}:"
+            f"y={sh_y}:"
+            f"format=yuv420:"
+            f"eof_action=repeat{sh_ov_eval}:"
+            f"enable={enable_safe}"
+            f"[tmp_bsh_{li}_{le}]"
+        )
+        current = f"[tmp_bsh_{li}_{le}]"
+
+    for sh_spec_inline, (stream_to_overlay, x_safe, y_safe, ov_eval, enable_safe, li, le) in layer_overlays:
+        if sh_spec_inline is not None:
+            sh_stream, sh_x, sh_y, sh_ov_eval, sh_enable_safe, si, se = sh_spec_inline
+            fg.append(
+                f"{current}{sh_stream}overlay="
+                f"x={sh_x}:"
+                f"y={sh_y}:"
+                f"format=yuv420:"
+                f"eof_action=repeat{sh_ov_eval}:"
+                f"enable={sh_enable_safe}"
+                f"[tmp_sh_{si}_{se}]"
+            )
+            current = f"[tmp_sh_{si}_{se}]"
+        fg.append(
+            f"{current}{stream_to_overlay}overlay="
+            f"x={x_safe}:"
+            f"y={y_safe}:"
+            f"format=yuv420:"
+            f"eof_action=repeat{ov_eval}:"
+            f"enable={enable_safe}"
+            f"[tmp_{li}_{le}]"
+        )
+        current = f"[tmp_{li}_{le}]"
 
 
     # ==========================================

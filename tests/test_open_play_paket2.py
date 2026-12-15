@@ -1,0 +1,187 @@
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+if str(ROOT / "engine") not in sys.path:
+    sys.path.insert(0, str(ROOT / "engine"))
+
+from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+
+def _make_freiburg_header_event() -> dict:
+    return {
+        "fixture_id": 9807,
+        "home_team": "sc_freiburg",
+        "away_team": "paderborn",
+        "attacking_team": "sc_freiburg",
+        "score_home": 1,
+        "score_away": 1,
+        "minute": "68",
+        "event_type": "open_play",
+        "finish_type": "header",
+        "outcome": "goal",
+        "ticker_text": "Flanke in den Strafraum, Hoeler koepft ein!",
+        "shooter_id": "hoeler",
+        "goalkeeper_id": "noll",
+        "start_x": 90.0,
+        "start_y": 51.0,
+        "target": "top_left",
+    }
+
+
+def _make_stress_counter_event() -> dict:
+    return {
+        "fixture_id": 9901,
+        "home_team": "bayer_leverkusen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayer_leverkusen",
+        "score_home": 1,
+        "score_away": 1,
+        "minute": "78",
+        "event_type": "open_play",
+        "play_pattern": "from_counter",
+        "shot_modifier": "through_ball",
+        "finish_type": "powershot",
+        "outcome": "goal",
+        "ticker_text": "Konter ueber Garcia, Steilpass auf Schick, Sprint in den Strafraum und Abschluss!",
+        "passer_id": "garcia",
+        "shooter_id": "schick",
+        "goalkeeper_id": "hein",
+        "start_x": 62.0,
+        "start_y": 38.0,
+        "end_x": 84.0,
+        "end_y": 48.0,
+        "target": "top_right",
+    }
+
+
+def test_header_cross_parabola_from_ground_and_no_empty_segments():
+    pb = convert_match_event_to_playbook(MatchEventPayload(**_make_freiburg_header_event()))
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_p2_header", eff_face_mode="stylized")
+
+    # Act 1+2 (side_view): Cross starts near turf (z ~ 0.1m), arcs high, lands at head
+    ball12 = next(p for p in tl12["props"] if p.get("prop_id") == "ball_standard")
+    cross_pos = ball12["mode_timeline"][0]["anim"]["pos"]
+    assert len(cross_pos) >= 10
+    start_lift = cross_pos[0]["ground_y"] - cross_pos[0]["y"]
+    mid_lift = cross_pos[len(cross_pos) // 2]["ground_y"] - cross_pos[len(cross_pos) // 2]["y"]
+    assert 0.0 <= start_lift <= 20.0, f"Cross should start near ground, got lift={start_lift}"
+    assert mid_lift > 100.0, f"Cross should reach high parabolic apex, got mid_lift={mid_lift}"
+
+    # All ball segments in Act 1+2 and Act 3 must be non-empty and carry ground_y
+    for act_name, tl in [("act12", tl12), ("act3", tl3)]:
+        ball = next(p for p in tl["props"] if p.get("prop_id") == "ball_standard")
+        for idx, seg in enumerate(ball["mode_timeline"]):
+            pos = seg["anim"]["pos"]
+            assert len(pos) > 0, f"{act_name} segment {idx} is empty"
+            assert "ground_y" in pos[0], f"{act_name} segment {idx} missing ground_y"
+
+
+def test_ground_pass_ease_out_deceleration_and_continuity():
+    pb = convert_match_event_to_playbook(MatchEventPayload(**_make_stress_counter_event()))
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_p2_counter", eff_face_mode="stylized")
+
+    ball12 = next(p for p in tl12["props"] if p.get("prop_id") == "ball_standard")
+    segs = ball12["mode_timeline"]
+    assert len(segs) >= 4
+    carry_seg, windup_seg, pass_seg, shot_seg = segs[0], segs[1], segs[2], segs[3]
+
+    # Continuity: 0 teleport jump between carry -> windup -> pass
+    c_end = carry_seg["anim"]["pos"][-1]
+    w_start = windup_seg["anim"]["pos"][0]
+    p_start = pass_seg["anim"]["pos"][0]
+    assert abs(c_end["x"] - w_start["x"]) < 2.0
+    assert abs(w_start["x"] - p_start["x"]) < 2.0
+
+    # Ease-Out deceleration on ground pass: v_start > 1.35 * v_end
+    p_pos = pass_seg["anim"]["pos"]
+    assert len(p_pos) >= 6
+    v_start = (p_pos[1]["x"] - p_pos[0]["x"]) / max(1e-4, p_pos[1]["t"] - p_pos[0]["t"])
+    v_end = (p_pos[-1]["x"] - p_pos[-2]["x"]) / max(1e-4, p_pos[-1]["t"] - p_pos[-2]["t"])
+    assert v_start > 1.35 * v_end, f"Expected Ease-Out v_start ({v_start:.1f}) > 1.35 * v_end ({v_end:.1f})"
+
+    # Every segment carries ground_y
+    for tl in (tl12, tl3):
+        b = next(p for p in tl["props"] if p.get("prop_id") == "ball_standard")
+        for seg in b["mode_timeline"]:
+            assert len(seg["anim"]["pos"]) > 0
+            assert "ground_y" in seg["anim"]["pos"][0]
+
+
+def test_passer_kick_and_receiver_windup_sync():
+    pb = convert_match_event_to_playbook(MatchEventPayload(**_make_stress_counter_event()))
+    tl12, _, _ = build_deadball_3act_timelines(pb, base_out_name="test_p2_sync", eff_face_mode="stylized")
+
+    garcia = next(e for e in tl12["entities"] if e["entity_id"] == "player_garcia")
+    schick = next(e for e in tl12["entities"] if e["entity_id"] == "player_schick")
+    assert any("pass" in str(a.get("action_id", "")) for a in garcia["actions"])
+
+    ball12 = next(p for p in tl12["props"] if p.get("prop_id") == "ball_standard")
+    pass_seg = ball12["mode_timeline"][2]
+    t_pass_arrive = float(pass_seg["t_end"])
+
+    # Schick's fast_run must end right when powershot_r windup begins (t_arrive - 0.40s)
+    fast_run = schick["actions"][0]
+    powershot = schick["actions"][1]
+    assert fast_run["action_id"] == "fast_run"
+    assert powershot["action_id"] == "powershot_r"
+    assert abs((t_pass_arrive - float(fast_run["duration_sec"])) - 0.40) <= 0.03
+
+
+def test_worker_composite_places_ball_shadow_before_players(tmp_path):
+    import worker_composite_layers as wcl
+
+    # Minimal synthetic composite job with 1 player + 1 ball_standard with ground_y
+    bg_png = tmp_path / "bg.png"
+    spr_png = tmp_path / "spr.png"
+    ball_png = tmp_path / "ball.png"
+    from PIL import Image
+    Image.new("RGBA", (64, 64), (30, 120, 40, 255)).save(bg_png)
+    Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(spr_png)
+    Image.new("RGBA", (32, 32), (255, 255, 255, 255)).save(ball_png)
+
+    job = {
+        "fps": 30,
+        "duration_sec": 1.0,
+        "canvas": {"w": 64, "h": 64, "fps": 30, "duration": 1.0},
+        "bg": [str(bg_png)],
+        "out_mp4": str(tmp_path / "out.mp4"),
+        "use_stadium_plate_cache": False,
+        "layers": [
+            {
+                "name": "player_schick",
+                "entity_id": "player_schick",
+                "kind": "player",
+                "png": str(spr_png),
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "placement": {"scale": 1.0},
+                "anim": {"pos": [{"t": 0.0, "x": 32.0, "y": 40.0}, {"t": 1.0, "x": 32.0, "y": 40.0}]},
+            },
+            {
+                "name": "ball_standard",
+                "entity_id": "ball_standard",
+                "kind": "prop_bg",
+                "png": str(ball_png),
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "placement": {"scale": 0.5, "anchor": "center"},
+                "anim": {
+                    "pos": [
+                        {"t": 0.0, "x": 32.0, "y": 20.0, "ground_y": 40.0},
+                        {"t": 1.0, "x": 32.0, "y": 20.0, "ground_y": 40.0},
+                    ]
+                },
+            },
+        ],
+    }
+
+    _, fc, _ = wcl.build(job, "ffmpeg", {"root": str(tmp_path)})
+    bsh_pos = fc.find("[tmp_bsh_")
+    player_pos = fc.find("[tmp_0_0]")
+    assert bsh_pos != -1, f"Expected pre-player ball shadow [tmp_bsh_*] in filter_complex: {fc}"
+    assert bsh_pos < player_pos, "Ball shadow must be overlaid strictly before player sprites!"
