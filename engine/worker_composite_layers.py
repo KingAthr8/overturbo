@@ -1361,7 +1361,13 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     w = int(canvas["w"]) + (int(canvas["w"]) % 2)
     h = int(canvas["h"]) + (int(canvas["h"]) % 2)
 
-    layers: List[Dict[str, Any]] = job["layers"]
+    layers: List[Dict[str, Any]] = list(job["layers"])
+    # Harte Invariante: contact_shadow_* immer strikt VOR allen Spieler-Sprites (nie über vorderen Spielern!)
+    _sh_layers = [L for L in layers if str(L.get("name", "")).startswith("contact_shadow_")]
+    if _sh_layers:
+        _bg_pre = [L for L in layers if str(L.get("name", "")).startswith("bg_")]
+        _other = [L for L in layers if not str(L.get("name", "")).startswith(("contact_shadow_", "bg_"))]
+        layers = _bg_pre + _sh_layers + _other
 
 
     global_anchor = job.get("global_anchor", {})

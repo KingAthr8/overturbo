@@ -1828,12 +1828,20 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     if pitch_overlay_layer:
         sortable_layers.append(pitch_overlay_layer)
 
-    def _get_start_y(layer: dict[str, Any]) -> float:
+    def _get_start_y(layer: dict[str, Any]) -> tuple[int, float]:
+        lname = str(layer.get("name", ""))
         placement = layer.get("placement", {})
         if "z_index" in placement:
-            return float(placement["z_index"])
-        pos = layer.get("anim", {}).get("pos", [])
-        return float(pos[0]["y"]) if pos else 0.0
+            z_val = float(placement["z_index"])
+        else:
+            pos = layer.get("anim", {}).get("pos", [])
+            z_val = float(pos[0]["y"]) if pos else 0.0
+        # Kontaktschatten immer strikt vor allen Spieler-Sprites (direkt auf Rasen/Hintergrund)
+        if lname.startswith("contact_shadow_"):
+            return (1, z_val)
+        if lname.startswith("bg_"):
+            return (0, z_val)
+        return (2, z_val)
     sortable_layers.sort(key=_get_start_y)
 
     # Background layers (drawn behind sorted content)

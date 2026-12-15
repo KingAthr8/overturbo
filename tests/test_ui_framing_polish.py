@@ -349,3 +349,35 @@ def test_front_view_goalline_ad_boards_dark_and_hoffenheim_lineup_numbers_unique
         for x0, x1 in ((350, 900), (1600, 2150)):
             med_pb = np.median(arr_pb[655:675, x0:x1], axis=(0, 1))
             assert med_pb[0] < 40 and med_pb[1] < 40 and med_pb[2] < 45
+
+
+def test_contact_shadow_strictly_before_all_player_sprites_in_composite():
+    import api.main as api_main
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import generate_composite_job
+    import scripts.run_lineup as run_lineup
+
+    wb_sq = run_lineup._load_club_squad("werder_bremen", ROOT)
+    tl_front = generate_timeline_from_playbook({
+        "playbook_type": "lineup",
+        "view": "front_view:home",
+        "goal_side": "home",
+        "home_team": "werder_bremen",
+        "away_team": "werder_bremen",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "audio_enabled": False,
+        "view_durations": {"view1_sec": 19.89, "view2_sec": 3.5},
+        "cast": {
+            "home_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+            "away_team": {"gk": wb_sq["gk"], "players": wb_sq["defense"] + wb_sq["midfield"] + wb_sq["attack"], "formation": wb_sq["formation"]},
+        },
+    })
+    paths_cfg = api_main.load_paths_config(api_main.PATHS_JSON, face_mode="stylized")
+    comp_job = generate_composite_job(tl_front, paths_cfg)
+    names = [str(L.get("name", "")) for L in comp_job.get("layers", [])]
+    sh_indices = [i for i, n in enumerate(names) if n.startswith("contact_shadow_")]
+    pl_indices = [i for i, n in enumerate(names) if "_intro_" in n or "_player_" in n]
+    assert len(sh_indices) == 11
+    assert len(pl_indices) >= 11
+    assert max(sh_indices) < min(pl_indices), f"Shadows {sh_indices} not strictly before players {pl_indices}"

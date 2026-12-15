@@ -546,19 +546,21 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
             ]
         timeline["entities"].append(ent_dict)
 
-        # Kontaktschatten direkt unter den Schuhen (Z-Order strikt unter dem Spieler-Sprite)
+        # Kontaktschatten direkt unter den Schuhen (Z-Order strikt unter ALLEN Spieler-Sprites, aber über Tor/Netz)
+        sh_fade = 0.30 if sh_t_start > 0.0 else 0.0
         shadow_layers.append({
             "name": f"contact_shadow_{team_prefix}_{i}",
             "png": shadow_png.as_posix(),
             "t_start": sh_t_start,
             "t_end": total_clip_dur,
-            "fade_in_sec": 0.30 if sh_t_start > 0.0 else 0.0,
+            "fade_in_sec": sh_fade,
             "start_number": 0,
             "start_frame": 0,
             "placement": {
                 "anchor": "center",
                 "scale_mul": round(p["scale_mul"] * 0.92, 3),
-                "z_index": float(p["z_index"] - 1.0),
+                "z_index": round(1950.0 + i * 0.1, 2),
+                "fade_in_sec": sh_fade,
             },
             "anim": {
                 "pos": [{"t": 0.0, "x": p["off_x"], "y": round(p["off_y"] + 4.0 * p["scale_mul"], 1)}]
