@@ -337,3 +337,15 @@ def test_front_view_goalline_ad_boards_dark_and_hoffenheim_lineup_numbers_unique
     assert len(nums) == len(set(nums))
     assert any("machida_28_v2.png" in b["png"] for b in badges)
     assert any("burger_18_v2.png" in b["png"] for b in badges)
+
+    # 3. Prebaked Club-Plate (assets/backgrounds/clubs/<club>/front_view.png) bekommt ebenfalls dunkle Banden
+    from engine.worker_composite_layers import _ensure_prebaked_front_ad_boards, find_prebaked_club_stadium_asset
+    prebaked = find_prebaked_club_stadium_asset(ROOT / "assets" / "backgrounds", "werder_bremen", "front_view", 2560, 1440, "png")
+    if prebaked is not None:
+        patched = _ensure_prebaked_front_ad_boards(
+            prebaked, tmp_path / "prebaked_cache", "front_view", "werder_bremen", {}, {}, 2560, 1440
+        )
+        arr_pb = np.array(Image.open(patched).convert("RGB"))
+        for x0, x1 in ((350, 900), (1600, 2150)):
+            med_pb = np.median(arr_pb[655:675, x0:x1], axis=(0, 1))
+            assert med_pb[0] < 40 and med_pb[1] < 40 and med_pb[2] < 45

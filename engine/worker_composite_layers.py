@@ -448,6 +448,49 @@ def _apply_led_boards_np(
     return out
 
 
+def _ensure_prebaked_front_ad_boards(
+    prebaked_png: Path,
+    cache_dir: Path,
+    view_id: str,
+    home_club: Optional[str],
+    paths: Optional[Dict[str, Any]],
+    job: Optional[Dict[str, Any]],
+    w: int,
+    h: int,
+) -> Path:
+    """Legt die dunklen LED-Banden (#14181F) in `front_view` auch über vorab gebackene `assets/backgrounds/clubs/.../*.png`."""
+    if "front" not in str(view_id or "").lower():
+        return prebaked_png
+    club_slug, prim_rgb, _ = resolve_club_stadium_colors(home_club, paths or {}, job=job)
+    plate_hash = compute_stadium_plate_hash(
+        [prebaked_png],
+        w,
+        h,
+        extra_meta={"club": club_slug, "primary": rgb_to_hex(prim_rgb), "mode": "prebaked_adboards_v1"},
+    )
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    out_p = cache_dir / f"prebaked_{re.sub(r'[^A-Za-z0-9_.-]+', '_', str(view_id))}_{club_slug}_{int(w)}x{int(h)}_{plate_hash}.png"
+    if out_p.is_file() and out_p.stat().st_size > 0:
+        return out_p
+    resample_mode = getattr(getattr(Image, "Resampling", Image), "LANCZOS")
+    with Image.open(prebaked_png) as im:
+        rgba = im.convert("RGBA")
+        if rgba.size != (int(w), int(h)):
+            rgba = rgba.resize((int(w), int(h)), resample_mode)
+    painted = _draw_front_goalline_ad_boards(rgba, prim_rgb, club_slug).convert("RGB")
+    tmp_p = cache_dir / f".tmp_{os.getpid()}_{uuid.uuid4().hex[:8]}_{out_p.name}"
+    try:
+        painted.save(tmp_p, format="PNG", compress_level=3)
+        os.replace(tmp_p, out_p)
+    finally:
+        if tmp_p.exists():
+            try:
+                tmp_p.unlink()
+            except OSError:
+                pass
+    return out_p
+
+
 def get_or_build_stadium_master_plate(
     view_id: str,
     bg_files: List[Path],
@@ -1497,6 +1540,14 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             h=h,
             kind="png",
         )
+        if master_plate_path is not None and "front" in str(plate_view_id or "").lower():
+            try:
+                plate_cache_dir = resolve_stadium_plate_cache_dir(paths)
+                master_plate_path = _ensure_prebaked_front_ad_boards(
+                    master_plate_path, plate_cache_dir, plate_view_id, home_club, paths, job, w, h
+                )
+            except Exception as exc:
+                print(f"[WARN] Prebaked Front-Banden-Patch fehlgeschlagen: {exc}", flush=True)
 
     can_use_master_plate = (
         master_plate_path is None
