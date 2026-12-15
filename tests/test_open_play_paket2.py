@@ -65,6 +65,16 @@ def test_header_cross_parabola_from_ground_and_no_empty_segments():
 
     # Act 1+2 (side_view): Cross flight (non-resting segment) <= 0.90s (~0.78s), arcs high, lands at head
     ball12 = next(p for p in tl12["props"] if p.get("prop_id") == "ball_standard")
+    # Any resting segment before cross_t_start must sit on the turf (z <= 0.20m)
+    pre_rest_segs = [
+        s for s in ball12["mode_timeline"]
+        if abs(s["anim"]["pos"][-1]["x"] - s["anim"]["pos"][0]["x"]) < 5.0
+    ]
+    for rseg in pre_rest_segs:
+        for k in rseg["anim"]["pos"]:
+            assert abs(float(k["ground_y"]) - float(k["y"])) <= 8.0, (
+                f"Resting ball before cross must lie on turf, got lift={k['ground_y'] - k['y']}"
+            )
     cross_seg12 = next(
         s for s in ball12["mode_timeline"]
         if abs(s["anim"]["pos"][-1]["x"] - s["anim"]["pos"][0]["x"]) > 20.0
@@ -155,11 +165,25 @@ def test_passer_kick_and_receiver_windup_sync():
     t_pass_arrive = float(pass_seg["t_end"])
 
     # Schick's fast_run must end right when powershot_r windup begins (t_arrive - 0.40s)
+    # and sprint speed must stay realistic (<= 10.0 m/s)
     fast_run = schick["actions"][0]
     powershot = schick["actions"][1]
     assert fast_run["action_id"] == "fast_run"
     assert powershot["action_id"] == "powershot_r"
     assert abs((t_pass_arrive - float(fast_run["duration_sec"])) - 0.40) <= 0.03
+
+    from pipeline.core.pitch import Pitch
+    from pipeline.core.background import resolve_background
+    from config.path_resolver import load_paths_config
+    import math
+    bg_ctx = resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": "away"}, load_paths_config(ROOT / "config" / "paths_config.json"))
+    pitch = Pitch(bg_ctx=bg_ctx)
+    sx0, sy0 = schick["spawn_offset"]["x"], schick["spawn_offset"]["y"]
+    r_end = fast_run["routes"][-1]
+    lx0, ly0 = pitch.screen_to_logical(sx0, sy0)
+    lx1, ly1 = pitch.screen_to_logical(sx0 + r_end["x"], sy0 + r_end["y"])
+    sprint_mps = math.hypot(lx1 - lx0, ly1 - ly0) / max(0.1, float(fast_run["duration_sec"]))
+    assert sprint_mps <= 10.0, f"Counter sprint too fast (ice skating): {sprint_mps:.2f} m/s"
 
 
 def test_worker_composite_places_ball_shadow_before_players(tmp_path):

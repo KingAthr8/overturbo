@@ -1641,6 +1641,23 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             dist_rec = math.hypot(run_dx, run_dy)
             eff_rec_start = 0.0
             avail_dur = max(0.2, round(target_rec_time - eff_rec_start, 3))
+            # Realistisches Sprinttempo-Clamp (<= 9.0 m/s): verhindert Überschall-Eislaufen bei langen Kontern
+            if hasattr(ctx.pitch, "screen_to_logical") and dist_rec > 20.0:
+                try:
+                    _rlx0, _rly0 = ctx.pitch.screen_to_logical(float(rec_start[0]), float(rec_start[1]))
+                    _rlx1, _rly1 = ctx.pitch.screen_to_logical(float(pass_target_pos[0]), float(pass_target_pos[1]))
+                    _dist_m = math.hypot(_rlx1 - _rlx0, _rly1 - _rly0)
+                    _max_dist_m = 9.0 * avail_dur
+                    if _dist_m > _max_dist_m and _dist_m > 1e-3:
+                        _ratio = _max_dist_m / _dist_m
+                        _clx = _rlx1 - (_rlx1 - _rlx0) * _ratio
+                        _cly = _rly1 - (_rly1 - _rly0) * _ratio
+                        rec_start = ctx.pitch.logical_to_screen(_clx, _cly)
+                        run_dx = pass_target_pos[0] - rec_start[0]
+                        run_dy = pass_target_pos[1] - rec_start[1]
+                        dist_rec = math.hypot(run_dx, run_dy)
+                except Exception:
+                    pass
         else:
             # Automatischer realistischer Anlaufweg basierend auf Passflugzeit
             eff_rec_start = t_start
@@ -2325,7 +2342,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                     _slx_w, _sly_w = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
                     _dir_w = 1.0 if (not ctx.is_front and ctx.is_away_goal) else -1.0
                     _wing_lx = _slx_w - _dir_w * 4.2
-                    _wing_ly = -28.0 if _sly_w >= 0.0 else 28.0
+                    _wing_ly = (-28.0 if ctx.is_front else -16.5) if _sly_w >= 0.0 else (28.0 if ctx.is_front else 16.5)
                     _cross_sx, _cross_sy = ctx.pitch.logical_to_screen(_wing_lx, _wing_ly)
                     if ctx.is_front:
                         _frame_w = float(getattr(ctx.pitch, "width", 2560) or 2560)

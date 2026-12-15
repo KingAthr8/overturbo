@@ -238,6 +238,7 @@ def compute_closeup_crop_and_placement(
     out_h: int,
     is_native_closeup: bool,
     action_id: Optional[str] = None,
+    stand_bbox: Optional[Tuple[int, int, int, int]] = None,
 ) -> Dict[str, int]:
     """
     Computes dynamic crop, target scale, and overlay (x, y) for the celebrating scorer.
@@ -268,7 +269,7 @@ def compute_closeup_crop_and_placement(
         pad_x = max(24, int(bw * (0.10 if is_jump_act else 0.12)))
         if is_portrait:
             pad_top = max(14, int(bh * 0.04))
-            bottom_frac = 0.68
+            bottom_frac = 0.85
             desired_h = int(out_h * (0.82 if is_jump_act else 0.78))
         else:
             pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
@@ -280,19 +281,31 @@ def compute_closeup_crop_and_placement(
         crop_y1 = min(img_h, by0 + int(bh * bottom_frac))
         crop_w = max(2, (crop_x1 - crop_x0) & ~1)
         crop_h = max(2, (crop_y1 - crop_y0) & ~1)
-        max_scale = 5.40 if is_portrait else 3.40
-        scale = min(max_scale, desired_h / float(crop_h))
-        if crop_w * scale > out_w * 0.935:
-            scale = (out_w * 0.935) / float(crop_w)
+        if is_portrait and stand_bbox is not None:
+            stand_h = max(1, int(stand_bbox[3]) - int(stand_bbox[1]))
+            # Upper-Third-Geometrie: Kopfspitze bei 25%, Huefte bei 75% -> Ganzkoerper ~ 1.00 * out_h
+            scale = min(6.50, float(out_h) / float(stand_h))
+        else:
+            max_scale = 5.40 if is_portrait else 3.40
+            scale = min(max_scale, desired_h / float(crop_h))
+            if crop_w * scale > out_w * 0.935:
+                scale = (out_w * 0.935) / float(crop_w)
 
     scaled_w = max(2, int(round(crop_w * scale)) & ~1)
     scaled_h = max(2, int(round(crop_h * scale)) & ~1)
 
     overlay_x = int((out_w - scaled_w) / 2)
     if is_portrait:
-        # Unterkante hinter Lower-Third (~80%), Oberkante strikt unter Scorebug (>= 14.5%)
-        anchor_bottom_y = int(out_h * 0.80)
-        overlay_y = max(int(out_h * 0.145), anchor_bottom_y - scaled_h)
+        if not is_native_closeup and stand_bbox is not None:
+            # Stand-Phase: Haarspitze auf 25% Frame-Hoehe; Fuesse duerfen bis ~1.25*out_h unten rausragen
+            stand_head_in_crop = float(stand_bbox[1]) - float(crop_y0)
+            target_overlay_y = int(round(out_h * 0.25 - stand_head_in_crop * scale))
+            apex_in_crop = float(by0) - float(crop_y0)
+            min_overlay_y = int(round(out_h * 0.135 - apex_in_crop * scale))
+            overlay_y = max(min_overlay_y, target_overlay_y)
+        else:
+            anchor_bottom_y = int(out_h * 0.80)
+            overlay_y = max(int(out_h * 0.145), anchor_bottom_y - scaled_h)
     else:
         anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)
@@ -1055,10 +1068,12 @@ def apply_celebration_closeup_postpass(
         return {"applied": False, "reason": "missing_sprite"}
 
     img_w, img_h, bbox = compute_sprite_alpha_bbox(sprite_info["sample_files"])
+    _, _, stand_bbox = compute_sprite_alpha_bbox([sprite_info["sample_files"][0]])
     framing = compute_closeup_crop_and_placement(
         img_w, img_h, bbox, out_w, out_h,
         is_native_closeup=sprite_info["is_native_closeup"],
         action_id=sprite_info["action_id"],
+        stand_bbox=stand_bbox,
     )
 
     # 2. Resolve or Generate Stadium Bokeh Backdrop (`assets/backgrounds/closeup/` -> fallback)

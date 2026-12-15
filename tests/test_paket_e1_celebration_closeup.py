@@ -68,6 +68,22 @@ def test_cam_closeup_takes_priority_over_cam_front_fallback(tmp_path):
     assert res_native["is_native_closeup"] is True
 
 
+def test_closeup_upper_third_stand_head_top_geometry():
+    out_w, out_h = 1440, 2560
+    union_bb = (345, 347, 650, 761)
+    stand_bb = (441, 411, 598, 732)
+    f = compute_closeup_crop_and_placement(
+        1024, 1080, union_bb, out_w, out_h, is_native_closeup=False, action_id="raise_arms", stand_bbox=stand_bb
+    )
+    scale = f["scaled_h"] / float(f["crop_h"])
+    stand_head_top_y = f["overlay_y"] + (stand_bb[1] - f["crop_y"]) * scale
+    apex_top_y = f["overlay_y"] + (union_bb[1] - f["crop_y"]) * scale
+    assert 0.20 * out_h <= stand_head_top_y <= 0.30 * out_h, (
+        f"Expected stand head_top_y in [20%, 30%] of frame_h, got {stand_head_top_y / out_h:.3f}"
+    )
+    assert apex_top_y >= 0.135 * out_h - 2.0
+
+
 def test_closeup_bg_custom_slot_priority_and_bokeh_fallback_dimensions(tmp_path):
     cache_dir = tmp_path / "cache_bg"
 
