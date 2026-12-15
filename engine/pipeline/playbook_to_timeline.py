@@ -206,6 +206,9 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     tl["render"]["celebration_transition"] = str(
         getattr(pb, "celebration_transition", playbook_data.get("celebration_transition", "wipe")) or "wipe"
     )
+    tl["render"]["celebration_style"] = str(
+        getattr(pb, "celebration_style", playbook_data.get("celebration_style", "auto")) or "auto"
+    )
     _display_ov = getattr(pb, "player_display_overrides", None)
     if _display_ov is None and isinstance(playbook_data, dict):
         _display_ov = playbook_data.get("player_display_overrides")

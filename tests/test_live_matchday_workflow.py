@@ -588,3 +588,88 @@ def test_parse_action_formula_numbers_and_names():
     assert pb_f["steps"][0]["actor"] == "aynaoui"
     assert pb_f["steps"][1]["actor"] == "orban"
     assert pb_f["steps"][3]["actor"] == "gomis"
+
+
+def test_seven_new_celebration_actions_jsons_hubs_and_closeup_fallback(tmp_path):
+    from pipeline.core.action_hubs import CLOSEUP_ONLY_CELEBRATION_ACTIONS, get_action_hubs
+    from pipeline.core.celebration_closeup import (
+        CELEBRATION_CLOSEUP_POOL,
+        NEW_CELEBRATION_ACTIONS,
+        resolve_scorer_closeup_sprite,
+    )
+
+    expected = (
+        "celebrate_salute",
+        "celebrate_thankful",
+        "celebrate_sweet",
+        "celebrate_muskle",
+        "celebrate_breakdance",
+        "celebrate_boxing",
+        "celebrate_bow",
+    )
+    assert NEW_CELEBRATION_ACTIONS == expected
+    assert CLOSEUP_ONLY_CELEBRATION_ACTIONS == expected
+    for act in expected:
+        assert act in CELEBRATION_CLOSEUP_POOL
+        jf = ROOT / "config" / "actions" / "celebration" / f"{act}.json"
+        assert jf.is_file(), f"Missing action JSON: {jf}"
+        data = json.loads(jf.read_text(encoding="utf-8-sig"))
+        assert data["action_id"] == act
+        assert data["loop"] is False
+        assert data["views"] == ["CAM_front"]
+        assert data["timing"]["frame_start"] == 1
+        assert int(data["timing"]["frame_end"]) >= 2
+        assert float(data["timing"]["duration_sec"]) > 0.0
+        assert get_action_hubs(act) == ("HUB_IDLE", "HUB_IDLE")
+
+    # Fallback-Check: Wenn ein Spieler nur raise_arms gerendert hat, greift der Fallback sauber
+    fake_actions = tmp_path / "actions_stylized"
+    ra_dir = fake_actions / "werder_bremen" / "home" / "fullkrug" / "raise_arms" / "CAM_front"
+    ra_dir.mkdir(parents=True)
+    (ra_dir / "0001.webp").write_bytes(b"RIFF")
+
+    res_fb = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path,
+        club_id="werder_bremen",
+        kit_id="home",
+        player_id="fullkrug",
+        actions_root=fake_actions,
+        celebration_style="celebrate_muskle",
+    )
+    assert res_fb is not None
+    assert res_fb["action_id"] == "raise_arms"
+    assert res_fb["camera"] == "CAM_front"
+
+    # Wenn celebrate_muskle gecacht ist, wird exakt celebrate_muskle bevorzugt
+    mu_dir = fake_actions / "werder_bremen" / "home" / "fullkrug" / "celebrate_muskle" / "CAM_front"
+    mu_dir.mkdir(parents=True)
+    (mu_dir / "0001.webp").write_bytes(b"RIFF")
+    res_hit = resolve_scorer_closeup_sprite(
+        assets_root=tmp_path,
+        club_id="werder_bremen",
+        kit_id="home",
+        player_id="fullkrug",
+        actions_root=fake_actions,
+        celebration_style="celebrate_muskle",
+    )
+    assert res_hit is not None
+    assert res_hit["action_id"] == "celebrate_muskle"
+
+    # Regiepult celebration_style Propagation
+    base_ev = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "shooter_id": "karaman",
+        "goalkeeper_id": "fernandes",
+        "minute": "10",
+        "score_home": 0,
+        "score_away": 0,
+        "run_mode": "competitive_mode",
+    }
+    ov = DirectorOverrideRequest(celebration_style="celebrate_muskle")
+    _, pb = build_director_override_playbook(base_ev, ov, project_root=ROOT)
+    assert pb["celebration_style"] == "celebrate_muskle"

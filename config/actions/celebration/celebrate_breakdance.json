@@ -1,0 +1,54 @@
+{
+  "action_id": "celebrate_breakdance",
+  "blender_action": "celebrate_breakdance",
+  "description": "Breakdance-Torjubel (In-Place mit Z-Bodenbewegung) für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 16,
+    "duration_sec": 0.533
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "breakdance",
+    "ground"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 512.9,
+        "y": 734.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 16,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 509.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

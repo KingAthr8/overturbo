@@ -35,6 +35,42 @@ WIPE_HALF_SEC = WIPE_PEAK_FRAME_IDX / 30.0  # ~0.167s before cut
 CLOSEUP_DURATION_SEC = 2.20
 DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 
+NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = (
+    "celebrate_salute",
+    "celebrate_thankful",
+    "celebrate_sweet",
+    "celebrate_muskle",
+    "celebrate_breakdance",
+    "celebrate_boxing",
+    "celebrate_bow",
+)
+
+CELEBRATION_CLOSEUP_POOL: Tuple[str, ...] = (
+    *NEW_CELEBRATION_ACTIONS,
+    "silly_jump_celebrate",
+    "celebrate",
+    "raise_arms",
+)
+
+CELEBRATION_STYLE_MAP: Dict[str, str] = {
+    "salute": "celebrate_salute",
+    "celebrate_salute": "celebrate_salute",
+    "thankful": "celebrate_thankful",
+    "celebrate_thankful": "celebrate_thankful",
+    "sweet": "celebrate_sweet",
+    "celebrate_sweet": "celebrate_sweet",
+    "muskle": "celebrate_muskle",
+    "celebrate_muskle": "celebrate_muskle",
+    "breakdance": "celebrate_breakdance",
+    "celebrate_breakdance": "celebrate_breakdance",
+    "boxing": "celebrate_boxing",
+    "celebrate_boxing": "celebrate_boxing",
+    "bow": "celebrate_bow",
+    "celebrate_bow": "celebrate_bow",
+    "raise_arms": "raise_arms",
+    "silly_jump_celebrate": "silly_jump_celebrate",
+}
+
 
 def _hex_to_rgb(hex_str: str, default: Tuple[int, int, int] = (227, 6, 19)) -> Tuple[int, int, int]:
     s = str(hex_str or "").strip()
@@ -144,17 +180,43 @@ def resolve_scorer_closeup_sprite(
     club_id: str,
     kit_id: str,
     player_id: str,
-    preferred_actions: Tuple[str, ...] = ("silly_jump_celebrate", "celebrate", "raise_arms"),
+    preferred_actions: Tuple[str, ...] = CELEBRATION_CLOSEUP_POOL,
     actions_root: Optional[Path] = None,
+    celebration_style: Optional[str] = None,
+    seed: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     Auto-detects the best frontal celebration sprite sequence for a scorer:
-      1. Strictly prioritizes `CAM_closeup` (9th Blender camera slot) across preferred actions.
-      2. Falls back cleanly to `CAM_front` if `CAM_closeup` is not yet rendered.
-      3. Checks requested kit first, then other non-GK kits for the same club/player.
+      1. Honors explicit `celebration_style` (e.g. `celebrate_salute`, `celebrate_muskle`, `raise_arms`)
+         with automatic fallback to `raise_arms` / cached pool if not yet rendered.
+      2. In `auto` mode, checks the 7 new `celebrate_*` actions (deterministically rotated by `seed`
+         when available) before falling back to `silly_jump_celebrate`, `celebrate`, `raise_arms`.
+      3. Strictly prioritizes `CAM_closeup` over `CAM_front` (never requests `CAM_side_*` or diagonals).
     """
+    import hashlib
+
     eff_actions_root = Path(actions_root) if actions_root is not None else (assets_root / "actions")
     club_dir = eff_actions_root / str(club_id)
+
+    style_key = str(celebration_style or "auto").strip().lower()
+    ordered_actions: List[str] = []
+    if style_key and style_key != "auto":
+        mapped = CELEBRATION_STYLE_MAP.get(style_key, style_key)
+        ordered_actions.append(mapped)
+        # Fallback auf raise_arms und restlichen Pool, falls Spieler noch nicht gerendert ist
+        if "raise_arms" not in ordered_actions:
+            ordered_actions.append("raise_arms")
+        for a in preferred_actions:
+            if a not in ordered_actions:
+                ordered_actions.append(a)
+    else:
+        base_list = list(preferred_actions)
+        new_in_list = [a for a in base_list if a in NEW_CELEBRATION_ACTIONS]
+        rest_in_list = [a for a in base_list if a not in NEW_CELEBRATION_ACTIONS]
+        if new_in_list and seed:
+            h_idx = int(hashlib.sha256(str(seed).encode("utf-8")).hexdigest()[:8], 16) % len(new_in_list)
+            new_in_list = new_in_list[h_idx:] + new_in_list[:h_idx]
+        ordered_actions = new_in_list + rest_in_list
 
     kits_to_try: List[str] = []
     if kit_id:
@@ -168,10 +230,10 @@ def resolve_scorer_closeup_sprite(
                 if sub.name not in kits_to_try:
                     kits_to_try.append(sub.name)
 
-    # Pass 1: Strictly prefer CAM_closeup over CAM_front across all preferred actions!
+    # Pass 1: Strictly prefer CAM_closeup over CAM_front across ordered actions!
     for cam_name in ("CAM_closeup", "CAM_front"):
         for kit in kits_to_try:
-            for act in preferred_actions:
+            for act in ordered_actions:
                 cand_dir = club_dir / kit / str(player_id) / act / cam_name
                 seq = _detect_sequence_info(cand_dir)
                 if seq is not None:
@@ -1000,8 +1062,18 @@ def build_celebration_closeup_job_config(
             club_pre = away_pre if is_aw_pre else home_pre
             kit_pre = str(render.get("away_kit" if is_aw_pre else "home_kit") or "home")
             sc_pre = str(goal_event.get("scoring_player") or "").strip().replace("player_", "")
+            _celeb_style_pre = str(render.get("celebration_style") or pb_dict.get("celebration_style") or "auto")
+            _celeb_seed_pre = f"{club_pre}:{sc_pre}:{mc_pre.get('time_str', '')}"
             if sc_pre:
-                sp_pre = resolve_scorer_closeup_sprite(assets_root, club_pre, kit_pre, sc_pre, actions_root=eff_ar)
+                sp_pre = resolve_scorer_closeup_sprite(
+                    assets_root,
+                    club_pre,
+                    kit_pre,
+                    sc_pre,
+                    actions_root=eff_ar,
+                    celebration_style=_celeb_style_pre,
+                    seed=_celeb_seed_pre,
+                )
                 if sp_pre and sp_pre.get("frame_count"):
                     closeup_dur_val, _ = compute_effective_closeup_duration(
                         requested_dur=closeup_dur_val,
@@ -1103,6 +1175,7 @@ def build_celebration_closeup_job_config(
     return {
         "enabled": True,
         "transition": transition,
+        "celebration_style": str(render.get("celebration_style") or pb_dict.get("celebration_style") or "auto"),
         "t_goal": round(t_goal, 3),
         "t_cut": t_cut,
         "closeup_duration_sec": round(closeup_dur_val, 3),
@@ -1180,7 +1253,13 @@ def apply_celebration_closeup_postpass(
     from config.path_resolver import resolve_actions_output_dir
     eff_actions_root = resolve_actions_output_dir(paths, face_mode=job.get("face_mode"))
     sprite_info = resolve_scorer_closeup_sprite(
-        assets_root, club_id, kit_id, scorer_id, actions_root=eff_actions_root
+        assets_root,
+        club_id,
+        kit_id,
+        scorer_id,
+        actions_root=eff_actions_root,
+        celebration_style=job.get("celebration_style"),
+        seed=f"{club_id}:{scorer_id}:{job.get('minute', '')}",
     )
     if sprite_info is None:
         print(f"[Closeup] WARN: Kein Frontal-Jubel-Sprite für '{club_id}/{kit_id}/{scorer_id}' gefunden -> übersprungen.", flush=True)

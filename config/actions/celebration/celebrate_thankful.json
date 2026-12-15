@@ -1,0 +1,53 @@
+{
+  "action_id": "celebrate_thankful",
+  "blender_action": "celebrate_thankful",
+  "description": "Dankbarer Torjubel (Blick/Gestik nach oben) für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 91,
+    "duration_sec": 3.033
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "thankful"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 534.2,
+        "y": 744.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 91,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 558.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

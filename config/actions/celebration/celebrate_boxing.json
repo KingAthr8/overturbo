@@ -1,0 +1,53 @@
+{
+  "action_id": "celebrate_boxing",
+  "blender_action": "celebrate_boxing",
+  "description": "Box-Torjubel (Schattenboxen) für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 98,
+    "duration_sec": 3.267
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "boxing"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.7,
+        "y": 744.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 98,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 569.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

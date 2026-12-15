@@ -34,12 +34,25 @@ FLEXIBLE_CARVE_ACTIONS = {
     "gk_idle_ball",
 }
 
+# Act-2 Closeup-only Jubel-Animationen (strikt CAM_front, HUB_IDLE -> HUB_IDLE)
+CLOSEUP_ONLY_CELEBRATION_ACTIONS = (
+    "celebrate_salute",
+    "celebrate_thankful",
+    "celebrate_sweet",
+    "celebrate_muskle",
+    "celebrate_breakdance",
+    "celebrate_boxing",
+    "celebrate_bow",
+)
+
 _HUB_CACHE: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
 
 
 def _load_hubs_from_disk() -> None:
     if _HUB_CACHE:
         return
+    for _ca in CLOSEUP_ONLY_CELEBRATION_ACTIONS:
+        _HUB_CACHE[_ca] = ("HUB_IDLE", "HUB_IDLE")
     base_dir = Path(__file__).resolve().parents[3] / "config" / "actions"
     if not base_dir.exists():
         return

@@ -1,0 +1,53 @@
+{
+  "action_id": "celebrate_sweet",
+  "blender_action": "celebrate_sweet",
+  "description": "Lässiger Sweet-Torjubel für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 2,
+    "duration_sec": 0.067
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "sweet"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 494.8,
+        "y": 739.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 2,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 547.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

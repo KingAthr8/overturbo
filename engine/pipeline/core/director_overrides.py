@@ -67,9 +67,20 @@ class DirectorOverrideRequest(BaseModel):
         "bottom_center",
         "bottom_right",
     ] = "top_right"
-    # 5. Kommentator-Regiehinweis & Energie-Tag
+    # 5. Kommentator-Regiehinweis & Energie-Tag + Act-2 Jubel-Stil
     commentary_note: str = Field(default="", max_length=240)
     commentary_energy: Literal["standard", "traumtor", "last_minute"] = "standard"
+    celebration_style: Literal[
+        "auto",
+        "celebrate_salute",
+        "celebrate_thankful",
+        "celebrate_sweet",
+        "celebrate_muskle",
+        "celebrate_breakdance",
+        "celebrate_boxing",
+        "celebrate_bow",
+        "raise_arms",
+    ] = "auto"
 
 
 def _load_club_number_lookup(club_id: Optional[str], project_root: Optional[Path | str] = None) -> Dict[str, str]:
@@ -640,6 +651,7 @@ def build_director_override_playbook(
         pb_dict["commentary_note"] = note
     mc["commentary_energy"] = energy
     pb_dict["commentary_energy"] = energy
+    pb_dict["celebration_style"] = str(effective_ov.celebration_style or "auto")
     pb_dict["director_overrides"] = raw_ov
     if overrides.scene_origin == "own_goal":
         pb_dict["is_own_goal"] = True

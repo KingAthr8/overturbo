@@ -44,6 +44,7 @@
             target_grid: 'top_right',
             commentary_note: '',
             commentary_energy: 'standard',
+            celebration_style: 'auto',
         };
     }
 
@@ -597,6 +598,20 @@
                             <option value="last_minute" ${ov.commentary_energy === 'last_minute' ? 'selected' : ''}>Last-Minute-Ekstase</option>
                         </select>
                     </div>
+                </div>
+                <div>
+                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">6. Jubel-Stil (Act 2 Close-Up)</label>
+                    <select data-ov-field="${id}" data-field="celebration_style" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <option value="auto" ${(ov.celebration_style || 'auto') === 'auto' ? 'selected' : ''}>Auto (Pool + Fallback)</option>
+                        <option value="celebrate_salute" ${ov.celebration_style === 'celebrate_salute' ? 'selected' : ''}>Salute</option>
+                        <option value="celebrate_thankful" ${ov.celebration_style === 'celebrate_thankful' ? 'selected' : ''}>Thankful</option>
+                        <option value="celebrate_sweet" ${ov.celebration_style === 'celebrate_sweet' ? 'selected' : ''}>Sweet</option>
+                        <option value="celebrate_muskle" ${ov.celebration_style === 'celebrate_muskle' ? 'selected' : ''}>Muskle</option>
+                        <option value="celebrate_breakdance" ${ov.celebration_style === 'celebrate_breakdance' ? 'selected' : ''}>Breakdance</option>
+                        <option value="celebrate_boxing" ${ov.celebration_style === 'celebrate_boxing' ? 'selected' : ''}>Boxing</option>
+                        <option value="celebrate_bow" ${ov.celebration_style === 'celebrate_bow' ? 'selected' : ''}>Bow</option>
+                        <option value="raise_arms" ${ov.celebration_style === 'raise_arms' ? 'selected' : ''}>Raise Arms</option>
+                    </select>
                 </div>
                 <div style="display:flex; gap:5px; margin-top:2px;">
                     <button type="button" data-ov-render-silent="${id}" style="flex:1; padding:5px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #38bdf8; background:rgba(56,189,248,0.16); color:#7dd3fc; cursor:pointer;">🎬 Stumme Vorschau (0 Credits)</button>

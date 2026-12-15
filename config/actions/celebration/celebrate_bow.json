@@ -1,0 +1,53 @@
+{
+  "action_id": "celebrate_bow",
+  "blender_action": "celebrate_bow",
+  "description": "Verbeugungs-Torjubel (Bow) für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 151,
+    "duration_sec": 5.033
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "bow"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 526.7,
+        "y": 743.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 151,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 565.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

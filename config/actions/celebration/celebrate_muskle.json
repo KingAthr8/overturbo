@@ -1,0 +1,53 @@
+{
+  "action_id": "celebrate_muskle",
+  "blender_action": "celebrate_muskle",
+  "description": "Muskel-Pose-Torjubel (Flex) für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 58,
+    "duration_sec": 1.933
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "muskle"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 514.1,
+        "y": 743.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 58,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 591.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}
