@@ -777,6 +777,8 @@ async def run_build_pipeline(
         JOB_STORE[track_id] = {"status": "processing", "step": "Generiere Action-Jobs..."}
         action_out = jobs_root / "action" / "generated" / job_id
         action_out.mkdir(parents=True, exist_ok=True)
+        for stale_j in action_out.glob("*.json"):
+            stale_j.unlink(missing_ok=True)
         
         await run_and_stream([
             sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_action.py"),
@@ -2392,6 +2394,8 @@ async def run_prerender_pipeline(
         jobs_root = Path(paths_cfg["jobs_root"])
         action_out = jobs_root / "action" / "generated" / job_id
         action_out.mkdir(parents=True, exist_ok=True)
+        for stale_j in action_out.glob("*.json"):
+            stale_j.unlink(missing_ok=True)
 
         from pipeline.physics.player_physics import load_player_config
         from pipeline.core.action_library import get_actions_for_role, normalize_role
