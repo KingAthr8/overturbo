@@ -604,7 +604,6 @@
                     <select data-ov-field="${id}" data-field="celebration_style" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
                         <option value="auto" ${(ov.celebration_style || 'auto') === 'auto' ? 'selected' : ''}>Auto (Pool + Fallback)</option>
                         <option value="celebrate_salute" ${ov.celebration_style === 'celebrate_salute' ? 'selected' : ''}>Salute</option>
-                        <option value="celebrate_thankful" ${ov.celebration_style === 'celebrate_thankful' ? 'selected' : ''}>Thankful</option>
                         <option value="celebrate_sweet" ${ov.celebration_style === 'celebrate_sweet' ? 'selected' : ''}>Sweet</option>
                         <option value="celebrate_muskle" ${ov.celebration_style === 'celebrate_muskle' ? 'selected' : ''}>Muskle</option>
                         <option value="celebrate_breakdance" ${ov.celebration_style === 'celebrate_breakdance' ? 'selected' : ''}>Breakdance</option>

@@ -37,7 +37,6 @@ DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 
 NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = (
     "celebrate_salute",
-    "celebrate_thankful",
     "celebrate_sweet",
     "celebrate_muskle",
     "celebrate_breakdance",
@@ -55,8 +54,6 @@ CELEBRATION_CLOSEUP_POOL: Tuple[str, ...] = (
 CELEBRATION_STYLE_MAP: Dict[str, str] = {
     "salute": "celebrate_salute",
     "celebrate_salute": "celebrate_salute",
-    "thankful": "celebrate_thankful",
-    "celebrate_thankful": "celebrate_thankful",
     "sweet": "celebrate_sweet",
     "celebrate_sweet": "celebrate_sweet",
     "muskle": "celebrate_muskle",
@@ -69,6 +66,23 @@ CELEBRATION_STYLE_MAP: Dict[str, str] = {
     "celebrate_bow": "celebrate_bow",
     "raise_arms": "raise_arms",
     "silly_jump_celebrate": "silly_jump_celebrate",
+}
+
+# Per-Action Framing-Offsets & Loop-Dauer für Act 2 (9:16 Close-Up)
+CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
+    "celebrate_breakdance": {
+        "y_offset_px": -250,
+        "bottom_frac": 1.0,
+        "closeup_duration_sec": 3.00,
+        "loop_mode": "loop",
+        "skip_sec": 0.0,
+    },
+    "celebrate_sweet": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 3.00,
+        "loop_mode": "loop",
+        "skip_sec": 0.0,
+    },
 }
 
 
@@ -331,7 +345,8 @@ def compute_closeup_crop_and_placement(
         pad_x = max(24, int(bw * (0.10 if is_jump_act else 0.12)))
         if is_portrait:
             pad_top = max(14, int(bh * 0.04))
-            bottom_frac = 0.85
+            act_ov_crop = CLOSEUP_ACTION_OVERRIDES.get(str(action_id or "").strip().lower()) or {}
+            bottom_frac = float(act_ov_crop.get("bottom_frac", 0.85))
             desired_h = int(out_h * (0.82 if is_jump_act else 0.78))
         else:
             pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
@@ -371,6 +386,12 @@ def compute_closeup_crop_and_placement(
     else:
         anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)
+
+    # Per-Action Framing-Offset (z.B. celebrate_breakdance -250px höher über Lower-Third)
+    act_ov = CLOSEUP_ACTION_OVERRIDES.get(str(action_id or "").strip().lower()) or {}
+    y_off_px = int(act_ov.get("y_offset_px", 0) or 0)
+    if y_off_px != 0:
+        overlay_y = max(int(out_h * 0.04), overlay_y + y_off_px)
 
     return {
         "crop_x": crop_x0,
@@ -1075,12 +1096,16 @@ def build_celebration_closeup_job_config(
                     seed=_celeb_seed_pre,
                 )
                 if sp_pre and sp_pre.get("frame_count"):
-                    closeup_dur_val, _ = compute_effective_closeup_duration(
-                        requested_dur=closeup_dur_val,
-                        frame_count=int(sp_pre["frame_count"]),
-                        start_number=int(sp_pre.get("start_number", 1)),
-                        fps=30,
-                    )
+                    _ov_pre = CLOSEUP_ACTION_OVERRIDES.get(str(sp_pre.get("action_id") or "").lower()) or {}
+                    if _ov_pre.get("closeup_duration_sec") is not None:
+                        closeup_dur_val = float(_ov_pre["closeup_duration_sec"])
+                    else:
+                        closeup_dur_val, _ = compute_effective_closeup_duration(
+                            requested_dur=closeup_dur_val,
+                            frame_count=int(sp_pre["frame_count"]),
+                            start_number=int(sp_pre.get("start_number", 1)),
+                            fps=30,
+                        )
         except Exception:
             pass
     use_animated_lt = bool(
@@ -1400,13 +1425,26 @@ def apply_celebration_closeup_postpass(
         skip_sec=0.55,
         slowmo_factor=slowmo_factor,
     )
+    act_ov_pp = CLOSEUP_ACTION_OVERRIDES.get(str(sprite_info.get("action_id") or "").lower()) or {}
+    if act_ov_pp.get("closeup_duration_sec") is not None:
+        closeup_dur = float(act_ov_pp["closeup_duration_sec"])
+    eff_skip_sec = float(act_ov_pp.get("skip_sec", 0.55))
+    use_stream_loop = str(act_ov_pp.get("loop_mode") or "").lower() == "loop"
+
+    eff_start_num = compute_closeup_start_frame(
+        start_number=int(sprite_info.get("start_number", 1)),
+        frame_count=int(sprite_info.get("frame_count", 1)),
+        fps=fps,
+        skip_sec=eff_skip_sec,
+    ) if eff_skip_sec > 0.0 else int(sprite_info.get("start_number", 1))
     n_closeup_frames = max(1, int(round(closeup_dur * fps)))
 
+    spr_in_prefix = ["-stream_loop", "-1"] if use_stream_loop else []
     cmd: List[str] = [
         ffmpeg_cmd, "-y", "-nostdin", "-v", "warning",
         "-i", str(part1_mp4_path),
         "-i", str(bg_path),
-        "-framerate", str(fps), "-start_number", str(eff_start_num), "-i", str(sprite_info["pattern"]),
+        *spr_in_prefix, "-framerate", str(fps), "-start_number", str(eff_start_num), "-i", str(sprite_info["pattern"]),
     ]
     if lt_seq_pattern is not None:
         cmd += ["-framerate", str(fps), "-start_number", "1", "-i", str(lt_seq_pattern)]

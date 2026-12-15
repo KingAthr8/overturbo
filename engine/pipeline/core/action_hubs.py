@@ -37,7 +37,6 @@ FLEXIBLE_CARVE_ACTIONS = {
 # Act-2 Closeup-only Jubel-Animationen (strikt CAM_front, HUB_IDLE -> HUB_IDLE)
 CLOSEUP_ONLY_CELEBRATION_ACTIONS = (
     "celebrate_salute",
-    "celebrate_thankful",
     "celebrate_sweet",
     "celebrate_muskle",
     "celebrate_breakdance",

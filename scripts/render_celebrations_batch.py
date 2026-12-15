@@ -26,7 +26,6 @@ if str(ROOT) not in sys.path:
 
 CELEBRATION_ACTIONS: List[str] = [
     "celebrate_salute",
-    "celebrate_thankful",
     "celebrate_sweet",
     "celebrate_muskle",
     "celebrate_breakdance",

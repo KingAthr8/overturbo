@@ -73,7 +73,6 @@ class DirectorOverrideRequest(BaseModel):
     celebration_style: Literal[
         "auto",
         "celebrate_salute",
-        "celebrate_thankful",
         "celebrate_sweet",
         "celebrate_muskle",
         "celebrate_breakdance",

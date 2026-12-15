@@ -590,17 +590,18 @@ def test_parse_action_formula_numbers_and_names():
     assert pb_f["steps"][3]["actor"] == "gomis"
 
 
-def test_seven_new_celebration_actions_jsons_hubs_and_closeup_fallback(tmp_path):
+def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(tmp_path):
     from pipeline.core.action_hubs import CLOSEUP_ONLY_CELEBRATION_ACTIONS, get_action_hubs
     from pipeline.core.celebration_closeup import (
         CELEBRATION_CLOSEUP_POOL,
+        CLOSEUP_ACTION_OVERRIDES,
         NEW_CELEBRATION_ACTIONS,
+        compute_closeup_crop_and_placement,
         resolve_scorer_closeup_sprite,
     )
 
     expected = (
         "celebrate_salute",
-        "celebrate_thankful",
         "celebrate_sweet",
         "celebrate_muskle",
         "celebrate_breakdance",
@@ -609,6 +610,21 @@ def test_seven_new_celebration_actions_jsons_hubs_and_closeup_fallback(tmp_path)
     )
     assert NEW_CELEBRATION_ACTIONS == expected
     assert CLOSEUP_ONLY_CELEBRATION_ACTIONS == expected
+    assert "celebrate_thankful" not in CELEBRATION_CLOSEUP_POOL
+    assert "celebrate_thankful" not in NEW_CELEBRATION_ACTIONS
+
+    # Per-Action Framing-Offsets & 3.0s Loop-Konfiguration prüfen
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["y_offset_px"] <= -230
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["closeup_duration_sec"] == 3.0
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["loop_mode"] == "loop"
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["closeup_duration_sec"] == 3.0
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["loop_mode"] == "loop"
+
+    f_base = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_bow", stand_bbox=(350, 260, 680, 780))
+    f_brk = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_breakdance", stand_bbox=(350, 260, 680, 780))
+    assert f_brk["overlay_y"] <= f_base["overlay_y"] - 230, (
+        f"Breakdance overlay_y ({f_brk['overlay_y']}) must sit >=230px higher than default ({f_base['overlay_y']})"
+    )
     for act in expected:
         assert act in CELEBRATION_CLOSEUP_POOL
         jf = ROOT / "config" / "actions" / "celebration" / f"{act}.json"
