@@ -34,21 +34,52 @@ def _load_club_squad(club_id: str, root: Path) -> Dict[str, Any]:
     return squad
 
 
-def validate_lineup_assets(club_id: str, squad: Dict[str, Any], root: Path = ROOT) -> Dict[str, Any]:
-    """Prüft, ob alle 11 Spieler der Startelf lokal unter `assets/actions_stylized/<club>/` vorliegen."""
+def _expected_action_min_frames(action_id: str, root: Path) -> int:
+    try:
+        from pipeline.core.common import resolve_action_path
+        act_cfg_path = resolve_action_path(root / "config" / "actions", action_id)
+        t_cfg = json.loads(act_cfg_path.read_text(encoding="utf-8")).get("timing", {})
+        return max(1, int(t_cfg.get("frame_end", 1)) - int(t_cfg.get("frame_start", 1)) + 1)
+    except Exception:
+        return 40
+
+
+def validate_lineup_assets(
+    club_id: str,
+    squad: Dict[str, Any],
+    root: Path = ROOT,
+    required_views: Sequence[str] = ("CAM_front", "CAM_side_right", "CAM_side_left"),
+) -> Dict[str, Any]:
+    """Prüft hart auf 100%-Cache-Hit für alle 11 Spieler × Lineup-Views (GK=gk_home/gk_idle, Feld=home/idle)."""
     base = root / "assets" / "actions_stylized" / club_id
     gk = str(squad.get("gk") or "").strip()
     outfield = list(squad.get("defense") or []) + list(squad.get("midfield") or []) + list(squad.get("attack") or [])
+    gk_min = _expected_action_min_frames("gk_idle", root)
+    out_min = _expected_action_min_frames("idle", root)
     missing: List[str] = []
-    if not gk or not (base / "gk_home" / gk).is_dir():
-        missing.append(f"gk_home/{gk}")
+
+    def _check_player(kit: str, pid: str, action_id: str, min_frames: int) -> None:
+        if not pid:
+            missing.append(f"{kit}/<missing>/{action_id}")
+            return
+        for cam in required_views:
+            cdir = base / kit / pid / action_id / cam
+            if not cdir.is_dir():
+                missing.append(str(cdir.relative_to(root)).replace("\\", "/"))
+                continue
+            n_frames = sum(1 for fp in cdir.iterdir() if fp.suffix.lower() in (".webp", ".png"))
+            if n_frames < min_frames:
+                missing.append(f"{str(cdir.relative_to(root)).replace(chr(92), '/')} ({n_frames}/{min_frames} frames)")
+
+    _check_player("gk_home", gk, "gk_idle", gk_min)
     for pid in outfield:
-        if not (base / "home" / pid).is_dir():
-            missing.append(f"home/{pid}")
+        _check_player("home", pid, "idle", out_min)
+
     return {
         "club_id": club_id,
         "valid": len(missing) == 0 and len(outfield) == 10,
         "outfield_count": len(outfield),
+        "checked_views": list(required_views),
         "missing_assets": missing,
     }
 
@@ -133,6 +164,12 @@ async def run_lineup_live(
     squads = {}
     for cid, is_home in clubs:
         sq = _load_club_squad(cid, root)
+        val = validate_lineup_assets(cid, sq, root=root)
+        if not val["valid"]:
+            raise RuntimeError(
+                f"0-Credit Cache-Pre-Flight fehlgeschlagen für '{cid}' "
+                f"(fehlende/unvollständige Lineup-Sprites): {val['missing_assets']}"
+            )
         squads[cid] = sq
         scripts.append(build_lineup_commentary_script(cid, sq, is_home=is_home, project_root=root))
 
@@ -163,6 +200,8 @@ async def run_lineup_live(
                 "is_away_goal": not is_home,
                 "home_team": home_cid,
                 "away_team": away_cid,
+                "home_gk_kit": "gk_home",
+                "away_gk_kit": "gk_home",
                 "view_durations": tim,
                 "cast": {
                     "home_team": {"gk": home_sq["gk"], "players": home_sq["defense"] + home_sq["midfield"] + home_sq["attack"], "formation": home_sq["formation"]},

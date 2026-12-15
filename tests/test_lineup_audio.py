@@ -165,3 +165,40 @@ def test_run_lineup_live_with_real_pitch_and_timeline(tmp_path, monkeypatch):
     assert len(seen_timelines) == 2
     for tl in seen_timelines:
         assert len(tl.get("entities", [])) >= 11
+        gk_ents = [e for e in tl["entities"] if e.get("player_id") == "hein"]
+        assert len(gk_ents) >= 1
+        for ge in gk_ents:
+            assert ge["kit_id"] == "gk_home"
+            assert all(a["action_id"] == "gk_idle" for a in ge["actions"])
+
+
+def test_lineup_cache_preflight_werder_hsv_and_abort_before_tts(tmp_path, monkeypatch):
+    import asyncio
+    import pytest
+    from pipeline.core import commentary_director as cd
+
+    for cid, expected_gk in (("werder_bremen", "hein"), ("hamburger_sv", "fernandes")):
+        sq = run_lineup._load_club_squad(cid, ROOT)
+        assert sq["gk"] == expected_gk
+        val = run_lineup.validate_lineup_assets(cid, sq, root=ROOT)
+        assert val["valid"] is True, f"{cid} missing: {val['missing_assets']}"
+        assert val["missing_assets"] == []
+
+    # Bei Cache-Miss muss run_lineup_live VOR TTS abbrechen (0 Credits!)
+    tts_called = []
+    monkeypatch.setattr(cd, "build_lineup_commentary_track", lambda *a, **kw: tts_called.append(True))
+    monkeypatch.setattr(
+        run_lineup,
+        "validate_lineup_assets",
+        lambda cid, sq, root=ROOT: {"club_id": cid, "valid": False, "outfield_count": 10, "missing_assets": ["gk_home/hein/gk_idle/CAM_front"]},
+    )
+    with pytest.raises(RuntimeError, match="0-Credit Cache-Pre-Flight"):
+        asyncio.run(
+            run_lineup.run_lineup_live(
+                [("werder_bremen", True)],
+                out_mp4=tmp_path / "abort.mp4",
+                root=ROOT,
+                tts_provider="elevenlabs",
+            )
+        )
+    assert tts_called == []

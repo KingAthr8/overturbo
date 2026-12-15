@@ -837,7 +837,11 @@ async def run_build_pipeline(
                     cam_found = False
                     candidates = []
                     if club_id:
-                        for cand_kit in dict.fromkeys([eff_kit, kit_id, "home"]):
+                        kit_cands = [eff_kit, kit_id]
+                        if eff_kit.startswith("gk") or kit_id.startswith("gk") or action_id.startswith("gk_"):
+                            kit_cands.append("gk_home")
+                        kit_cands.append("home")
+                        for cand_kit in dict.fromkeys(kit_cands):
                             if cand_kit:
                                 candidates.append(actions_dir / club_id / cand_kit / player_id / action_id / v)
                     else:

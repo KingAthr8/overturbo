@@ -621,8 +621,8 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
     away_club = getattr(playbook, "away_team", "vfb_stuttgart")
     home_kit = getattr(playbook, "home_kit", "home")
     away_kit = getattr(playbook, "away_kit", "away")
-    home_gk_kit = getattr(playbook, "home_gk_kit", "gk")
-    away_gk_kit = getattr(playbook, "away_gk_kit", "gk_away")
+    home_gk_kit = getattr(playbook, "home_gk_kit", "gk_home")
+    away_gk_kit = getattr(playbook, "away_gk_kit", "gk_home")
 
     cur_club = home_club if team_prefix == "home" else away_club
     cur_field_kit = home_kit if team_prefix == "home" else away_kit
@@ -641,6 +641,11 @@ def build_lineup_front_view(playbook: Any, timeline: dict, pitch: Any, view_id: 
         b_start, b_end = player_windows.get(i, (0.0, t_curr))
         total_clip_dur = round(total_duration + 5.0, 2)
         team_actions = resolve_placeholders(choreo.get("player_zoomout", []), {"zoomout_dur": max(0.5, total_clip_dur)})
+        if i == 0:
+            team_actions = [
+                {**a, "action_id": "gk_idle"} if a.get("action_id") == "idle" else a
+                for a in team_actions
+            ]
         
         # 6a. Sichtbarkeitsfenster für Front-View (E2):
         #     Vordere Reihen blenden nach ihrem Durchgang während row_transition sanft aus (0.25s),
@@ -804,8 +809,8 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     away_club = getattr(playbook, "away_team", "portugal")
     home_kit = getattr(playbook, "home_kit", "home")
     away_kit = getattr(playbook, "away_kit", "away")
-    home_gk_kit = getattr(playbook, "home_gk_kit", "gk")
-    away_gk_kit = getattr(playbook, "away_gk_kit", "gk_away")
+    home_gk_kit = getattr(playbook, "home_gk_kit", "gk_home")
+    away_gk_kit = getattr(playbook, "away_gk_kit", "gk_home")
 
     def _load_club_badge_color(club_id: str, is_gk: bool) -> tuple[int, int, int]:
         default_col = (27, 127, 73) if "werder" in str(club_id).lower() else (227, 6, 19)
@@ -882,7 +887,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "view": home_view, "spawn_offset": {"x": off_x, "y": off_y},
             "scale_mul": scale_mul,
             "z_index": z_index,
-            "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
+            "actions": [{ "action_id": "gk_idle" if i == 0 else "idle", "duration_sec": action_dur, "loop_allowed": True }]
         })
         disp_name = _resolve_side_disp_name(p_id)
         side_players_meta.append({
@@ -927,7 +932,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
             "view": away_view, "spawn_offset": {"x": off_x, "y": off_y},
             "scale_mul": scale_mul,
             "z_index": z_index,
-            "actions": [{ "action_id": "idle", "duration_sec": action_dur, "loop_allowed": True }]
+            "actions": [{ "action_id": "gk_idle" if i == 0 else "idle", "duration_sec": action_dur, "loop_allowed": True }]
         })
         disp_name = _resolve_side_disp_name(p_id)
         side_players_meta.append({
