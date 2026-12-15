@@ -1186,3 +1186,201 @@ def test_goal_relative_ssot_front_and_side_broadcast_highlight_and_closeup_no_fr
     assert "bind_run_to_idle" not in gk_act_ids and "bind_idle_to_run" not in gk_act_ids, (
         f"Goalkeeper must never receive field-player hub bridges: {gk_act_ids}"
     )
+
+
+def test_auto_offside_defensive_line_and_min_separation_1_4m():
+    import math
+    from pipeline.core.tactical_ambient import (
+        build_unified_ambient_world_plan,
+        enforce_all_players_min_separation,
+    )
+    from pipeline.core.pitch import Pitch
+
+    # 1. Automatische Abseitslinie: Tiefster Verteidiger immer <= deepest_att_dist - 1.2 m
+    class _DummyStep:
+        def __init__(self, stype, sp, tp=None):
+            self.step_type = stype
+            self.start_pos = sp
+            self.target_pos = tp
+            self.rebound_pos = None
+            self.receiver_start_pos = None
+
+    class _DummyPB:
+        playbook_type = "open_play"
+        play_pattern = "regular_play"
+        steps = [_DummyStep("finish", [-43.0, 1.5])]  # Stürmer 9.5 m vor Home-Tor (-52.5)
+
+    plan = build_unified_ambient_world_plan(
+        playbook=_DummyPB(),
+        playbook_type="open_play",
+        density="full",
+        goal_x=-52.5,
+        direction=-1.0,
+        ball_l_fallback=(-43.0, 1.5),
+    )
+    def_slots = [s for s in plan["slots"] if s["role"] == "defender"]
+    assert def_slots, "Expected defender slots in unified ambient plan"
+    deepest_def_dist = min(abs(-52.5 - float(s["lx"])) for s in def_slots)
+    assert deepest_def_dist <= 9.5 - 1.2 + 0.05, (
+        f"Deepest defender ({deepest_def_dist:.2f} m) must be >= 1.2 m closer to own goal than striker (9.5 m)"
+    )
+
+    # 2. Harter Mindestabstand >= 1.4 m zwischen zwei Spielern (inkl. Lauf-Endposition wie #15/#35 in #37)
+    class _LinearPitch:
+        def screen_to_logical(self, sx, sy):
+            return ((sx - 1280.0) / 50.0, (sy - 720.0) / 50.0)
+
+        def logical_to_screen(self, lx, ly):
+            return (1280.0 + lx * 50.0, 720.0 + ly * 50.0)
+
+    pitch = _LinearPitch()
+    ents = [
+        {
+            "entity_id": "player_kofane",
+            "entity_type": "player",
+            "spawn_offset": {"x": 1200.0, "y": 900.0},
+            "actions": [
+                {"action_id": "fast_run", "duration_sec": 0.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.5, "x": 80.0, "y": 0.0}]},
+                {"action_id": "powershot_r", "duration_sec": 1.2, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.2, "x": 0.0, "y": 0.0}]},
+            ],
+        },
+        {
+            "entity_id": "player_oermann",
+            "entity_type": "player",
+            "spawn_offset": {"x": 1280.0, "y": 900.0},  # Exakt auf Kofanes Schusspunkt!
+            "actions": [
+                {"action_id": "header", "duration_sec": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 0.0, "y": 0.0}]},
+            ],
+        },
+    ]
+    moved = enforce_all_players_min_separation(ents, pitch, min_dist_m=1.45, protected_eids={"player_kofane"})
+    assert moved > 0
+    k_end = pitch.screen_to_logical(ents[0]["spawn_offset"]["x"] + 80.0, ents[0]["spawn_offset"]["y"])
+    o_end = pitch.screen_to_logical(ents[1]["spawn_offset"]["x"], ents[1]["spawn_offset"]["y"])
+    sep_m = math.hypot(k_end[0] - o_end[0], k_end[1] - o_end[1])
+    assert sep_m >= 1.4, f"Expected >= 1.4 m separation at shot contact, got {sep_m:.2f} m"
+
+
+def test_pro_defense_keypoint_directives_mark_tight_and_tackle():
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "home_team": "hamburger_sv",
+        "away_team": "schalke_04",
+        "attacking_team": "schalke_04",
+        "defending_team": "hamburger_sv",
+        "home_kit": "home",
+        "away_kit": "home",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_mode": "pro",
+        "defense_directives": [
+            {
+                "id": "def_1",
+                "preset": "offside_line",
+                "start_pos": {"goal_dist_m": 8.5, "lateral_m": -3.0},
+                "behavior": "mark_tight",
+                "target_attacker": "karaman",
+                "trigger_step": 0,
+            },
+            {
+                "id": "def_2",
+                "preset": "man_mark",
+                "start_pos": {"goal_dist_m": 12.0, "lateral_m": 2.5},
+                "behavior": "tackle",
+                "target_attacker": "karaman",
+                "trigger_step": 1,
+            },
+        ],
+        "cast": {"striker": "karaman", "passer": "katic", "gk": "fernandes"},
+        "steps": [
+            {
+                "step_type": "carry",
+                "actor": "karaman",
+                "start_pos": {"goal_dist_m": 18.0, "lateral_m": -1.5},
+                "target_pos": {"goal_dist_m": 11.5, "lateral_m": 0.5},
+            },
+            {
+                "step_type": "finish",
+                "actor": "karaman",
+                "start_pos": {"goal_dist_m": 11.5, "lateral_m": 0.5},
+                "finish_type": "power",
+                "finish_target": "goal_right_down",
+                "outcome": "goal",
+            },
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    assert tl.get("metadata", {}).get("defense_mode") == "pro"
+    pro_defs = {e["entity_id"]: e for e in tl["entities"] if str(e.get("entity_id", "")).startswith("player_pro_def_")}
+    assert "player_pro_def_1" in pro_defs
+    assert "player_pro_def_2" in pro_defs
+
+    acts_1 = [a["action_id"] for a in pro_defs["player_pro_def_1"]["actions"]]
+    acts_2 = [a["action_id"] for a in pro_defs["player_pro_def_2"]["actions"]]
+    assert "jockey_defend" in acts_1, f"mark_tight defender should perform jockey_defend: {acts_1}"
+    assert "slide_tackle" in acts_2, f"tackle defender should perform slide_tackle: {acts_2}"
+
+    step_times = tl["metadata"]["step_start_times"]
+    assert pro_defs["player_pro_def_2"]["defense_directive"]["trigger_t"] == step_times[1]
+
+
+def test_post_rebound_second_finish_timing_no_early_raise_arms():
+    from pipeline.core.director_overrides import DirectorOverrideRequest, build_director_override_playbook
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    base_ev = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "koeln",
+        "away_team": "rb_leipzig",
+        "attacking_team": "rb_leipzig",
+        "defending_team": "koeln",
+        "shooter_id": "nusa",
+        "goalkeeper_id": "schwaebe",
+        "minute": "45+1",
+        "score_home": 0,
+        "score_away": 0,
+        "run_mode": "competitive_mode",
+    }
+    ov = DirectorOverrideRequest(
+        scene_origin="cross_header_post_rebound",
+        assist_side="left",
+        passer_id="raum",
+        first_shooter_id="orban",
+        shooter_id="nusa",
+        finish_type="tap_in",
+        target_grid="bottom_right",
+    )
+    _, pb = build_director_override_playbook(
+        base_ev,
+        ov,
+        fixture_ctx={"home_kit": "home", "away_kit": "home", "home_gk_kit": "gk_home", "away_gk_kit": "gk_home"},
+        project_root=ROOT,
+    )
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_rebound_22", eff_face_mode="stylized")
+    ge = tl12["goal_event"]
+    nusa = next(e for e in tl12["entities"] if e["entity_id"] == "player_nusa")
+    t_acc = 0.0
+    t_kick_act = None
+    t_raise = None
+    act_names = []
+    for a in nusa["actions"]:
+        aid = a["action_id"]
+        act_names.append(aid)
+        if aid in ("pass_r", "pass_l", "powershot_r", "powershot_l") and t_kick_act is None:
+            t_kick_act = t_acc
+        if aid == "raise_arms" and t_raise is None:
+            t_raise = t_acc
+        t_acc += float(a["duration_sec"])
+
+    assert "header" not in act_names, f"Rebound tap_in shooter must not inherit Step-0 flank header: {act_names}"
+    assert t_kick_act is not None
+    assert float(ge["t_shot"]) >= t_kick_act, f"t_shot ({ge['t_shot']}) must be >= kick action start ({t_kick_act})"
+    assert t_raise is not None and t_raise > float(ge["t_goal"]), (
+        f"raise_arms ({t_raise}) must never start before t_goal ({ge['t_goal']})"
+    )

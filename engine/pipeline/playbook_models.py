@@ -100,6 +100,8 @@ class LineupPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -173,6 +175,8 @@ class FinessePlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -225,6 +229,8 @@ class FreekickPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -278,6 +284,8 @@ class FreekickPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -387,6 +395,8 @@ class PenaltyPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -404,6 +414,8 @@ class PenaltyPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -623,6 +635,8 @@ class CornerPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -837,6 +851,8 @@ class OpenPlayPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -902,6 +918,8 @@ class OpenPlayPlaybook(BaseModel):
     audio_enabled: bool = True
     ambient_volume: float = 0.22
     ambient_crowd: Literal["off", "light", "full"] = "off"
+    defense_mode: Literal["auto", "pro"] = "auto"
+    defense_directives: Optional[List[Dict[str, Any]]] = None
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None

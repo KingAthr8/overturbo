@@ -121,10 +121,14 @@ def build_goal_review_replay_camera_track(
                 if ball_assist_x is not None:
                     break
         if ball_assist_x is not None and abs(ball_assist_x - start_cx) > 300.0:
-            # 9:16-Viewport bei zoom=1.0 ist 810 px breit (half=405 px) -> bis ±420 px schwenken,
-            # sodass Vorlagengeber (z.B. Katic bei x=1969) sauber im Start-Frame sichtbar ist!
+            # 9:16-Viewport bei zoom=1.0 ist 810 px breit (half=405 px) -> sanft Richtung Vorlage
+            # schwenken, aber IMMER so klemmen, dass der Torschütze (`ref_x`) ab t=0.0 im Bild bleibt
+            # (kein Pop-in erst bei t=2.0s in #01!).
             assist_shift = max(-420.0, min(420.0, (ball_assist_x - center_x) * 0.65))
-            assist_cx = round(center_x + assist_shift, 1)
+            cand_assist_cx = round(center_x + assist_shift, 1)
+            if ref_x is not None:
+                cand_assist_cx = round(max(ref_x - 310.0, min(ref_x + 310.0, cand_assist_cx)), 1)
+            assist_cx = cand_assist_cx
 
     if abs(assist_cx - start_cx) > 40.0 and t_shot_rel >= 0.70 and t_push_start > 0.45:
         t_hold_assist = round(min(0.25, t_shot_rel * 0.20), 3)

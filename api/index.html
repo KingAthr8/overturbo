@@ -1929,6 +1929,26 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                 </div>
 
+                <!-- 🛡️ ABWEHR-REGIE (AUTO / PRO SWITCH) -->
+                <div class="form-row" style="margin-top:6px;margin-bottom:6px;align-items:center;">
+                    <div class="form-group" style="width:100%;margin-bottom:0;">
+                        <label style="display:flex;justify-content:space-between;align-items:center;">
+                            <span>Abwehr-Steuerung</span>
+                            <span style="display:inline-flex;gap:4px;background:rgba(255,255,255,0.04);padding:2px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">
+                                <button type="button" id="btn_def_mode_auto" onclick="setDefenseMode('auto');" style="padding:3px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;background:var(--accent);color:#000;font-weight:700;">⚡ Auto-Abwehr</button>
+                                <button type="button" id="btn_def_mode_pro" onclick="setDefenseMode('pro');" style="padding:3px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;background:transparent;color:var(--text-dim);font-weight:600;">🛡️ Abwehr-Regie (Pro)</button>
+                            </span>
+                        </label>
+                    </div>
+                </div>
+                <div id="pro_defense_panel" style="display:none;background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.18);border-radius:8px;padding:10px;margin-bottom:10px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                        <span style="font-size:11px;color:var(--text-dim);">Verteidiger-Anweisungen &amp; Keypoint-Trigger (Drag auf Spielfeld oder Preset)</span>
+                        <button type="button" class="btn btn-secondary" onclick="addProDefender();" style="padding:3px 8px;font-size:11px;">+ Verteidiger</button>
+                    </div>
+                    <div id="pro_defense_rows" style="display:flex;flex-direction:column;gap:8px;"></div>
+                </div>
+
                 <!-- 🔊 AUDIO-SFX & AMBIENT ENGINE (SSOT) -->
                 <div class="section-divider">🔊 Audio & Sound-FX Engine (D1 SSOT)</div>
                 <div class="form-row" style="align-items:center;margin-bottom:6px">
@@ -6204,6 +6224,20 @@ function drawMarker(rawX, rawY) {
                 away_gk_kit: awayGkKit,
                 gk_kit: (teamRoles.defId === homeTeam) ? homeGkKit : awayGkKit,
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
+                defense_mode: (typeof proDefenseMode !== 'undefined' ? proDefenseMode : 'auto'),
+                defense_directives: (typeof proDefenseMode !== 'undefined' && proDefenseMode === 'pro' && Array.isArray(proDefenseDirectives) && proDefenseDirectives.length > 0)
+                    ? proDefenseDirectives.map(d => ({
+                        id: d.id,
+                        preset: d.preset || 'offside_line',
+                        start_pos: {
+                            goal_dist_m: Number(d.goal_dist_m ?? 9.5),
+                            lateral_m: Number(d.lateral_m ?? 0.0),
+                        },
+                        behavior: d.behavior || 'passive',
+                        target_attacker: d.target_attacker || 'striker',
+                        trigger_step: parseInt(d.trigger_step || 0, 10) || 0,
+                    }))
+                    : null,
                 match_context: {
                     home_team:  document.getElementById('mc_home_team')?.value  || homeTeam,
                     away_team:  document.getElementById('mc_away_team')?.value  || awayTeam,
@@ -13243,6 +13277,181 @@ async function refreshActionLibraryAudit() {
     <script src="/static/open_play_primitives_ui.js"></script>
     <script src="/static/sportmonks_prefill.js"></script>
     <script src="/static/live_watcher_ui.js"></script>
+    <script>
+    // 🛡️ Abwehr-Regie (Pro) — Switch, Verteidiger-Zeilen, Keypoint-Trigger & Canvas-Drag
+    window.proDefenseMode = 'auto';
+    window.proDefenseDirectives = [];
+
+    function _proDefStepOptions() {
+        const steps = (typeof openPlaySteps !== 'undefined' && Array.isArray(openPlaySteps) && openPlaySteps.length > 0)
+            ? openPlaySteps
+            : [{ step_type: 'carry' }, { step_type: 'finish' }];
+        return steps.map((s, idx) => ({
+            idx,
+            label: `Step ${idx + 1}: ${s.step_type || 'action'}${s.actor ? ' (' + s.actor + ')' : ''}`,
+        }));
+    }
+
+    function _proDefAttackerOptions() {
+        const opts = [{ id: 'striker', label: 'Stürmer (Auto)' }];
+        if (typeof openPlaySteps !== 'undefined' && Array.isArray(openPlaySteps)) {
+            const seen = new Set(['striker']);
+            openPlaySteps.forEach(s => {
+                [s.actor, s.secondary_actor].forEach(a => {
+                    const id = String(a || '').trim().toLowerCase();
+                    if (id && id !== 'gk' && !seen.has(id)) {
+                        seen.add(id);
+                        opts.push({ id, label: id });
+                    }
+                });
+            });
+        }
+        return opts;
+    }
+
+    window.setDefenseMode = function(mode) {
+        window.proDefenseMode = (mode === 'pro') ? 'pro' : 'auto';
+        const btnAuto = document.getElementById('btn_def_mode_auto');
+        const btnPro = document.getElementById('btn_def_mode_pro');
+        const panel = document.getElementById('pro_defense_panel');
+        if (btnAuto && btnPro) {
+            const isPro = window.proDefenseMode === 'pro';
+            btnAuto.style.background = isPro ? 'transparent' : 'var(--accent)';
+            btnAuto.style.color = isPro ? 'var(--text-dim)' : '#000';
+            btnPro.style.background = isPro ? 'var(--accent)' : 'transparent';
+            btnPro.style.color = isPro ? '#000' : 'var(--text-dim)';
+        }
+        if (panel) panel.style.display = (window.proDefenseMode === 'pro') ? 'block' : 'none';
+        if (window.proDefenseMode === 'pro' && window.proDefenseDirectives.length === 0) {
+            window.addProDefender();
+        } else {
+            window.renderProDefensePanel();
+        }
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+    };
+
+    window.addProDefender = function() {
+        const idx = window.proDefenseDirectives.length + 1;
+        window.proDefenseDirectives.push({
+            id: `def_${idx}`,
+            preset: 'offside_line',
+            goal_dist_m: 9.0,
+            lateral_m: Number((-3.0 + (idx - 1) * 3.0).toFixed(1)),
+            behavior: 'mark_tight',
+            target_attacker: 'striker',
+            trigger_step: 0,
+        });
+        window.renderProDefensePanel();
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+    };
+
+    window.removeProDefender = function(idx) {
+        window.proDefenseDirectives.splice(idx, 1);
+        window.renderProDefensePanel();
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+    };
+
+    window.updateProDefenderField = function(idx, key, val) {
+        const d = window.proDefenseDirectives[idx];
+        if (!d) return;
+        if (key === 'preset') {
+            d.preset = val;
+            if (val === 'offside_line') { d.goal_dist_m = 8.5; }
+            else if (val === 'man_mark') { d.goal_dist_m = 10.5; }
+            else if (val === 'dm_zone') { d.goal_dist_m = 19.0; }
+            window.renderProDefensePanel();
+        } else if (key === 'goal_dist_m' || key === 'lateral_m') {
+            d[key] = parseFloat(val) || 0;
+        } else if (key === 'trigger_step') {
+            d[key] = parseInt(val, 10) || 0;
+        } else {
+            d[key] = val;
+            if (key === 'behavior') window.renderProDefensePanel();
+        }
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+    };
+
+    window.renderProDefensePanel = function() {
+        const host = document.getElementById('pro_defense_rows');
+        if (!host) return;
+        const stepOpts = _proDefStepOptions();
+        const attOpts = _proDefAttackerOptions();
+        host.innerHTML = window.proDefenseDirectives.map((d, idx) => {
+            const stepHtml = stepOpts.map(o => `<option value="${o.idx}" ${Number(d.trigger_step) === o.idx ? 'selected' : ''}>${o.label}</option>`).join('');
+            const attHtml = attOpts.map(o => `<option value="${o.id}" ${d.target_attacker === o.id ? 'selected' : ''}>${o.label}</option>`).join('');
+            const showTarget = (d.behavior === 'mark_tight' || d.behavior === 'tackle' || d.behavior === 'block');
+            return `
+                <div style="background:rgba(255,255,255,0.03);border:1px solid rgba(255,255,255,0.08);border-radius:6px;padding:7px 8px;display:flex;flex-direction:column;gap:5px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;font-weight:700;color:#60a5fa;">
+                        <span>🛡️ Verteidiger #${idx + 1} (D${idx + 1})</span>
+                        <button type="button" onclick="removeProDefender(${idx});" style="background:none;border:none;color:#f87171;cursor:pointer;font-size:11px;">✕</button>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1.2fr 0.7fr 0.7fr;gap:5px;">
+                        <select onchange="updateProDefenderField(${idx},'preset',this.value);" style="font-size:11px;padding:3px;">
+                            <option value="offside_line" ${d.preset === 'offside_line' ? 'selected' : ''}>Abseitslinie</option>
+                            <option value="man_mark" ${d.preset === 'man_mark' ? 'selected' : ''}>Manndeckung</option>
+                            <option value="dm_zone" ${d.preset === 'dm_zone' ? 'selected' : ''}>6er-Raum</option>
+                        </select>
+                        <input type="number" step="0.5" min="4.5" max="45" value="${d.goal_dist_m}" title="Tor-Abstand (m)" onchange="updateProDefenderField(${idx},'goal_dist_m',this.value);" style="font-size:11px;padding:3px;">
+                        <input type="number" step="0.5" min="-25" max="25" value="${d.lateral_m}" title="Seitlich (m)" onchange="updateProDefenderField(${idx},'lateral_m',this.value);" style="font-size:11px;padding:3px;">
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
+                        <select onchange="updateProDefenderField(${idx},'behavior',this.value);" style="font-size:11px;padding:3px;">
+                            <option value="passive" ${d.behavior === 'passive' ? 'selected' : ''}>Passiv / Raum</option>
+                            <option value="mark_tight" ${d.behavior === 'mark_tight' ? 'selected' : ''}>Eng am Gegenspieler</option>
+                            <option value="tackle" ${d.behavior === 'tackle' ? 'selected' : ''}>Grätsche ansetzen</option>
+                            <option value="block" ${d.behavior === 'block' ? 'selected' : ''}>Schussblock</option>
+                        </select>
+                        <select onchange="updateProDefenderField(${idx},'trigger_step',this.value);" title="Keypoint-Trigger" style="font-size:11px;padding:3px;">
+                            ${stepHtml}
+                        </select>
+                    </div>
+                    ${showTarget ? `<div style="display:flex;align-items:center;gap:6px;font-size:11px;"><span style="color:var(--text-dim);">Ziel-Angreifer:</span><select onchange="updateProDefenderField(${idx},'target_attacker',this.value);" style="flex:1;font-size:11px;padding:3px;">${attHtml}</select></div>` : ''}
+                </div>`;
+        }).join('');
+        _renderProDefenseCanvasMarkers();
+    };
+
+    function _renderProDefenseCanvasMarkers() {
+        const stage = document.getElementById('pitch_stage') || document.querySelector('.canvas-wrapper');
+        if (!stage) return;
+        stage.querySelectorAll('.pro-def-marker').forEach(el => el.remove());
+        if (window.proDefenseMode !== 'pro') return;
+        const rect = stage.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        window.proDefenseDirectives.forEach((d, idx) => {
+            const el = document.createElement('div');
+            el.className = 'pro-def-marker';
+            el.textContent = `D${idx + 1}`;
+            el.title = `Verteidiger #${idx + 1} ziehen (${d.goal_dist_m}m / ${d.lateral_m}m)`;
+            const pxX = Math.max(8, Math.min(92, 50 + (Number(d.lateral_m) || 0) * 1.6));
+            const pxY = Math.max(12, Math.min(90, 22 + (Number(d.goal_dist_m) || 9) * 1.8));
+            el.style.cssText = `position:absolute;left:${pxX}%;top:${pxY}%;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:#2563eb;color:#fff;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;border:2px solid #93c5fd;cursor:grab;z-index:45;user-select:none;box-shadow:0 2px 6px rgba(0,0,0,0.45);`;
+            el.onmousedown = function(ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const onMove = (mv) => {
+                    const r = stage.getBoundingClientRect();
+                    const rx = Math.max(0.05, Math.min(0.95, (mv.clientX - r.left) / r.width));
+                    const ry = Math.max(0.10, Math.min(0.92, (mv.clientY - r.top) / r.height));
+                    d.lateral_m = Number(((rx * 100 - 50) / 1.6).toFixed(1));
+                    d.goal_dist_m = Number(Math.max(4.5, Math.min(45, (ry * 100 - 22) / 1.8)).toFixed(1));
+                    el.style.left = `${(rx * 100).toFixed(1)}%`;
+                    el.style.top = `${(ry * 100).toFixed(1)}%`;
+                };
+                const onUp = () => {
+                    window.removeEventListener('mousemove', onMove);
+                    window.removeEventListener('mouseup', onUp);
+                    window.renderProDefensePanel();
+                    if (typeof updateJsonPreview === 'function') updateJsonPreview();
+                };
+                window.addEventListener('mousemove', onMove);
+                window.addEventListener('mouseup', onUp);
+            };
+            stage.appendChild(el);
+        });
+    }
+    </script>
 </body>
 </html>
 

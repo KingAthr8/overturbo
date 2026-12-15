@@ -2128,7 +2128,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
     f_type = (step.finish_type or "powershot").lower()
     f_foot = getattr(step, "finish_foot", None) or "right"
-    if direct_flank and direct_flank.get("finish_action"):
+    if is_direct_flank and direct_flank and direct_flank.get("finish_action"):
         f_action = direct_flank["finish_action"]
     elif f_type in ("lob", "lob_finish") or str(getattr(step, "step_type", "")).lower() == "lob_finish" or str(getattr(step, "finish_trajectory", "")).lower() == "lob":
         from pipeline.resolvers.open_play_primitives import resolve_lob_finish_action
@@ -2213,11 +2213,19 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         t_reb_target = float(rebound_direct["t_rebound"])
         t_start = round(max(state.entity_end_times.get(shooter, 0.0), t_reb_target - contact_sec), 3)
         is_zero_stick_rebound = True
-    elif getattr(state, "is_rebound_sequence", False) and rebound_info and f_type in ("tap_in", "tapin", "square_finish"):
+    elif getattr(state, "is_rebound_sequence", False) and rebound_info:
+        # Nachschuss-Synchronisation (Pfosten-/TW-Abpraller -> tap_in / volley / power / finesse):
+        # Zweite Abschluss-Action strikt auf t_rebound ausrichten, damit der Ball sichtbar
+        # gedrückt wird und kein vorzeitiges raise_arms/Jubeln vor dem Kontakt entsteht.
         t_reb_target = float(rebound_info["t_rebound"])
         earliest_ok = max(float(rebound_info.get("t_kick_1", 0.0)), state.entity_end_times.get(shooter, 0.0))
-        if t_reb_target - contact_sec >= earliest_ok - 0.02:
-            t_start = round(max(0.0, t_reb_target - contact_sec), 3)
+        desired_start = round(t_reb_target - contact_sec, 3)
+        if desired_start >= earliest_ok - 0.05:
+            t_start = round(max(0.0, desired_start), 3)
+            is_zero_stick_rebound = True
+        else:
+            # Läufer kommt knapp nach t_reb_target an -> sofort ab earliest_ok abschließen
+            t_start = round(earliest_ok, 3)
             is_zero_stick_rebound = True
 
     # Standalone-Fallback: Falls Scissor Kick ohne vorherige Flanke aufgerufen wird
@@ -4099,8 +4107,10 @@ def execute_play_sequence(
                 state.entity_views[k] = init_v
 
     finish_result = None
+    step_start_times: List[float] = []
 
     for i, step in enumerate(steps):
+        step_start_times.append(round(float(state.current_time), 3))
         imm_next = steps[i + 1] if i + 1 < len(steps) else None
         cur_act = resolve_actor_id(step.actor or state.ball_carrier, playbook, default_role="striker")
         next_actor_step = next(
@@ -4150,6 +4160,7 @@ def execute_play_sequence(
                 resolve_parry_coupled_shot(step, state, ctx, resolve_actor_id, parry_step=imm_next)
             elif step_is_rebound_initial:
                 res = resolve_initial_rebound_shot(step, state, ctx)
+                state.direct_flank_finish = None
                 state.first_gk_entity = res.get("gk_entity")
                 state.is_rebound_sequence = True
                 if res.get("is_post_hit") and res.get("t_post") is not None:
@@ -4639,6 +4650,7 @@ def execute_play_sequence(
             )
             if "metadata" not in tl:
                 tl["metadata"] = {}
+
             tl["metadata"]["t_parry"] = gk_parry_meta.get("t_parry")
         if not any(e.get("entity_id") == "player_gk" for e in tl["entities"]):
             tl["entities"].append(gk_ent_final)
@@ -4719,6 +4731,7 @@ def execute_play_sequence(
             }
             if "metadata" not in tl:
                 tl["metadata"] = {}
+
             if t_post_val is not None:
                 tl["metadata"]["t_post"] = t_post_val
             if t_deflect_val is not None:
@@ -4739,6 +4752,222 @@ def execute_play_sequence(
             "mode_timeline": state.mode_timeline
         }
         tl["props"].append(ball_prop)
+
+    tl.setdefault("metadata", {})["step_start_times"] = list(step_start_times)
+
+    # ── Pro-Abwehr-Regie (`defense_mode == "pro"` mit Keypoint-Triggern) ──────
+    _def_mode = str(getattr(playbook, "defense_mode", "auto") or "auto").strip().lower()
+    _def_dirs = getattr(playbook, "defense_directives", None) or []
+    if _def_mode == "pro" and isinstance(_def_dirs, list) and len(_def_dirs) > 0:
+        from pipeline.core.matchday_ssot import get_cached_club_players
+
+        _def_club = str(getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "") or "").strip().lower()
+        _home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+        _def_kit = (
+            str(getattr(playbook, "home_kit", "home") or "home")
+            if (_def_club and _home_c and _def_club == _home_c)
+            else str(getattr(playbook, "away_kit", "home") or "home")
+        )
+        _proj_root = Path(__file__).resolve().parents[3]
+        _cached_def_pool = get_cached_club_players(_def_club, project_root=_proj_root).get("field") or []
+        _used_def_pids = {str(e.get("player_id") or "").lower() for e in tl.get("entities", [])}
+
+        _gx_d = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+        _dir_d = 1.0 if _gx_d > 0 else -1.0
+        _t_goal_d = float((tl.get("goal_event") or {}).get("t_goal") or (total_duration * 0.5))
+
+        # Tiefste Angreifer-Distanz für `offside_line`-Preset ermitteln
+        _att_dists_d: List[float] = []
+        for _aid_d, _apos_d in state.entity_spawns.items():
+            if _aid_d == "gk":
+                continue
+            try:
+                _alx_d, _ = ctx.pitch.screen_to_logical(float(_apos_d[0]), float(_apos_d[1]))
+                _gd_d = abs(_gx_d - float(_alx_d))
+                if _gd_d >= 3.5:
+                    _att_dists_d.append(_gd_d)
+            except Exception:
+                pass
+        _deepest_att_d = min(_att_dists_d) if _att_dists_d else 12.0
+        _offside_d = max(4.5, round(_deepest_att_d - 1.2, 2))
+
+        for _d_idx, _d_cfg in enumerate(_def_dirs):
+            if not isinstance(_d_cfg, dict):
+                continue
+            # Cached Verteidiger-ID wählen
+            _req_pid = str(_d_cfg.get("player_id") or "").strip().lower()
+            if _req_pid and _req_pid in _cached_def_pool and _req_pid not in _used_def_pids:
+                _def_pid = _req_pid
+            else:
+                _avail = [p for p in _cached_def_pool if p not in _used_def_pids] or _cached_def_pool
+                _def_pid = _avail[_d_idx % len(_avail)] if _avail else f"pro_def_{_d_idx + 1}"
+            _used_def_pids.add(_def_pid)
+
+            _preset = str(_d_cfg.get("preset") or "offside_line").strip().lower()
+            _beh = str(_d_cfg.get("behavior") or "passive").strip().lower()
+            _tgt_att_key = str(_d_cfg.get("target_attacker") or shooter or "striker").strip().lower()
+            _trig_idx = int(_d_cfg.get("trigger_step") or 0)
+            if step_start_times:
+                _t_trig = float(step_start_times[max(0, min(_trig_idx, len(step_start_times) - 1))])
+            else:
+                _t_trig = 0.8
+
+            # Ziel-Angreifer-Position in Weltmetern ermitteln
+            _tgt_pos_scr = state.entity_positions.get(_tgt_att_key) or state.entity_spawns.get(_tgt_att_key)
+            if _tgt_pos_scr is None and shooter:
+                _tgt_pos_scr = state.entity_positions.get(shooter) or state.entity_spawns.get(shooter)
+            try:
+                if _tgt_pos_scr is not None:
+                    _tgt_lx, _tgt_ly = ctx.pitch.screen_to_logical(float(_tgt_pos_scr[0]), float(_tgt_pos_scr[1]))
+                else:
+                    _tgt_lx, _tgt_ly = (_gx_d - _deepest_att_d * _dir_d, 0.0)
+            except Exception:
+                _tgt_lx, _tgt_ly = (_gx_d - _deepest_att_d * _dir_d, 0.0)
+
+            # Startposition auflösen (explizite start_pos > Preset)
+            _sp_raw = _d_cfg.get("start_pos")
+            if isinstance(_sp_raw, dict) and "goal_dist_m" in _sp_raw:
+                _gd_s = max(4.2, min(48.0, float(_sp_raw.get("goal_dist_m", _offside_d))))
+                _lat_s = max(-28.0, min(28.0, float(_sp_raw.get("lateral_m", 0.0))))
+                _dlx = round(_gx_d - _gd_s * _dir_d, 2)
+                _dly = round(_lat_s * (1.0 if _gx_d < 0 else -1.0), 2)
+            elif isinstance(_sp_raw, (list, tuple)) and len(_sp_raw) >= 2:
+                _dlx, _dly = float(_sp_raw[0]), float(_sp_raw[1])
+            elif _preset == "man_mark":
+                _dlx = round(_tgt_lx + 1.45 * _dir_d, 2)
+                _dly = round(_tgt_ly + (1.45 if (_d_idx % 2 == 0) else -1.45), 2)
+            elif _preset == "dm_zone":
+                _dm_d = max(18.0, _deepest_att_d + 5.0)
+                _dlx = round(_gx_d - _dm_d * _dir_d, 2)
+                _dly = round((-2.5 + 2.5 * _d_idx), 2)
+            else:
+                # offside_line
+                _dlx = round(_gx_d - _offside_d * _dir_d, 2)
+                _dly = round((-4.0 + 3.2 * _d_idx), 2)
+
+            _dsx, _dsy = ctx.pitch.logical_to_screen(_dlx, _dly)
+            _d_scale = get_player_scale(_dsy, ctx.bg_ctx)
+            _d_view_idle = "CAM_front" if ctx.is_front else ("CAM_side_left" if _gx_d > 0 else "CAM_side_right")
+
+            # Zielpunkt & Aktion nach Verhalten + Keypoint-Trigger bauen
+            _d_acts: List[Dict[str, Any]] = []
+            _cur_t_d = 0.0
+
+            if _beh in ("mark_tight", "eng_am_gegner", "tackle", "graetsche", "block", "schussblock"):
+                # Zielpunkt 1.55 m vom Ziel-Angreifer (Anti-Overlap >= 1.4 m!)
+                _vx_m = float(_tgt_lx) - _dlx
+                _vy_m = float(_tgt_ly) - _dly
+                _vlen_m = math.hypot(_vx_m, _vy_m)
+                _stop_gap = 1.55
+                if _vlen_m > _stop_gap + 0.15:
+                    _end_lx = round(_dlx + (_vx_m / _vlen_m) * (_vlen_m - _stop_gap), 2)
+                    _end_ly = round(_dly + (_vy_m / _vlen_m) * (_vlen_m - _stop_gap), 2)
+                else:
+                    _end_lx, _end_ly = _dlx, _dly
+                _esx, _esy = ctx.pitch.logical_to_screen(_end_lx, _end_ly)
+                _dx_scr = round(float(_esx) - float(_dsx), 2)
+                _dy_scr = round(float(_esy) - float(_dsy), 2)
+                _run_view = resolve_actor_view_from_vectors((float(_dsx), float(_dsy)), (float(_esx), float(_esy)), camera_view=view_id_str, fallback_view=_d_view_idle) or _d_view_idle
+
+                _act_trigger_t = round(max(0.15, _t_trig), 3)
+                _run_dur_d = round(min(1.2, max(0.35, _act_trigger_t)), 3)
+                _pre_idle = round(max(0.0, _act_trigger_t - _run_dur_d), 3)
+                if _pre_idle >= 0.08:
+                    _d_acts.append({
+                        "action_id": "idle",
+                        "duration_sec": _pre_idle,
+                        "view": _d_view_idle,
+                        "loop_allowed": True,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _pre_idle, "x": 0.0, "y": 0.0}],
+                    })
+                    _cur_t_d += _pre_idle
+
+                if math.hypot(_dx_scr, _dy_scr) > 6.0:
+                    _d_acts.append({
+                        "action_id": "fast_run",
+                        "duration_sec": _run_dur_d,
+                        "view": _run_view,
+                        "loop_allowed": True,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _run_dur_d, "x": _dx_scr, "y": _dy_scr}],
+                    })
+                    _cur_t_d += _run_dur_d
+
+                if _beh in ("tackle", "graetsche"):
+                    _tackle_dur = get_action_duration("slide_tackle", 1.1)
+                    _d_acts.append({
+                        "action_id": "slide_tackle",
+                        "duration_sec": _tackle_dur,
+                        "view": _run_view,
+                        "loop_allowed": False,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _tackle_dur, "x": round(_dx_scr * 0.15, 2), "y": round(_dy_scr * 0.15, 2)}],
+                    })
+                    _cur_t_d += _tackle_dur
+                elif _beh in ("block", "schussblock"):
+                    _blk_dur = get_action_duration("jump_block", 1.0)
+                    _d_acts.append({
+                        "action_id": "jump_block",
+                        "duration_sec": _blk_dur,
+                        "view": _d_view_idle,
+                        "loop_allowed": False,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _blk_dur, "x": 0.0, "y": 0.0}],
+                    })
+                    _cur_t_d += _blk_dur
+                else:
+                    # mark_tight -> jockey_defend
+                    _jock_dur = round(max(0.6, min(1.8, _t_goal_d - _cur_t_d)), 3)
+                    _d_acts.append({
+                        "action_id": "jockey_defend",
+                        "duration_sec": _jock_dur,
+                        "view": _d_view_idle,
+                        "loop_allowed": True,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _jock_dur, "x": 0.0, "y": 0.0}],
+                    })
+                    _cur_t_d += _jock_dur
+            else:
+                # passive / Raumdeckung
+                _hold_d = round(max(0.4, min(total_duration * 0.5, _t_trig + 0.5)), 3)
+                _d_acts.append({
+                    "action_id": "idle",
+                    "duration_sec": _hold_d,
+                    "view": _d_view_idle,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _hold_d, "x": 0.0, "y": 0.0}],
+                })
+                _cur_t_d += _hold_d
+
+            _rem_d = round(total_duration - _cur_t_d, 3)
+            if _rem_d > 0.05:
+                _end_act = "disappointed" if is_goal else "idle"
+                _d_acts.append({
+                    "action_id": _end_act,
+                    "duration_sec": _rem_d,
+                    "view": _d_view_idle,
+                    "loop_allowed": (_end_act == "idle"),
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _rem_d, "x": 0.0, "y": 0.0}],
+                })
+
+            tl["entities"].append({
+                "entity_id": f"player_pro_def_{_d_idx + 1}",
+                "entity_type": "player",
+                "role": "pro_defender",
+                "player_id": _def_pid,
+                "club_id": _def_club,
+                "kit_id": _def_kit,
+                "view": _d_view_idle,
+                "spawn_offset": {"x": round(float(_dsx), 2), "y": round(float(_dsy), 2)},
+                "scale_mul": round(float(_d_scale), 4),
+                "z_index": round(2000.0 + float(_dsy) * 0.5, 2),
+                "use_projection_scale": True,
+                "defense_directive": {
+                    "preset": _preset,
+                    "behavior": _beh,
+                    "trigger_step": _trig_idx,
+                    "trigger_t": round(float(_t_trig), 3),
+                    "target_attacker": _tgt_att_key,
+                },
+                "actions": _d_acts,
+            })
+        tl.setdefault("metadata", {})["defense_mode"] = "pro"
 
     # Kamera-Regie (Dynamisches 9:16 Framing)
     is_side_view = ("side" in str(view_id_str).lower())

@@ -720,6 +720,16 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             lp_y, rp_y, goal_x_log = 3.66, -3.66, -52.5
 
         near_post_y = lp_y if y0 >= 0.0 else rp_y
+        # Bei zentralen Freistößen (|y0| < 2.2 m) oder flachen Schüssen ins Torwarteck:
+        # Mauer seitlich auf den GEGENÜBERLIEGENDEN Pfosten versetzen, damit der Ball ins
+        # Torwarteck niemals mitten durch die Körper der Mauer fliegt (#31).
+        _tgt_l = str(getattr(playbook, "target", "") or "").lower()
+        _is_low_or_central = (abs(y0) < 2.2) or ("down" in _tgt_l) or ("middle" in _tgt_l)
+        if _is_low_or_central:
+            if "left" in _tgt_l:
+                near_post_y = rp_y
+            elif "right" in _tgt_l:
+                near_post_y = lp_y
 
         dx = goal_x_log - x0
         dy = near_post_y - y0
@@ -739,7 +749,10 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             in_x, in_y = -in_x, -in_y
 
         wall_spacing_m = float(_fk_wall.get("spacing_m", 0.88))
-        inward_shift_m = ((max(1, num_wall) - 1) * 0.5 - 0.85) * wall_spacing_m
+        # Bei zentralem/flachem Schuss die Mauer bewusst etwas weiter seitlich am kurzen Pfosten halten,
+        # sodass der Schusskorridor ins Torwarteck frei bleibt.
+        inward_bias = 1.25 if _is_low_or_central else 0.85
+        inward_shift_m = ((max(1, num_wall) - 1) * 0.5 - inward_bias) * wall_spacing_m
         wx_center_m = p915_x + inward_shift_m * in_x
         wy_center_m = p915_y + inward_shift_m * in_y
 

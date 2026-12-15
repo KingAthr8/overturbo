@@ -356,6 +356,18 @@ def build_unified_ambient_world_plan(
     ball_dist = abs(goal_x - float(shot_l[0]))
     ball_ly = float(shot_l[1])
 
+    # Automatische Abseits-Linie (Default für alle Modi):
+    # Die Tiefenposition der Abwehrreihe liegt immer mindestens 1.2 m näher am eigenen Tor
+    # als der tiefste Angreifer (`goal_dist_def <= min_att_goal_dist - 1.2`).
+    att_goal_dists = [ball_dist] + [
+        abs(goal_x - float(pt[0]))
+        for pt in hero_pts
+        if abs(goal_x - float(pt[0])) >= 3.5
+    ]
+    deepest_att_dist = min(att_goal_dists) if att_goal_dists else ball_dist
+    offside_def_line_dist = max(4.5, round(deepest_att_dist - 1.2, 2))
+    op_min_def_gd = max(4.2, round(offside_def_line_dist - 0.3, 2))
+
     # Welt-Slots deterministisch nach Spielsituation aufbauen
     raw_slots: List[Dict[str, Any]] = []
 
@@ -377,14 +389,14 @@ def build_unified_ambient_world_plan(
         # Die 2 ballnächsten Verteidiger stehen ~3.8-5.5 m vor/seitlich des Schützen und verzögern
         # aktiv im `jockey_defend` mit Blick zum Ball/Schützen; nur der 3. ballferne Verteidiger
         # sprintet im `fast_run` zur Absicherung nach hinten mit!
-        jock_base = max(17.2, min(25.5, ball_dist - 2.3))
+        jock_base = max(4.5, min(25.5, offside_def_line_dist))
         def_specs = [
             ("counter_def_jockey_r", jock_base, ball_ly - 3.6, 5.2, 0.8, "jockey_defend"),
-            ("counter_def_jockey_l", max(17.4, jock_base + 0.8), ball_ly + 4.1, 5.4, -0.9, "jockey_defend"),
+            ("counter_def_jockey_l", max(4.5, jock_base + 0.6), ball_ly + 4.1, 5.4, -0.9, "jockey_defend"),
         ]
         if density == "full":
             def_specs.append(
-                ("counter_def_cover_far", max(18.0, ball_dist + 0.6), -ball_ly * 0.5 + (6.8 if ball_ly <= 0 else -6.8), 8.6, 0.6, "fast_run")
+                ("counter_def_cover_far", max(4.8, jock_base + 1.2), -ball_ly * 0.5 + (6.8 if ball_ly <= 0 else -6.8), 8.6, 0.6, "fast_run")
             )
         for sid, d_goal, ly, d_toward_goal, dy_m, mode in def_specs:
             lx = round(goal_x - d_goal * direction, 2)
@@ -394,6 +406,7 @@ def build_unified_ambient_world_plan(
                 "lx": lx,
                 "ly": round(max(-24.0, min(24.0, ly)), 2),
                 "move_mode": mode,
+                "min_goal_dist_m": op_min_def_gd,
                 "shift_m": (d_toward_goal * direction, dy_m),
             })
 
@@ -417,37 +430,37 @@ def build_unified_ambient_world_plan(
             })
 
     elif playbook_type == "open_play":
-        # ── REGULÄRES OPEN PLAY: Taktische Kette um Schusskorridor & Strafraumzentrum ──
-        # Nie passiv auf der 5m-Linie parken, aber eng genug am Ball/Schützen, sodass
-        # nahe Verteidiger in side_view UND 9:16-goal_review konsistent sichtbar mitlaufen.
-        def_line_dist = max(11.5, min(16.5, ball_dist + 4.2))
+        # ── REGULÄRES OPEN PLAY: Abwehrkette strikt auf automatischer Abseitslinie ──
+        # Tiefste Verteidiger stehen immer <= deepest_att_dist - 1.2 m (näher am eigenen Tor),
+        # damit Angreifer am 5er/11er nie im Abseits stehen und Verteidiger im 9:16-Replay mitlaufen.
+        def_line_dist = min(15.5, offside_def_line_dist)
         lat_center = max(-6.5, min(6.5, ball_ly * 0.70))
 
-        # Kameranahe Seite in side_view (+Y) hinter ball_dist halten, damit kein Verteidiger
-        # vor dem Schützen (Schussbein / Ball) durchläuft!
-        near_cam_d_start = max(def_line_dist + 3.0, ball_dist + 8.0)
+        # Kameranahe Seite in side_view (+Y) leicht gestaffelt hinter der Kette halten,
+        # damit kein Verteidiger direkt durch das Schussbein des Schützen läuft.
+        near_cam_d_start = max(def_line_dist + 1.8, min(ball_dist + 3.5, def_line_dist + 4.2))
         near_cam_d_run = 2.4
 
         if density == "full":
             def_specs = [
-                ("op_def_left", def_line_dist + 0.8, lat_center - 5.2, 6.2, -0.3),
-                ("op_def_cb_l", max(10.8, def_line_dist - 0.6), ball_ly - 2.8, 5.4, 0.0),
-                ("op_def_cb_r", near_cam_d_start, ball_ly + 2.8, near_cam_d_run, 0.2),
+                ("op_def_left", def_line_dist + 0.4, lat_center - 5.2, 4.2, -0.3),
+                ("op_def_cb_l", def_line_dist, ball_ly - 2.8, 3.8, 0.0),
+                ("op_def_cb_r", max(def_line_dist + 0.3, min(near_cam_d_start, deepest_att_dist - 1.2)), ball_ly + 3.2, near_cam_d_run, 0.2),
                 ("op_def_right", near_cam_d_start + 0.8, lat_center + 6.2, near_cam_d_run, -0.4),
-                ("op_def_dm", def_line_dist + 3.8, ball_ly - 2.6, 5.8, -0.4),
+                ("op_def_dm", max(def_line_dist + 3.5, ball_dist + 2.4), ball_ly - 2.6, 4.8, -0.4),
             ]
             att_specs = [
-                ("op_att_far_post", max(def_line_dist + 1.4, ball_dist + 2.2), lat_center + (-5.8 if ball_ly >= 0 else 5.8), 4.0, 0.6),
-                ("op_att_edge_six", max(def_line_dist + 4.2, ball_dist + 4.6), ball_ly + (3.8 if ball_ly < 0 else -3.8), 3.8, 0.4),
+                ("op_att_far_post", max(def_line_dist + 2.2, ball_dist + 1.6), lat_center + (-5.8 if ball_ly >= 0 else 5.8), 3.6, 0.6),
+                ("op_att_edge_six", max(def_line_dist + 4.4, ball_dist + 3.8), ball_ly + (3.8 if ball_ly < 0 else -3.8), 3.4, 0.4),
             ]
         else:
             def_specs = [
-                ("op_def_cb_l", max(10.8, def_line_dist - 0.5), ball_ly - 2.8, 5.4, 0.0),
-                ("op_def_cb_r", near_cam_d_start, ball_ly + 2.8, near_cam_d_run, 0.2),
+                ("op_def_cb_l", def_line_dist, ball_ly - 2.8, 3.8, 0.0),
+                ("op_def_cb_r", max(def_line_dist + 0.3, min(near_cam_d_start, deepest_att_dist - 1.2)), ball_ly + 3.2, near_cam_d_run, 0.2),
             ]
             att_specs = [
-                ("op_att_far_post", max(def_line_dist + 1.4, ball_dist + 2.2), lat_center + (-5.6 if ball_ly >= 0 else 5.6), 4.0, 0.6),
-                ("op_att_edge_six", max(def_line_dist + 4.0, ball_dist + 4.4), ball_ly - 3.4, 3.6, -0.4),
+                ("op_att_far_post", max(def_line_dist + 2.2, ball_dist + 1.6), lat_center + (-5.6 if ball_ly >= 0 else 5.6), 3.6, 0.6),
+                ("op_att_edge_six", max(def_line_dist + 4.2, ball_dist + 3.6), ball_ly - 3.4, 3.2, -0.4),
             ]
 
         for sid, d_goal, ly, d_toward_goal, dy_m in def_specs:
@@ -458,6 +471,7 @@ def build_unified_ambient_world_plan(
                 "lx": lx,
                 "ly": round(max(-24.0, min(24.0, ly)), 2),
                 "move_mode": "tactical_shift",
+                "min_goal_dist_m": op_min_def_gd,
                 "shift_m": (d_toward_goal * direction, dy_m),
             })
         for sid, d_goal, ly, d_toward_goal, dy_m in att_specs:
@@ -569,8 +583,42 @@ def build_unified_ambient_world_plan(
         sl_out["ly"] = safe_ly
         resolved_slots.append(sl_out)
 
-    # Onside-Absicherung für Angreifer im Open Play (in Welt-Metern -> view-invariant!)
+    # Abseits- & Onside-Absicherung im Open Play (in Welt-Metern -> view-invariant!):
+    # 1. Mindestens die tiefste Abwehrreihe muss <= offside_def_line_dist (deepest_att_dist - 1.2 m) stehen.
+    # 2. Kein Ambient-Angreifer darf vor der tiefsten Abwehrlinie / Balltiefe im Abseits stehen.
     if playbook_type == "open_play" and resolved_slots:
+        def_indices = [i for i, s in enumerate(resolved_slots) if s["role"] == "defender"]
+        if def_indices:
+            cur_deepest_def = min(abs(goal_x - resolved_slots[i]["lx"]) for i in def_indices)
+            if cur_deepest_def > offside_def_line_dist + 0.05:
+                # Tiefsten Verteidiger auf die automatische Abseitslinie zurückziehen
+                anchor_idx = min(def_indices, key=lambda i: abs(goal_x - resolved_slots[i]["lx"]))
+                anchor_slot = resolved_slots[anchor_idx]
+                other_occ = list(hero_pts) + [
+                    (o["lx"], o["ly"]) for j, o in enumerate(resolved_slots) if j != anchor_idx
+                ]
+                cand_lx = round(goal_x - offside_def_line_dist * direction, 2)
+                # Seitlich leicht aus dem direkten Schusskorridor herausrücken, Tiefe strikt <= offside_def_line_dist
+                cand_ly = anchor_slot["ly"]
+                if abs(cand_ly - ball_ly) < 2.2:
+                    cand_ly = round(ball_ly + (-3.2 if ball_ly >= 0 else 3.2), 2)
+                new_lx, new_ly = enforce_world_anti_clumping(
+                    lx=cand_lx,
+                    ly=cand_ly,
+                    occupied_world=other_occ,
+                    corridors_world=world_corridors,
+                    goal_x=goal_x,
+                    direction=direction,
+                    min_player_dist_m=1.55,
+                    min_corridor_dist_m=1.5,
+                    extra_validator=lambda px, py: abs(goal_x - px) <= offside_def_line_dist + 0.05,
+                    min_goal_dist_m=op_min_def_gd,
+                )
+                if abs(goal_x - new_lx) > offside_def_line_dist + 0.05:
+                    new_lx = cand_lx
+                anchor_slot["lx"] = round(new_lx, 2)
+                anchor_slot["ly"] = round(new_ly, 2)
+
         def_dists = [abs(goal_x - s["lx"]) for s in resolved_slots if s["role"] == "defender"]
         deepest_def = min(def_dists) if def_dists else ball_dist
         min_atk_dist = max(6.2, min(deepest_def, ball_dist) + 0.8)
@@ -600,10 +648,135 @@ def build_unified_ambient_world_plan(
         "ref_ball_l": ref_ball_l,
         "shot_l": shot_l,
         "rebound_l": rebound_l,
+        "defensive_line_dist_m": offside_def_line_dist,
+        "deepest_att_dist_m": round(deepest_att_dist, 2),
         "world_corridors": world_corridors,
         "hero_pts": hero_pts,
         "slots": resolved_slots,
     }
+
+
+def enforce_all_players_min_separation(
+    entities: List[Dict[str, Any]],
+    pitch: Any,
+    min_dist_m: float = 1.45,
+    protected_eids: Optional[set] = None,
+) -> int:
+    """
+    Erzwingt einen harten Welt-Mindestabstand (`>= 1.4 m`, Default `1.45 m`) zwischen
+    ALLEN Feldspielern einer Timeline (sowohl aktive Playbook-Akteure wie `#15/#35` in `#37`
+    als auch Ambient-Spieler). Torwart und Freistoß-Mauer bleiben unberührt.
+    """
+    if not entities or not hasattr(pitch, "screen_to_logical") or not hasattr(pitch, "logical_to_screen"):
+        return 0
+    prot = {str(x) for x in (protected_eids or set())}
+    prot.add("player_gk")
+
+    def _is_eligible(ent: Dict[str, Any]) -> bool:
+        if ent.get("entity_type") != "player":
+            return False
+        eid = str(ent.get("entity_id") or "")
+        if eid == "player_gk" or eid.startswith("player_wall_"):
+            return False
+        sp = ent.get("spawn_offset")
+        return isinstance(sp, dict) and "x" in sp and "y" in sp
+
+    candidates = [e for e in entities if _is_eligible(e)]
+    if len(candidates) < 2:
+        return 0
+
+    def _entity_screen_at_key_times(ent: Dict[str, Any]) -> Tuple[Tuple[float, float], Tuple[float, float]]:
+        sp = ent["spawn_offset"]
+        bx, by = float(sp["x"]), float(sp["y"])
+        cx, cy = bx, by
+        for act in ent.get("actions") or []:
+            aid = str(act.get("action_id") or "").lower()
+            if aid.startswith("turn_to_run") or aid in ("raise_arms", "celebrate", "silly_jump_celebrate", "disappointed"):
+                break
+            routes = act.get("routes") or []
+            if routes:
+                cx += float(routes[-1].get("x", 0.0) or 0.0)
+                cy += float(routes[-1].get("y", 0.0) or 0.0)
+        return (bx, by), (cx, cy)
+
+    # Track both spawn world pos and pre-celebration/shot-contact world pos
+    spawn_world: List[Tuple[float, float]] = []
+    contact_world: List[Tuple[float, float]] = []
+    for e in candidates:
+        (sx0, sy0), (sx1, sy1) = _entity_screen_at_key_times(e)
+        try:
+            lx0, ly0 = pitch.screen_to_logical(sx0, sy0)
+            lx1, ly1 = pitch.screen_to_logical(sx1, sy1)
+            spawn_world.append((float(lx0), float(ly0)))
+            contact_world.append((float(lx1), float(ly1)))
+        except Exception:
+            spawn_world.append((0.0, 0.0))
+            contact_world.append((0.0, 0.0))
+
+    adjusted = 0
+    for _pass in range(4):
+        moved_any = False
+        for i in range(len(candidates)):
+            for j in range(i + 1, len(candidates)):
+                d_spawn = math.hypot(spawn_world[j][0] - spawn_world[i][0], spawn_world[j][1] - spawn_world[i][1])
+                d_contact = math.hypot(contact_world[j][0] - contact_world[i][0], contact_world[j][1] - contact_world[i][1])
+                if d_spawn >= min_dist_m and d_contact >= min_dist_m:
+                    continue
+                e1_prot = str(candidates[i].get("entity_id") or "") in prot
+                e2_prot = str(candidates[j].get("entity_id") or "") in prot
+                if e1_prot and e2_prot:
+                    continue
+
+                if d_contact < d_spawn:
+                    lx1, ly1 = contact_world[i]
+                    lx2, ly2 = contact_world[j]
+                    dist = d_contact
+                else:
+                    lx1, ly1 = spawn_world[i]
+                    lx2, ly2 = spawn_world[j]
+                    dist = d_spawn
+
+                if dist < 1e-3:
+                    ux, uy = 0.0, 1.0
+                else:
+                    ux, uy = (lx2 - lx1) / dist, (ly2 - ly1) / dist
+                need = (min_dist_m + 0.15) - dist
+
+                def _shift_candidate(idx_m: int, dlx: float, dly: float) -> None:
+                    nonlocal adjusted
+                    nlx0 = max(-50.5, min(50.5, spawn_world[idx_m][0] + dlx))
+                    nly0 = max(-31.5, min(31.5, spawn_world[idx_m][1] + dly))
+                    nlx1 = max(-50.5, min(50.5, contact_world[idx_m][0] + dlx))
+                    nly1 = max(-31.5, min(31.5, contact_world[idx_m][1] + dly))
+                    spawn_world[idx_m] = (nlx0, nly0)
+                    contact_world[idx_m] = (nlx1, nly1)
+                    try:
+                        nsx, nsy = pitch.logical_to_screen(nlx0, nly0)
+                        candidates[idx_m]["spawn_offset"]["x"] = round(float(nsx), 2)
+                        candidates[idx_m]["spawn_offset"]["y"] = round(float(nsy), 2)
+                        adjusted += 1
+                    except Exception:
+                        pass
+
+                if e1_prot:
+                    _shift_candidate(j, ux * need, uy * need)
+                elif e2_prot:
+                    _shift_candidate(i, -ux * need, -uy * need)
+                else:
+                    e2_amb = "ambient" in str(candidates[j].get("entity_id") or "")
+                    e1_amb = "ambient" in str(candidates[i].get("entity_id") or "")
+                    if e2_amb and not e1_amb:
+                        _shift_candidate(j, ux * need, uy * need)
+                    elif e1_amb and not e2_amb:
+                        _shift_candidate(i, -ux * need, -uy * need)
+                    else:
+                        half = need * 0.55
+                        _shift_candidate(i, -ux * half, -uy * half)
+                        _shift_candidate(j, ux * half, uy * half)
+                moved_any = True
+        if not moved_any:
+            break
+    return adjusted
 
 
 # ==============================================================================
