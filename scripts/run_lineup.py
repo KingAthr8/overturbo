@@ -123,11 +123,11 @@ async def run_lineup_live(
     import api.main as api_main
     from pipeline.core.audio_director import apply_3act_master_audio, build_lineup_master_audio_plan, resolve_ffmpeg_and_ffprobe
     from pipeline.core.commentary_director import build_lineup_commentary_script, build_lineup_commentary_track
-    from pipeline.core.pitch import Pitch
-    from pipeline.resolvers.lineup_timeline import build_lineup_timeline
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
     paths_cfg = api_main.load_paths_config(api_main.PATHS_JSON, face_mode=face_mode)
     ffmpeg_exe, ffprobe_exe = resolve_ffmpeg_and_ffprobe(paths_cfg)
+    videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", root / "matchday")))
 
     scripts = []
     squads = {}
@@ -147,40 +147,61 @@ async def run_lineup_live(
     away_cid = clubs[1][0] if len(clubs) > 1 else clubs[0][0]
     home_sq = squads[home_cid]
     away_sq = squads[away_cid]
+    match_folder = f"{home_cid}_{away_cid}"
 
     view_clips: List[Path] = []
     for idx, (cid, is_home) in enumerate(clubs):
         tim = ctrack["timings"][idx] if idx < len(ctrack.get("timings", [])) else {"view1_sec": 6.0, "view2_sec": 6.0}
-        for v_idx, (view_id, dur_key) in enumerate((("front_view", "view1_sec"), ("side_view", "view2_sec")), start=1):
+        for v_idx, view_id in enumerate(("front_view", "side_view"), start=1):
+            out_name = f"lineup_{cid}_v{v_idx}"
             pb_dict = {
                 "playbook_type": "lineup",
-                "out_name": f"lineup_{cid}_v{v_idx}",
+                "match_folder": match_folder,
+                "out_name": out_name,
                 "view": f"{view_id}:{'home' if is_home else 'away'}",
+                "goal_side": "home" if is_home else "away",
+                "is_away_goal": not is_home,
                 "home_team": home_cid,
                 "away_team": away_cid,
+                "view_durations": tim,
                 "cast": {
                     "home_team": {"gk": home_sq["gk"], "players": home_sq["defense"] + home_sq["midfield"] + home_sq["attack"], "formation": home_sq["formation"]},
                     "away_team": {"gk": away_sq["gk"], "players": away_sq["defense"] + away_sq["midfield"] + away_sq["attack"], "formation": away_sq["formation"]},
                 },
             }
-            from pipeline.playbook_models import LineupPlaybook
-            pb_obj = LineupPlaybook.model_validate(pb_dict)
-            pitch = Pitch(view_id=view_id)
-            tl = build_lineup_timeline(pb_obj, pitch, view_id, {}, view_durations=tim)
+            tl = generate_timeline_from_playbook(pb_dict)
+            tl.setdefault("render", {})["match_folder"] = match_folder
+            tl["render"]["out_name"] = out_name
             jid = f"lineup_{cid}_v{v_idx}"
             await api_main.run_build_pipeline(tl, jid, pb_type="lineup", face_mode=face_mode)
-            v_mp4 = root / "matchday" / f"{home_cid}_{away_cid}" / f"lineup_{cid}_v{v_idx}.mp4"
+
+            v_mp4 = videos_out_dir / match_folder / f"{out_name}.mp4"
             if not v_mp4.is_file():
-                hits = list((root / "matchday").rglob(f"lineup_{cid}_v{v_idx}.mp4"))
-                v_mp4 = hits[0]
+                alt = videos_out_dir / f"{out_name}.mp4"
+                if alt.is_file():
+                    v_mp4 = alt
+                else:
+                    hits = list(videos_out_dir.rglob(f"{out_name}.mp4"))
+                    if not hits:
+                        raise FileNotFoundError(f"Lineup View-Clip nicht gefunden: {v_mp4}")
+                    v_mp4 = hits[0]
             view_clips.append(v_mp4)
 
     # Video-only concat -> Master 3-Bus Audio Mux
     vid_only = out_mp4.with_suffix(".video_only.mp4")
-    concat_txt = out_mp4.with_suffix(".concat.txt")
-    concat_txt.write_text("\n".join(f"file '{p.as_posix()}'" for p in view_clips), encoding="utf-8")
-    subprocess.run([ffmpeg_exe, "-nostdin", "-y", "-f", "concat", "-safe", "0", "-i", str(concat_txt), "-c", "copy", str(vid_only)], check=True)
-    concat_txt.unlink(missing_ok=True)
+    if len(view_clips) == 1:
+        shutil.copy2(view_clips[0], vid_only)
+    else:
+        c_cmd = [ffmpeg_exe, "-nostdin", "-y"]
+        fparts: List[str] = []
+        v_ins: List[str] = []
+        for i, vp in enumerate(view_clips):
+            c_cmd += ["-i", str(vp)]
+            fparts.append(f"[{i}:v]fps=30,setsar=1[v{i}]")
+            v_ins.append(f"[v{i}]")
+        fparts.append(f"{''.join(v_ins)}concat=n={len(view_clips)}:v=1:a=0[vout]")
+        c_cmd += ["-filter_complex", ";".join(fparts), "-map", "[vout]", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p", str(vid_only)]
+        subprocess.run(c_cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
     tot_dur = float(ctrack.get("total_dur") or 12.0)
     plan = build_lineup_master_audio_plan(
@@ -189,8 +210,12 @@ async def run_lineup_live(
         commentary_wav=ctrack.get("commentary_wav"),
         project_root=root,
     )
-    apply_3act_master_audio(ffmpeg_exe, str(vid_only), str(out_mp4), plan)
+    mux_proc = apply_3act_master_audio(ffmpeg_exe, str(vid_only), str(out_mp4), plan)
     vid_only.unlink(missing_ok=True)
+    vo_wav.unlink(missing_ok=True)
+    if mux_proc.returncode != 0:
+        err_tail = (mux_proc.stderr or b"").decode("utf-8", errors="replace")[-600:]
+        raise RuntimeError(f"Lineup Audio-Mux fehlgeschlagen (rc={mux_proc.returncode}): {err_tail}")
     return {"out_mp4": str(out_mp4), "total_dur": tot_dur, "view_switches": ctrack.get("view_switches")}
 
 

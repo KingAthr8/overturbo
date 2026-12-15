@@ -97,3 +97,71 @@ def test_run_lineup_dry_run_1_and_2_clubs():
     assert len(s2["clubs"]) == 2
     assert len(s2["view_switches"]) == 3
     assert "Grönbäk" in s2["clubs"][1]["beats"]["attack"]
+
+
+def test_run_lineup_live_with_real_pitch_and_timeline(tmp_path, monkeypatch):
+    import asyncio
+    import subprocess
+    from types import SimpleNamespace
+    import api.main as api_main
+    from pipeline.core import audio_director as ad
+    from pipeline.core import commentary_director as cd
+
+    videos_dir = tmp_path / "videos"
+    orig_load_paths = api_main.load_paths_config
+
+    def _fake_load_paths(path, face_mode="stylized"):
+        cfg = orig_load_paths(path, face_mode=face_mode)
+        cfg["videos_output_dir"] = str(videos_dir)
+        return cfg
+
+    monkeypatch.setattr(api_main, "load_paths_config", _fake_load_paths)
+
+    def _fake_ctrack(scripts, out_wav, **kwargs):
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        out_wav.write_bytes(b"RIFF_VO")
+        return {
+            "commentary_wav": out_wav,
+            "timings": [{"view1_sec": 5.5, "view2_sec": 5.0}],
+            "total_dur": 10.5,
+            "view_switches": [5.5],
+        }
+
+    monkeypatch.setattr(cd, "build_lineup_commentary_track", _fake_ctrack)
+
+    seen_timelines = []
+
+    async def _fake_build(tl, jid, pb_type="lineup", face_mode="stylized"):
+        seen_timelines.append(tl)
+        out_file = videos_dir / tl["render"]["match_folder"] / f"{tl['render']['out_name']}.mp4"
+        out_file.parent.mkdir(parents=True, exist_ok=True)
+        out_file.write_bytes(b"FAKE_VIEW_MP4")
+
+    monkeypatch.setattr(api_main, "run_build_pipeline", _fake_build)
+
+    def _fake_subproc(cmd, **kwargs):
+        Path(cmd[-1]).write_bytes(b"FAKE_CONCAT_MP4")
+        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+
+    monkeypatch.setattr(subprocess, "run", _fake_subproc)
+
+    def _fake_apply_audio(ffmpeg_exe, vid_in, out_mp4, plan):
+        Path(out_mp4).write_bytes(b"FAKE_FINAL_MP4")
+        return SimpleNamespace(returncode=0, stderr=b"")
+
+    monkeypatch.setattr(ad, "apply_3act_master_audio", _fake_apply_audio)
+
+    out_mp4 = tmp_path / "lineup_werder.mp4"
+    res = asyncio.run(
+        run_lineup.run_lineup_live(
+            [("werder_bremen", True)],
+            out_mp4=out_mp4,
+            root=ROOT,
+            tts_provider="none",
+        )
+    )
+    assert out_mp4.is_file()
+    assert res["total_dur"] == 10.5
+    assert len(seen_timelines) == 2
+    for tl in seen_timelines:
+        assert len(tl.get("entities", [])) >= 11

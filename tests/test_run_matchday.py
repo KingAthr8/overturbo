@@ -25,6 +25,8 @@ def test_lower_third_uniform_surname_umlauts_and_override():
     assert resolve_player_display("aebischer", "union_berlin", ROOT)[0] == "AEBISCHER"
     assert resolve_player_display("guirassy", "borussia_dortmund", ROOT)[0] == "GUIRASSY"
     assert resolve_player_display("fellhauer", "fc_augsburg", ROOT)[0] == "FELLHAUER"
+    assert resolve_player_display("aouchiche", "schalke_04", ROOT)[0] == "AOUCHICHE"
+    assert resolve_player_display("burkardt", "eintracht_frankfurt", ROOT)[0] == "BURKARDT"
 
     # Mit explizitem Sportmonks-Override -> Override hat Vorrang
     ov = {"deman": {"name": "Olivier Deman", "number": 2}}

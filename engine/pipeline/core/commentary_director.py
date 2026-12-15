@@ -249,7 +249,7 @@ def build_commentary_script(
             ]
         else:
             cands = [
-                f"[like a sports commentator, speeding up] Ball rein auf {shooter_last}...",
+                f"[like a sports commentator, speeding up] Steilpass auf {shooter_last}...",
                 f"[like a sports commentator, speeding up] {shooter_last} hat Platz...",
             ]
         setup_beat = cands[variant % len(cands)]
@@ -502,6 +502,19 @@ def build_commentary_track(
     goal_start = round(max(0.0, t_goal_1 - 0.05), 3)
     goal_dur = _probe_audio_duration_sec(goal_wav, ffprobe_exe=ffprobe_exe)
 
+    # Overflow-Schutz für Beat 2: niemals am Clip-Ende hart abschneiden!
+    goal_atempo = 1.0
+    remaining = max(0.5, float(total_dur) - goal_start - 0.15)
+    if goal_dur > remaining:
+        # 1. Startpunkt maximal bis direkt an den Tor-Impact (t_goal_1 - 0.05) vorziehen
+        earliest_start = round(max(0.0, t_goal_1 - 0.05), 3)
+        if goal_start > earliest_start:
+            goal_start = earliest_start
+            remaining = max(0.5, float(total_dur) - goal_start - 0.15)
+        # 2. Wenn Beat 2 weiterhin länger als remaining ist -> sanft per atempo <= 1.12 komprimieren
+        if goal_dur > remaining:
+            goal_atempo = round(min(1.12, goal_dur / remaining), 3)
+
     setup_wav: Optional[Path] = None
     setup_dur = 0.0
     setup_atempo = 1.0
@@ -527,7 +540,8 @@ def build_commentary_track(
 
     out_p = Path(out_wav)
     out_p.parent.mkdir(parents=True, exist_ok=True)
-    tot = round(max(float(total_dur), goal_start + goal_dur), 3)
+    eff_goal_dur = goal_dur / goal_atempo
+    tot = round(float(total_dur), 3)
 
     cmd = [str(ffmpeg_exe), "-nostdin", "-y"]
     filter_parts: List[str] = []
@@ -547,6 +561,8 @@ def build_commentary_track(
     cmd += ["-i", str(goal_wav)]
     delay_g_ms = int(round(goal_start * 1000))
     ch_g = ["aresample=44100", "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"]
+    if goal_atempo > 1.001:
+        ch_g.append(f"atempo={goal_atempo:.3f}")
     if delay_g_ms > 0:
         ch_g.append(f"adelay={delay_g_ms}|{delay_g_ms}")
     filter_parts.append(f"[{idx}:a]{','.join(ch_g)}[_g]")
@@ -571,7 +587,8 @@ def build_commentary_track(
         "setup_kept": setup_kept,
         "setup_dur_sec": round(setup_dur, 3),
         "setup_atempo": setup_atempo,
-        "goal_dur_sec": round(goal_dur, 3),
+        "goal_dur_sec": round(eff_goal_dur, 3),
+        "goal_atempo": goal_atempo,
         "goal_start_sec": goal_start,
     }
 

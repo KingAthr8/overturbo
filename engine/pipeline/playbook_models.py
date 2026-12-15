@@ -87,6 +87,7 @@ class LineupPlaybook(BaseModel):
     weather: Literal["clear", "rain"] = "clear"
     camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "broadcast"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: LineupCast
     zoom_multiplier: float = 1.0
@@ -143,6 +144,7 @@ class FinessePlaybook(BaseModel):
     camera_mode: Literal["follow", "static"] = "follow"
     camera_target: str = "player_shooter"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: FinesseCast
     entry_side: Literal["left", "right"] = "left"   # Einstiegsseite (linke/rechte Strafraumkante)
@@ -256,6 +258,7 @@ class FreekickPlaybook(BaseModel):
     camera_target: str = "player_shooter"
     zoom_strength: float = 1.25
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: FreekickCast
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
@@ -357,6 +360,7 @@ class PenaltyPlaybook(BaseModel):
     camera_target: str = "player_shooter"
     zoom_strength: float = 1.80
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: PenaltyCast
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
@@ -490,6 +494,7 @@ class CrossPlaybook(BaseModel):
     camera_mode: Literal["follow", "static"] = "follow"
     camera_target: str = "player_striker"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: CrossCast
     receive_foot: Literal["l", "r"] = "r"
@@ -539,6 +544,7 @@ class CornerPlaybook(BaseModel):
     camera_target: str = "player_striker"
     zoom_strength: float = 1.70
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: CornerCast
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
@@ -814,6 +820,7 @@ class OpenPlayPlaybook(BaseModel):
     camera_target: str = "player_striker"
     zoom_strength: float = 1.75
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
+    view_durations: Optional[Dict[str, float]] = None
     match_context: Union[MatchContext, None] = None
     cast: OpenPlayCast = Field(default_factory=OpenPlayCast)
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None

@@ -284,10 +284,21 @@ def build_3act_master_audio_plan(
     })
 
     vo_path: Optional[str] = None
+    vo_atempo = 1.0
     if commentary_wav is not None:
         vp = Path(commentary_wav)
         if vp.is_file() and vp.stat().st_size > 0:
             vo_path = str(vp.resolve())
+            try:
+                with wave.open(vo_path, "rb") as wf:
+                    fr = wf.getframerate()
+                    if fr > 0:
+                        vo_dur = wf.getnframes() / float(fr)
+                        rem = max(0.5, total_dur - 0.10)
+                        if vo_dur > rem:
+                            vo_atempo = round(min(1.12, vo_dur / rem), 3)
+            except Exception:
+                pass
 
     return {
         "total_dur": total_dur,
@@ -302,6 +313,7 @@ def build_3act_master_audio_plan(
         },
         "events": [e for e in events if os.path.isfile(str(e.get("src", "")))],
         "commentary_wav": vo_path,
+        "vo_atempo": vo_atempo,
     }
 
 
@@ -463,9 +475,11 @@ def build_3act_master_audio_ffmpeg_cmd(
         cmd += ["-i", vo_path]
         vo_i = next_idx
         next_idx += 1
+        vo_atempo = float(audio_plan.get("vo_atempo") or 1.0)
+        atempo_str = f"atempo={vo_atempo:.3f}," if vo_atempo > 1.001 else ""
         filter_parts.append(
             f"[{vo_i}:a]aresample=44100,aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo,"
-            f"volume=0.82,asplit=2[_vo_sc][_vo_mix]"
+            f"{atempo_str}volume=0.82,asplit=2[_vo_sc][_vo_mix]"
         )
         filter_parts.append(
             "[_bed_bus][_vo_sc]sidechaincompress=threshold=0.065:ratio=2.4:attack=18:release=340:makeup=1[_bed_ducked]"

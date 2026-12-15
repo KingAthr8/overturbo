@@ -328,3 +328,38 @@ def test_gk_ssot_fallback_resolves_defending_club_gk():
     }
     sc_scf = build_commentary_script(tl_scf, playbook={"playbook_type": "open_play", "outcome": "save"}, project_root=ROOT)
     assert sc_scf["gk"] == "Backhaus"
+
+
+def test_pronunciation_aouchiche_burkardt_and_steilpass():
+    from pipeline.core.commentary_director import build_commentary_script
+
+    tl_a = {
+        "goal_event": {"is_goal": True, "t_goal": 2.6, "distance_m": 16.0, "scoring_player": "aouchiche", "scoring_team": "schalke_04", "finish_label": "TOR"},
+        "render": {"match_context": {"fixture_id": 10, "minute": 40, "home_team": "schalke_04", "away_team": "sc_freiburg", "home_score": 0, "away_score": 0, "attacking_team": "schalke_04"}},
+        "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "atubolu"}],
+    }
+    sc_a = build_commentary_script(tl_a, playbook={"playbook_type": "open_play"}, project_root=ROOT)
+    assert "Auschisch" in sc_a["goal_beat"]
+
+    tl_b = {
+        "goal_event": {"is_goal": True, "t_goal": 2.6, "distance_m": 14.0, "scoring_player": "burkardt", "scoring_team": "eintracht_frankfurt", "finish_label": "TOR"},
+        "render": {"match_context": {"fixture_id": 11, "minute": 52, "home_team": "eintracht_frankfurt", "away_team": "mainz_05", "home_score": 0, "away_score": 0, "attacking_team": "eintracht_frankfurt"}},
+        "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "zentner"}],
+    }
+    sc_b = build_commentary_script(tl_b, playbook={"playbook_type": "open_play"}, project_root=ROOT)
+    assert "Burkart" in sc_b["goal_beat"]
+
+    setups = [
+        build_commentary_script(
+            {
+                "goal_event": {"is_goal": True, "t_goal": 2.6, "distance_m": 14.0, "scoring_player": "burkardt", "scoring_team": "eintracht_frankfurt", "finish_label": "TOR"},
+                "render": {"match_context": {"fixture_id": fid, "minute": 52, "home_team": "eintracht_frankfurt", "away_team": "mainz_05", "home_score": 0, "away_score": 0, "attacking_team": "eintracht_frankfurt"}},
+                "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "zentner"}],
+            },
+            playbook={"playbook_type": "open_play"},
+            project_root=ROOT,
+        )["setup_beat"] or ""
+        for fid in range(1, 30)
+    ]
+    assert all("Ball rein auf" not in s for s in setups)
+    assert any("Steilpass auf" in s for s in setups)

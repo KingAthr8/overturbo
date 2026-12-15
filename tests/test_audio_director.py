@@ -196,3 +196,39 @@ def test_save_cue_and_crowd_sigh_custom_slot(tmp_path):
     by_id_def = {e["cue_id"]: e for e in plan_def["events"]}
     assert Path(by_id_def["gk_deflect"]["src"]) == (custom_dir / "gk_deflect.wav").resolve()
     assert by_id_def["gk_deflect"]["bus"] == "sfx"
+
+
+def test_beat2_overflow_protection_short_clip_atempo(tmp_path):
+    import wave
+    from pipeline.core.audio_director import (
+        build_3act_master_audio_ffmpeg_cmd,
+        build_3act_master_audio_plan,
+    )
+
+    vo_wav = tmp_path / "vo_long.wav"
+    n_frames = int(44100 * 10.5)
+    with wave.open(str(vo_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(44100)
+        wf.writeframes(b"\x00\x00\x00\x00" * n_frames)
+
+    tl12 = {"goal_event": {"t_shot": 2.0, "t_goal": 2.6, "is_goal": True}}
+    tl3 = {"goal_event": {"t_shot": 0.5, "t_goal": 1.1, "is_goal": True}}
+    meta = {"act1_t_cut_sec": 3.5, "act3_slowmo_speed": 0.55}
+
+    plan = build_3act_master_audio_plan(
+        tl_act12=tl12,
+        tl_act3=tl3,
+        meta=meta,
+        dur_act12=5.8,
+        dur_act3_out=3.7,
+        commentary_wav=vo_wav,
+        project_root=ROOT,
+    )
+    assert plan["total_dur"] == 9.3
+    assert 1.0 < plan["vo_atempo"] <= 1.12
+
+    cmd = build_3act_master_audio_ffmpeg_cmd("ffmpeg", "in.mp4", "out.mp4", plan)
+    fc = cmd[cmd.index("-filter_complex") + 1]
+    assert f"atempo={plan['vo_atempo']:.3f}" in fc
