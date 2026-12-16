@@ -92,6 +92,7 @@ def build_defense_behavior_entities(
     goal_x: float = -52.5,
     is_front: bool = True,
     view_id: str = "front_view",
+    shot_corridor_world: tuple[tuple[float, float], tuple[float, float]] | None = None,
 ) -> list[dict[str, Any]]:
     """Generate deterministic, non-overlapping defensive chain entities."""
     norm_model = normalize_defense_behavior_model(model, default="compact_back4")
@@ -198,8 +199,21 @@ def build_defense_behavior_entities(
     default_view = "CAM_front" if is_front else ("CAM_side_right" if outward_sign > 0 else "CAM_side_left")
     entities: list[dict[str, Any]] = []
 
+    def _point_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        dx, dy = x2 - x1, y2 - y1
+        l2 = dx * dx + dy * dy
+        if l2 < 1e-9:
+            return math.hypot(px - x1, py - y1)
+        u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+        return math.hypot(px - (x1 + u * dx), py - (y1 + u * dy))
+
     for idx, pid in enumerate(chosen_players):
         lx0, ly0 = _slot_world(idx, b0_lx, b0_ly, recovery=False)
+        if shot_corridor_world is not None:
+            (cx1, cy1), (cx2, cy2) = shot_corridor_world
+            if _point_seg_dist(lx0, ly0, cx1, cy1, cx2, cy2) < 2.1:
+                nudge_dir = 1.0 if (ly0 - cy1) >= 0.0 else -1.0
+                ly0 = round(max(-31.0, min(31.0, ly0 + nudge_dir * 2.4)), 2)
         sx0, sy0 = pitch.logical_to_screen(lx0, ly0)
 
         if norm_model == "high_press_recovery" and t_breach is not None:

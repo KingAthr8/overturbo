@@ -725,13 +725,30 @@ def inject_ambient_actors(
                 if v:
                     used_player_ids.add(str(v))
 
-    # 2. Kader-Pools
-    atk_club = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "") or "werder_bremen"
-    def_club = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "") or "vfb_stuttgart"
-    if def_club == "portugal" and getattr(playbook, "away_team", "") and getattr(playbook, "away_team", "") != "portugal":
-        def_club = playbook.away_team
-    atk_kit = getattr(playbook, "home_kit", "home")
-    def_kit = getattr(playbook, "away_kit", "away")
+    # Weg B Ownership: Wenn defense_behavior.py bereits eine deterministische Abwehrkette erzeugt hat,
+    # dürfen keine konkurrierenden Legacy-Ambient-Spieler/Verteidiger in den Strafraum geklumpt werden.
+    if any(e.get("is_defense_chain") for e in timeline.get("entities", [])):
+        return timeline
+
+    # 2. Kader-Pools (Team- & Kit-SSOT: home_kit/away_kit strikt am jeweiligen Club ausrichten)
+    home_club = str(getattr(playbook, "home_team", "") or "").strip().lower()
+    away_club = str(getattr(playbook, "away_team", "") or "").strip().lower()
+    atk_club = str(getattr(playbook, "attacking_team", "") or home_club or "werder_bremen").strip().lower()
+    def_club = str(getattr(playbook, "defending_team", "") or "").strip().lower()
+    if def_club == "portugal" and away_club and away_club != "portugal":
+        def_club = away_club
+    if not def_club or def_club == atk_club:
+        def_club = (away_club if atk_club == home_club else home_club) or away_club or "vfb_stuttgart"
+    raw_home_kit = str(getattr(playbook, "home_kit", "home") or "home")
+    raw_away_kit = str(getattr(playbook, "away_kit", "away") or "away")
+    atk_kit = raw_home_kit if (home_club and atk_club == home_club) else raw_away_kit
+    def_kit = raw_home_kit if (home_club and def_club == home_club) else raw_away_kit
+    if not (project_root / "assets" / "actions_stylized" / atk_club / atk_kit).exists():
+        if (project_root / "assets" / "actions_stylized" / atk_club / "home").exists():
+            atk_kit = "home"
+    if not (project_root / "assets" / "actions_stylized" / def_club / def_kit).exists():
+        if (project_root / "assets" / "actions_stylized" / def_club / "home").exists():
+            def_kit = "home"
 
     atk_pool = _get_ready_outfield_players(atk_club, atk_kit, project_root, role="attacker")
     def_pool = _get_ready_outfield_players(def_club, def_kit, project_root, role="defender")

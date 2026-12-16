@@ -49,19 +49,46 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
         audio_dict["commentary_enabled"] = effective_commentary
         data["audio"] = audio_dict
 
-    # 2. ball_spawn.actor_id & tackle secondary_actor reconciliation
+    # 2. Team / kit & ball_spawn.actor_id & tackle secondary_actor reconciliation
+    home_t = str(data.get("home_team") or "").strip().lower()
+    away_t = str(data.get("away_team") or "").strip().lower()
+    atk_t = str(data.get("attacking_team") or home_t or "").strip().lower()
+    def_t = str(data.get("defending_team") or "").strip().lower()
+    if not def_t or (atk_t and def_t == atk_t):
+        if home_t and away_t and home_t != away_t:
+            def_t = away_t if atk_t == home_t else home_t
+        elif away_t:
+            def_t = away_t
+    if atk_t:
+        data["attacking_team"] = atk_t
+    if def_t:
+        data["defending_team"] = def_t
+
+    # 2b. Sync cast["gk"] from goalkeeper_id / cast["goalkeeper"] so GK never falls back to default bredlow
+    cast_raw = data.get("cast")
+    if isinstance(cast_raw, dict):
+        gk_alias = data.get("goalkeeper_id") or cast_raw.get("goalkeeper") or cast_raw.get("gk")
+        if gk_alias and not cast_raw.get("gk"):
+            cast_copy = dict(cast_raw)
+            cast_copy["gk"] = str(gk_alias).strip()
+            data["cast"] = cast_copy
+
     tracks = data.get("player_tracks")
     track_key_to_pid: dict[str, str] = {}
+    attacking_track_pids: set[str] = set()
     if isinstance(tracks, dict):
         for tk, tv in tracks.items():
             if isinstance(tv, dict) and tv.get("player_id"):
-                track_key_to_pid[str(tk)] = str(tv["player_id"])
+                pid_str = str(tv["player_id"]).strip()
+                track_key_to_pid[str(tk)] = pid_str
+                if str(tv.get("team_role") or "attack").lower() != "defense":
+                    attacking_track_pids.add(pid_str.lower())
 
     ball_spawn = data.get("ball_spawn")
     resolved_spawn_actor = None
     if isinstance(ball_spawn, dict) and ball_spawn.get("actor_id"):
         bs_copy = dict(ball_spawn)
-        raw_aid = str(bs_copy["actor_id"])
+        raw_aid = str(bs_copy["actor_id"]).strip()
         resolved_spawn_actor = track_key_to_pid.get(raw_aid, raw_aid)
         bs_copy["actor_id"] = resolved_spawn_actor
         data["ball_spawn"] = bs_copy
@@ -70,9 +97,20 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
     if isinstance(steps, list) and resolved_spawn_actor:
         new_steps = []
         for st in steps:
-            if isinstance(st, dict) and st.get("step_type") == "tackle" and not st.get("secondary_actor"):
+            if isinstance(st, dict) and st.get("step_type") == "tackle":
                 st_actor = track_key_to_pid.get(str(st.get("actor") or ""), str(st.get("actor") or ""))
-                if st_actor != resolved_spawn_actor:
+                raw_sec = str(st.get("secondary_actor") or "").strip()
+                sec_resolved = track_key_to_pid.get(raw_sec, raw_sec) if raw_sec else ""
+                # Never allow tackle to fall back to missing or attacking teammate when ball_spawn holds the opponent
+                needs_bind = (
+                    not sec_resolved
+                    or sec_resolved.lower() in ("defender", "striker", "attacker")
+                    or (
+                        sec_resolved.lower() in attacking_track_pids
+                        and resolved_spawn_actor.lower() not in attacking_track_pids
+                    )
+                )
+                if needs_bind and st_actor.lower() != resolved_spawn_actor.lower():
                     st = dict(st)
                     st["secondary_actor"] = resolved_spawn_actor
             new_steps.append(st)

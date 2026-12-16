@@ -1948,7 +1948,7 @@ window.onerror = function(msg, url, line, col, error) {
                         </div>
                         <div class="form-group" style="margin-bottom:0;flex:1;">
                             <label for="f_defense_line_offset_m">Linienhöhe (<span id="defense_line_offset_val">Standard</span>)</label>
-                            <input type="range" id="f_defense_line_offset_m" min="-4" max="4" step="1" value="0" oninput="const v=parseFloat(this.value)||0; const lbl=document.getElementById('defense_line_offset_val'); if(lbl) lbl.textContent=v<0?`Tiefer (${v} m)`:(v>0?`Höher (+${v} m)`:'Standard'); updateJsonPreview();">
+                            <input type="range" id="f_defense_line_offset_m" min="-4" max="4" step="1" value="0" oninput="const v=parseFloat(this.value)||0; const lbl=document.getElementById('defense_line_offset_val'); if(lbl) lbl.textContent=v<0?('Tiefer ('+v+' m)'):(v>0?('Höher (+'+v+' m)'):'Standard'); updateJsonPreview();">
                         </div>
                     </div>
                     <div id="defense_behavior_hint" style="font-size:10px;color:var(--text-dim);">4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel &amp; kontrolliertem Fallenlassen.</div>
@@ -8276,9 +8276,19 @@ function drawMarker(rawX, rawY) {
 
             let initialCarrier = null;
             for (const k of trackKeys) {
-                if (inDegree[k] === 0 && outDegree[k] > 0) {
+                const tActs = actionsMap[k] || [];
+                const idx = cursors[k];
+                if (idx < tActs.length && tActs[idx].action_type === 'tackle') {
                     initialCarrier = k;
                     break;
+                }
+            }
+            if (!initialCarrier) {
+                for (const k of trackKeys) {
+                    if (inDegree[k] === 0 && outDegree[k] > 0) {
+                        initialCarrier = k;
+                        break;
+                    }
                 }
             }
             if (!initialCarrier) {
@@ -8559,7 +8569,10 @@ function drawMarker(rawX, rawY) {
                     }
                 } else if (aType === 'tackle') {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
-                    const rawSec = act.secondary_actor || null;
+                    const fallbackSpawnActor = (typeof ballSpawn !== 'undefined' && ballSpawn && ballSpawn.actor_id && String(ballSpawn.actor_id) !== String(pActor))
+                        ? ballSpawn.actor_id
+                        : null;
+                    const rawSec = act.secondary_actor || fallbackSpawnActor || null;
                     const secK = rawSec && (actorLookup[String(rawSec).toLowerCase()] || actorLookup[rawSec]);
                     const secActor = actorIdMap[secK] || rawSec;
                     steps.push({

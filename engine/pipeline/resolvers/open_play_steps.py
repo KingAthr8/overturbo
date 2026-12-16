@@ -735,6 +735,7 @@ class PlayState:
     direct_flank_finish: Optional[Dict[str, Any]] = None
     victim_behaviors: Dict[str, str] = field(default_factory=dict)
     tackle_opponents: List[Tuple[str, str]] = field(default_factory=list)
+    bound_ball_actor: Optional[str] = None
     last_pass_info: Optional[Dict[str, Any]] = None
     last_passer_pos: Optional[Tuple[float, float]] = None
     last_passer_actor: Optional[str] = None
@@ -884,7 +885,10 @@ class PlayState:
 def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Resolve a tackle contact, then hold the possession handoff until recovery."""
     winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
-    loser = resolve_actor_id(step.secondary_actor or state.ball_carrier, ctx.playbook, default_role="defender")
+    raw_loser = step.secondary_actor or state.bound_ball_actor or state.ball_carrier
+    loser = resolve_actor_id(raw_loser, ctx.playbook, default_role="defender")
+    if loser == winner and state.bound_ball_actor and state.bound_ball_actor != winner:
+        loser = state.bound_ball_actor
     t_start = state.current_time
     v_beh = getattr(step, "victim_behavior", "ground_freeze") or "ground_freeze"
     state.victim_behaviors[loser] = v_beh
@@ -4560,6 +4564,7 @@ def execute_play_sequence(
             state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
             state.ball_carrier = spawn_actor
             bound_ball_actor = spawn_actor
+            state.bound_ball_actor = bound_ball_actor
         elif spawn_x is not None and spawn_y is not None:
             state.ball_pos = resolve_pos_to_screen(
                 {"x": float(spawn_x), "y": float(spawn_y)},
@@ -4573,7 +4578,7 @@ def execute_play_sequence(
         elif first_step.step_type in ("carry", "skill", "pass", "flank", "finish"):
             state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
 
-    # Initial-Views der Akteure aus den PlayerTracks vorbelegen
+    # Initial-Views und explizite Spawn-Positionen der Akteure aus den PlayerTracks vorbelegen
     if tracks_data:
         track_items = tracks_data.items() if isinstance(tracks_data, dict) else []
         for k, t in track_items:
@@ -4582,6 +4587,12 @@ def execute_play_sequence(
             if init_v and init_v not in ("auto", None, ""):
                 state.entity_views[p_id] = init_v
                 state.entity_views[k] = init_v
+            t_spawn = getattr(t, "spawn_pos", None) or (t.get("spawn_pos") if isinstance(t, dict) else None)
+            if t_spawn is not None:
+                scr_sp = resolve_pos_to_screen(t_spawn, pitch, None)
+                if scr_sp is not None:
+                    state.entity_spawns.setdefault(p_id, scr_sp)
+                    state.entity_positions.setdefault(p_id, scr_sp)
 
     initial_ball_spawn_pos = state.ball_pos
     finish_result = None
@@ -5498,11 +5509,9 @@ def execute_play_sequence(
     _explicit_fields = getattr(playbook, "model_fields_set", set()) or set()
     _def_model = getattr(playbook, "defense_behavior_model", None)
     _def_offset_m = float(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
-    _ambient_mode = str(getattr(playbook, "ambient_crowd", "off") or "off").lower()
     _should_run_defense_model = (
         _def_model is not None
         and str(_def_model).strip().lower() != "none"
-        and _ambient_mode != "full"
         and "defense_behavior_model" in _explicit_fields
     )
     if _should_run_defense_model:
@@ -5518,13 +5527,20 @@ def execute_play_sequence(
                 _used_pids.add(str(_w_id).strip().lower())
             if _l_id:
                 _used_pids.add(str(_l_id).strip().lower())
-        _db_club = str(getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "") or "").strip().lower()
         _db_home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+        _db_away_c = str(getattr(playbook, "away_team", "") or "").strip().lower()
+        _db_atk_c = str(getattr(playbook, "attacking_team", "") or _db_home_c or "").strip().lower()
+        _db_club = str(getattr(playbook, "defending_team", "") or "").strip().lower()
+        if not _db_club or (_db_atk_c and _db_club == _db_atk_c):
+            _db_club = _db_away_c if (_db_atk_c == _db_home_c and _db_away_c) else (_db_home_c or _db_away_c)
         _db_kit = (
             str(getattr(playbook, "home_kit", "home") or "home")
             if (_db_club and _db_home_c and _db_club == _db_home_c)
             else str(getattr(playbook, "away_kit", "away") or "away")
         )
+        if _db_club and not (project_root / "assets" / "actions_stylized" / _db_club / _db_kit).exists():
+            if (project_root / "assets" / "actions_stylized" / _db_club / "home").exists():
+                _db_kit = "home"
         _def_club_cfg_path = project_root / "config" / "clubs" / f"{_db_club}.json"
         _def_pool: List[str] = []
         if _def_club_cfg_path.exists():
@@ -5551,6 +5567,11 @@ def execute_play_sequence(
                             "x": float(_bk["x"]),
                             "y": float(_bk["y"]),
                         })
+        _shot_corridor_w = None
+        if shooter and shooter in state.entity_spawns:
+            _sh_sx, _sh_sy = state.entity_spawns[shooter]
+            _sh_lx, _sh_ly = pitch.screen_to_logical(float(_sh_sx), float(_sh_sy))
+            _shot_corridor_w = ((float(_sh_lx), float(_sh_ly)), (52.5 if is_away_goal else -52.5, 0.0))
         _def_chain_entities = build_defense_behavior_entities(
             model=str(_def_model),
             line_offset_m=_def_offset_m,
@@ -5564,6 +5585,7 @@ def execute_play_sequence(
             goal_x=(52.5 if is_away_goal else -52.5),
             is_front=ctx.is_front,
             view_id=view_id_str,
+            shot_corridor_world=_shot_corridor_w,
         )
         tl["entities"].extend(_def_chain_entities)
 
