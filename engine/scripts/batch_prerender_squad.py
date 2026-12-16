@@ -850,12 +850,19 @@ def run_multi_club_prerender(
         chunk_tot = int(task.get("chunk_total", 1))
         chunk_tag = f" [Chunk {chunk_idx}/{chunk_tot}]" if chunk_tot > 1 else ""
 
+        views_by_action = {}
+        for aid in p_actions:
+            allowed_v = get_action_views(aid, project_root=root)
+            matched_v = [c for c in effective_cams if c in allowed_v] or allowed_v
+            views_by_action[aid] = matched_v
+
         job_cfg = {
             "player_id": pid,
             "action_ids": p_actions,
             "club_id": cid,
             "kit_id": target_kit,
             "views": effective_cams,
+            "views_by_action": views_by_action,
             "force": bool(force),
             "image_format": "webp",
             "async_webp": bool(async_webp),
