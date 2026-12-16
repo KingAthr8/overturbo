@@ -119,7 +119,42 @@ def build_defense_behavior_entities(
     bm_lx, bm_ly = _sample_ball_logical(ball_keyframes, pitch, dur * 0.5)
     be_lx, be_ly = _sample_ball_logical(ball_keyframes, pitch, dur)
 
-    if norm_model == "compact_back4":
+    if is_front:
+        # Front-view perspective homography maps y=706px..1300px to ~0m..18.5m from goal.
+        # Calibrate depth bands inside the visible grass so defenders never project off-screen.
+        try:
+            vis_bot_lx, _ = pitch.screen_to_logical(1280.0, 1260.0)
+            max_vis_depth = max(13.0, min(19.5, abs(float(vis_bot_lx) - goal_x)))
+        except Exception:
+            max_vis_depth = 17.5
+        if norm_model == "compact_back4":
+            base_depth = max(9.5, min(max_vis_depth - 1.5, 13.0 + offset_m * 0.6))
+            lateral_slots = [-9.0, -3.0, 3.0, 9.0]
+            shift_factor = 0.28
+            shift_clamp = 5.0
+            step_out_m = 1.8
+            neighbor_tuck_m = -0.6
+            far_av_inward = 0.85
+            move_action = "jockey_defend"
+        elif norm_model == "low_block":
+            base_depth = max(7.5, min(max_vis_depth - 3.5, 9.5 + offset_m * 0.5))
+            lateral_slots = [-7.2, -2.4, 2.4, 7.2, 0.0]
+            shift_factor = 0.18
+            shift_clamp = 3.5
+            step_out_m = 0.8
+            neighbor_tuck_m = -0.3
+            far_av_inward = 0.92
+            move_action = "jockey_defend"
+        else:  # high_press_recovery
+            base_depth = max(12.5, min(max_vis_depth - 0.4, 16.0 + offset_m * 0.6))
+            lateral_slots = [-8.5, -2.8, 2.8, 8.5]
+            shift_factor = 0.22
+            shift_clamp = 4.5
+            step_out_m = 0.9
+            neighbor_tuck_m = -0.4
+            far_av_inward = 0.90
+            move_action = "fast_run"
+    elif norm_model == "compact_back4":
         base_depth = max(14.0, min(36.0, 24.0 + offset_m))
         lateral_slots = [-13.5, -4.5, 4.5, 13.5]
         shift_factor = 0.35
@@ -207,6 +242,14 @@ def build_defense_behavior_entities(
         u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
         return math.hypot(px - (x1 + u * dx), py - (y1 + u * dy))
 
+    def _clamp_front_grass(sx_val: float, sy_val: float) -> tuple[float, float]:
+        if not is_front:
+            return round(float(sx_val), 2), round(float(sy_val), 2)
+        return (
+            round(max(140.0, min(2420.0, float(sx_val))), 2),
+            round(max(730.0, min(1300.0, float(sy_val))), 2),
+        )
+
     for idx, pid in enumerate(chosen_players):
         lx0, ly0 = _slot_world(idx, b0_lx, b0_ly, recovery=False)
         if shot_corridor_world is not None:
@@ -214,11 +257,11 @@ def build_defense_behavior_entities(
             if _point_seg_dist(lx0, ly0, cx1, cy1, cx2, cy2) < 2.1:
                 nudge_dir = 1.0 if (ly0 - cy1) >= 0.0 else -1.0
                 ly0 = round(max(-31.0, min(31.0, ly0 + nudge_dir * 2.4)), 2)
-        sx0, sy0 = pitch.logical_to_screen(lx0, ly0)
+        sx0, sy0 = _clamp_front_grass(*pitch.logical_to_screen(lx0, ly0))
 
         if norm_model == "high_press_recovery" and t_breach is not None:
             lx1, ly1 = _slot_world(idx, be_lx, be_ly, recovery=True)
-            sx1, sy1 = pitch.logical_to_screen(lx1, ly1)
+            sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx1, ly1))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
             actions: list[dict[str, Any]] = []
             if t_breach > 0.05:
@@ -240,7 +283,7 @@ def build_defense_behavior_entities(
             })
         else:
             lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False)
-            sx1, sy1 = pitch.logical_to_screen(lx_end, ly_end)
+            sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
             move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
             act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"

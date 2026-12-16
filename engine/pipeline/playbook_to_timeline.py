@@ -76,12 +76,15 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
     tracks = data.get("player_tracks")
     track_key_to_pid: dict[str, str] = {}
     attacking_track_pids: set[str] = set()
+    defending_track_pids: list[str] = []
     if isinstance(tracks, dict):
         for tk, tv in tracks.items():
             if isinstance(tv, dict) and tv.get("player_id"):
                 pid_str = str(tv["player_id"]).strip()
                 track_key_to_pid[str(tk)] = pid_str
-                if str(tv.get("team_role") or "attack").lower() != "defense":
+                if str(tv.get("team_role") or "attack").lower() == "defense":
+                    defending_track_pids.append(pid_str)
+                else:
                     attacking_track_pids.add(pid_str.lower())
 
     ball_spawn = data.get("ball_spawn")
@@ -93,26 +96,60 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
         bs_copy["actor_id"] = resolved_spawn_actor
         data["ball_spawn"] = bs_copy
 
+    tackle_target_actor = resolved_spawn_actor or (defending_track_pids[0] if defending_track_pids else None)
+
+    # Also sanitize player_tracks[*].actions[*].secondary_actor so convert_player_tracks_to_steps
+    # never overrides normalized steps with an attacking teammate (e.g. "p2").
+    if isinstance(tracks, dict) and tackle_target_actor:
+        new_tracks = {}
+        for tk, tv in tracks.items():
+            if not isinstance(tv, dict):
+                new_tracks[tk] = tv
+                continue
+            tv_copy = dict(tv)
+            tr_pid = str(tv_copy.get("player_id") or tk).strip()
+            raw_actions = tv_copy.get("actions")
+            if isinstance(raw_actions, list):
+                new_acts = []
+                for act in raw_actions:
+                    if isinstance(act, dict) and str(act.get("action_type") or "").lower() == "tackle":
+                        raw_sec = str(act.get("secondary_actor") or "").strip()
+                        sec_resolved = track_key_to_pid.get(raw_sec, raw_sec) if raw_sec else ""
+                        needs_bind = (
+                            not sec_resolved
+                            or sec_resolved.lower() in ("defender", "opponent", "striker", "attacker")
+                            or (
+                                sec_resolved.lower() in attacking_track_pids
+                                and tackle_target_actor.lower() not in attacking_track_pids
+                            )
+                        )
+                        if needs_bind and tr_pid.lower() != tackle_target_actor.lower():
+                            act = dict(act)
+                            act["secondary_actor"] = tackle_target_actor
+                    new_acts.append(act)
+                tv_copy["actions"] = new_acts
+            new_tracks[tk] = tv_copy
+        data["player_tracks"] = new_tracks
+
     steps = data.get("steps")
-    if isinstance(steps, list) and resolved_spawn_actor:
+    if isinstance(steps, list) and tackle_target_actor:
         new_steps = []
         for st in steps:
             if isinstance(st, dict) and st.get("step_type") == "tackle":
                 st_actor = track_key_to_pid.get(str(st.get("actor") or ""), str(st.get("actor") or ""))
                 raw_sec = str(st.get("secondary_actor") or "").strip()
                 sec_resolved = track_key_to_pid.get(raw_sec, raw_sec) if raw_sec else ""
-                # Never allow tackle to fall back to missing or attacking teammate when ball_spawn holds the opponent
                 needs_bind = (
                     not sec_resolved
-                    or sec_resolved.lower() in ("defender", "striker", "attacker")
+                    or sec_resolved.lower() in ("defender", "opponent", "striker", "attacker")
                     or (
                         sec_resolved.lower() in attacking_track_pids
-                        and resolved_spawn_actor.lower() not in attacking_track_pids
+                        and tackle_target_actor.lower() not in attacking_track_pids
                     )
                 )
-                if needs_bind and st_actor.lower() != resolved_spawn_actor.lower():
+                if needs_bind and st_actor.lower() != tackle_target_actor.lower():
                     st = dict(st)
-                    st["secondary_actor"] = resolved_spawn_actor
+                    st["secondary_actor"] = tackle_target_actor
             new_steps.append(st)
         data["steps"] = new_steps
 

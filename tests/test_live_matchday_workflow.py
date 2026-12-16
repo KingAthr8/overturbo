@@ -2480,8 +2480,16 @@ def test_standing_tackle_ping_pong_and_recovery_handoff():
     winner_contact = (winner_contact_x, winner_contact_y)
     victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
     victim_spawn = victim["spawn_offset"]
+    victim_contact_x = float(victim_spawn["x"])
+    victim_contact_y = float(victim_spawn["y"])
+    victim_gt_idx = next(i for i, a in enumerate(victim["actions"]) if a.get("action_id") == "get_tackled")
+    for prior_action in victim["actions"][:victim_gt_idx]:
+        routes = prior_action.get("routes") or []
+        if routes:
+            victim_contact_x += float(routes[-1].get("x", 0.0) or 0.0)
+            victim_contact_y += float(routes[-1].get("y", 0.0) or 0.0)
     winner_contact_world = pitch.screen_to_logical(*winner_contact)
-    victim_world = pitch.screen_to_logical(float(victim_spawn["x"]), float(victim_spawn["y"]))
+    victim_world = pitch.screen_to_logical(victim_contact_x, victim_contact_y)
     contact_spacing = ((winner_contact_world[0] - victim_world[0]) ** 2 + (winner_contact_world[1] - victim_world[1]) ** 2) ** 0.5
     assert abs(contact_spacing - 0.45) < 0.02
 

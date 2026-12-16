@@ -7496,10 +7496,15 @@ function drawMarker(rawX, rawY) {
                     target_pos: null
                 };
             } else if (actionType === 'tackle') {
-                const otherTrackKey = Object.keys(playerTracks).find(k => k !== activePlayerTrackId) || '';
+                const defenseTrackKey = Object.keys(playerTracks).find(
+                    k => k !== activePlayerTrackId && String(playerTracks[k]?.team_role || '').toLowerCase() === 'defense'
+                ) || '';
+                const spawnActor = (typeof ballSpawn !== 'undefined' && ballSpawn && ballSpawn.actor_id && String(ballSpawn.actor_id) !== String(track.player_id || activePlayerTrackId))
+                    ? ballSpawn.actor_id
+                    : '';
                 newAction = {
                     action_type: 'tackle',
-                    secondary_actor: otherTrackKey,
+                    secondary_actor: spawnActor || defenseTrackKey || '',
                     outcome: 'won',
                     tackle_style: 'stand',
                     victim_behavior: 'ground_freeze',

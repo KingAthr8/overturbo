@@ -812,19 +812,51 @@ def generate_commentary_script(
         template_str = type_templates.get("solo_goal") or "{shooter} kommt im Strafraum zum Abschluss... und TOR!"
     script_text = template_str.format(shooter=shooter_id, passer=passer_id, goalkeeper=gk_id)
 
-    # Duration and timing
-    t_start = 0.20
+    # Integrate commentary_note & commentary_energy into prompt + cache key
+    pb_meta = timeline.get("playbook") if isinstance(timeline.get("playbook"), dict) else {}
+    render_meta = timeline.get("render") if isinstance(timeline.get("render"), dict) else {}
+    mc_meta = render_meta.get("match_context") or timeline.get("match_context") or pb_meta.get("match_context") or {}
+    ge_meta = timeline.get("goal_event") or render_meta.get("goal_event") or {}
+    commentary_note = str(
+        (mc_meta.get("commentary_note") if isinstance(mc_meta, dict) else None)
+        or pb_meta.get("commentary_note")
+        or (ge_meta.get("commentary_note") if isinstance(ge_meta, dict) else None)
+        or ""
+    ).strip()
+    commentary_energy = str(
+        (mc_meta.get("commentary_energy") if isinstance(mc_meta, dict) else None)
+        or pb_meta.get("commentary_energy")
+        or (ge_meta.get("commentary_energy") if isinstance(ge_meta, dict) else None)
+        or "auto"
+    ).strip().lower()
+    if commentary_note:
+        note_clean = commentary_note.rstrip(".!?") + "!"
+        script_text = f"{note_clean} {script_text}"
+
     vol = float(com_cfg.get("volume", 0.85))
     voice_id = com_cfg.get("voice_id", "commentator_de_male")
+    effective_voice_key = f"{voice_id}_{commentary_energy}" if commentary_energy not in ("", "auto") else voice_id
 
     # Multi-Tier TTS Synthesis & Caching
     cached_path, dur_syn = synthesize_commentary_voiceover(
         script_text,
-        voice_id=voice_id,
+        voice_id=effective_voice_key,
         language="de",
         project_root=root,
     )
     dur_est = dur_syn
+    # Align commentary start with t_goal / t_shot so "TOR!" lands on the goal, not 1.5s early
+    t_goal_ev = float((ge_meta.get("t_goal") if isinstance(ge_meta, dict) else 0.0) or 0.0)
+    t_shot_ev = float((ge_meta.get("t_shot") if isinstance(ge_meta, dict) else 0.0) or 0.0)
+    total_dur_tl = float(timeline.get("duration_sec") or render_meta.get("duration_sec") or 0.0)
+    if t_goal_ev > 0.0 and dur_est > 0.0:
+        t_start = round(max(0.20, t_goal_ev - dur_est * 0.80), 3)
+        if t_shot_ev > 0.0:
+            t_start = round(min(t_start, max(0.20, t_shot_ev)), 3)
+        if total_dur_tl > dur_est + 0.15:
+            t_start = round(min(t_start, total_dur_tl - dur_est - 0.10), 3)
+    else:
+        t_start = 0.20
     abs_src = cached_path
     try:
         rel_src = str(cached_path.relative_to(root)).replace("\\", "/")

@@ -918,11 +918,12 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             tackle_lx - ctx.direction * 2.0,
             tackle_ly,
         )
+    tackle_lx, tackle_ly = ctx.pitch.screen_to_logical(*tackle_pos)
     winner_lx, winner_ly = ctx.pitch.screen_to_logical(*requested_winner_pos)
-    side_sign = 1.0 if winner_ly <= loser_ly else -1.0
-    if abs(winner_ly - loser_ly) < 0.2:
+    side_sign = 1.0 if winner_ly <= tackle_ly else -1.0
+    if abs(winner_ly - tackle_ly) < 0.2:
         side_sign = 1.0 if ctx.direction >= 0 else -1.0
-    contact_root = ctx.pitch.logical_to_screen(loser_lx, loser_ly + side_sign * 0.45)
+    contact_root = ctx.pitch.logical_to_screen(tackle_lx, tackle_ly + side_sign * 0.45)
     if existing_winner_pos is None and step.start_pos is None:
         contact_lx, contact_ly = ctx.pitch.screen_to_logical(*contact_root)
         requested_winner_pos = ctx.pitch.logical_to_screen(
