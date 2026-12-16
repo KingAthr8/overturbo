@@ -202,7 +202,8 @@ Direkt über dem Vorschau-Canvas befindet sich die moderne **Camera Quick-Switch
 * **Modulare Bild-Agnostik & Dedicated Half-Pitch 3D Box**: Bei neuen Grafiken für Spielfeld oder Tore müssen keine Berechnungen im Code geändert werden. Die Engine kalibriert Homographie, Tiefenskalierung, 2D-Torlinienbasis und Hechtsprünge vollautomatisch aus [`config/pitch_anchors.json`](file:///c:/overturbo/config/pitch_anchors.json) und [`config/goal_targets.json`](file:///c:/overturbo/config/goal_targets.json) für Home- und Away-Spielfeldhälften.
 
 ### 3.7 Composite & Scoreboard Engine
-* **Dynamisches Scoreboard-Update bei Torerfolg**: In [`timeline_to_composite.py`](file:///c:/overturbo/engine/pipeline/timeline_to_composite.py) schalten sich FFmpeg-`drawtext`-Scores bei Torerfolg exakt bei $t_{\text{goal}}$ per `enable='lt(t, t_goal)'` (alter Stand) und `enable='gte(t, t_goal)'` (neuer Stand) dynamisch um.
+* **Creator-Scorebug als Standard**: Die `bundesliga_creator`-Darstellung nutzt den animierten 3D-Scorebug, Teamfarben/Wappen, Tor-Impuls und Lower Third aus `assets/ui/broadcast_pack/`; Sequenzen werden über `engine/scripts/generate_broadcast_ui_pack.py` erzeugt. Die alte `scoreboard.png`-Darstellung bleibt ausschließlich als `classic`-Option verfügbar.
+* **Dynamischer Spielstand**: Der Creator-Scorebug schaltet den FFmpeg-`drawtext`-Spielstand exakt bei $t_{\text{goal}}$ per `enable='lt(t, t_goal)'` (alter Stand) und `enable='gte(t, t_goal)'` (neuer Stand) um.
 * **Root-Background im Composite-Job**: Das Root-Element von `composite.json` definiert `background`, wodurch der Composite-Worker ohne Layer-Suchfehler operiert.
 * **Crowd-Flags Unterdrückung**: In `side_view` werden Zuschauer-Fahnen unterdrückt, um die Sicht auf das Spielfeld freizuhalten.
 

@@ -78,13 +78,21 @@ Schatten werden aus den Alphamasken der Sprites erzeugt, um 55° nach unten-rech
 
 ---
 
-## 3. UI Overlays (Scoreboard & Playerboard)
+## 3. UI Overlays (Scorebug & Playerboard)
 
-Scoreboard-Overlays (`scoreboard.png`, $781 \times 365\text{px}$) werden standardmäßig oben links positioniert (`position: "top_left"`, `margin_x: 40`, `margin_y: 20`). 
+Für Spielzüge ist `bundesliga_creator` der Standard. Der animierte Scorebug wird aus
+`assets/ui/broadcast_pack/scorebug/` zusammengesetzt: 90 Frames (3 Sekunden bei
+30 fps), dynamisch eingefärbte Teamflügel, Vereinswappen und Team-Kürzel. Uhr und
+Spielstand werden als Text darübergelegt; bei einem Tor wechselt der Spielstand
+exakt bei `t_goal`. Der 1,5-sekündige Tor-Impuls und die animierte Bauchbinde
+kommen aus demselben Pack. Im Hochformat sitzt der Scorebug zentriert oben, im
+Querformat links oben.
 
-Texte (Uhrzeit, Scores, Namen) und Flaggen-Embleme ($64 \times 64\text{px}$) nutzen dynamische Offsets:
-- `off_x(expr) = expr + margin_x`
-- `off_y(expr) = expr + margin_y`
+Die Asset-Sequenzen werden mit
+`python engine/scripts/generate_broadcast_ui_pack.py` erzeugt. Die Legacy-Option
+`classic` verwendet weiterhin `assets/overlay/scoreboard.png` und
+`config/ui/scoreboard.json` (781 × 365 px, oben links); diese Konfiguration ist
+nicht der Standard für Spielzüge.
 
 ---
 

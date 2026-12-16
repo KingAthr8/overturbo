@@ -642,7 +642,7 @@ def get_or_create_creator_scorebug_loop(home_team: str, away_team: str, assets_r
     clean_a = str(away_team).lower().strip()
     code_h = resolve_club_short_code(clean_h, project_root=base_dir)
     code_a = resolve_club_short_code(clean_a, project_root=base_dir)
-    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_v2_{clean_h}_{code_h}_{clean_a}_{code_a}_{badge_mode}"
+    cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / f"sb_v3_{clean_h}_{code_h}_{clean_a}_{code_a}_{badge_mode}"
     target_pattern = cache_dir / "%04d.png"
     if (cache_dir / "0090.png").exists():
         return target_pattern
@@ -723,7 +723,7 @@ def get_or_create_creator_lower_third_seq(
     s_score = score_display.replace(" ", "")
     s_tag = (creator_brand_tag or "")
     s_name = re.sub(r"[^a-zA-Z0-9_-]", "", str(scorer_full_name or ""))[:28]
-    slug = f"lt_v2_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
+    slug = f"lt_v3_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
     cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
     target_pattern = cache_dir / "%04d.png"
