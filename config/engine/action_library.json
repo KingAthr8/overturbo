@@ -61,15 +61,13 @@
   },
   "roles": {
     "outfield": {
-      "description": "Actions applicable to outfield players (field players). Contains 42 actions across celebration, defense, locomotion, passive, and shoots.",
-      "action_count": 42,
+      "description": "Actions applicable to outfield players (field players). Contains 39 active actions across celebration, defense, locomotion, passive, and shoots (archived dead/duplicate: celebrate, jump, tpose).",
+      "action_count": 39,
       "actions": [
-        "celebrate",
         "silly_jump_celebrate",
         "block_chest_turn_l",
         "block_chest_turn_r",
         "jockey_defend",
-        "jump",
         "jump_block",
         "slide_tackle",
         "wall_jump",
@@ -94,7 +92,6 @@
         "disappointed",
         "idle",
         "preview_pose",
-        "tpose",
         "chip_l",
         "chip_r",
         "free_kick_l",
@@ -137,14 +134,12 @@
   },
   "categories": {
     "celebration": [
-      "celebrate",
       "silly_jump_celebrate"
     ],
     "defense": [
       "block_chest_turn_l",
       "block_chest_turn_r",
       "jockey_defend",
-      "jump",
       "jump_block",
       "slide_tackle",
       "wall_jump"
@@ -193,8 +188,7 @@
     "passive": [
       "disappointed",
       "idle",
-      "preview_pose",
-      "tpose"
+      "preview_pose"
     ],
     "shoots": [
       "chip_l",

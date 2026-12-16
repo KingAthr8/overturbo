@@ -42,9 +42,11 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 42 outfield (37 base + 5 Paket F1 Mixamo actions) + 20 gk (including fast_run)
-    assert len(outfield_actions) == 42, f"Expected 42 outfield actions, got {len(outfield_actions)}"
+    # 39 active outfield actions (archived dead/duplicate: celebrate, jump, tpose) + 20 gk (including fast_run)
+    assert len(outfield_actions) == 39, f"Expected 39 outfield actions, got {len(outfield_actions)}"
     assert len(gk_actions) == 20, f"Expected 20 goalkeeper actions, got {len(gk_actions)}"
+    for archived_act in ("celebrate", "celebrate_thankful", "jump", "tpose"):
+        assert archived_act not in outfield_actions, f"Archived action {archived_act} must not be in outfield manifest"
 
     # Only shared locomotion action is fast_run
     overlap = set(outfield_actions).intersection(set(gk_actions))

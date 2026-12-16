@@ -586,7 +586,9 @@ def _plan_club_tasks(
             if eff_role == "outfield" and aid.startswith("gk_"):
                 return False
             act_root = root / "config" / "actions"
-            return (act_root / f"{aid}.json").is_file() or any(act_root.rglob(f"{aid}.json"))
+            return (act_root / f"{aid}.json").is_file() or any(
+                "_archived" not in p.parts for p in act_root.rglob(f"{aid}.json")
+            )
 
         if action_filter:
             candidates = [a for a in action_filter if _action_json_exists(a)]

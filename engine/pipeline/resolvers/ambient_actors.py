@@ -581,7 +581,8 @@ class _BehaviourTrack:
             if action_id == "raise_arms":
                 self._append("raise_arms", total - self.t, self.view, loop=False, start_frame=28)
             elif action_id == "celebrate":
-                self._append("celebrate", total - self.t, self.view, loop=True)
+                # Deduplicated alias: celebrate.json is byte-identical to raise_arms (archived to save 720F/player).
+                self._append("raise_arms", total - self.t, self.view, loop=True)
             elif action_id == "idle":
                 self.hold_until(total, look_target)
             else:

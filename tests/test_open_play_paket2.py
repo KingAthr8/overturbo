@@ -275,7 +275,7 @@ def test_penalty_act3_ambient_players_end_in_looped_pose_after_goal():
         if active_act is None and ent.get("actions"):
             active_act = ent["actions"][-1]
         assert active_act is not None
-        assert active_act["action_id"] in ("celebrate", "idle"), (
+        assert active_act["action_id"] in ("raise_arms", "celebrate", "idle"), (
             f"{ent['entity_id']} stuck in {active_act['action_id']} at t={t_check:.2f}s"
         )
         assert active_act.get("loop_allowed") is True, (

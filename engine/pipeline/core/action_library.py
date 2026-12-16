@@ -81,8 +81,12 @@ def get_action_metadata(action_id: str, project_root: Optional[Path | str] = Non
     root = _resolve_project_root(project_root)
     actions_dir = root / "config" / "actions"
     
-    # Check directly by globbing
-    matches = list(actions_dir.rglob(f"{action_id}.json"))
+    # Check directly by globbing; prefer active (non-_archived) configs first,
+    # while still allowing fallback to _archived/ so legacy home caches stay readable.
+    matches = sorted(
+        actions_dir.rglob(f"{action_id}.json"),
+        key=lambda p: ("_archived" in p.parts, str(p)),
+    )
     if not matches:
         raise FileNotFoundError(f"Action JSON for '{action_id}' not found in {actions_dir}")
     with matches[0].open("r", encoding="utf-8-sig") as f:
