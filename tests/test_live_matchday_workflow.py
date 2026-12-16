@@ -1699,6 +1699,10 @@ vm.runInContext(prefill, context);
 vm.runInContext(section('        function buildPayload()', '        function openFinesseAnchorTool()'), context);
 vm.runInContext(section('        async function startRender()', '        async function sendToColab()'), context);
 vm.runInContext(section('        function syncPlayerTracksToSteps()', '        function onSequencerPlayerNameSelect('), context);
+vm.runInContext(section('        function updateTrackActionField(', '        function startSettingTrackAnchor('), context);
+vm.runInContext(section('        function onSequencerPlayerNameSelect(', '        function buildSequencerPlayerSelectorHTML('), context);
+context.showSequencerToast = () => {};
+context.renderPlayerTracksUI = () => {};
 (async () => {
     await context.startRender();
     assert.strictEqual(sent.commentary_enabled, true);
@@ -1727,7 +1731,8 @@ vm.runInContext(section('        function syncPlayerTracksToSteps()', '        f
             playbook_type: 'open_play', ball_spawn: {actor_id: 'eggestein'},
             steps: [
                 {step_type: 'tackle', actor: 'posch', secondary_actor: 'eggestein', tackle_style: 'slide',
-                 start_pos: {x: 1200, y: 920}, target_pos: {x: 1400, y: 900}},
+                 start_pos: {x: 1200, y: 920}, target_pos: {x: 1400, y: 900},
+                 camera_focus: 'actor:posch', camera_zoom: 1.2},
                 {step_type: 'carry', actor: 'koenigsdoerffer'},
             ],
         },
@@ -1736,14 +1741,22 @@ vm.runInContext(section('        function syncPlayerTracksToSteps()', '        f
     assert.strictEqual(tackle.secondary_actor, 'eggestein');
     assert.strictEqual(tackle.tackle_style, 'slide');
     assert.strictEqual(tackle.target_pos.x, 1400);
+    assert.strictEqual(tackle.camera_focus, 'actor:posch');
+    assert.strictEqual(tackle.camera_zoom, 1.2);
     assert.strictEqual(context.playerTracks.p1.spawn_pos.x, 1200);
     assert.strictEqual(context.sequencerSteps[0].secondary_actor, 'eggestein');
+    assert.strictEqual(context.sequencerSteps[0].camera_focus, 'actor:posch');
+    assert.strictEqual(context.sequencerSteps[0].camera_zoom, 1.2);
+    context.updateTrackActionField('p1', 0, 'camera_focus', 'self');
+    assert.strictEqual(context.sequencerSteps[0].camera_focus, 'actor:posch');
+    context.onSequencerPlayerNameSelect('p1', 'stark', 'Stark');
+    assert.strictEqual(context.sequencerSteps[0].camera_focus, 'actor:stark');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     _run_director_javascript(script)
 
 
-def test_director_reel_warnings_and_canvas_boundaries():
+def test_director_stage_edge_warnings_and_canvas_boundaries():
     script = r"""
 const fs = require('fs'), vm = require('vm'), assert = require('assert');
 const html = fs.readFileSync(process.argv[2], 'utf8');
@@ -1773,14 +1786,15 @@ const context = {
     ballSpawn: {actor_id: 'b'},
     sequencerPreflightWarnings: ['Bestehend'],
     playerTracks: {
-        a: {spawn_pos: {x: 875, y: 900}, actions: [{action_type: 'tackle', target_pos: {x: 1686, y: 900}}]},
-        b: {spawn_pos: {x: 874, y: 900}, actions: []},
-        c: {spawn_pos: {x: 1685, y: 900}, actions: []},
+        a: {spawn_pos: {x: 120, y: 900}, actions: [{action_type: 'tackle', target_pos: {x: 2441, y: 900}}]},
+        b: {spawn_pos: {x: 119, y: 900}, actions: []},
+        c: {spawn_pos: {x: 2440, y: 900}, actions: []},
+        d: {spawn_pos: {x: 450, y: 900}, actions: []},
     },
 };
 vm.createContext(context);
 vm.runInContext(section('        function imgToCanvas(', '        function drawAnchorDots()'), context);
-vm.runInContext(section('        function getReelOffscreenMarkers()', '        function renderPlayerTracksUI()'), context);
+vm.runInContext(section('        function getStageEdgeMarkers()', '        function renderPlayerTracksUI()'), context);
 vm.runInContext(section('        function bindBallSpawnDrag(', '        function getOpenPlaySteps()'), context);
 const calls = [];
 const ctx = new Proxy({}, {
@@ -1789,19 +1803,18 @@ const ctx = new Proxy({}, {
 });
 const mapping = {drawWidth: 2560, drawHeight: 1440, offsetX: 0, offsetY: 0};
 context.drawSequencerRoute(ctx, mapping);
-assert.deepStrictEqual(calls.find(c => c[0] === 'strokeRect'), ['strokeRect', 875, 0, 810, 1440]);
+assert(!calls.some(c => c[0] === 'strokeRect'));
 assert.strictEqual(calls.filter(c => c[0] === 'arc' && c[3] === 19).length, 3);
-assert.strictEqual(calls.filter(c => c[0] === 'fillText' && c[1] === 'Außerhalb 9:16').length, 3);
-assert(calls.some(c => c[0] === 'fillText' && c[1] === '9:16 REEL'));
+assert.strictEqual(calls.filter(c => c[0] === 'fillText' && c[1] === 'Am Bühnenrand').length, 3);
 assert.strictEqual(warnings.items.length, 4);
 assert(warnings.items.some(text => text.includes('Bestehend')));
-assert(warnings.items.some(text => text.includes('Tackle-Kontakt') && text.includes('Außerhalb 9:16')));
+assert(warnings.items.some(text => text.includes('Tackle-Kontakt') && text.includes('Am Bühnenrand')));
 view = 'side_view';
 calls.length = 0;
 context.drawSequencerRoute(ctx, mapping);
-assert.strictEqual(context.getReelOffscreenMarkers().length, 0);
+assert.strictEqual(context.getStageEdgeMarkers().length, 3);
 assert(!calls.some(c => c[0] === 'strokeRect'));
-assert.deepStrictEqual(warnings.items, ['⚠️ Pre-Flight: Bestehend']);
+assert.strictEqual(warnings.items.length, 4);
 """
     _run_director_javascript(script)
 
@@ -1898,8 +1911,7 @@ def test_tackle_uses_ball_carrier_as_opponent_and_ground_pass(source, style):
     assert players["eggestein"]["kit_id"] == "away"
     assert any(action["action_id"] == "get_tackled" for action in players["eggestein"]["actions"])
     assert all(action["action_id"] != "get_tackled" for action in players["koenigsdoerffer"]["actions"])
-    for player in ("posch", "eggestein"):
-        assert 875 <= players[player]["spawn_offset"]["x"] <= 1685
+    assert players["posch"]["spawn_offset"]["x"] > 1685
     passes = [segment for segment in timeline["props"][0]["mode_timeline"] if segment.get("pass_type") == "ground"]
     assert len(passes) == 1
     assert all(key["y"] == key["ground_y"] for key in passes[0]["anim"]["pos"])
@@ -1923,8 +1935,8 @@ def test_untracked_ball_spawn_actor_is_visible_without_tackle():
     assert victim["spawn_offset"]["x"] == 1280
 
 
-@pytest.mark.parametrize("x", [875, 1685])
-def test_tackle_track_spawns_stay_in_reel_after_collision_separation(x):
+@pytest.mark.parametrize("x", [450, 2100])
+def test_tackle_track_spawns_remain_at_requested_position(x):
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
     timeline = generate_timeline_from_playbook({
@@ -1940,12 +1952,11 @@ def test_tackle_track_spawns_stay_in_reel_after_collision_separation(x):
                    "actions": [{"action_type": "carry", "target_pos": {"x": 1300, "y": 900}}]},
         },
     })
-    for player in ("posch", "eggestein"):
-        entity = next(entity for entity in timeline["entities"] if entity.get("player_id") == player)
-        assert 875 <= entity["spawn_offset"]["x"] <= 1685
+    tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "posch")
+    assert tackler["spawn_offset"]["x"] == pytest.approx(x, abs=50)
 
 
-def test_tackler_with_prior_action_starts_in_reel():
+def test_tackler_with_prior_action_preserves_spawn():
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
     timeline = generate_timeline_from_playbook({
@@ -1960,7 +1971,208 @@ def test_tackler_with_prior_action_starts_in_reel():
         ],
     })
     tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "posch")
-    assert 875 <= tackler["spawn_offset"]["x"] <= 1685
+    assert tackler["spawn_offset"]["x"] == pytest.approx(2100)
+
+
+def test_portrait_camera_follows_left_tackle_and_stays_inside_stage():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import _build_camera_track, _sample_anim_at_time
+    from engine.worker_composite_layers import _camera_viewport_at
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play", "view": "front_view", "aspect_ratio": "9:16",
+        "ball_spawn": {"x": 450, "y": 900},
+        "steps": [
+            {"step_type": "tackle", "actor": "posch", "secondary_actor": "eggestein",
+             "start_pos": {"x": 450, "y": 900}, "target_pos": {"x": 490, "y": 900}},
+            {"step_type": "carry", "actor": "koenigsdoerffer",
+             "start_pos": {"x": 900, "y": 900}, "target_pos": {"x": 1200, "y": 850}},
+            {"step_type": "finish", "actor": "koenigsdoerffer", "outcome": "goal"},
+        ],
+    })
+    track = timeline["camera_track"]
+    assert timeline["camera_track_source"] == "virtual_broadcast"
+    assert track[0]["x"] == pytest.approx(450, abs=5)
+    assert max(key["x"] for key in track) > 1050
+    xs = [_sample_anim_at_time(track, i / 10, "x") for i in range(int(timeline["duration_sec"] * 10) + 1)]
+    assert max(abs(b - a) for a, b in zip(xs, xs[1:])) < 100
+    camera = _build_camera_track(track, {}, [], timeline["duration_sec"], out_w=1440, out_h=2560)
+    for i in range(int(timeline["duration_sec"] * 30) + 1):
+        cx = _sample_anim_at_time(track, i / 30, "x")
+        cy = _sample_anim_at_time(track, i / 30, "y")
+        zoom = _sample_anim_at_time(track, i / 30, "zoom")
+        assert 405 / zoom - 1e-8 <= cx <= 2560 - 405 / zoom + 1e-8
+        assert 720 / zoom - 1e-8 <= cy <= 1440 - 720 / zoom + 1e-8
+        x, y, w, h, _ = _camera_viewport_at(camera, 2560, 1440, i / 30)
+        assert x >= 0 and y >= 0 and x + w <= 2560.0001 and y + h <= 1440.0001
+
+
+@pytest.mark.parametrize("source", ["steps", "tracks"])
+def test_portrait_camera_explicit_actor_focus_switch(source):
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import _sample_anim_at_time
+
+    playbook = {
+        "playbook_type": "open_play", "view": "front_view", "aspect_ratio": "9:16",
+        "ball_spawn": {"x": 450, "y": 900},
+    }
+    if source == "steps":
+        playbook["steps"] = [
+            {"step_type": "carry", "actor": "posch", "start_pos": {"x": 450, "y": 900},
+             "target_pos": {"x": 600, "y": 900}},
+            {"step_type": "idle", "actor": "koenigsdoerffer", "start_pos": {"x": 1800, "y": 900},
+             "duration": 2, "camera_focus": "actor:koenigsdoerffer", "camera_zoom": 1.2},
+        ]
+    else:
+        playbook["player_tracks"] = {
+            "p1": {"player_id": "posch", "spawn_pos": {"x": 450, "y": 900},
+                   "actions": [{"action_type": "carry", "target_pos": {"x": 600, "y": 900}}]},
+            "p2": {"player_id": "koenigsdoerffer", "spawn_pos": {"x": 1800, "y": 900},
+                   "actions": [{"action_type": "idle", "duration": 2,
+                                "camera_focus": "actor:koenigsdoerffer", "camera_zoom": 1.2}]},
+        }
+    timeline = generate_timeline_from_playbook(playbook)
+    switch = timeline["metadata"]["camera_steps"][1]["t"]
+    track = timeline["camera_track"]
+    before = max((key for key in track if key["t"] < switch), key=lambda key: key["t"])
+    after = next(key for key in track if key["t"] >= switch + 1.0)
+    assert before["x"] < 800
+    assert after["x"] > 1700
+    assert after["zoom"] == pytest.approx(1.2, abs=0.01)
+    xs = [_sample_anim_at_time(track, i / 10, "x") for i in range(int(timeline["duration_sec"] * 10) + 1)]
+    assert max(abs(b - a) for a, b in zip(xs, xs[1:])) < 400
+
+
+def test_portrait_camera_keeps_hud_after_viewport(tmp_path):
+    from engine.worker_composite_layers import build
+
+    job = {
+        "fps": 30, "duration_sec": 1.0, "out_mp4": str(tmp_path / "output.mp4"),
+        "canvas": {"w": 2560, "h": 1440}, "layers": [], "video_encoder": "libx264",
+        "camera": {"w": 1440, "h": 2560, "anim": {
+            "pos": [{"t": 0, "x": 450, "y": 720}, {"t": 1, "x": 800, "y": 720}],
+            "zoom": [{"t": 0, "zoom": 1.0}, {"t": 1, "zoom": 1.15}],
+        }},
+        "ui_elements": [
+            {"type": "drawbox", "sub_type": subtype, "x": "0", "y": "0",
+             "w": "10", "h": "10", "color": "white", "t": "fill"}
+            for subtype in ("creator_scorebug_base", "creator_goal_flash", "goal_lower_third")
+        ],
+    }
+    _, graph, _ = build(job, "ffmpeg", {})
+    assert "[cam_final]drawbox" in graph
+    assert "[with_ui_0]drawbox" in graph
+    assert "[with_ui_1]drawbox" in graph
+
+
+def test_composite_preserves_timeline_camera_and_broadcast_overlays(tmp_path, monkeypatch):
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline import timeline_to_composite
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play", "view": "side_view", "aspect_ratio": "9:16",
+        "home_team": "werder_bremen", "away_team": "vfb_stuttgart",
+        "attacking_team": "werder_bremen", "ball_spawn": {"x": 900, "y": 900},
+        "steps": [{"step_type": "finish", "actor": "fullkrug", "outcome": "goal",
+                   "start_pos": {"x": 900, "y": 900}}],
+    })
+    paths = load_paths_config(ROOT / "config" / "paths_config.json")
+    paths["videos_output_dir"] = str(tmp_path)
+
+    def unexpected_override(**kwargs):
+        pytest.fail("Composite must not replace the timeline-owned camera")
+
+    monkeypatch.setattr(timeline_to_composite, "_apply_side_view_celebration_zoom", unexpected_override)
+    job = timeline_to_composite.generate_composite_job(timeline, paths)
+    assert len(job["camera"]["anim"]["pos"]) == len(timeline["camera_track"])
+    assert [key["x"] for key in job["camera"]["anim"]["pos"]] == [key["x"] for key in timeline["camera_track"]]
+    subtypes = {element.get("sub_type") for element in job["ui_elements"]}
+    assert {"creator_scorebug_base", "creator_goal_flash", "goal_lower_third"} <= subtypes
+
+
+def test_portrait_camera_clamps_zoomed_viewport_at_stage_edges():
+    from types import SimpleNamespace
+
+    from pipeline.broadcast_camera import build_broadcast_camera
+    from pipeline.timeline_to_composite import _sample_anim_at_time
+
+    timeline = {
+        "duration_sec": 3.0,
+        "metadata": {"camera_steps": [
+            {"t": 0, "focus": "ball", "zoom": 1.0},
+            {"t": 1, "focus": "ball", "zoom": 1.2},
+        ]},
+        "props": [{"prop_entity_id": "ball", "anim": {"pos": [
+            {"t": 0, "x": 0, "y": 0}, {"t": 3, "x": 2560, "y": 1440}
+        ]}}],
+    }
+    track = build_broadcast_camera(timeline, SimpleNamespace(goal_targets={}))
+    for i in range(91):
+        x, y, z = (_sample_anim_at_time(track, i / 30, key) for key in ("x", "y", "zoom"))
+        assert 405 / z - 1e-8 <= x <= 2560 - 405 / z + 1e-8
+        assert 720 / z - 1e-8 <= y <= 1440 - 720 / z + 1e-8
+
+
+def test_portrait_camera_goal_focus_and_eased_actor_routes():
+    from types import SimpleNamespace
+
+    from pipeline.broadcast_camera import _sample_actor, build_broadcast_camera
+
+    actor = {
+        "player_id": "posch", "spawn_offset": {"x": 450, "y": 900},
+        "actions": [{"duration_sec": 2, "routes": [
+            {"t": 0, "x": 0, "y": 0, "ease": "ease_in"},
+            {"t": 2, "x": 1000, "y": 0}
+        ]}],
+    }
+    assert _sample_actor(actor, 1)[0] == pytest.approx(450 + 1000 * (1 - 2 ** -0.5))
+    timeline = {
+        "duration_sec": 3,
+        "entities": [actor],
+        "props": [{"prop_entity_id": "ball", "anim": {"pos": [
+            {"t": 0, "x": 450, "y": 900}, {"t": 3, "x": 450, "y": 900}
+        ]}}],
+        "metadata": {"camera_steps": [
+            {"t": 0, "focus": "ball"}, {"t": 1, "focus": "goal"}
+        ]},
+    }
+    track = build_broadcast_camera(timeline, SimpleNamespace(goal_targets={"goal_middle": {"x": 1700, "y": 720}}))
+    assert track[0]["x"] == 450
+    assert track[-1]["x"] == pytest.approx(1700, abs=5)
+
+
+def test_explicit_static_portrait_camera_remains_static():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play", "view": "front_view", "aspect_ratio": "9:16",
+        "camera_mode": "static", "ball_spawn": {"x": 450, "y": 900},
+        "steps": [{"step_type": "carry", "actor": "posch",
+                   "start_pos": {"x": 450, "y": 900}, "target_pos": {"x": 1100, "y": 900}}],
+    })
+    assert timeline.get("camera_track_source") != "virtual_broadcast"
+    assert all(key["x"] == 1280 for key in timeline["camera_track"])
+
+
+@pytest.mark.parametrize("action_type", ["pass", "clearance_fail"])
+def test_synchronized_receiver_camera_focus_survives_conversion(action_type):
+    from pipeline.core.pitch import get_pitch_for_view
+    from pipeline.resolvers.open_play_steps import convert_player_tracks_to_steps
+
+    tracks = {
+        "p1": {"player_id": "posch", "spawn_pos": {"x": 450, "y": 900}, "actions": [
+            {"action_type": action_type, "target_actor": "koenigsdoerffer", "target_sync": "receiver_run"}
+        ]},
+        "p2": {"player_id": "koenigsdoerffer", "spawn_pos": {"x": 1200, "y": 900}, "actions": [
+            {"action_type": "run", "target_pos": {"x": 1400, "y": 900},
+             "camera_focus": "actor:koenigsdoerffer", "camera_zoom": 1.2}
+        ]},
+    }
+    step = next(s for s in convert_player_tracks_to_steps(tracks, get_pitch_for_view("front_view", "home"))
+                if s.step_type == action_type)
+    assert step.camera_focus == "actor:koenigsdoerffer"
+    assert step.camera_zoom == 1.2
 
 
 @pytest.mark.parametrize("with_defense_track", [False, True])

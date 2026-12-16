@@ -8087,6 +8087,7 @@ function drawMarker(rawX, rawY) {
         function updateTrackActionField(trackId, actIdx, field, value) {
             const track = playerTracks[trackId];
             if (!track || !track.actions || !track.actions[actIdx]) return;
+            if (field === 'camera_focus' && value === 'self') value = `actor:${track.player_id || trackId}`;
             if (field === 'speed' || field === 'duration') {
                 value = parseFloat(value) || (field === 'speed' ? 6.5 : 0.7);
             }
@@ -8237,6 +8238,7 @@ function drawMarker(rawX, rawY) {
                         const secActor = actorIdMap[secK] || rawSec;
                         steps.push({
                             step_type: 'tackle',
+                            camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                             actor: actorIdMap[k],
                             secondary_actor: secActor,
                             action_override: act.action_override || null,
@@ -8340,6 +8342,7 @@ function drawMarker(rawX, rawY) {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
                     steps.push({
                         step_type: 'carry',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         speed: act.speed || 6.5,
                         action_override: act.action_override,
@@ -8354,6 +8357,7 @@ function drawMarker(rawX, rawY) {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
                     steps.push({
                         step_type: 'run',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         speed: act.speed || 6.5,
                         action_override: act.action_override || 'fast_run',
@@ -8365,6 +8369,8 @@ function drawMarker(rawX, rawY) {
                     curPos[curK] = tPos;
                     cursors[curK]++;
                 } else if (aType === 'pass' || aType === 'flank') {
+                    let passCameraFocus = act.camera_focus || 'auto';
+                    let passCameraZoom = act.camera_zoom ?? null;
                     const rawTarget = act.target_actor;
                     let recK = null;
                     if (rawTarget) {
@@ -8398,6 +8404,7 @@ function drawMarker(rawX, rawY) {
                             }
                             steps.push({
                                 step_type: 'turn',
+                                camera_focus: nextRecAct.camera_focus || 'auto', camera_zoom: nextRecAct.camera_zoom ?? null,
                                 actor: recActor,
                                 action_override: nextRecAct.action_override || 'turn_to_run_r',
                                 view_override: tView,
@@ -8410,6 +8417,7 @@ function drawMarker(rawX, rawY) {
                         } else if (nType === 'idle') {
                             steps.push({
                                 step_type: 'idle',
+                                camera_focus: nextRecAct.camera_focus || 'auto', camera_zoom: nextRecAct.camera_zoom ?? null,
                                 actor: recActor,
                                 duration: nextRecAct.duration || 1.0,
                                 start_pos: { x: curPos[recK].x, y: curPos[recK].y },
@@ -8428,6 +8436,10 @@ function drawMarker(rawX, rawY) {
                     if (recIdx < recActs.length) {
                         const nextRecAct = recActs[recIdx];
                         if (nextRecAct.action_type === 'run' || nextRecAct.action_type === 'carry') {
+                            if (passCameraFocus === 'auto' && nextRecAct.camera_focus && nextRecAct.camera_focus !== 'auto') {
+                                passCameraFocus = nextRecAct.camera_focus;
+                            }
+                            if (passCameraZoom === null) passCameraZoom = nextRecAct.camera_zoom ?? null;
                             recAction = nextRecAct.action_override || 'fast_run';
                             const rv = nextRecAct.view_override || 'auto';
                             if (rv && rv !== 'auto') {
@@ -8448,6 +8460,7 @@ function drawMarker(rawX, rawY) {
                     if (aType === 'flank') {
                         steps.push({
                             step_type: 'flank',
+                            camera_focus: passCameraFocus, camera_zoom: passCameraZoom,
                             actor: pActor,
                             secondary_actor: recActor,
                             pass_style: 'cross',
@@ -8465,6 +8478,7 @@ function drawMarker(rawX, rawY) {
                     } else {
                         steps.push({
                             step_type: 'pass',
+                            camera_focus: passCameraFocus, camera_zoom: passCameraZoom,
                             actor: pActor,
                             secondary_actor: recActor,
                             pass_style: act.pass_style || 'through_ball',
@@ -8485,10 +8499,22 @@ function drawMarker(rawX, rawY) {
                     curPos[recK] = passTarget;
                     currentCarrierKey = recK;
                 } else if (window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.PRIMITIVE_TYPES.has(aType)) {
+                    const previousCursors = { ...cursors };
                     const pRes = window.OpenPlayPrimitivesUI.syncPrimitiveActionToStep(
                         aType, act, curK, pActor, curPos, playerTracks, trackKeys, actorIdMap, actorLookup, actionsMap, cursors, steps
                     );
                     if (pRes && pRes.step) {
+                        pRes.step.camera_focus = act.camera_focus || 'auto';
+                        pRes.step.camera_zoom = act.camera_zoom ?? null;
+                        trackKeys.filter(k => k !== curK).forEach(k => {
+                            (actionsMap[k] || []).slice(previousCursors[k], cursors[k]).forEach(consumed => {
+                                if (consumed.action_type !== 'run') return;
+                                if (pRes.step.camera_focus === 'auto' && consumed.camera_focus && consumed.camera_focus !== 'auto') {
+                                    pRes.step.camera_focus = consumed.camera_focus;
+                                }
+                                if (pRes.step.camera_zoom === null) pRes.step.camera_zoom = consumed.camera_zoom ?? null;
+                            });
+                        });
                         steps.push(pRes.step);
                         cursors[curK]++;
                         if (pRes.moveSelf && pRes.newPos) {
@@ -8512,6 +8538,7 @@ function drawMarker(rawX, rawY) {
                 } else if (aType === 'finish') {
                     steps.push({
                         step_type: 'finish',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         secondary_actor: act.secondary_actor || 'gk',
                         finish_type: act.finish_type || 'finesse',
@@ -8541,6 +8568,7 @@ function drawMarker(rawX, rawY) {
                     const secActor = actorIdMap[secK] || rawSec;
                     steps.push({
                         step_type: 'tackle',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         secondary_actor: secActor,
                         action_override: act.action_override || null,
@@ -8554,6 +8582,7 @@ function drawMarker(rawX, rawY) {
                 } else if (aType === 'turn') {
                     steps.push({
                         step_type: 'turn',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         action_override: act.action_override || 'turn_to_run_r',
                         view_override: act.view_override || 'auto',
@@ -8566,6 +8595,7 @@ function drawMarker(rawX, rawY) {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
                     steps.push({
                         step_type: 'skill',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         skill_type: act.skill_type || 'finesse_spin',
                         view_override: act.view_override || 'auto',
@@ -8577,6 +8607,7 @@ function drawMarker(rawX, rawY) {
                 } else if (aType === 'idle') {
                     steps.push({
                         step_type: 'idle',
+                        camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
                         actor: pActor,
                         duration: act.duration || 1.0,
                         start_pos: { x: curPos[curK].x, y: curPos[curK].y },
@@ -8595,6 +8626,10 @@ function drawMarker(rawX, rawY) {
         function onSequencerPlayerNameSelect(trackId, newPlayerId, optionText) {
             const track = playerTracks[trackId];
             if (!track) return;
+            const oldFocus = `actor:${track.player_id || trackId}`;
+            (track.actions || []).forEach(action => {
+                if (action.camera_focus === oldFocus) action.camera_focus = `actor:${newPlayerId || trackId}`;
+            });
             track.player_id = newPlayerId;
             let cleanLabel = optionText ? optionText.replace(/^[👤🧤\s]+/, '').split('(')[0].trim() : formatPlayerLabel(newPlayerId);
             if (!cleanLabel || cleanLabel === 'Torwart') cleanLabel = formatPlayerLabel(newPlayerId) || newPlayerId;
@@ -8788,12 +8823,11 @@ function drawMarker(rawX, rawY) {
             `;
         }
 
-        function getReelOffscreenMarkers() {
-            if (getSelectedViewAndSide().view_id !== 'front_view') return [];
+        function getStageEdgeMarkers() {
             const markers = [];
             const addMarker = (position, label) => {
                 if (position && Number.isFinite(position.x) && Number.isFinite(position.y)
-                    && (position.x < 875 || position.x > 1685)) {
+                    && (position.x < 120 || position.x > 2440)) {
                     markers.push({ position, label });
                 }
             };
@@ -8816,7 +8850,7 @@ function drawMarker(rawX, rawY) {
             if (!container) return;
             container.innerHTML = '';
             const warnings = Array.isArray(sequencerPreflightWarnings) ? sequencerPreflightWarnings.slice() : [];
-            getReelOffscreenMarkers().forEach(marker => warnings.push(`${marker.label}: Außerhalb 9:16`));
+            getStageEdgeMarkers().forEach(marker => warnings.push(`${marker.label}: Am Bühnenrand`));
             warnings.forEach(warning => {
                 const item = document.createElement('div');
                 item.style.cssText = 'margin:6px 0;padding:8px 10px;border:1px solid rgba(255,152,0,0.55);border-radius:6px;background:rgba(255,152,0,0.12);color:#ffcc80;font-size:12px;';
@@ -9443,6 +9477,8 @@ function drawMarker(rawX, rawY) {
                     </button>
                 ` : '';
 
+                const cameraFocus = act.camera_focus || 'auto';
+                const selfFocus = `actor:${curTrack.player_id || activePlayerTrackId}`;
                 stepsHtml += `
                     <div class="seq-step-card ${isTargetActive ? 'active-anchor' : ''}" style="border-left:3px solid ${curTrack.color};">
                         <div class="seq-step-header">
@@ -9457,6 +9493,16 @@ function drawMarker(rawX, rawY) {
                             </div>
                         </div>
                         ${specificFields}
+                        <div class="form-group">
+                            <label>Kamera-Fokus</label>
+                            <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'camera_focus', this.value)">
+                                <option value="auto" ${cameraFocus === 'auto' ? 'selected' : ''}>Auto (Ball/Träger)</option>
+                                <option value="self" ${cameraFocus === selfFocus ? 'selected' : ''}>Dieser Spieler</option>
+                                <option value="goal" ${cameraFocus === 'goal' ? 'selected' : ''}>Tor</option>
+                                <option value="ball" ${cameraFocus === 'ball' ? 'selected' : ''}>Ball</option>
+                                ${!['auto', selfFocus, 'goal', 'ball'].includes(cameraFocus) ? '<option selected disabled>Anderer Akteur</option>' : ''}
+                            </select>
+                        </div>
                         ${targetBtnHtml ? `<div style="display:flex; margin-top:6px;">${targetBtnHtml}</div>` : ''}
                     </div>
                 `;
@@ -9543,21 +9589,6 @@ function drawMarker(rawX, rawY) {
             if (!setupCanvas) return;
             bindBallSpawnDrag(setupCanvas);
 
-            const frontView = getSelectedViewAndSide().view_id === 'front_view';
-            if (frontView) {
-                const topLeft = imgToCanvas(875, 0, mapping);
-                const bottomRight = imgToCanvas(1685, 1440, mapping);
-                ctx.save();
-                ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-                ctx.lineWidth = 1.5;
-                ctx.setLineDash([6, 5]);
-                ctx.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
-                ctx.font = 'bold 11px sans-serif';
-                ctx.fillStyle = 'rgba(255,255,255,0.8)';
-                ctx.textAlign = 'left';
-                ctx.fillText('9:16 REEL', topLeft.x + 5, topLeft.y + 14);
-                ctx.restore();
-            }
             renderSequencerPreflightWarnings();
             const trackKeys = Object.keys(playerTracks || {});
             drawBallSpawnMarker(ctx, mapping);
@@ -9861,7 +9892,7 @@ function drawMarker(rawX, rawY) {
                 });
             });
 
-            getReelOffscreenMarkers().forEach(marker => {
+            getStageEdgeMarkers().forEach(marker => {
                 const point = imgToCanvas(marker.position.x, marker.position.y, mapping);
                 ctx.save();
                 ctx.beginPath();
@@ -9874,7 +9905,7 @@ function drawMarker(rawX, rawY) {
                 ctx.textAlign = 'center';
                 ctx.shadowColor = '#000';
                 ctx.shadowBlur = 4;
-                ctx.fillText('Außerhalb 9:16', point.x, point.y + 32);
+                ctx.fillText('Am Bühnenrand', point.x, point.y + 32);
                 ctx.restore();
             });
 

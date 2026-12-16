@@ -881,12 +881,6 @@ class PlayState:
 
 # ── 1. TACKLE STEP ────────────────────────────────────────────────────────────
 
-def _reel_safe_spawn(pos: Tuple[float, float], ctx: StepContext) -> Tuple[float, float]:
-    if ctx.is_front and getattr(ctx.playbook, "aspect_ratio", None) == "9:16":
-        return (max(875.0, min(1685.0, pos[0])), pos[1])
-    return pos
-
-
 def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Resolve a tackle contact, then hold the possession handoff until recovery."""
     winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
@@ -907,7 +901,6 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         )
         if state.ball_carrier == loser and state.ball_pos is not None:
             loser_start = state.ball_pos
-        loser_start = _reel_safe_spawn(loser_start, ctx)
     loser_lx, loser_ly = ctx.pitch.screen_to_logical(*loser_start)
     existing_winner_pos = state.entity_positions.get(winner)
     requested_winner_pos = (
@@ -932,9 +925,6 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             contact_lx - ctx.direction * 2.0,
             contact_ly,
         )
-    if existing_winner_pos is None:
-        requested_winner_pos = _reel_safe_spawn(requested_winner_pos, ctx)
-
     from pipeline.playbook_helpers import get_action_duration
     tackle_style = getattr(step, "tackle_style", "stand") or "stand"
     if tackle_style == "stand":
@@ -1034,8 +1024,6 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         t_contact = round(t_start + approach_dur, 3)
         slide_anim_start = round(t_contact - 18.0 / ctx.fps, 3)
         slide_approach_dur = round(max(0.0, slide_anim_start - t_start), 3)
-        if existing_winner_pos is None and slide_approach_dur <= 0.01:
-            slide_start = _reel_safe_spawn(slide_start, ctx)
         contact_offset = round(18.0 / ctx.fps, 3)
         tackle_action_dur = round(contact_offset + recovery_sec, 3)
         slide_routes = [
@@ -3746,6 +3734,12 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             return val if val is not None else default
         return default
 
+    def camera_fields(action):
+        return {
+            "camera_focus": get_val(action, "camera_focus", "auto"),
+            "camera_zoom": get_val(action, "camera_zoom"),
+        }
+
     track_keys = list(tracks.keys())
     WITH_BALL_TYPES = {"carry", "skill", "finish", "pass", "flank", "lob_finish", "self_layoff", "aerial_duel", "clearance_fail"}
 
@@ -3807,6 +3801,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 sec_actor = actor_id_map.get(sec_k, raw_sec)
                 steps.append(PlayStep(
                     step_type="tackle",
+                    **camera_fields(act),
                     actor=actor_id_map[k],
                     secondary_actor=sec_actor,
                     action_override=get_val(act, "action_override", None),
@@ -3901,6 +3896,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
             steps.append(PlayStep(
                 step_type="carry",
+                **camera_fields(act),
                 actor=p_actor,
                 speed=get_val(act, "speed", 6.5),
                 action_override=get_val(act, "action_override"),
@@ -3917,6 +3913,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
             steps.append(PlayStep(
                 step_type="run",
+                **camera_fields(act),
                 actor=p_actor,
                 speed=get_val(act, "speed", 6.5),
                 action_override=get_val(act, "action_override") or "fast_run",
@@ -3929,6 +3926,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             cursors[cur_k] += 1
 
         elif a_type in ("pass", "flank"):
+            pass_camera = camera_fields(act)
             raw_target = get_val(act, "target_actor")
             rec_k = None
             if raw_target:
@@ -3970,6 +3968,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                         last_turn_view = t_view
                     steps.append(PlayStep(
                         step_type="turn",
+                        **camera_fields(next_rec_act),
                         actor=rec_actor,
                         action_override=get_val(next_rec_act, "action_override", "turn_to_run_r"),
                         view_override=t_view,
@@ -3981,6 +3980,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 elif n_type == "idle":
                     steps.append(PlayStep(
                         step_type="idle",
+                        **camera_fields(next_rec_act),
                         actor=rec_actor,
                         duration=get_val(next_rec_act, "duration", 1.0),
                         start_pos=cur_pos[rec_k]
@@ -3996,6 +3996,11 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             if rec_idx < len(rec_acts):
                 next_rec_act = rec_acts[rec_idx]
                 if get_val(next_rec_act, "action_type") in ("run", "carry"):
+                    receiver_camera = camera_fields(next_rec_act)
+                    if pass_camera["camera_focus"] == "auto" and receiver_camera["camera_focus"] != "auto":
+                        pass_camera["camera_focus"] = receiver_camera["camera_focus"]
+                    if pass_camera["camera_zoom"] is None:
+                        pass_camera["camera_zoom"] = receiver_camera["camera_zoom"]
                     rec_action = get_val(next_rec_act, "action_override", "fast_run")
                     rv = get_val(next_rec_act, "view_override", "auto")
                     if rv and rv != "auto":
@@ -4013,6 +4018,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             if a_type == "flank":
                 steps.append(PlayStep(
                     step_type="flank",
+                    **pass_camera,
                     actor=p_actor,
                     secondary_actor=rec_actor,
                     pass_style="cross",
@@ -4030,6 +4036,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             else:
                 steps.append(PlayStep(
                     step_type="pass",
+                    **pass_camera,
                     actor=p_actor,
                     secondary_actor=rec_actor,
                     pass_style=get_val(act, "pass_style", "through_ball"),
@@ -4054,6 +4061,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             f_reb_pos = get_val(act, "rebound_pos", None)
             steps.append(PlayStep(
                 step_type="finish",
+                **camera_fields(act),
                 actor=p_actor,
                 secondary_actor=get_val(act, "secondary_actor", "gk"),
                 finish_type=get_val(act, "finish_type", "finesse"),
@@ -4099,6 +4107,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         elif a_type == "turn":
             steps.append(PlayStep(
                 step_type="turn",
+                **camera_fields(act),
                 actor=p_actor,
                 action_override=get_val(act, "action_override", "turn_to_run_r"),
                 view_override=get_val(act, "view_override", "auto"),
@@ -4114,6 +4123,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             sec_actor = actor_id_map.get(sec_k, raw_sec)
             steps.append(PlayStep(
                 step_type="tackle",
+                **camera_fields(act),
                 actor=p_actor,
                 secondary_actor=sec_actor,
                 action_override=get_val(act, "action_override", None),
@@ -4129,6 +4139,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
             steps.append(PlayStep(
                 step_type="skill",
+                **camera_fields(act),
                 actor=p_actor,
                 skill_type=get_val(act, "skill_type", "finesse_spin"),
                 view_override=get_val(act, "view_override", "auto"),
@@ -4141,6 +4152,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         elif a_type in ("clearance_fail", "aerial_duel", "self_layoff", "lob_finish", "gk_parry", "gk_parry_step"):
             from pipeline.resolvers.open_play_primitives import convert_primitive_track_action
             prep_steps: List[PlayStep] = []
+            previous_cursors = dict(cursors)
             p_step, next_k, new_bpos = convert_primitive_track_action(
                 a_type=a_type,
                 act=act,
@@ -4158,7 +4170,19 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             )
             if prep_steps:
                 steps.extend(prep_steps)
-            steps.append(p_step)
+            primitive_camera = camera_fields(act)
+            for key, old_cursor in previous_cursors.items():
+                if key == cur_k:
+                    continue
+                for consumed in actions_map[key][old_cursor:cursors[key]]:
+                    if get_val(consumed, "action_type") != "run":
+                        continue
+                    receiver_camera = camera_fields(consumed)
+                    if primitive_camera["camera_focus"] == "auto" and receiver_camera["camera_focus"] != "auto":
+                        primitive_camera["camera_focus"] = receiver_camera["camera_focus"]
+                    if primitive_camera["camera_zoom"] is None:
+                        primitive_camera["camera_zoom"] = receiver_camera["camera_zoom"]
+            steps.append(p_step.model_copy(update=primitive_camera))
             cursors[cur_k] += 1
             if a_type == "lob_finish":
                 break
@@ -4176,6 +4200,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         elif a_type == "idle":
             steps.append(PlayStep(
                 step_type="idle",
+                **camera_fields(act),
                 actor=p_actor,
                 duration=get_val(act, "duration", 1.0),
                 start_pos=cur_pos[cur_k]
@@ -4533,8 +4558,6 @@ def execute_play_sequence(
                 dribble_start_lx = tackle_lx - direction * 2.0
                 actor_pos = pitch.logical_to_screen(dribble_start_lx, tackle_ly)
             state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
-            if first_tackle_loser == spawn_actor:
-                state.ball_pos = _reel_safe_spawn(state.ball_pos, ctx)
             state.ball_carrier = spawn_actor
             bound_ball_actor = spawn_actor
         elif spawn_x is not None and spawn_y is not None:
@@ -4549,27 +4572,6 @@ def execute_play_sequence(
             state.ball_pos = resolve_pos_to_screen(first_step.target_pos, pitch, state.ball_pos)
         elif first_step.step_type in ("carry", "skill", "pass", "flank", "finish"):
             state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
-
-    if ctx.is_front and getattr(playbook, "aspect_ratio", None) == "9:16":
-        tackle_actors = set()
-        for step in steps:
-            if step.step_type != "tackle":
-                continue
-            tackle_actors.add(resolve_actor_id(step.actor, playbook))
-            tackle_actors.add(resolve_actor_id(step.secondary_actor or bound_ball_actor, playbook, "defender"))
-        seen_actors = set()
-        for index, step in enumerate(steps):
-            actor = resolve_actor_id(step.actor, playbook) if step.actor else None
-            if actor not in tackle_actors or actor in seen_actors:
-                continue
-            seen_actors.add(actor)
-            if step.start_pos is not None:
-                start = resolve_pos_to_screen(step.start_pos, pitch)
-                safe_start = _reel_safe_spawn(start, ctx)
-                if safe_start != start:
-                    steps[index] = step.model_copy(update={"start_pos": {"x": safe_start[0], "y": safe_start[1]}})
-        if bound_ball_actor in tackle_actors:
-            state.ball_pos = _reel_safe_spawn(state.ball_pos, ctx)
 
     # Initial-Views der Akteure aus den PlayerTracks vorbelegen
     if tracks_data:
@@ -5264,6 +5266,16 @@ def execute_play_sequence(
         tl["props"].append(ball_prop)
 
     tl.setdefault("metadata", {})["step_start_times"] = list(step_start_times)
+    tl["metadata"]["camera_steps"] = [
+        {
+            "t": start,
+            "step_type": step.step_type,
+            "actor": resolve_actor_id(step.actor, playbook),
+            "focus": step.camera_focus or "auto",
+            "zoom": step.camera_zoom,
+        }
+        for start, step in zip(step_start_times, steps)
+    ]
     if preflight_warnings:
         tl.setdefault("metadata", {})["preflight_warnings"] = list(preflight_warnings)
 

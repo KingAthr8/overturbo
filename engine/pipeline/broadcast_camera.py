@@ -1,0 +1,166 @@
+"""Timeline-owned portrait camera following the resolved scene."""
+
+import math
+from typing import Any
+
+from pipeline.playbook_helpers import clamp_camera_center_to_canvas
+
+
+def _sample_keys(keys: list[dict[str, Any]], t: float) -> tuple[float, float] | None:
+    if not keys:
+        return None
+    if t <= float(keys[0]["t"]):
+        return float(keys[0]["x"]), float(keys[0]["y"])
+    for left, right in zip(keys, keys[1:]):
+        t0, t1 = float(left["t"]), float(right["t"])
+        if t <= t1:
+            f = max(0.0, min(1.0, (t - t0) / (t1 - t0))) if t1 > t0 else 1.0
+            ease = left.get("ease", "linear")
+            if ease == "ease_in_out":
+                f = 0.5 - 0.5 * math.cos(math.pi * f)
+            elif ease == "ease_in":
+                f = 1.0 - math.cos(math.pi * f / 2.0)
+            elif ease == "ease_out":
+                f = math.sin(math.pi * f / 2.0)
+            x = float(left["x"]) + f * (float(right["x"]) - float(left["x"]))
+            y = float(left["y"]) + f * (float(right["y"]) - float(left["y"]))
+            return x, y
+    return float(keys[-1]["x"]), float(keys[-1]["y"])
+
+
+def _sample_ball(prop: dict[str, Any], t: float) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
+    segments = prop.get("mode_timeline") or []
+    if segments:
+        segment = min(
+            segments,
+            key=lambda s: max(float(s.get("t_start", 0)) - t, 0, t - float(s.get("t_end", 0))),
+        )
+        keys = (segment.get("anim") or {}).get("pos") or []
+        local_t = t - float(segment.get("t_start", 0))
+    else:
+        keys = (prop.get("anim") or {}).get("pos") or []
+        local_t = t
+    if not keys:
+        spawn = prop.get("spawn_offset") or {}
+        if "x" in spawn and "y" in spawn:
+            position = float(spawn["x"]), float(spawn["y"])
+            return position, position
+    return _sample_keys(keys, local_t), _sample_keys(keys, float(keys[-1]["t"])) if keys else None
+
+
+def _sample_actor(entity: dict[str, Any], t: float) -> tuple[float, float]:
+    spawn = entity.get("spawn_offset") or {}
+    x, y = float(spawn.get("x", 1280)), float(spawn.get("y", 720))
+    cursor = float(entity.get("t_offset", 0))
+    for action in entity.get("actions") or []:
+        duration = float(action.get("duration_sec") or 0)
+        route = action.get("routes") or action.get("route") or []
+        if t < cursor:
+            break
+        if t < cursor + duration:
+            offset = _sample_keys(route, t - cursor)
+            return (x + offset[0], y + offset[1]) if offset else (x, y)
+        if route:
+            x += float(route[-1].get("x", 0))
+            y += float(route[-1].get("y", 0))
+        cursor += duration
+    return x, y
+
+
+def _simplify_track(track: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    keep = {0, len(track) - 1}
+    pending = [(0, len(track) - 1)]
+    while pending:
+        first, last = pending.pop()
+        start, end = track[first], track[last]
+        span = end["t"] - start["t"]
+        if span <= 0:
+            continue
+        worst_error, worst_index = 1.0, None
+        for i in range(first + 1, last):
+            point = track[i]
+            fraction = (point["t"] - start["t"]) / span
+            error = max(
+                abs(point[field] - (start[field] + fraction * (end[field] - start[field]))) / tolerance
+                for field, tolerance in (("x", 0.75), ("y", 0.75), ("zoom", 0.0005))
+            )
+            if error > worst_error:
+                worst_error, worst_index = error, i
+        if worst_index is not None:
+            keep.add(worst_index)
+            pending.extend(((first, worst_index), (worst_index, last)))
+    return [track[i] for i in sorted(keep)]
+
+
+def build_broadcast_camera(
+    timeline: dict[str, Any], pitch: Any, zoom_multiplier: float = 1.0
+) -> list[dict[str, Any]] | None:
+    """Return a damped, viewport-safe keyframe track, or None without a ball."""
+    ball = next((p for p in timeline.get("props", []) if p.get("prop_entity_id") == "ball"), None)
+    if not ball or _sample_ball(ball, 0)[0] is None:
+        return None
+    steps = timeline.get("metadata", {}).get("camera_steps") or [{"t": 0, "focus": "auto"}]
+    entities = timeline.get("entities") or []
+    actors = {}
+    for entity in entities:
+        for key in (entity.get("entity_id"), entity.get("player_id")):
+            if key:
+                actors[str(key)] = entity
+    goal = getattr(pitch, "goal_targets", {}).get("goal_middle")
+    duration = float(timeline.get("duration_sec") or 0)
+    if duration <= 0:
+        raise ValueError("Die Kamera benötigt eine positive Timeline-Dauer.")
+    count = max(1, math.ceil(duration * 10))
+    track: list[dict[str, Any]] = []
+    cx = cy = 0.0
+    zoom = 1.0
+    step_index = 0
+    previous_t = 0.0
+    for i in range(count + 1):
+        t = min(duration, i / 10)
+        while step_index + 1 < len(steps) and float(steps[step_index + 1]["t"]) <= t:
+            step_index += 1
+        step = steps[step_index]
+        focus = step.get("focus") or "auto"
+        ball_pos, ball_end = _sample_ball(ball, t)
+        if ball_pos is None:
+            raise ValueError("Der Kamera-Balltrack enthält keine Positions-Keyframes.")
+        if focus in ("auto", "ball"):
+            target_x, target_y = ball_pos
+            if focus == "auto" and step.get("step_type") in ("finish", "lob_finish"):
+                if not goal:
+                    raise ValueError("Für den Kamera-Torblick fehlt der Toranker.")
+                target_x += 0.25 * (float(goal["x"]) - target_x)
+                target_y += 0.25 * (float(goal["y"]) - target_y)
+            elif focus == "auto" and ball_end and step.get("step_type") in ("pass", "flank"):
+                target_x += 0.25 * (ball_end[0] - target_x)
+                target_y += 0.25 * (ball_end[1] - target_y)
+        elif focus == "goal":
+            if not goal:
+                raise ValueError("Für den Kamera-Torblick fehlt der Toranker.")
+            target_x, target_y = float(goal["x"]), float(goal["y"])
+        elif focus.startswith("actor:") and focus[6:] in actors:
+            target_x, target_y = _sample_actor(actors[focus[6:]], t)
+        else:
+            raise ValueError(f"Unbekannter Kamera-Fokus: {focus}")
+        requested_zoom = step.get("zoom")
+        if requested_zoom is None:
+            requested_zoom = 1.15 if step.get("step_type") == "tackle" else (
+                1.10 if step.get("step_type") in ("finish", "lob_finish") else 1.0
+            )
+        target_zoom = max(1.0, min(10.0, float(requested_zoom) * float(zoom_multiplier)))
+        if not track:
+            cx, cy, zoom = target_x, target_y, target_zoom
+        else:
+            alpha = 1.0 - math.exp(-(t - previous_t) / 0.30)
+            cx += alpha * (target_x - cx)
+            cy += alpha * (target_y - cy)
+            zoom += alpha * (target_zoom - zoom)
+        zoom = round(zoom, 5)
+        cx, cy = clamp_camera_center_to_canvas(cx, cy, zoom, "9:16")
+        half_w, half_h = 405.0 / zoom, 720.0 / zoom
+        cx = max(math.ceil(half_w * 100) / 100, min(math.floor((2560 - half_w) * 100) / 100, cx))
+        cy = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, cy))
+        track.append({"t": round(t, 3), "x": cx, "y": cy, "zoom": zoom, "ease": "linear"})
+        previous_t = t
+    return _simplify_track(track)

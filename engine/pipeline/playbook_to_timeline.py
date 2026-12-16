@@ -116,7 +116,17 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
         insert_hub_bridges_into_timeline(tl)
         
-    if "camera_track" in tl and hasattr(pb, "zoom_multiplier"):
+    virtual_camera = None
+    if (playbook_type != "lineup" and getattr(pb, "aspect_ratio", None) == "9:16"
+            and getattr(pb, "camera_mode", "") != "static"):
+        from pipeline.broadcast_camera import build_broadcast_camera
+        virtual_camera = build_broadcast_camera(tl, pitch, getattr(pb, "zoom_multiplier", 1.0))
+    if virtual_camera:
+        tl["camera_track"] = virtual_camera
+        tl["camera_track_source"] = "virtual_broadcast"
+        tl["camera_mode"] = "follow"
+        tl["compensate_target_depth"] = False
+    elif "camera_track" in tl and hasattr(pb, "zoom_multiplier"):
         for kf in tl["camera_track"]:
             if "zoom" in kf:
                 kf["zoom"] = round(kf["zoom"] * pb.zoom_multiplier, 3)

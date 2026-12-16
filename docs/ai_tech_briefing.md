@@ -380,6 +380,16 @@
 }
 ```
 
+Bei 9:16-Spielszenen mit Ball verfolgt die virtuelle Kamera standardmäßig den
+aufgelösten Balltrack. `camera_track` enthält geglättete, bühnenbegrenzte
+`x`-/`y`-Mittelpunkte und Zoomwerte; `camera_track_source: virtual_broadcast`
+kennzeichnet diesen Track als verbindlich. Open-Play-Steps und Player-Actions
+unterstützen `camera_focus` (`auto`, `ball`, `actor:<player_id>`, `goal`) und
+optional `camera_zoom`. Bei gleichzeitigem Pass und Empfängerlauf hat ein
+expliziter Pass-Fokus Vorrang; andernfalls gilt der Empfänger-Fokus.
+`camera_mode: static` und die Aufstellungskamera bleiben explizite Ausnahmen.
+HUD-Elemente werden erst nach dem Kamera-Viewport aufgebracht.
+
 #### `composite.json`
 ```json
 {

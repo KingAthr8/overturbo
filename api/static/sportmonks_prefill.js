@@ -852,6 +852,8 @@
                     }
                     tracks[actorMap[aid]].actions.push({
                         action_type: st.step_type || 'carry',
+                        camera_focus: st.camera_focus || 'auto',
+                        camera_zoom: st.camera_zoom ?? null,
                         secondary_actor: st.step_type === 'tackle' ? (st.secondary_actor || null) : null,
                         tackle_style: st.tackle_style || 'stand',
                         victim_behavior: st.victim_behavior || 'ground_freeze',

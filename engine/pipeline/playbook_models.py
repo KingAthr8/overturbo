@@ -727,6 +727,8 @@ class PlayStep(BaseModel):
     secondary_actor: Optional[str] = None  # z.B. Gegenspieler (Tackle) oder Passempfänger (Pass / Flanke)
     action_override: Optional[str] = None  # explizite Action z.B. "powershot_l", "turn_to_run_l", "fast_run"
     view_override: Optional[str] = "auto"  # 'auto', 'CAM_front', 'CAM_front_left', 'CAM_side_left', 'CAM_back_left', 'CAM_back', 'CAM_back_right', 'CAM_side_right', 'CAM_front_right'
+    camera_focus: Optional[str] = "auto"
+    camera_zoom: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     turn_transition: Optional[Union[str, bool]] = "auto" # 'auto', True, False, 'turn_to_run_l', 'turn_to_run_r', 'fast_turn_180', 'none'
 
     # Explizite Empfänger-Steuerung (für Pass & Flanke)
@@ -781,6 +783,8 @@ class PlayerAction(BaseModel):
     ]
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"
+    camera_focus: Optional[str] = "auto"
+    camera_zoom: Optional[float] = Field(default=None, gt=0, allow_inf_nan=False)
     turn_transition: Optional[Union[str, bool]] = "auto"
     start_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
     target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None

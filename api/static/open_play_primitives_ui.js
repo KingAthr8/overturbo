@@ -387,6 +387,8 @@
                         if (Array.isArray(stepsOut)) {
                             stepsOut.push({
                                 step_type: 'turn',
+                                camera_focus: nxt.camera_focus || 'auto',
+                                camera_zoom: nxt.camera_zoom ?? null,
                                 actor: recActor,
                                 action_override: nxt.action_override || 'turn_to_run_r',
                                 view_override: tv,
@@ -401,6 +403,8 @@
                         if (Array.isArray(stepsOut)) {
                             stepsOut.push({
                                 step_type: 'idle',
+                                camera_focus: nxt.camera_focus || 'auto',
+                                camera_zoom: nxt.camera_zoom ?? null,
                                 actor: recActor,
                                 duration: nxt.duration || 1.0,
                                 start_pos: { x: curPos[recK].x, y: curPos[recK].y },

@@ -569,6 +569,8 @@ def convert_primitive_track_action(
                     if prep_steps_out is not None:
                         prep_steps_out.append(PlayStep(
                             step_type="turn",
+                            camera_focus=_get_val(nxt_act, "camera_focus", "auto"),
+                            camera_zoom=_get_val(nxt_act, "camera_zoom"),
                             actor=rec_actor,
                             action_override=_get_val(nxt_act, "action_override", "turn_to_run_r"),
                             view_override=tv,
@@ -581,6 +583,8 @@ def convert_primitive_track_action(
                     if prep_steps_out is not None:
                         prep_steps_out.append(PlayStep(
                             step_type="idle",
+                            camera_focus=_get_val(nxt_act, "camera_focus", "auto"),
+                            camera_zoom=_get_val(nxt_act, "camera_zoom"),
                             actor=rec_actor,
                             duration=_get_val(nxt_act, "duration", 1.0),
                             start_pos=cur_pos[rec_k],
