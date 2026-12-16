@@ -107,17 +107,38 @@ def build_broadcast_camera(
             if key:
                 actors[str(key)] = entity
     goal = getattr(pitch, "goal_targets", {}).get("goal_middle")
-    duration = float(timeline.get("duration_sec") or 0)
+    duration = float(
+        timeline.get("duration_sec")
+        or (timeline.get("render") or {}).get("duration_sec")
+        or 0
+    )
     if duration <= 0:
         raise ValueError("Die Kamera benötigt eine positive Timeline-Dauer.")
-    count = max(1, math.ceil(duration * 10))
+
+    # Preserve post-goal celebration phase (impact hold -> smooth pan/zoom -> scorer follow)
+    # when the resolver already scheduled celebration keyframes after t_goal.
+    goal_event = timeline.get("goal_event") or (timeline.get("render") or {}).get("goal_event") or {}
+    is_goal = bool(goal_event.get("is_goal", False))
+    t_goal = float(goal_event.get("t_goal") or 0.0)
+    existing_cam = timeline.get("camera_track") or []
+    celeb_tail: list[dict[str, Any]] = []
+    live_end = duration
+    if is_goal and t_goal > 0.0 and existing_cam:
+        post_kfs = [k for k in existing_cam if float(k.get("t", -1.0)) >= t_goal + 0.25]
+        if any(k.get("continuous_follow") or k.get("target_id") for k in post_kfs):
+            t_hold = min(float(k["t"]) for k in post_kfs)
+            if t_hold > 0.05:
+                live_end = min(duration, t_hold)
+                celeb_tail = [dict(k) for k in post_kfs if float(k["t"]) > live_end + 1e-4]
+
+    count = max(1, math.ceil(live_end * 10))
     track: list[dict[str, Any]] = []
     cx = cy = 0.0
     zoom = 1.0
     step_index = 0
     previous_t = 0.0
     for i in range(count + 1):
-        t = min(duration, i / 10)
+        t = min(live_end, i / 10)
         while step_index + 1 < len(steps) and float(steps[step_index + 1]["t"]) <= t:
             step_index += 1
         step = steps[step_index]
@@ -163,4 +184,15 @@ def build_broadcast_camera(
         cy = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, cy))
         track.append({"t": round(t, 3), "x": cx, "y": cy, "zoom": zoom, "ease": "linear"})
         previous_t = t
-    return _simplify_track(track)
+    simplified = _simplify_track(track)
+    if celeb_tail:
+        for kf in celeb_tail:
+            z = max(1.0, min(10.0, float(kf.get("zoom", 1.0))))
+            kf["zoom"] = round(z, 5)
+            if "x" in kf and "y" in kf:
+                kx, ky = clamp_camera_center_to_canvas(float(kf["x"]), float(kf["y"]), z, "9:16")
+                half_w, half_h = 405.0 / z, 720.0 / z
+                kf["x"] = max(math.ceil(half_w * 100) / 100, min(math.floor((2560 - half_w) * 100) / 100, kx))
+                kf["y"] = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, ky))
+        simplified.extend(celeb_tail)
+    return simplified
