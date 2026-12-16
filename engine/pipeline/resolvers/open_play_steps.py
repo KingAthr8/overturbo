@@ -892,7 +892,13 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
     tackle_pos = resolve_pos_to_screen(step.target_pos or step.start_pos, ctx.pitch, state.ball_pos)
     loser_start = state.entity_positions.get(loser)
     if loser_start is None:
-        loser_start = state.ball_pos if state.ball_pos is not None else tackle_pos
+        tackle_lx, tackle_ly = ctx.pitch.screen_to_logical(*tackle_pos)
+        loser_start = ctx.pitch.logical_to_screen(
+            tackle_lx - ctx.direction * 2.0,
+            tackle_ly,
+        )
+        if state.ball_carrier == loser and state.ball_pos is not None:
+            loser_start = state.ball_pos
     loser_lx, loser_ly = ctx.pitch.screen_to_logical(*loser_start)
     existing_winner_pos = state.entity_positions.get(winner)
     requested_winner_pos = (
@@ -901,12 +907,22 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         else existing_winner_pos
     )
     if requested_winner_pos is None:
-        requested_winner_pos = (tackle_pos[0] - 40.0 * ctx.direction, tackle_pos[1])
+        tackle_lx, tackle_ly = ctx.pitch.screen_to_logical(*tackle_pos)
+        requested_winner_pos = ctx.pitch.logical_to_screen(
+            tackle_lx - ctx.direction * 2.0,
+            tackle_ly,
+        )
     winner_lx, winner_ly = ctx.pitch.screen_to_logical(*requested_winner_pos)
     side_sign = 1.0 if winner_ly <= loser_ly else -1.0
     if abs(winner_ly - loser_ly) < 0.2:
         side_sign = 1.0 if ctx.direction >= 0 else -1.0
     contact_root = ctx.pitch.logical_to_screen(loser_lx, loser_ly + side_sign * 0.45)
+    if existing_winner_pos is None and step.start_pos is None:
+        contact_lx, contact_ly = ctx.pitch.screen_to_logical(*contact_root)
+        requested_winner_pos = ctx.pitch.logical_to_screen(
+            contact_lx - ctx.direction * 2.0,
+            contact_ly,
+        )
 
     from pipeline.playbook_helpers import get_action_duration
     tackle_style = getattr(step, "tackle_style", "stand") or "stand"
@@ -1168,6 +1184,10 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             {"t": t_arrive, "r": 540.0 if next_start[0] >= ball_end_pos[0] else -540.0},
         ]
         state.add_ball_segment(t_recover, t_arrive, pass_pos_keys, pass_scale_keys, pass_rot_keys)
+        if state.mode_timeline:
+            ground_pass_segment = state.mode_timeline[-1]
+            ground_pass_segment["pass_type"] = "ground"
+            ground_pass_segment["z"] = 0.0
         state.current_time = t_arrive
         state.ball_pos = next_start
         state.ball_carrier = next_actor
@@ -4458,6 +4478,7 @@ def execute_play_sequence(
         if spawn_actor_id:
             spawn_actor = resolve_actor_id(str(spawn_actor_id), playbook)
             actor_pos = None
+            first_tackle = next((step for step in steps if step.step_type == "tackle"), None)
             track_items = tracks_data.items() if isinstance(tracks_data, dict) else []
             for track_key, track in track_items:
                 track_player_id = (
@@ -4482,6 +4503,20 @@ def execute_play_sequence(
                     None,
                 )
                 actor_pos = actor_step.start_pos if actor_step else None
+            first_tackle_loser = (
+                resolve_actor_id(first_tackle.secondary_actor, playbook)
+                if first_tackle is not None
+                else None
+            )
+            if first_tackle is not None and first_tackle_loser == spawn_actor:
+                tackle_pos = resolve_pos_to_screen(
+                    first_tackle.target_pos or first_tackle.start_pos,
+                    pitch,
+                    state.ball_pos,
+                )
+                tackle_lx, tackle_ly = pitch.screen_to_logical(*tackle_pos)
+                dribble_start_lx = tackle_lx - direction * 2.0
+                actor_pos = pitch.logical_to_screen(dribble_start_lx, tackle_ly)
             if actor_pos is not None:
                 state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
                 state.ball_carrier = spawn_actor

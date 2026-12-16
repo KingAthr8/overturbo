@@ -1617,6 +1617,63 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
 
 
+def test_front_view_tackle_ball_spawn_stays_midfield_and_ground_pass():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.core.pitch import get_pitch_for_view
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "home_team": "1. fsv mainz 05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "1. fsv mainz 05",
+        "cast": {
+            "striker": "koenigsdoerffer",
+            "defender": "kohr",
+            "gk": "atubolu",
+        },
+        "ball_spawn": {"actor_id": "eggestein"},
+        "steps": [
+            {
+                "step_type": "tackle",
+                "actor": "kohr",
+                "secondary_actor": "eggestein",
+                "tackle_style": "stand",
+                "target_pos": [0.0, 0.0],
+            },
+            {
+                "step_type": "carry",
+                "actor": "koenigsdoerffer",
+                "start_pos": [4.0, 0.0],
+                "target_pos": [8.0, 0.0],
+            },
+        ],
+    })
+
+    pitch = get_pitch_for_view("front_view", "home")
+    kohr = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
+    eggestein = next(entity for entity in timeline["entities"] if entity.get("player_id") == "eggestein")
+
+    for entity in (kohr, eggestein):
+        spawn = entity["spawn_offset"]
+        lx, ly = pitch.screen_to_logical(float(spawn["x"]), float(spawn["y"]))
+        assert abs(lx) < 20.0
+        assert abs(ly) < 20.0
+
+    ground_pass_segments = [
+        segment for segment in timeline["props"][0]["mode_timeline"]
+        if segment.get("pass_type") == "ground"
+    ]
+    assert ground_pass_segments
+    for segment in ground_pass_segments:
+        assert segment.get("z") == 0.0
+        assert all(
+            abs(float(pos["y"]) - float(pos["ground_y"])) <= 0.01
+            for pos in segment["anim"]["pos"]
+        )
+
+
 def test_ball_spawn_actor_tackle_shares_exact_contact_anchor():
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
@@ -1823,10 +1880,14 @@ def test_standing_tackle_ping_pong_and_recovery_handoff():
     ]
     assert rendered_tackle_frames == tackle_action["frame_sequence"]
     winner_spawn = tackler["spawn_offset"]
-    winner_contact = (
-        float(winner_spawn["x"]),
-        float(winner_spawn["y"]),
-    )
+    winner_contact_x = float(winner_spawn["x"])
+    winner_contact_y = float(winner_spawn["y"])
+    for prior_action in tackler["actions"][:tackler["actions"].index(tackle_action)]:
+        routes = prior_action.get("routes") or []
+        if routes:
+            winner_contact_x += float(routes[-1].get("x", 0.0) or 0.0)
+            winner_contact_y += float(routes[-1].get("y", 0.0) or 0.0)
+    winner_contact = (winner_contact_x, winner_contact_y)
     victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
     victim_spawn = victim["spawn_offset"]
     winner_contact_world = pitch.screen_to_logical(*winner_contact)
