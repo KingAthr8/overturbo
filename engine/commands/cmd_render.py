@@ -160,9 +160,9 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
         player_number = player.get("number")
         
     num_col_name = kit_hex.get("numbers_color") or "white"
-    if club_id == "referee" or str(player_number) == "0":
+    if club_id == "referee" or player_number is None or str(player_number).strip().lower() in ("", "0", "none", "null"):
         apply_material_image(scene_cfg, "MAT_number", os.path.join(assets_root, "empty.png"), debug=debug)
-    elif player_number is not None:
+    else:
         try:
             from engine.blender_core.color_utils import resolve_number_texture_path
         except ImportError:

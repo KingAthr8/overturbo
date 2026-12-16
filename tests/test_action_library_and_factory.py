@@ -470,3 +470,39 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
     assert "39 Actions" in proc.stdout, proc.stdout
     for aid in expected_celebrations:
         assert aid not in proc.stdout, f"1-cam celebration {aid} leaked into standard away dry-run!"
+
+
+def test_ghost_players_all_18_clubs_and_empty_number_texture():
+    """
+    Validates all 18 clubs have synchronized ghost_player.json configs (black shoes, number=0,
+    render_tier='ghost') and that number=0/None resolves to transparent assets/empty.png
+    so Blender never renders a black back panel.
+    """
+    from engine.blender_core.color_utils import resolve_number_texture_path
+
+    base_dir = Path(__file__).resolve().parent.parent
+    assets_root = str(base_dir / "assets")
+    empty_png = base_dir / "assets" / "empty.png"
+    assert empty_png.is_file()
+
+    for bad_num in (0, "0", None, "", "none"):
+        for col in ("white", "black", "red", "#E30613"):
+            resolved = Path(resolve_number_texture_path(assets_root, col, bad_num))
+            assert resolved == empty_png, f"Expected empty.png for col={col}, num={bad_num!r}, got {resolved}"
+
+    clubs = sorted(p.stem for p in (base_dir / "config" / "clubs").glob("*.json"))
+    assert len(clubs) == 18
+    for cid in clubs:
+        p_cfg = base_dir / "config" / "players" / cid / "ghost_player.json"
+        p_leg = base_dir / "leagues" / "bundesliga" / cid / "configs" / "players" / "ghost_player.json"
+        assert p_cfg.is_file(), f"Missing {p_cfg}"
+        assert p_leg.is_file(), f"Missing {p_leg}"
+        d_cfg = json.loads(p_cfg.read_text(encoding="utf-8"))
+        d_leg = json.loads(p_leg.read_text(encoding="utf-8"))
+        assert d_cfg == d_leg
+        assert d_cfg["player_id"] == "ghost_player"
+        assert d_cfg["club_id"] == cid
+        assert d_cfg["number"] == 0
+        assert d_cfg["role"] == "outfield"
+        assert d_cfg["render_tier"] == "ghost"
+        assert d_cfg["shoes"]["tint_hex"] == "#000000"

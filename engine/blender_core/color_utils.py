@@ -375,7 +375,11 @@ def resolve_number_texture_path(
     import os
     raw = str(numbers_color or "white").strip()
     clean = raw.lower()
-    num_str = str(player_number).strip()
+    num_str = "" if player_number is None else str(player_number).strip()
+    if num_str.lower() in ("", "0", "none", "null"):
+        empty_path = os.path.join(assets_root, "empty.png")
+        if os.path.isfile(empty_path):
+            return empty_path
     direct = os.path.join(assets_root, "numbers", clean, f"{num_str}.png")
     if os.path.isfile(direct):
         return direct
