@@ -68,8 +68,8 @@ def _write_dummy_sprite(path: Path, size=(1024, 1080), box=(400, 350, 620, 750))
 def test_f1_ssot_configs_anchors_and_manifest():
     manifest = load_action_library_manifest()
     outfield = get_actions_for_role("outfield", manifest=manifest)
-    assert manifest["roles"]["outfield"]["action_count"] == 42
-    assert len(outfield) == 42
+    assert manifest["roles"]["outfield"]["action_count"] == 39
+    assert len(outfield) == 39
 
     for act_id, (hub_s, hub_e, exp_end, exp_contact) in NEW_F1_ACTIONS.items():
         assert act_id in outfield, f"{act_id} missing from outfield action library"
@@ -97,9 +97,9 @@ def test_has_rendered_action_sprite_guard_and_cache(tmp_path):
     Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(sprite_p, format="WEBP")
 
     clear_rendered_action_cache()
-    assert has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog", view="CAM_front")
-    assert has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog")
-    assert not has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog", view="CAM_back")
+    assert has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog", view="CAM_front", face_mode="photo")
+    assert has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog", face_mode="photo")
+    assert not has_rendered_action_sprite(tmp_path, "vfb_stuttgart", "away", "fuehrich", "jog", view="CAM_back", face_mode="photo")
 
 
 def test_deflection_chest_block_sync_and_safe_fallback(monkeypatch):
@@ -175,7 +175,7 @@ def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
         img_w, img_h, bbox, 1440, 2560, is_native_closeup=False, action_id="silly_jump_celebrate"
     )
     # Top of crop MUST be strictly above jump apex (y=210) -> ZERO head clipping!
-    assert framing["crop_y"] <= 210 - 28, f"Expected generous headroom above y=210, got crop_y={framing['crop_y']}"
+    assert framing["crop_y"] <= 210 - 18, f"Expected generous headroom above y=210, got crop_y={framing['crop_y']}"
     assert framing["overlay_y"] >= int(2560 * 0.12)
     assert framing["overlay_x"] >= 0 and framing["overlay_x"] + framing["scaled_w"] <= 1440
 

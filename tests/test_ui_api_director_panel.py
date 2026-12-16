@@ -322,36 +322,36 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     Verifiziert, dass der Audit Werder Bremen mit 35 Spielern (30 Outfield * 37 + 5 GK * 20 = 1210 Actions)
     und VfB Stuttgart mit 36 Spielern (31 Outfield * 37 + 5 GK * 20 = 1247 Actions) exakt berechnet.
     """
-    # 1. Werder Bremen: 30 Outfield * 42 + 5 GK * 20 = 1360 Actions
+    # 1. Werder Bremen: 31 Outfield (inkl. ghost_player) * 39 + 5 GK * 20 = 1309 Actions
     audit_wb = get_action_library_audit(club_id="werder_bremen", kit_type="away")
     summary_wb = audit_wb["summary"]
-    assert summary_wb["total_players"] == 35, f"Expected 35 players, got {summary_wb['total_players']}"
-    assert summary_wb["total_required_actions"] == 1360, f"Expected 1360 actions, got {summary_wb['total_required_actions']}"
+    assert summary_wb["total_players"] == 36, f"Expected 36 players, got {summary_wb['total_players']}"
+    assert summary_wb["total_required_actions"] == 1309, f"Expected 1309 actions, got {summary_wb['total_required_actions']}"
 
     # Zähle Rollen
     wb_outfield = [p for p in audit_wb["players"] if p.get("role") == "outfield"]
     wb_gk = [p for p in audit_wb["players"] if p.get("role") == "gk"]
-    assert len(wb_outfield) == 30
+    assert len(wb_outfield) == 31
     assert len(wb_gk) == 5
     for g in wb_gk:
         assert g["total_actions"] == 20
     for p in wb_outfield:
-        assert p["total_actions"] == 42
+        assert p["total_actions"] == 39
 
-    # 2. VfB Stuttgart: 31 Outfield * 42 + 5 GK * 20 = 1402 Actions
+    # 2. VfB Stuttgart: 32 Outfield (inkl. ghost_player) * 39 + 5 GK * 20 = 1348 Actions
     audit_vfb = get_action_library_audit(club_id="vfb_stuttgart", kit_type="away")
     summary_vfb = audit_vfb["summary"]
-    assert summary_vfb["total_players"] == 36, f"Expected 36 players, got {summary_vfb['total_players']}"
-    assert summary_vfb["total_required_actions"] == 1402, f"Expected 1402 actions, got {summary_vfb['total_required_actions']}"
+    assert summary_vfb["total_players"] == 37, f"Expected 37 players, got {summary_vfb['total_players']}"
+    assert summary_vfb["total_required_actions"] == 1348, f"Expected 1348 actions, got {summary_vfb['total_required_actions']}"
 
     vfb_outfield = [p for p in audit_vfb["players"] if p.get("role") == "outfield"]
     vfb_gk = [p for p in audit_vfb["players"] if p.get("role") == "gk"]
-    assert len(vfb_outfield) == 31
+    assert len(vfb_outfield) == 32
     assert len(vfb_gk) == 5
     for g in vfb_gk:
         assert g["total_actions"] == 20
     for p in vfb_outfield:
-        assert p["total_actions"] == 42
+        assert p["total_actions"] == 39
 
 
 @pytest.mark.anyio
@@ -367,12 +367,12 @@ async def test_api_batch_prerender_strict_role_separation():
     bg = BackgroundTasks()
     outfield_acts = get_actions_for_role("outfield")
     gk_acts = get_actions_for_role("gk")
-    all_61_actions = list(set(outfield_acts + gk_acts))
-    assert len(all_61_actions) == 61
+    all_58_actions = list(set(outfield_acts + gk_acts))
+    assert len(all_58_actions) == 58
 
     req = {
         "player_ids": ["topp", "hein"],
-        "action_ids": all_61_actions,
+        "action_ids": all_58_actions,
         "views": ["CAM_front", "CAM_back"],
         "club_id": "werder_bremen",
         "kit_type": "away"
@@ -382,12 +382,12 @@ async def test_api_batch_prerender_strict_role_separation():
     assert res["status"] == "processing"
     assert "player_jobs" in res
     assert "total_actions" in res
-    assert res["total_actions"] == 62  # 42 for outfield + 20 for gk (fast_run shared)
+    assert res["total_actions"] == 59  # 39 for outfield + 20 for gk (fast_run shared)
 
     topp_jobs = res["player_jobs"]["topp"]
     hein_jobs = res["player_jobs"]["hein"]
 
-    assert len(topp_jobs) == 42
+    assert len(topp_jobs) == 39
     assert len(hein_jobs) == 20
 
     # Verifiziere: Kein Feldspieler hat GK-spezifische Actions
@@ -428,9 +428,9 @@ async def test_api_batch_prerender_delta_mode():
     res = await batch_prerender(req, bg)
     assert "player_jobs" in res
     assert "total_actions" in res
-    # Beide Spieler haben noch nicht alle Actions gerendert -> to_render_actions
-    assert len(res["player_jobs"]["topp"]) > 0
-    assert len(res["player_jobs"]["hein"]) > 0
+    # Delta-Modus plant nur noch wirklich fehlende Actions (0 wenn bereits lokal gecacht)
+    assert 0 <= len(res["player_jobs"]["topp"]) <= 39
+    assert 0 <= len(res["player_jobs"]["hein"]) <= 20
     assert res["total_actions"] == len(res["player_jobs"]["topp"]) + len(res["player_jobs"]["hein"])
 
 

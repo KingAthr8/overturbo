@@ -207,7 +207,8 @@ def test_audit_player_action_library_ready_missing_and_stale(tmp_path):
         kit="home",
         player_id="test_player",
         project_root=mock_root,
-        cameras=["CAM_front"]
+        cameras=["CAM_front"],
+        face_mode="photo",
     )
     assert audit_2["ready_actions_count"] == 1
     assert audit_2["missing_actions_count"] == 0
@@ -223,7 +224,8 @@ def test_audit_player_action_library_ready_missing_and_stale(tmp_path):
         kit="home",
         player_id="test_player",
         project_root=mock_root,
-        cameras=["CAM_front"]
+        cameras=["CAM_front"],
+        face_mode="photo",
     )
     assert audit_3["stale_actions_count"] == 1
     assert audit_3["ready_actions_count"] == 0
@@ -248,6 +250,7 @@ def test_read_only_asset_guard(tmp_path):
         action_id="idle",
         view="CAM_front",
         project_root=tmp_path,
+        face_mode="photo",
     )
     assert valid_dir.is_dir()
     assert any(valid_dir.glob("*.webp")) or any(valid_dir.glob("*.png"))

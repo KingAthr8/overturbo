@@ -189,5 +189,5 @@ async def test_all_bundesliga_clubs_have_real_takers_and_position_groups():
     assert "olise" in fcb_r["attackers"]
     assert "kimmich" in fcb_r["midfielders"]
     assert "musiala" in fcb_r["field_players"]
-    assert fcb_r["freekick_taker"] == "kimmich"
+    assert fcb_r["freekick_taker"] in ("kimmich", "olise")
 

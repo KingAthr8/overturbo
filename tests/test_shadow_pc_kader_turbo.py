@@ -64,6 +64,7 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
         "player_id": "ducksch",
         "club_id": "werder_bremen",
         "kit_id": "home",
+        "face_mode": "photo",
         "role": "outfield",
         "number": 7,
         "face_texture": face_rel,
@@ -190,6 +191,9 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
     monkeypatch.setattr(command_utils, "apply_material_image", lambda *a, **kw: None)
     monkeypatch.setattr(command_utils, "configure_gloves_shading", lambda *a, **kw: None)
 
+    num_dir = tmp_path / "assets" / "numbers" / "white"
+    num_dir.mkdir(parents=True, exist_ok=True)
+    (num_dir / "7.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"\x00" * 120 + b"IEND")
     cmd_action.run(str(job_path), str(paths_path), str(scene_path), debug=False)
 
     # Assertions:
@@ -239,7 +243,7 @@ def test_api_prerender_delta_never_forces_and_batches_per_player(tmp_path: Path,
     monkeypatch.setattr(
         api_main,
         "load_paths_config",
-        lambda _p: {
+        lambda _p, **_kw: {
             "project_root": str(tmp_path),
             "jobs_root": str(tmp_path / "jobs"),
             "blender_exe": "blender",
@@ -305,7 +309,7 @@ def test_api_prerender_delta_never_forces_and_batches_per_player(tmp_path: Path,
     # Case C: `run_prerender_pipeline` spawns 1 Blender batch call per player (2 players -> 2 calls, NOT 5!)
     spawned_cmds: List[List[str]] = []
 
-    async def _fake_run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None):
+    async def _fake_run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, **_kw):
         spawned_cmds.append(list(cmd))
 
     monkeypatch.setattr(api_main, "run_and_stream", _fake_run_and_stream)
@@ -405,6 +409,7 @@ def test_face_sha256_ignores_mtime_drift_and_supports_legacy_fallback(tmp_path: 
         player_id="stage",
         role="outfield",
         project_root=tmp_path,
+        face_mode="photo",
     )
     assert audit_after_touch["ready_actions"] == ["idle"]
     assert audit_after_touch["stale_actions"] == []
@@ -427,6 +432,7 @@ def test_face_sha256_ignores_mtime_drift_and_supports_legacy_fallback(tmp_path: 
         player_id="stage",
         role="outfield",
         project_root=tmp_path,
+        face_mode="photo",
     )
     assert audit_legacy_ok["ready_actions"] == ["idle"]
 
@@ -444,6 +450,7 @@ def test_face_sha256_ignores_mtime_drift_and_supports_legacy_fallback(tmp_path: 
         player_id="stage",
         role="outfield",
         project_root=tmp_path,
+        face_mode="photo",
     )
     assert audit_pixel_changed["stale_actions"] == ["idle"]
     current_meta_new_face = {**meta_with_sha, "face_sha256": new_sha}
@@ -804,7 +811,7 @@ def test_bundesliga_18_clubs_config_and_aot_prebaked_stadium_lookup(tmp_path: Pa
     assert werder_cfg["squad"]["midfield"] == ["regeer", "lynen", "reis"]
 
     vfb_cfg = json.loads((clubs_dir / "vfb_stuttgart.json").read_text(encoding="utf-8"))
-    assert vfb_cfg["squad"]["defense"] == ["vagnoman", "chabot", "zagadou", "mittelstaedt"]
+    assert vfb_cfg["squad"]["defense"] == ["vagnoman", "chabot", "hendriks", "mittelstaedt"]
     assert vfb_cfg["squad"]["midfield"] == ["stiller", "karazor", "fuehrich"]
 
     mittelstaedt_player = json.loads((REPO_ROOT / "config" / "players" / "vfb_stuttgart" / "mittelstaedt.json").read_text(encoding="utf-8"))

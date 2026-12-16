@@ -155,6 +155,7 @@ def test_action_library_audit_recognizes_webp(temp_action_workspace):
         action_id="idle",
         view="CAM_front",
         project_root=temp_action_workspace,
+        face_mode="photo",
     )
     assert resolved_cam == cam_front
 

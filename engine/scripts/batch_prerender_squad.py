@@ -603,11 +603,12 @@ def _plan_club_tasks(
 
         if delta and not force:
             to_render = set(p_audit.get("to_render_actions", []))
+            ready_acts = set(p_audit.get("ready_actions", []))
             per_act_audit = p_audit.get("actions") if isinstance(p_audit.get("actions"), dict) else {}
             act_out_root = root / ("assets/actions_stylized" if str(face_mode).lower() == "stylized" else "assets/actions")
             act_jobs = []
             for a in candidates:
-                if a in per_act_audit:
+                if a in allowed or a in per_act_audit or a in ready_acts or a in to_render:
                     if a in to_render:
                         act_jobs.append(a)
                 else:

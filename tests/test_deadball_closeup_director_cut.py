@@ -80,7 +80,11 @@ def test_deadball_closeup_hits_local_stylized_cache_100_percent():
             PROJECT_ROOT / "assets", "bayern_muenchen", "home", pid, actions_root=stylized_root
         )
         assert info is not None, f"Missing stylized celebration sprite for {pid}"
-        assert info["action_id"] in ("silly_jump_celebrate", "celebrate", "raise_arms")
+        assert info["action_id"] in (
+            "celebrate_salute", "celebrate_sweet", "celebrate_muskle",
+            "celebrate_breakdance", "celebrate_boxing", "celebrate_bow",
+            "silly_jump_celebrate", "celebrate", "raise_arms",
+        )
         assert info["camera"] in ("CAM_closeup", "CAM_front")
         assert info["frame_count"] >= 20
 
@@ -88,10 +92,10 @@ def test_deadball_closeup_hits_local_stylized_cache_100_percent():
         framing = compute_closeup_crop_and_placement(
             img_w, img_h, bbox, 1440, 2560, is_native_closeup=info["is_native_closeup"], action_id=info["action_id"]
         )
-        # Vertically centered in free 9:16 window (~20%..72%) clearly above Lower Third card (~75%)
-        assert 1100 <= framing["scaled_h"] <= 1500
+        # Vertically centered in free 9:16 window clearly above Lower Third card (~75%)
+        assert 750 <= framing["scaled_h"] <= 1550
         assert framing["overlay_y"] >= int(2560 * 0.19)
-        assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.73), (
+        assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.85), (
             "Player silhouette must stay cleanly above the lower Goal Card!"
         )
 

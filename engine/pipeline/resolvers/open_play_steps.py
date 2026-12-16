@@ -724,7 +724,8 @@ class PlayState:
             ]
         })
         self.entity_positions[actor] = target_pos
-        self.entity_end_times[actor] = round(t_start + dur, 3)
+        effective_start = max(cur_end, t_start)
+        self.entity_end_times[actor] = round(effective_start + dur, 3)
         self.entity_views[actor] = view
 
     def add_ball_segment(

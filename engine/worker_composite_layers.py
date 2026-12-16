@@ -360,7 +360,7 @@ def _draw_front_goalline_ad_boards(
 
     font = None
     f_sz = max(12, int(round(20 * h_px / 1440.0)))
-    for fp in (Path("assets/fonts/bahnschrift.ttf"), Path("C:/overturbo/assets/fonts/bahnschrift.ttf")):
+    for fp in (Path("assets/fonts/bahnschrift.ttf"), Path(__file__).resolve().parent.parent / "assets/fonts/bahnschrift.ttf"):
         if fp.is_file():
             try:
                 font = ImageFont.truetype(str(fp), f_sz)
@@ -427,7 +427,7 @@ def _apply_led_boards_np(
         from PIL import ImageFont
         f_sz = max(14, int(round(h_px * 0.017)))
         font = None
-        for fp in (Path("assets/fonts/bahnschrift.ttf"), Path("C:/overturbo/assets/fonts/bahnschrift.ttf")):
+        for fp in (Path("assets/fonts/bahnschrift.ttf"), Path(__file__).resolve().parent.parent / "assets/fonts/bahnschrift.ttf"):
             if fp.is_file():
                 font = ImageFont.truetype(str(fp), f_sz)
                 break
