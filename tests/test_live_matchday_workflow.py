@@ -613,12 +613,18 @@ def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(t
     assert "celebrate_thankful" not in CELEBRATION_CLOSEUP_POOL
     assert "celebrate_thankful" not in NEW_CELEBRATION_ACTIONS
 
-    # Per-Action Framing-Offsets & 3.0s Loop-Konfiguration prüfen
+    # Per-Action Framing-Offsets & Dauer/Loop-Konfiguration prüfen
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]["closeup_duration_sec"] == 4.80
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_boxing"]["closeup_duration_sec"] == 3.40
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_salute"]["closeup_duration_sec"] == 3.10
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_muskle"]["closeup_duration_sec"] == 2.60
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["y_offset_px"] <= -230
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["closeup_duration_sec"] == 3.0
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["loop_mode"] == "loop"
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["closeup_duration_sec"] == 3.0
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["loop_mode"] == "loop"
+    for act in expected:
+        assert CLOSEUP_ACTION_OVERRIDES[act]["skip_sec"] == 0.0
 
     f_base = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_bow", stand_bbox=(350, 260, 680, 780))
     f_brk = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_breakdance", stand_bbox=(350, 260, 680, 780))

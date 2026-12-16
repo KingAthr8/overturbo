@@ -69,8 +69,28 @@ CELEBRATION_STYLE_MAP: Dict[str, str] = {
     "silly_jump_celebrate": "silly_jump_celebrate",
 }
 
-# Per-Action Framing-Offsets & Loop-Dauer für Act 2 (9:16 Close-Up)
+# Per-Action Framing-Offsets & Dauer/Loop-Konfiguration für Act 2 (9:16 Close-Up)
 CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
+    "celebrate_bow": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 4.80,
+        "skip_sec": 0.0,
+    },
+    "celebrate_boxing": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 3.40,
+        "skip_sec": 0.0,
+    },
+    "celebrate_salute": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 3.10,
+        "skip_sec": 0.0,
+    },
+    "celebrate_muskle": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 2.60,
+        "skip_sec": 0.0,
+    },
     "celebrate_breakdance": {
         "y_offset_px": -250,
         "bottom_frac": 1.0,
