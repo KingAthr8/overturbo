@@ -65,6 +65,49 @@ def test_commentary_script_all_types_pronunciation_and_tag_policy():
     assert apply_audio_tag_policy(raw, "local", "piper") == "TOOR! Kopfball!"
 
 
+def test_cult_persona_adds_live_commentary(monkeypatch):
+    from pipeline.core.commentary_director import build_commentary_script
+
+    tl = {
+        "goal_event": {
+            "is_goal": True,
+            "t_goal": 2.6,
+            "distance_m": 14.0,
+            "scoring_player": "burkardt",
+            "scoring_team": "eintracht_frankfurt",
+            "finish_label": "TOR",
+        },
+        "render": {
+            "match_context": {
+                "fixture_id": 81,
+                "minute": 52,
+                "home_team": "eintracht_frankfurt",
+                "away_team": "mainz_05",
+                "home_score": 0,
+                "away_score": 1,
+            }
+        },
+        "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "zentner"}],
+    }
+
+    monkeypatch.delenv("OVERTURBO_COMMENTARY_PERSONA", raising=False)
+    standard = build_commentary_script(tl, project_root=ROOT)
+    assert standard["persona"] == "standard"
+
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "cult")
+    cult = build_commentary_script(tl, project_root=ROOT)
+    assert cult["persona"] == "cult"
+    assert cult["setup_beat"].startswith("[tense, speeding up] Schau dir das an...")
+    assert "hat Platz — er zieht ab..." in cult["setup_beat"]
+    assert cult["goal_beat"].startswith("[excited, shouts] JAAA!")
+    assert "Eins zu eins — was für ein Ding!" in cult["goal_beat"]
+
+    tl["goal_event"]["is_goal"] = False
+    save = build_commentary_script(tl, project_root=ROOT)
+    assert "hält den Abschluss" in save["goal_beat"]
+    assert "JAAA!" not in save["goal_beat"]
+
+
 def test_synthesize_commentary_beat_sha256_cache_and_fallback(tmp_path, monkeypatch):
     import urllib.error
     import urllib.request
@@ -114,6 +157,13 @@ def test_synthesize_commentary_beat_sha256_cache_and_fallback(tmp_path, monkeypa
     )
     assert p1 is not None and p1.is_file() and mod1 == "eleven_v3" and not hit1
     assert len(calls) == 2
+    expected_voice_settings = {
+        "stability": 0.32,
+        "similarity_boost": 0.78,
+        "style": 0.65,
+        "use_speaker_boost": True,
+    }
+    assert all(call["voice_settings"] == expected_voice_settings for call in calls)
 
     # 2. Aufruf mit eleven_v3: 100% Cache-Hit -> 0 weitere HTTP-Calls!
     p2, mod2, hit2 = cd.synthesize_commentary_beat(
@@ -249,11 +299,11 @@ def test_equalizer_penalty_own_goal_late_goal_and_variance():
     )
 
 
-def test_nominative_club_and_traumtor_distance_gate():
+def test_no_ticker_equalizer_phrasing_and_traumtor_distance_gate(monkeypatch):
     from pipeline.core.commentary_director import build_commentary_script
 
-    # 1. Nominativ beim Ausgleich von hamburger_sv ("den HSV" -> "Der HSV gleicht aus")
-    found_subject_eq = False
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "standard")
+    # Ausgleichs-Beats bleiben gesprochen statt in Ticker-Form zu verfallen.
     for fid in range(1, 30):
         tl_hsv = {
             "goal_event": {
@@ -270,10 +320,8 @@ def test_nominative_club_and_traumtor_distance_gate():
             "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "hein"}],
         }
         sc = build_commentary_script(tl_hsv, playbook={"playbook_type": "open_play"}, project_root=ROOT)
-        assert "den hsv gleicht aus" not in sc["goal_beat"].lower()
-        if "der hsv gleicht aus" in sc["goal_beat"].lower():
-            found_subject_eq = True
-    assert found_subject_eq is True
+        assert "gleicht aus durch" not in sc["goal_beat"].lower()
+        assert "bringt den hsv mit" not in sc["goal_beat"].lower()
 
     # 2. TRAUMTOR!-Gate: bei 7m Kopfball niemals "TRAUMTOR!", bei >=18m oder freekick erlaubt
     for fid in range(1, 30):

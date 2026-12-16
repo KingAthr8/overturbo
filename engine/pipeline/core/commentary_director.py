@@ -231,15 +231,35 @@ def build_commentary_script(
     ).strip().lower()
     if director_energy not in ("standard", "traumtor", "last_minute"):
         director_energy = "standard"
+    persona = os.environ.get("OVERTURBO_COMMENTARY_PERSONA", "standard").strip().lower()
+    if persona != "cult":
+        persona = "standard"
 
     seed_raw = f"{mc.get('fixture_id', '')}|{mc.get('minute', '')}|{scorer_pid}|{pb_type}|{ge.get('target', '')}|{int(is_own_goal)}"
     if director_energy != "standard" or director_note:
         seed_raw += f"|{director_energy}|{director_note}"
+    if persona == "cult":
+        seed_raw += "|cult"
     variant = int(hashlib.sha256(seed_raw.encode("utf-8")).hexdigest()[:8], 16)
 
     setup_beat: Optional[str] = None
     if t_goal_1 >= 1.8:
-        if director_note:
+        if persona == "cult":
+            if director_note:
+                setup_beat = f"[tense, speeding up] Schau dir das an... {director_note.rstrip('.!')} — gleich wird's gefährlich..."
+            elif is_own_goal:
+                setup_beat = "[tense, speeding up] Huiuiui! Der Ball kommt gefährlich rein... wer ist da noch dran?"
+            elif is_header:
+                setup_beat = f"[tense, speeding up] Schau dir das an... Flanke auf {shooter_last} — der steigt hoch..."
+            elif pb_type == "freekick":
+                setup_beat = f"[tense, speeding up] Jetzt läuft {shooter_last} an... alle warten — der zieht ab..."
+            elif pb_type == "penalty":
+                setup_beat = f"[tense, speeding up] Ganz ruhig jetzt... {shooter_last} vom Punkt — Anlauf..."
+            elif pb_type == "corner":
+                setup_beat = f"[tense, speeding up] Huiuiui! Die Ecke kommt rein... {shooter_last} lauert schon..."
+            else:
+                setup_beat = f"[tense, speeding up] Schau dir das an... {shooter_last} hat Platz — er zieht ab..."
+        elif director_note:
             setup_beat = f"[like a sports commentator, speeding up] {director_note.rstrip('.!')}..."
         else:
             if is_own_goal:
@@ -254,12 +274,12 @@ def build_commentary_script(
                 ]
             elif pb_type == "freekick":
                 cands = [
-                    f"[like a sports commentator, speeding up] {shooter_last} läuft an...",
+                    f"[like a sports commentator, speeding up] Jetzt läuft {shooter_last} an...",
                     f"[like a sports commentator, speeding up] Direkter Freistoß, {shooter_last}...",
                 ]
             elif pb_type == "penalty":
                 cands = [
-                    f"[like a sports commentator, speeding up] {shooter_last} vom Punkt...",
+                    f"[like a sports commentator, speeding up] Jetzt {shooter_last} vom Punkt...",
                     f"[like a sports commentator, speeding up] Elfmeter für {club_call}...",
                 ]
             elif pb_type == "corner":
@@ -270,7 +290,7 @@ def build_commentary_script(
             else:
                 cands = [
                     f"[like a sports commentator, speeding up] Steilpass auf {shooter_last}...",
-                    f"[like a sports commentator, speeding up] {shooter_last} hat Platz...",
+                    f"[like a sports commentator, speeding up] Jetzt hat {shooter_last} Platz...",
                 ]
             setup_beat = cands[variant % len(cands)]
 
@@ -285,7 +305,24 @@ def build_commentary_script(
     else:
         action_desc = "Schuss"
 
-    if is_goal:
+    if persona == "cult":
+        if not is_goal:
+            goal_beat = f"[excited, shouts] Huiuiui! {gk_last} hält den Abschluss von {shooter_last}... was für eine Parade!"
+        elif is_own_goal:
+            goal_beat = f"[excited, shouts] Huiuiui! Eigentor von {shooter_last}... {score_txt} für {club_call} — ist denn das zu fassen?!"
+        elif is_equalizer:
+            goal_beat = f"[excited, shouts] JAAA! {shooter_full}! {score_txt} — was für ein Ding!"
+        elif is_late_goal and is_go_ahead:
+            goal_beat = f"[excited, shouts] Ist denn das zu fassen?! {shooter_full}! {score_txt} — die Führung in letzter Minute!"
+        elif is_comeback:
+            goal_beat = f"[excited, shouts] Da schlägt er ein! {shooter_last} bringt sie zurück... nur noch {score_txt}!"
+        elif is_go_ahead:
+            goal_beat = f"[excited, shouts] Huiuiui! {shooter_full}! {score_txt} — da ist die Führung!"
+        elif pb_type == "penalty":
+            goal_beat = f"[excited, shouts] JAAA! {shooter_last} bleibt eiskalt... {score_txt} — keine Chance vom Punkt!"
+        else:
+            goal_beat = f"[excited, shouts] JAAA! {shooter_full}! {score_txt} — was für ein Ding!"
+    elif is_goal:
         if is_own_goal:
             if is_equalizer:
                 og_cands = [
@@ -329,7 +366,7 @@ def build_commentary_script(
             elif is_equalizer:
                 ctx_cands = [
                     f"[excited, shouts] AUSGLEICH! {shooter_full}! {score_txt}! [like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!",
-                    f"[excited, shouts] TOOR! {score_txt}! {club_nom_cap} gleicht aus durch {shooter_last}!",
+                    f"[excited, shouts] JAAA! {shooter_last}! {score_txt} — was für ein Ausgleich!",
                     f"[excited, shouts] DA IST DER AUSGLEICH! {shooter_last} macht das {score_txt}! [like a sports commentator] Was für ein {action_desc}!",
                 ]
                 if is_late_goal:
@@ -356,7 +393,7 @@ def build_commentary_script(
                     f"[excited, shouts] TOOR! {brace_tag}{shooter_full}! {score_txt} für {club_call}! [like a sports commentator] {action_desc} aus {dist_words} Metern, unhaltbar für {gk_last}!",
                     f"[excited, shouts] {lead_tag}TOOR für {club_call}! {shooter_last} trifft zum {score_txt}! [like a sports commentator] Stark abgeschlossen aus {dist_words} Metern!",
                     f"[excited, shouts] DRIN! {brace_tag}{shooter_last}! {score_txt} für {club_call}! [like a sports commentator] {gk_last} ist ohne Abwehrchance!",
-                    f"[excited, shouts] WAS FÜR EIN TREFFER! {shooter_full} erhöht auf {score_txt} für {club_call}!" if not is_go_ahead else f"[excited, shouts] FÜHRUNG! {shooter_full} bringt {club_call} mit {score_txt} nach vorn!",
+                    f"[excited, shouts] WAS FÜR EIN TREFFER! {shooter_full} erhöht auf {score_txt} für {club_call}!" if not is_go_ahead else f"[excited, shouts] FÜHRUNG! {shooter_full}! {score_txt} für {club_call} — da schlägt er ein!",
                     f"[excited, shouts] TOOR! {shooter_last} lässt {gk_last} keine Chance! {score_txt} für {club_call}!",
                     f"[excited, shouts] JA! {brace_tag}{shooter_last} netzt ein! {score_txt} für {club_call}! [like a sports commentator] Präziser {action_desc} aus {dist_words} Metern!",
                     (
@@ -393,6 +430,7 @@ def build_commentary_script(
         "is_late_goal": is_late_goal,
         "director_note": director_note,
         "director_energy": director_energy,
+        "persona": persona,
     }
 
 
@@ -444,17 +482,28 @@ def synthesize_commentary_beat(
     for m in (primary_model, "eleven_v3", "eleven_multilingual_v2"):
         if m and m not in model_chain:
             model_chain.append(m)
+    voice_settings = {
+        "stability": 0.32,
+        "similarity_boost": 0.78,
+        "style": 0.65,
+        "use_speaker_boost": True,
+    }
+    voice_settings_key = json.dumps(voice_settings, sort_keys=True)
 
     for cand_model in model_chain:
         eff_text = apply_audio_tag_policy(raw_text, prov, cand_model)
-        key_src = f"{prov}|{cand_model}|{eff_voice}|{eff_text}"
+        key_src = f"{prov}|{cand_model}|{eff_voice}|{eff_text}|{voice_settings_key}"
         digest16 = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:16]
         wav_path = cdir / f"com_{digest16}.wav"
         if wav_path.is_file() and wav_path.stat().st_size > 0:
             return wav_path, cand_model, True
 
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{eff_voice}?output_format=mp3_44100_128"
-        payload = json.dumps({"text": eff_text, "model_id": cand_model}).encode("utf-8")
+        payload = json.dumps({
+            "text": eff_text,
+            "model_id": cand_model,
+            "voice_settings": voice_settings,
+        }).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
