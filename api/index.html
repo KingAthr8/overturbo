@@ -1986,20 +1986,6 @@ window.onerror = function(msg, url, line, col, error) {
                             <input type="range" id="f_commentary_vol" min="0.0" max="1.0" step="0.05" value="0.85" oninput="document.getElementById('commentary_vol_val').textContent=parseFloat(this.value).toFixed(2); updateJsonPreview();">
                         </div>
                     </div>
-                    <div class="form-row" style="margin-top:8px">
-                        <div class="form-group">
-                            <label for="f_commentary_note">Kommentar-Anker (Spielgeschehen / Fakten)</label>
-                            <input type="text" id="f_commentary_note" oninput="updateJsonPreview();">
-                        </div>
-                        <div class="form-group">
-                            <label for="f_commentary_energy">Kommentar-Energie</label>
-                            <select id="f_commentary_energy" onchange="updateJsonPreview();">
-                                <option value="auto">Auto</option>
-                                <option value="hype">Hype</option>
-                                <option value="calm">Calm</option>
-                            </select>
-                        </div>
-                    </div>
                     <div class="form-row" style="margin-top:6px;align-items:center">
                         <div class="form-group checkbox-group" style="margin-bottom:0">
                             <input type="checkbox" id="f_silent_preview" onchange="updateJsonPreview();">
@@ -2075,6 +2061,20 @@ window.onerror = function(msg, url, line, col, error) {
                     <div class="form-group">
                         <label>Match Time</label>
                         <input type="text" id="mc_time" value="45:00" placeholder="45:00" oninput="updateJsonPreview()">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="f_commentary_note">Kommentar-Anker (Spielgeschehen / Fakten)</label>
+                        <input type="text" id="f_commentary_note" oninput="updateJsonPreview();">
+                    </div>
+                    <div class="form-group">
+                        <label for="f_commentary_energy">Kommentar-Energie</label>
+                        <select id="f_commentary_energy" onchange="updateJsonPreview();">
+                            <option value="auto">Auto</option>
+                            <option value="hype">Hype</option>
+                            <option value="calm">Calm</option>
+                        </select>
                     </div>
                 </div>
                 <div class="section-divider">📺 3D Broadcast UI-Pack ("Bundesliga Creator Edition")</div>
@@ -8232,8 +8232,8 @@ function drawMarker(rawX, rawY) {
                     const act = tActs[cursors[k]];
                     if (act.action_type === 'tackle') {
                         const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[k];
-                        const rawSec = act.secondary_actor || 'striker';
-                        const secK = actorLookup[String(rawSec).toLowerCase()] || rawSec;
+                        const rawSec = act.secondary_actor || null;
+                        const secK = rawSec && (actorLookup[String(rawSec).toLowerCase()] || rawSec);
                         const secActor = actorIdMap[secK] || rawSec;
                         steps.push({
                             step_type: 'tackle',
@@ -8536,8 +8536,8 @@ function drawMarker(rawX, rawY) {
                     }
                 } else if (aType === 'tackle') {
                     const tPos = act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : curPos[curK];
-                    const rawSec = act.secondary_actor || 'striker';
-                    const secK = actorLookup[String(rawSec).toLowerCase()] || actorLookup[rawSec];
+                    const rawSec = act.secondary_actor || null;
+                    const secK = rawSec && (actorLookup[String(rawSec).toLowerCase()] || actorLookup[rawSec]);
                     const secActor = actorIdMap[secK] || rawSec;
                     steps.push({
                         step_type: 'tackle',

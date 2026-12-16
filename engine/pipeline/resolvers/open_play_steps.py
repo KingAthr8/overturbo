@@ -734,6 +734,7 @@ class PlayState:
     cam_keyframes: List[Dict[str, Any]] = field(default_factory=list)
     direct_flank_finish: Optional[Dict[str, Any]] = None
     victim_behaviors: Dict[str, str] = field(default_factory=dict)
+    tackle_opponents: List[Tuple[str, str]] = field(default_factory=list)
     last_pass_info: Optional[Dict[str, Any]] = None
     last_passer_pos: Optional[Tuple[float, float]] = None
     last_passer_actor: Optional[str] = None
@@ -880,13 +881,20 @@ class PlayState:
 
 # ── 1. TACKLE STEP ────────────────────────────────────────────────────────────
 
+def _reel_safe_spawn(pos: Tuple[float, float], ctx: StepContext) -> Tuple[float, float]:
+    if ctx.is_front and getattr(ctx.playbook, "aspect_ratio", None) == "9:16":
+        return (max(875.0, min(1685.0, pos[0])), pos[1])
+    return pos
+
+
 def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Resolve a tackle contact, then hold the possession handoff until recovery."""
     winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
-    loser = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="defender")
+    loser = resolve_actor_id(step.secondary_actor or state.ball_carrier, ctx.playbook, default_role="defender")
     t_start = state.current_time
     v_beh = getattr(step, "victim_behavior", "ground_freeze") or "ground_freeze"
     state.victim_behaviors[loser] = v_beh
+    state.tackle_opponents.append((winner, loser))
 
     # Den Kontaktpunkt beim Ballführer lassen und den Tackler seitlich versetzen.
     tackle_pos = resolve_pos_to_screen(step.target_pos or step.start_pos, ctx.pitch, state.ball_pos)
@@ -899,6 +907,7 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         )
         if state.ball_carrier == loser and state.ball_pos is not None:
             loser_start = state.ball_pos
+        loser_start = _reel_safe_spawn(loser_start, ctx)
     loser_lx, loser_ly = ctx.pitch.screen_to_logical(*loser_start)
     existing_winner_pos = state.entity_positions.get(winner)
     requested_winner_pos = (
@@ -923,6 +932,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             contact_lx - ctx.direction * 2.0,
             contact_ly,
         )
+    if existing_winner_pos is None:
+        requested_winner_pos = _reel_safe_spawn(requested_winner_pos, ctx)
 
     from pipeline.playbook_helpers import get_action_duration
     tackle_style = getattr(step, "tackle_style", "stand") or "stand"
@@ -1023,6 +1034,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         t_contact = round(t_start + approach_dur, 3)
         slide_anim_start = round(t_contact - 18.0 / ctx.fps, 3)
         slide_approach_dur = round(max(0.0, slide_anim_start - t_start), 3)
+        if existing_winner_pos is None and slide_approach_dur <= 0.01:
+            slide_start = _reel_safe_spawn(slide_start, ctx)
         contact_offset = round(18.0 / ctx.fps, 3)
         tackle_action_dur = round(contact_offset + recovery_sec, 3)
         slide_routes = [
@@ -3789,8 +3802,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             a_type = get_val(act, "action_type", "run")
             if a_type == "tackle":
                 t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[k])
-                raw_sec = get_val(act, "secondary_actor", "striker")
-                sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec)
+                raw_sec = get_val(act, "secondary_actor")
+                sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec) if raw_sec else None
                 sec_actor = actor_id_map.get(sec_k, raw_sec)
                 steps.append(PlayStep(
                     step_type="tackle",
@@ -4096,8 +4109,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
 
         elif a_type == "tackle":
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
-            raw_sec = get_val(act, "secondary_actor", "striker")
-            sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec)
+            raw_sec = get_val(act, "secondary_actor")
+            sec_k = actor_lookup.get(str(raw_sec).lower(), raw_sec) if raw_sec else None
             sec_actor = actor_id_map.get(sec_k, raw_sec)
             steps.append(PlayStep(
                 step_type="tackle",
@@ -4466,6 +4479,7 @@ def execute_play_sequence(
     state = PlayState(ctx=ctx)
 
     ball_spawn = getattr(playbook, "ball_spawn", None)
+    bound_ball_actor = None
     if ball_spawn:
         spawn_actor_id = getattr(ball_spawn, "actor_id", None)
         spawn_x = getattr(ball_spawn, "x", None)
@@ -4494,6 +4508,7 @@ def execute_play_sequence(
                 )
                 spawn_actor = str(track_player_id)
                 break
+            track_actor_pos = actor_pos
             if actor_pos is None:
                 actor_step = next(
                     (
@@ -4504,11 +4519,11 @@ def execute_play_sequence(
                 )
                 actor_pos = actor_step.start_pos if actor_step else None
             first_tackle_loser = (
-                resolve_actor_id(first_tackle.secondary_actor, playbook)
+                resolve_actor_id(first_tackle.secondary_actor or spawn_actor, playbook)
                 if first_tackle is not None
                 else None
             )
-            if first_tackle is not None and first_tackle_loser == spawn_actor:
+            if first_tackle is not None and first_tackle_loser == spawn_actor and track_actor_pos is None:
                 tackle_pos = resolve_pos_to_screen(
                     first_tackle.target_pos or first_tackle.start_pos,
                     pitch,
@@ -4517,9 +4532,11 @@ def execute_play_sequence(
                 tackle_lx, tackle_ly = pitch.screen_to_logical(*tackle_pos)
                 dribble_start_lx = tackle_lx - direction * 2.0
                 actor_pos = pitch.logical_to_screen(dribble_start_lx, tackle_ly)
-            if actor_pos is not None:
-                state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
-                state.ball_carrier = spawn_actor
+            state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
+            if first_tackle_loser == spawn_actor:
+                state.ball_pos = _reel_safe_spawn(state.ball_pos, ctx)
+            state.ball_carrier = spawn_actor
+            bound_ball_actor = spawn_actor
         elif spawn_x is not None and spawn_y is not None:
             state.ball_pos = resolve_pos_to_screen(
                 {"x": float(spawn_x), "y": float(spawn_y)},
@@ -4533,6 +4550,27 @@ def execute_play_sequence(
         elif first_step.step_type in ("carry", "skill", "pass", "flank", "finish"):
             state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
 
+    if ctx.is_front and getattr(playbook, "aspect_ratio", None) == "9:16":
+        tackle_actors = set()
+        for step in steps:
+            if step.step_type != "tackle":
+                continue
+            tackle_actors.add(resolve_actor_id(step.actor, playbook))
+            tackle_actors.add(resolve_actor_id(step.secondary_actor or bound_ball_actor, playbook, "defender"))
+        seen_actors = set()
+        for index, step in enumerate(steps):
+            actor = resolve_actor_id(step.actor, playbook) if step.actor else None
+            if actor not in tackle_actors or actor in seen_actors:
+                continue
+            seen_actors.add(actor)
+            if step.start_pos is not None:
+                start = resolve_pos_to_screen(step.start_pos, pitch)
+                safe_start = _reel_safe_spawn(start, ctx)
+                if safe_start != start:
+                    steps[index] = step.model_copy(update={"start_pos": {"x": safe_start[0], "y": safe_start[1]}})
+        if bound_ball_actor in tackle_actors:
+            state.ball_pos = _reel_safe_spawn(state.ball_pos, ctx)
+
     # Initial-Views der Akteure aus den PlayerTracks vorbelegen
     if tracks_data:
         track_items = tracks_data.items() if isinstance(tracks_data, dict) else []
@@ -4543,6 +4581,7 @@ def execute_play_sequence(
                 state.entity_views[p_id] = init_v
                 state.entity_views[k] = init_v
 
+    initial_ball_spawn_pos = state.ball_pos
     finish_result = None
     step_start_times: List[float] = []
 
@@ -4609,6 +4648,16 @@ def execute_play_sequence(
                     finish_result["is_rebound"] = True
 
     total_duration = max(6.0, state.current_time + 1.0)
+    if bound_ball_actor and bound_ball_actor not in state.entity_actions:
+        state.schedule_actor_action(
+            actor=bound_ball_actor,
+            action_id="idle",
+            t_start=0.0,
+            dur=total_duration,
+            start_pos=initial_ball_spawn_pos,
+            target_pos=initial_ball_spawn_pos,
+            loop=True,
+        )
     if finish_result and finish_result.get("is_goal"):
         t_g_clip = float(finish_result.get("t_goal", 1.8))
         # Genügend Luft für kompletten Torjubel-Sprint + mindestens 1.2s sichtbares raise_arms (~6.5-7.0s)
@@ -4659,6 +4708,36 @@ def execute_play_sequence(
     # Torschütze zuerst verarbeiten, damit total_duration aus dem realen Ende der Post-Goal-Aktionen
     # (turn + natürlicher Jubellauf <= 6.5 m/s + raise_arms) statt aus einem starren 5s-Korsett folgt.
     celeb_run_vec: Tuple[float, float] = (0.0, 0.0)
+    from pipeline.resolvers.open_play_primitives import (
+        collect_actor_team_roles,
+        resolve_primitive_actor_club_and_kit,
+    )
+    actor_team_roles = collect_actor_team_roles(playbook, steps)
+    explicit_role_actors = {
+        str(getattr(track, "player_id", "") or key)
+        for key, track in (tracks_data or {}).items()
+    }
+    explicit_role_actors.update(
+        resolve_actor_id(step.actor, playbook)
+        for step in steps if step.actor and step.team_role in ("attack", "defense")
+    )
+    attacking_team = getattr(playbook, "attacking_team", None) or playbook.home_team
+    defending_team = getattr(playbook, "defending_team", None) or playbook.away_team
+    for winner, loser in state.tackle_opponents:
+        if winner not in explicit_role_actors:
+            winner_club = load_player_config(winner, project_root).get("club_id")
+            if winner_club == attacking_team:
+                actor_team_roles[winner] = "attack"
+            elif winner_club == defending_team:
+                actor_team_roles[winner] = "defense"
+        if loser not in actor_team_roles:
+            loser_club = load_player_config(loser, project_root).get("club_id")
+            if loser_club == attacking_team:
+                actor_team_roles[loser] = "attack"
+            elif loser_club == defending_team:
+                actor_team_roles[loser] = "defense"
+            else:
+                actor_team_roles[loser] = "attack" if actor_team_roles.get(winner) == "defense" else "defense"
     ordered_actor_items = list(state.entity_actions.items())
     if is_goal and shooter and shooter in state.entity_actions:
         ordered_actor_items.sort(key=lambda kv: 0 if kv[0] == shooter else 1)
@@ -5014,15 +5093,9 @@ def execute_play_sequence(
                     ]
                 })
 
-        from pipeline.resolvers.open_play_primitives import (
-            collect_actor_team_roles,
-            resolve_primitive_actor_club_and_kit,
-        )
-        if not hasattr(state, "_actor_team_roles"):
-            state._actor_team_roles = collect_actor_team_roles(playbook, steps)
         eff_club, eff_kit, p_cfg = resolve_primitive_actor_club_and_kit(
             actor_id=actor_id,
-            team_roles=state._actor_team_roles,
+            team_roles=actor_team_roles,
             playbook=playbook,
             project_root=project_root,
             default_kit_resolver=_resolve_actor_kit,
@@ -5051,7 +5124,7 @@ def execute_play_sequence(
             for st in steps
         ):
             eff_role = "creator"
-        elif state._actor_team_roles.get(actor_id) == "defending":
+        elif actor_team_roles.get(actor_id) == "defense":
             eff_role = "defender"
         else:
             eff_role = "support"

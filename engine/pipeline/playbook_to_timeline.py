@@ -96,11 +96,22 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         _prot_eids = {x for x in (_scorer_eid, "player_shooter", "player_striker", "player_gk") if x}
         if playbook_type == "open_play":
             from pipeline.resolvers.open_play_steps import resolve_actor_id
+            tracks = getattr(pb, "player_tracks", None) or {}
+            bound_actor = getattr(getattr(pb, "ball_spawn", None), "actor_id", None)
+            if bound_actor:
+                track = tracks.get(bound_actor)
+                _prot_eids.add(f"player_{resolve_actor_id(track.player_id if track else bound_actor, pb)}")
             for step in getattr(pb, "steps", []) or []:
                 if getattr(step, "step_type", "") != "tackle":
                     continue
                 _prot_eids.add(f"player_{resolve_actor_id(step.actor, pb, default_role='striker')}")
                 _prot_eids.add(f"player_{resolve_actor_id(step.secondary_actor, pb, default_role='defender')}")
+            for track in tracks.values():
+                if any(action.action_type == "tackle" for action in track.actions):
+                    _prot_eids.add(f"player_{resolve_actor_id(track.player_id, pb)}")
+            for entity in tl.get("entities") or []:
+                if any(action.get("action_id") == "get_tackled" for action in entity.get("actions") or []):
+                    _prot_eids.add(str(entity.get("entity_id") or ""))
         enforce_all_players_min_separation(tl.get("entities") or [], pitch, min_dist_m=1.45, protected_eids=_prot_eids)
         from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
         insert_hub_bridges_into_timeline(tl)

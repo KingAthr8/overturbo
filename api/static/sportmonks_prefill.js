@@ -830,6 +830,9 @@
             // Fallback: falls sequencer_tracks fehlen, Spuren deterministisch aus pb.steps + pb.cast bauen
             if (trackKeys.length === 0 && Array.isArray(pb.steps) && pb.steps.length > 0) {
                 const actorMap = {};
+                const screenPoint = (pos, fallback) => (
+                    pos && Number.isFinite(pos.x) && Number.isFinite(pos.y) ? { x: pos.x, y: pos.y } : fallback
+                );
                 let tIdx = 0;
                 pb.steps.forEach((st) => {
                     const aid = String(st.actor || '').trim();
@@ -843,13 +846,16 @@
                             player_id: aid,
                             label: aid,
                             team_role: 'attack',
-                            spawn_pos: { x: 1180 + (tIdx - 1) * 160, y: 920 },
+                            spawn_pos: screenPoint(st.start_pos, { x: 1180 + (tIdx - 1) * 160, y: 920 }),
                             actions: [],
                         };
                     }
                     tracks[actorMap[aid]].actions.push({
                         action_type: st.step_type || 'carry',
-                        target_pos: { x: 1280, y: 840 },
+                        secondary_actor: st.step_type === 'tackle' ? (st.secondary_actor || null) : null,
+                        tackle_style: st.tackle_style || 'stand',
+                        victim_behavior: st.victim_behavior || 'ground_freeze',
+                        target_pos: screenPoint(st.target_pos, { x: 1280, y: 840 }),
                         finish_type: st.finish_type || 'finesse',
                         finish_target: st.finish_target || pb.target || 'goal_right_down',
                         outcome: st.outcome || 'goal',

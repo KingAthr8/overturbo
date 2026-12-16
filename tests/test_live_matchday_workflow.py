@@ -1698,6 +1698,7 @@ vm.createContext(context);
 vm.runInContext(prefill, context);
 vm.runInContext(section('        function buildPayload()', '        function openFinesseAnchorTool()'), context);
 vm.runInContext(section('        async function startRender()', '        async function sendToColab()'), context);
+vm.runInContext(section('        function syncPlayerTracksToSteps()', '        function onSequencerPlayerNameSelect('), context);
 (async () => {
     await context.startRender();
     assert.strictEqual(sent.commentary_enabled, true);
@@ -1721,6 +1722,22 @@ vm.runInContext(section('        async function startRender()', '        async f
     elements.f_silent_preview.checked = false;
     elements.f_commentary_enabled.checked = false;
     assert.strictEqual(context.buildPayload().commentary_enabled, false);
+    context.window.SportmonksPrefill.hydrateExternalGoal({
+        playbook: {
+            playbook_type: 'open_play', ball_spawn: {actor_id: 'eggestein'},
+            steps: [
+                {step_type: 'tackle', actor: 'posch', secondary_actor: 'eggestein', tackle_style: 'slide',
+                 start_pos: {x: 1200, y: 920}, target_pos: {x: 1400, y: 900}},
+                {step_type: 'carry', actor: 'koenigsdoerffer'},
+            ],
+        },
+    });
+    const tackle = context.buildPayload().player_tracks.p1.actions[0];
+    assert.strictEqual(tackle.secondary_actor, 'eggestein');
+    assert.strictEqual(tackle.tackle_style, 'slide');
+    assert.strictEqual(tackle.target_pos.x, 1400);
+    assert.strictEqual(context.playerTracks.p1.spawn_pos.x, 1200);
+    assert.strictEqual(context.sequencerSteps[0].secondary_actor, 'eggestein');
 })().catch(error => { console.error(error); process.exitCode = 1; });
 """
     _run_director_javascript(script)
@@ -1824,6 +1841,158 @@ def test_tackle_long_approach_is_not_capped():
         offset = (7 if style == "stand" else 18) / 30
         assert abs(contact - (approach["duration_sec"] + offset)) < 0.002
         assert contact == pytest.approx(distance / 250, abs=0.002)
+
+
+@pytest.mark.parametrize("source", ["steps", "tracks", "tracks_ball_carrier", "steps_no_ball", "tracks_no_ball"])
+@pytest.mark.parametrize("style", ["stand", "slide"])
+def test_tackle_uses_ball_carrier_as_opponent_and_ground_pass(source, style):
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import _sample_pos_at_t
+
+    playbook = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "cast": {"striker": "koenigsdoerffer", "defender": "posch", "gk": "atubolu"},
+        "ball_spawn": {"actor_id": "eggestein"},
+    }
+    tackle = {
+        "actor": "posch",
+        "secondary_actor": "eggestein",
+        "tackle_style": style,
+        "start_pos": {"x": 2100, "y": 950},
+        "target_pos": {"x": 1300, "y": 900},
+    }
+    carry = {
+        "actor": "koenigsdoerffer",
+        "start_pos": {"x": 1400, "y": 900},
+        "target_pos": {"x": 1450, "y": 850},
+    }
+    if source.endswith("_no_ball"):
+        del playbook["ball_spawn"]
+    if source.startswith("steps"):
+        playbook["steps"] = [
+            {"step_type": "tackle", **tackle},
+            {"step_type": "carry", **carry},
+        ]
+    else:
+        action = {"action_type": "tackle", **tackle}
+        if source == "tracks_ball_carrier":
+            del action["secondary_actor"]
+        playbook["player_tracks"] = {
+            "p1": {"player_id": "posch", "team_role": "attack", "spawn_pos": tackle["start_pos"], "actions": [action]},
+            "p2": {"player_id": "koenigsdoerffer", "team_role": "attack", "spawn_pos": carry["start_pos"],
+                   "actions": [{"action_type": "carry", **carry}]},
+        }
+
+    timeline = generate_timeline_from_playbook(playbook)
+    players = {entity["player_id"]: entity for entity in timeline["entities"] if entity.get("player_id")}
+    assert "eggestein" in players
+    assert players["eggestein"]["club_id"] == "sc_freiburg"
+    assert players["eggestein"]["kit_id"] == "away"
+    assert any(action["action_id"] == "get_tackled" for action in players["eggestein"]["actions"])
+    assert all(action["action_id"] != "get_tackled" for action in players["koenigsdoerffer"]["actions"])
+    for player in ("posch", "eggestein"):
+        assert 875 <= players[player]["spawn_offset"]["x"] <= 1685
+    passes = [segment for segment in timeline["props"][0]["mode_timeline"] if segment.get("pass_type") == "ground"]
+    assert len(passes) == 1
+    assert all(key["y"] == key["ground_y"] for key in passes[0]["anim"]["pos"])
+    duration = passes[0]["t_end"] - passes[0]["t_start"]
+    for i in range(11):
+        _, y, ground_y = _sample_pos_at_t(passes[0], duration * i / 10)
+        assert y == ground_y
+
+
+def test_untracked_ball_spawn_actor_is_visible_without_tackle():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "ball_spawn": {"actor_id": "eggestein"},
+        "steps": [{"step_type": "carry", "actor": "posch", "target_pos": {"x": 1350, "y": 900}}],
+    })
+    victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "eggestein")
+    assert victim["actions"][0]["action_id"] == "idle"
+    assert victim["spawn_offset"]["x"] == 1280
+
+
+@pytest.mark.parametrize("x", [875, 1685])
+def test_tackle_track_spawns_stay_in_reel_after_collision_separation(x):
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "ball_spawn": {"actor_id": "eggestein"},
+        "player_tracks": {
+            "p1": {"player_id": "posch", "spawn_pos": {"x": x, "y": 900},
+                   "actions": [{"action_type": "tackle", "secondary_actor": "eggestein",
+                                "target_pos": {"x": x, "y": 900}}]},
+            "p2": {"player_id": "koenigsdoerffer", "spawn_pos": {"x": x, "y": 900},
+                   "actions": [{"action_type": "carry", "target_pos": {"x": 1300, "y": 900}}]},
+        },
+    })
+    for player in ("posch", "eggestein"):
+        entity = next(entity for entity in timeline["entities"] if entity.get("player_id") == player)
+        assert 875 <= entity["spawn_offset"]["x"] <= 1685
+
+
+def test_tackler_with_prior_action_starts_in_reel():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "steps": [
+            {"step_type": "run", "actor": "posch", "start_pos": {"x": 2100, "y": 900},
+             "target_pos": {"x": 1400, "y": 900}},
+            {"step_type": "tackle", "actor": "posch", "secondary_actor": "eggestein",
+             "target_pos": {"x": 1300, "y": 900}},
+        ],
+    })
+    tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "posch")
+    assert 875 <= tackler["spawn_offset"]["x"] <= 1685
+
+
+@pytest.mark.parametrize("with_defense_track", [False, True])
+def test_untracked_tackle_opponent_uses_opposite_team_kit(with_defense_track):
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    playbook = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "cast": {"defender": "posch"},
+    }
+    if with_defense_track:
+        playbook["player_tracks"] = {
+            "p1": {"player_id": "posch", "team_role": "defense", "spawn_pos": {"x": 1300, "y": 900},
+                   "actions": [{"action_type": "tackle", "secondary_actor": "opponent_unregistered",
+                                "target_pos": {"x": 1320, "y": 900}}]},
+        }
+    else:
+        playbook["steps"] = [
+            {"step_type": "tackle", "actor": "posch", "secondary_actor": "opponent_unregistered",
+             "target_pos": {"x": 1320, "y": 900}},
+        ]
+    timeline = generate_timeline_from_playbook(playbook)
+    opponent = next(entity for entity in timeline["entities"] if entity.get("player_id") == "opponent_unregistered")
+    assert opponent["club_id"] == ("mainz_05" if with_defense_track else "sc_freiburg")
+    assert opponent["kit_id"] == ("home" if with_defense_track else "away")
 
 
 def test_front_view_tackle_ball_spawn_stays_midfield_and_ground_pass():
