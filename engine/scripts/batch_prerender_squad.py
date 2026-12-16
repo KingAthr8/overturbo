@@ -580,14 +580,43 @@ def _plan_club_tasks(
         eff_role = p_audit.get("role", "outfield")
         allowed = set(get_actions_for_role(eff_role))
 
+        def _action_json_exists(aid: str) -> bool:
+            if aid in allowed:
+                return True
+            if eff_role == "outfield" and aid.startswith("gk_"):
+                return False
+            act_root = root / "config" / "actions"
+            return (act_root / f"{aid}.json").is_file() or any(act_root.rglob(f"{aid}.json"))
+
         if action_filter:
-            candidates = [a for a in action_filter if a in allowed]
+            candidates = [a for a in action_filter if _action_json_exists(a)]
+            # Bei reinen celebrate_*-Läufen exklusives signature_celebration aus player.json nur für diesen Spieler anhängen
+            if eff_role == "outfield" and candidates and all(a.startswith("celebrate_") for a in candidates):
+                sig_act = str(pcfg.get("signature_celebration") or "").strip()
+                if sig_act and sig_act not in candidates and _action_json_exists(sig_act):
+                    candidates.append(sig_act)
         else:
             candidates = get_actions_for_role(eff_role)
 
         if delta and not force:
             to_render = set(p_audit.get("to_render_actions", []))
-            act_jobs = [a for a in candidates if a in to_render]
+            per_act_audit = p_audit.get("actions") if isinstance(p_audit.get("actions"), dict) else {}
+            act_out_root = root / ("assets/actions_stylized" if str(face_mode).lower() == "stylized" else "assets/actions")
+            act_jobs = []
+            for a in candidates:
+                if a in per_act_audit:
+                    if a in to_render:
+                        act_jobs.append(a)
+                else:
+                    # Direkter Disk-Delta-Check für explizit angeforderte Actions (z. B. celebrate_* in CAM_front)
+                    all_cams_ok = True
+                    for cam in effective_cams:
+                        cdir = act_out_root / club_id / p_kit / pid / a / cam
+                        if not (cdir.is_dir() and any(cdir.glob("*.webp"))):
+                            all_cams_ok = False
+                            break
+                    if not all_cams_ok:
+                        act_jobs.append(a)
         else:
             act_jobs = candidates
 
