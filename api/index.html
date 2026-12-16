@@ -836,6 +836,9 @@ window.onerror = function(msg, url, line, col, error) {
         let isViewManuallyChanged = false;
         let sequencerSteps = [];
         let activeSequencerAnchor = null;
+        let ballSpawn = null;
+        let sequencerPreflightWarnings = [];
+        let ballSpawnDragPointerId = null;
         function getFreekickCrossSteps() {
             return [
                 { key: 'target', label: '🎯 Zielpunkt', color: '#ffcc00', hint: 'Landepunkt im Strafraum für Kopfball / Direktabnahme' }
@@ -3524,6 +3527,8 @@ window.onerror = function(msg, url, line, col, error) {
 
                     <div class="section-divider">👥 Spieler-Spuren (Player Tabs)</div>
                     <div id="op_player_tabs_container" class="op-player-tabs-bar"></div>
+                    <div id="op_ball_spawn_control"></div>
+                    <div id="op_preflight_warnings"></div>
                     <div id="op_active_track_card" class="player-track-info-card"></div>
 
                     <div class="section-divider">🧩 Aktionen des aktiven Spielers</div>
@@ -6691,6 +6696,9 @@ function drawMarker(rawX, rawY) {
                     if (playerTracks && Object.keys(playerTracks).length > 0) {
                         payload.player_tracks = JSON.parse(JSON.stringify(playerTracks));
                     }
+                    if (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)) {
+                        payload.ball_spawn = { x: ballSpawn.x, y: ballSpawn.y };
+                    }
                     if (sequencerSteps && sequencerSteps.length > 0) {
                         payload.steps = JSON.parse(JSON.stringify(sequencerSteps));
                     }
@@ -7014,6 +7022,8 @@ function drawMarker(rawX, rawY) {
         }
 
         function loadSequencerTemplate(tplName) {
+            ballSpawn = null;
+            sequencerPreflightWarnings = [];
             const homeId = document.getElementById('global_home_team')?.value || 'werder_bremen';
             const homeClub = (typeof CLUBS !== 'undefined' && CLUBS) ? CLUBS[homeId] : null;
             const homeRoster = (typeof getClubRosterData === 'function') ? getClubRosterData(homeId) : { all: [] };
@@ -8083,6 +8093,25 @@ function drawMarker(rawX, rawY) {
             if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
         }
 
+        function startSettingBallSpawn() {
+            activeSequencerAnchor = { pointType: 'ball_spawn' };
+            const statusEl = document.getElementById('op_sequencer_status');
+            if (statusEl) {
+                statusEl.style.display = 'block';
+                statusEl.textContent = '⚽ Klicke auf das Spielfeld, um den BALL-Startpunkt zu setzen.';
+            }
+            renderBallSpawnControls();
+            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+        }
+
+        function clearBallSpawn() {
+            ballSpawn = null;
+            activeSequencerAnchor = null;
+            renderBallSpawnControls();
+            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+            updateJsonPreview();
+        }
+
         function cancelTrackAnchor() {
             activeSequencerAnchor = null;
             const statusEl = document.getElementById('op_sequencer_status');
@@ -8652,12 +8681,43 @@ function drawMarker(rawX, rawY) {
             `;
         }
 
+        function renderBallSpawnControls() {
+            const container = document.getElementById('op_ball_spawn_control');
+            if (!container) return;
+            const coords = ballSpawn
+                ? `(${Math.round(ballSpawn.x)}, ${Math.round(ballSpawn.y)})`
+                : 'nicht gesetzt';
+            const isArmed = activeSequencerAnchor && activeSequencerAnchor.pointType === 'ball_spawn';
+            container.innerHTML = `
+                <div style="display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border:1px solid rgba(255,255,255,0.14);border-radius:7px;background:rgba(255,255,255,0.025);">
+                    <span style="font-size:12px;font-weight:800;color:#fff;">⚽ BALL-Startpunkt: <span style="color:#80d8ff">${coords}</span></span>
+                    <button type="button" class="btn-player-tab-add" onclick="startSettingBallSpawn()" style="margin-left:auto;${isArmed ? 'border-color:#80d8ff;color:#80d8ff;' : ''}">📍 ${isArmed ? 'Punkt auf dem Feld wählen' : 'Setzen / verschieben'}</button>
+                    ${ballSpawn ? '<button type="button" class="btn-step-mini danger" onclick="clearBallSpawn()" title="Ball-Startpunkt entfernen">✕</button>' : ''}
+                </div>
+            `;
+        }
+
+        function renderSequencerPreflightWarnings() {
+            const container = document.getElementById('op_preflight_warnings');
+            if (!container) return;
+            container.innerHTML = '';
+            if (!Array.isArray(sequencerPreflightWarnings) || sequencerPreflightWarnings.length === 0) return;
+            sequencerPreflightWarnings.forEach(warning => {
+                const item = document.createElement('div');
+                item.style.cssText = 'margin:6px 0;padding:8px 10px;border:1px solid rgba(255,152,0,0.55);border-radius:6px;background:rgba(255,152,0,0.12);color:#ffcc80;font-size:12px;';
+                item.textContent = `⚠️ Pre-Flight: ${warning}`;
+                container.appendChild(item);
+            });
+        }
+
         function renderPlayerTracksUI() {
             const tabsContainer = document.getElementById('op_player_tabs_container');
             const cardContainer = document.getElementById('op_active_track_card');
             const stepsContainer = document.getElementById('op_sequencer_steps_list');
             if (!tabsContainer || !stepsContainer) return;
 
+            renderBallSpawnControls();
+            renderSequencerPreflightWarnings();
             const trackKeys = Object.keys(playerTracks || {});
 
             if (trackKeys.length === 0) {
@@ -9283,11 +9343,78 @@ function drawMarker(rawX, rawY) {
             stepsContainer.innerHTML = stepsHtml;
         }
 
+        function getSequencerImagePoint(e, canvas) {
+            const rect = canvas.getBoundingClientRect();
+            const imgRatio = 2560 / 1440;
+            const cRatio = rect.width / rect.height;
+            let drawW = rect.width, drawH = rect.height, offX = 0, offY = 0;
+            if (cRatio > imgRatio) { drawW = rect.height * imgRatio; offX = (rect.width - drawW) / 2; }
+            else { drawH = rect.width / imgRatio; offY = (rect.height - drawH) / 2; }
+            const cx = e.clientX - rect.left;
+            const cy = e.clientY - rect.top;
+            if (cx < offX || cx > offX + drawW || cy < offY || cy > offY + drawH) return null;
+            return {
+                x: Math.round((cx - offX) / drawW * 2560),
+                y: Math.round((cy - offY) / drawH * 1440),
+            };
+        }
+
+        function bindBallSpawnDrag(canvas) {
+            if (canvas.dataset.ballSpawnDragBound === 'true') return;
+            canvas.dataset.ballSpawnDragBound = 'true';
+            canvas.addEventListener('pointerdown', e => {
+                if (openPlayMode !== 'sequencer' || !ballSpawn || activeSequencerAnchor) return;
+                const point = getSequencerImagePoint(e, canvas);
+                if (!point || Math.hypot(ballSpawn.x - point.x, ballSpawn.y - point.y) > 42) return;
+                ballSpawnDragPointerId = e.pointerId;
+                canvas.setPointerCapture(e.pointerId);
+                e.preventDefault();
+            });
+            canvas.addEventListener('pointermove', e => {
+                if (ballSpawnDragPointerId !== e.pointerId) return;
+                const point = getSequencerImagePoint(e, canvas);
+                if (!point) return;
+                ballSpawn = point;
+                drawOpenPlayRoute();
+                updateJsonPreview();
+            });
+            const finishDrag = e => {
+                if (ballSpawnDragPointerId !== e.pointerId) return;
+                ballSpawnDragPointerId = null;
+                renderBallSpawnControls();
+                updateJsonPreview();
+            };
+            canvas.addEventListener('pointerup', finishDrag);
+            canvas.addEventListener('pointercancel', finishDrag);
+        }
+
+        function drawBallSpawnMarker(ctx, mapping) {
+            if (!ballSpawn) return;
+            const point = imgToCanvas(ballSpawn.x, ballSpawn.y, mapping);
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(point.x, point.y, 13, 0, 2 * Math.PI);
+            ctx.fillStyle = 'rgba(0, 229, 255, 0.9)';
+            ctx.fill();
+            ctx.lineWidth = 2.5;
+            ctx.strokeStyle = '#fff';
+            ctx.stroke();
+            ctx.font = 'bold 12px sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillStyle = '#fff';
+            ctx.shadowColor = '#000';
+            ctx.shadowBlur = 4;
+            ctx.fillText('BALL', point.x, point.y - 19);
+            ctx.restore();
+        }
+
         function drawSequencerRoute(ctx, mapping) {
             const setupCanvas = document.getElementById('setupCanvas');
             if (!setupCanvas) return;
+            bindBallSpawnDrag(setupCanvas);
 
             const trackKeys = Object.keys(playerTracks || {});
+            drawBallSpawnMarker(ctx, mapping);
             if (trackKeys.length === 0) {
                 ctx.save();
                 ctx.font = '14px sans-serif';
@@ -9787,7 +9914,10 @@ function drawMarker(rawX, rawY) {
                 const { trackId, actionIndex, stepIndex, pointType } = activeSequencerAnchor;
                 let snappedToast = null;
 
-                if (trackId && playerTracks[trackId]) {
+                if (pointType === 'ball_spawn') {
+                    ballSpawn = { x: imgX, y: imgY };
+                    renderBallSpawnControls();
+                } else if (trackId && playerTracks[trackId]) {
                     const curTrack = playerTracks[trackId];
                     const curAct = (curTrack.actions && actionIndex !== undefined) ? curTrack.actions[actionIndex] : null;
 
@@ -12035,6 +12165,9 @@ function drawMarker(rawX, rawY) {
                         }
                     }
                 }
+            }
+            if (ballSpawn && typeof ballSpawn.x === 'number' && typeof ballSpawn.y === 'number') {
+                reprojectPosObjWithWorldSSOT(ballSpawn, oldView, oldSide, newView, newSide);
             }
 
             // 3. Reproject sequencerSteps if present

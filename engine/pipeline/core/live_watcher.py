@@ -187,6 +187,80 @@ def _slugify_filename(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", str(text or "goal").lower()).strip("_")[:40] or "goal"
 
 
+def _build_attacking_lineup(
+    club_id: str,
+    lineup: Any,
+    display_overrides: Optional[Dict[str, Any]],
+    project_root: Path,
+) -> List[Dict[str, Any]]:
+    from .live_ingest_helpers import resolve_player_display
+    from .matchday_ssot import _load_club_cfg, get_cached_club_players
+
+    club = str(club_id or "").strip().lower()
+    if not club:
+        return []
+
+    cached = get_cached_club_players(club, project_root=project_root)
+    cached_field = [
+        player_id
+        for player_id in (cached.get("field") or [])
+        if player_id != "ghost_player" and not player_id.startswith("player_")
+    ]
+    goalkeepers = set(cached.get("gk") or [])
+    club_cfg = _load_club_cfg(club, project_root)
+    roster_cfg = club_cfg.get("roster") or {}
+    squad_cfg = club_cfg.get("squad") or {}
+
+    def player_ids(values: Any) -> List[str]:
+        if not isinstance(values, (list, tuple)):
+            return []
+        result: List[str] = []
+        for value in values:
+            if isinstance(value, dict):
+                value = value.get("player_id") or value.get("id")
+            player_id = str(value or "").strip().lower()
+            if player_id:
+                result.append(player_id)
+        return result
+
+    configured_players = player_ids(roster_cfg.get("field_players"))
+    if not configured_players:
+        configured_players = [
+            player_id
+            for role in ("defense", "midfield", "attack")
+            for player_id in player_ids(squad_cfg.get(role))
+        ]
+    goalkeepers.update(player_ids(roster_cfg.get("goalkeepers")))
+    if squad_cfg.get("gk"):
+        goalkeepers.add(str(squad_cfg["gk"]).strip().lower())
+
+    candidates = player_ids(lineup) + configured_players + cached_field
+    allowed = set(cached_field)
+    result: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    for player_id in candidates:
+        if player_id in seen or player_id in goalkeepers:
+            continue
+        if allowed and player_id not in allowed:
+            continue
+        name, number = resolve_player_display(
+            player_id,
+            club,
+            project_root,
+            display_overrides,
+        )
+        display_name = str(name or player_id.replace("_", " ")).title()
+        label = f"#{number} {display_name}" if number is not None else display_name
+        result.append({
+            "player_id": player_id,
+            "name": display_name,
+            "number": number,
+            "label": label,
+        })
+        seen.add(player_id)
+    return result
+
+
 class LiveMatchdayWatcher:
     """
     Zentrale Live-Spieltags-Watcher State-Machine + Async-Background-Poller.
@@ -1455,7 +1529,27 @@ class LiveMatchdayWatcher:
                 hyd = item.get("hydration") or {}
                 fx_ssot = hyd.get("fixture_ssot") or {}
                 atk_side = str(item.get("scoring_side") or hyd.get("scoring_side") or "home").lower()
-                atk_lineup = list(fx_ssot.get("away_lineup" if atk_side == "away" else "home_lineup") or [])
+                event_payload = hyd.get("event_payload") or {}
+                atk_club = str(
+                    fx_ssot.get("away_club" if atk_side == "away" else "home_club")
+                    or event_payload.get("attacking_team")
+                    or ""
+                ).strip().lower()
+                if not atk_club:
+                    team_name = str(item.get("scoring_team_name") or "")
+                    atk_club = resolve_team_sprite_club(team_name, project_root=self.project_root) if team_name else ""
+                raw_lineup = (
+                    hyd.get("attacking_lineup")
+                    or event_payload.get("attacking_lineup")
+                    or fx_ssot.get("away_lineup" if atk_side == "away" else "home_lineup")
+                    or []
+                )
+                atk_lineup = _build_attacking_lineup(
+                    atk_club,
+                    raw_lineup,
+                    hyd.get("player_display_overrides") or event_payload.get("player_display_overrides"),
+                    self.project_root,
+                )
                 items_summary.append({
                     "item_id": item["item_id"],
                     "goal_key": item["goal_key"],

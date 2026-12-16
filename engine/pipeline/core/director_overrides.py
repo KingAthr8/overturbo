@@ -30,6 +30,10 @@ class DirectorOverrideRequest(BaseModel):
     # 1. Szenen-Ursprung / Multi-Step-Rezept
     scene_origin: Optional[Literal[
         "open_play",
+        "solo_dribble",
+        "through_ball_break",
+        "cross_direct_finish",
+        "double_pass",
         "long_freekick_layoff",
         "cross_header_post_rebound",
         "shot_gk_rebound",
@@ -361,6 +365,23 @@ def apply_director_overrides(
     if origin == "open_play":
         ev["event_type"] = "open_play"
         ev["play_pattern"] = "regular_play"
+    elif origin == "solo_dribble":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["passer_id"] = None
+        ev["shot_modifier"] = None
+    elif origin == "through_ball_break":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["shot_modifier"] = "through_ball"
+    elif origin == "cross_direct_finish":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["shot_modifier"] = "cross"
+    elif origin == "double_pass":
+        ev["event_type"] = "open_play"
+        ev["play_pattern"] = "regular_play"
+        ev["shot_modifier"] = "pass"
     elif origin == "long_freekick_layoff":
         ev["event_type"] = "open_play"
         ev["play_pattern"] = "from_free_kick"
@@ -526,7 +547,14 @@ def build_director_override_playbook(
 
     # Explizite Multi-Step-Rezepte mit gecachten Core-15-Spielern & kanonischen (goal_dist_m, lateral_m)
     origin_eff = effective_ov.scene_origin
-    if origin_eff in ("cross_header_post_rebound", "shot_gk_rebound") or (
+    if origin_eff in (
+        "solo_dribble",
+        "through_ball_break",
+        "cross_direct_finish",
+        "double_pass",
+        "cross_header_post_rebound",
+        "shot_gk_rebound",
+    ) or (
         origin_eff == "long_freekick_layoff" and effective_ov.layoff_player_id
     ):
         from pipeline.core.matchday_ssot import clamp_player_to_cached_roster
@@ -536,9 +564,30 @@ def build_director_override_playbook(
         cast_d = pb_dict.setdefault("cast", {})
 
         def _clamp_atk(pid: Optional[str], excl: set[str]) -> str:
+            candidates = [pid]
             if atk_c:
-                return clamp_player_to_cached_roster(pid, atk_c, is_gk=False, project_root=project_root, exclude=excl)
-            return str(pid or "striker")
+                from pipeline.core.matchday_ssot import get_cached_club_players
+
+                candidates.extend(
+                    get_cached_club_players(atk_c, project_root=project_root).get("field") or []
+                )
+            for candidate in candidates:
+                if not candidate:
+                    continue
+                actor_id = (
+                    clamp_player_to_cached_roster(
+                        candidate,
+                        atk_c,
+                        is_gk=False,
+                        project_root=project_root,
+                        exclude=excl,
+                    )
+                    if atk_c
+                    else str(candidate).strip().lower()
+                )
+                if actor_id and actor_id not in excl:
+                    return actor_id
+            return str(pid or "striker").strip().lower()
 
         shooter_pid = _clamp_atk(effective_ov.shooter_id or cast_d.get("striker") or clean_ev.get("shooter_id"), set())
         used_a = {shooter_pid}
@@ -670,6 +719,127 @@ def build_director_override_playbook(
                     "outcome": "goal",
                 },
             ]
+            pb_dict["finish_type"] = ft_eff
+            pb_dict["target"] = tgt_slot
+        elif origin_eff in ("solo_dribble", "through_ball_break", "cross_direct_finish", "double_pass"):
+            from pipeline.core.matchday_ssot import get_cached_club_players
+
+            cached_attackers = (
+                get_cached_club_players(atk_c, project_root=project_root).get("field") or []
+                if atk_c
+                else []
+            )
+
+            def _recipe_actor(candidate: Optional[str], excluded: set[str]) -> str:
+                options = [candidate, *cached_attackers]
+                for option in options:
+                    if not option:
+                        continue
+                    actor_id = (
+                        clamp_player_to_cached_roster(
+                            str(option),
+                            atk_c,
+                            is_gk=False,
+                            project_root=project_root,
+                            exclude=excluded,
+                        )
+                        if atk_c
+                        else str(option).strip().lower()
+                    )
+                    if actor_id and actor_id not in excluded:
+                        return actor_id
+                return str(candidate or "striker").strip().lower()
+
+            shooter_pid = _recipe_actor(
+                effective_ov.shooter_id or clean_ev.get("shooter_id") or cast_d.get("striker"),
+                set(),
+            )
+            passer_pid = _recipe_actor(
+                effective_ov.passer_id or clean_ev.get("passer_id") or cast_d.get("passer"),
+                {shooter_pid},
+            )
+            cast_d["striker"] = shooter_pid
+            cast_d["passer"] = passer_pid
+            tgt_slot = TARGET_GRID_MAP[effective_ov.target_grid or "top_right"][0]
+            default_finish = "volley" if origin_eff == "cross_direct_finish" else "finesse"
+            ft_eff = effective_ov.finish_type or clean_ev.get("finish_type") or default_finish
+            finish_step = {
+                "step_type": "finish",
+                "actor": shooter_pid,
+                "start_pos": {"goal_dist_m": 10.0, "lateral_m": 0.0},
+                "finish_type": ft_eff,
+                "finish_target": tgt_slot,
+                "outcome": "goal",
+            }
+
+            if origin_eff == "solo_dribble":
+                pb_dict["steps"] = [
+                    {
+                        "step_type": "carry",
+                        "actor": shooter_pid,
+                        "start_pos": {"goal_dist_m": 24.0, "lateral_m": side_lat},
+                        "target_pos": {"goal_dist_m": 10.0, "lateral_m": 0.0},
+                    },
+                    finish_step,
+                ]
+            elif origin_eff == "through_ball_break":
+                pb_dict["steps"] = [
+                    {
+                        "step_type": "pass",
+                        "actor": passer_pid,
+                        "secondary_actor": shooter_pid,
+                        "pass_style": "through_ball",
+                        "start_pos": {"goal_dist_m": 28.0, "lateral_m": side_lat},
+                        "target_pos": {"goal_dist_m": 11.0, "lateral_m": 0.0},
+                        "receiver_start_pos": {"goal_dist_m": 18.0, "lateral_m": 3.0},
+                        "receiver_action": "fast_run",
+                    },
+                    finish_step,
+                ]
+            elif origin_eff == "cross_direct_finish":
+                pb_dict["steps"] = [
+                    {
+                        "step_type": "flank",
+                        "actor": passer_pid,
+                        "secondary_actor": shooter_pid,
+                        "pass_style": "cross",
+                        "start_pos": {"goal_dist_m": 24.0, "lateral_m": side_lat},
+                        "target_pos": {"goal_dist_m": 9.5, "lateral_m": 0.0},
+                        "receiver_start_pos": {"goal_dist_m": 15.0, "lateral_m": 3.0},
+                        "receiver_action": "fast_run",
+                    },
+                    finish_step,
+                ]
+            else:
+                first_pass = {
+                    "step_type": "pass",
+                    "actor": passer_pid,
+                    "secondary_actor": shooter_pid,
+                    "pass_style": "flat",
+                    "start_pos": {"goal_dist_m": 28.0, "lateral_m": 0.0},
+                    "target_pos": {"goal_dist_m": 22.0, "lateral_m": 4.0},
+                    "receiver_start_pos": {"goal_dist_m": 22.0, "lateral_m": 4.0},
+                }
+                return_pass = {
+                    "step_type": "pass",
+                    "actor": shooter_pid,
+                    "secondary_actor": passer_pid,
+                    "pass_style": "flat",
+                    "start_pos": {"goal_dist_m": 22.0, "lateral_m": 4.0},
+                    "target_pos": {"goal_dist_m": 28.0, "lateral_m": 0.0},
+                    "receiver_start_pos": {"goal_dist_m": 28.0, "lateral_m": 0.0},
+                }
+                final_pass = {
+                    "step_type": "pass",
+                    "actor": passer_pid,
+                    "secondary_actor": shooter_pid,
+                    "pass_style": "through_ball",
+                    "start_pos": {"goal_dist_m": 28.0, "lateral_m": 0.0},
+                    "target_pos": {"goal_dist_m": 10.0, "lateral_m": 0.0},
+                    "receiver_start_pos": {"goal_dist_m": 19.0, "lateral_m": 2.0},
+                    "receiver_action": "fast_run",
+                }
+                pb_dict["steps"] = [first_pass, return_pass, final_pass, finish_step]
             pb_dict["finish_type"] = ft_eff
             pb_dict["target"] = tgt_slot
 

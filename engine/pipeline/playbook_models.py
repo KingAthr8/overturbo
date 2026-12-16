@@ -831,6 +831,21 @@ class PlayerTrack(BaseModel):
     actions: List[PlayerAction] = Field(default_factory=list)
 
 
+class BallSpawn(BaseModel):
+    x: Optional[float] = None
+    y: Optional[float] = None
+    actor_id: Optional[str] = None
+
+    @model_validator(mode="after")
+    def validate_spawn(self):
+        has_coords = self.x is not None and self.y is not None
+        if self.actor_id and has_coords:
+            raise ValueError("ball_spawn muss entweder Koordinaten oder actor_id enthalten.")
+        if not self.actor_id and not has_coords:
+            raise ValueError("ball_spawn benötigt x/y-Koordinaten oder actor_id.")
+        return self
+
+
 class OpenPlayPlaybook(CommentaryMetadata):
     playbook_type: Literal["open_play"] = "open_play"
     match_folder: str = ""
@@ -873,6 +888,7 @@ class OpenPlayPlaybook(CommentaryMetadata):
     
     # ── Multi-Track System (Option A: Spieler-Spuren) ─────────────────────────
     player_tracks: Optional[Dict[str, PlayerTrack]] = None
+    ball_spawn: Optional[BallSpawn] = None
 
     # ── StatsBomb 360 Freeze Frame Real-Position Resolver (Playmobil SSOT) ────
     freeze_frame: Optional[List[Dict[str, Any]]] = None

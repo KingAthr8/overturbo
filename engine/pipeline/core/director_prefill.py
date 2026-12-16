@@ -338,6 +338,52 @@ def _build_canvas_anchors(pb_dict: Dict[str, Any]) -> Dict[str, Any]:
     """Konvertiert ggf. vorhandene Anchor-Punkte (Corner/Freekick/Penalty) ins Canvas-Pixel-Format."""
     pb_type = str(pb_dict.get("playbook_type") or "")
     anchors: Dict[str, Any] = {}
+    if pb_type == "open_play":
+        view_id = resolve_physical_source_view(pb_dict)
+        goal_side = str(pb_dict.get("goal_side") or ("away" if pb_dict.get("is_away_goal") else "home"))
+        pitch = get_pitch_for_view(view_id, goal_side)
+        ball_spawn = pb_dict.get("ball_spawn")
+        if hasattr(ball_spawn, "model_dump"):
+            ball_spawn = ball_spawn.model_dump()
+
+        steps = pb_dict.get("steps") or []
+        if ball_spawn:
+            actor_id = str(ball_spawn.get("actor_id") or "")
+            if actor_id:
+                cast = pb_dict.get("cast") or {}
+                actor_id = str(cast.get(actor_id) or actor_id)
+                actor_pos = None
+                for step in steps:
+                    if str(step.get("actor") or "") == actor_id and step.get("start_pos") is not None:
+                        actor_pos = step["start_pos"]
+                        break
+                if actor_pos is None:
+                    tracks = pb_dict.get("player_tracks") or {}
+                    for track in tracks.values():
+                        player_id = track.get("player_id") if isinstance(track, dict) else getattr(track, "player_id", None)
+                        if str(player_id or "") == actor_id:
+                            actor_pos = track.get("spawn_pos") if isinstance(track, dict) else getattr(track, "spawn_pos", None)
+                            break
+                if actor_pos is not None:
+                    anchors["ball_spawn"] = _to_canvas_px(actor_pos, pitch)
+            elif ball_spawn.get("x") is not None and ball_spawn.get("y") is not None:
+                anchors["ball_spawn"] = _to_canvas_px(ball_spawn, pitch)
+        elif steps:
+            first = steps[0]
+            first_type = str(first.get("step_type") or "").lower()
+            if first_type == "tackle":
+                spawn_pos = first.get("target_pos") or first.get("start_pos")
+            elif first_type not in ("pass", "flank"):
+                spawn_pos = first.get("start_pos")
+            else:
+                spawn_pos = None
+            if spawn_pos is not None:
+                anchors["ball_spawn"] = _to_canvas_px(spawn_pos, pitch)
+
+        warnings = _build_tackle_preflight_warnings(steps, pitch)
+        if warnings:
+            anchors["preflight_warnings"] = warnings
+
     if pb_type in ("corner", "freekick", "penalty"):
         view_id = resolve_physical_source_view(pb_dict)
         goal_side = str(pb_dict.get("goal_side") or ("away" if pb_dict.get("is_away_goal") else "home"))
@@ -375,6 +421,48 @@ def _build_canvas_anchors(pb_dict: Dict[str, Any]) -> Dict[str, Any]:
                     pb_dict["rebound_anchor"], view_id, goal_side, pitch
                 )
     return anchors
+
+
+def _build_tackle_preflight_warnings(steps: List[Dict[str, Any]], pitch: Any) -> List[str]:
+    """Find a following, distinct ball recipient placed inside the tackle contact zone."""
+    warnings: List[str] = []
+    possession_types = {"carry", "skill", "pass", "flank", "finish", "clearance_fail"}
+    for index, tackle in enumerate(steps):
+        if str(tackle.get("step_type") or "").lower() != "tackle":
+            continue
+        tackler = str(tackle.get("actor") or "")
+        contact = _to_canvas_px(tackle.get("target_pos") or tackle.get("start_pos"), pitch)
+        contact_world = pitch.screen_to_logical(contact["x"], contact["y"])
+
+        for candidate in steps[index + 1:]:
+            if str(candidate.get("step_type") or "").lower() not in possession_types:
+                continue
+            actor = str(candidate.get("actor") or "")
+            field = "start_pos"
+            pos = candidate.get("start_pos")
+            if (
+                str(candidate.get("step_type") or "").lower() in ("pass", "flank")
+                and actor == tackler
+                and candidate.get("secondary_actor")
+            ):
+                actor = str(candidate["secondary_actor"])
+                field = "receiver_start_pos"
+                pos = candidate.get(field)
+            if not actor or actor == tackler:
+                continue
+            if pos is None:
+                pos = candidate.get("target_pos")
+            if pos is not None:
+                receiver = _to_canvas_px(pos, pitch)
+                receiver_world = pitch.screen_to_logical(receiver["x"], receiver["y"])
+                distance = ((receiver_world[0] - contact_world[0]) ** 2 + (receiver_world[1] - contact_world[1]) ** 2) ** 0.5
+                if distance < 1.2:
+                    warnings.append(
+                        f"Mögliche Tackle-/Konter-Kollision: {actor} startet nur "
+                        f"{distance:.1f} m vom Tackling-Kontakt entfernt."
+                    )
+            break
+    return warnings
 
 
 def ensure_distinct_corner_cast(

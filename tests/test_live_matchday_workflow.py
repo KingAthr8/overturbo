@@ -560,6 +560,112 @@ def test_override_route_returns_persisted_tracks_and_formula_warnings(tmp_path):
         set_live_watcher(None)
 
 
+def test_director_console_removes_formula_controls():
+    source = (ROOT / "api" / "static" / "live_watcher_ui.js").read_text(encoding="utf-8")
+    assert "action_formula" not in source
+    assert 'data-field="action_formula"' not in source
+    assert "data-ov-formula" not in source
+    assert "Solo-Lauf / Dribbling" in source
+    assert "Steilpass-Durchbruch" in source
+    assert "Flanke &amp; Direktabnahme" in source
+    assert "Doppelpass" in source
+
+
+def test_override_templates_use_roster_fallback_and_create_two_tracks(tmp_path):
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "template_state.json")
+
+    def make_item(item_id, fixture_id):
+        return {
+            "item_id": item_id,
+            "goal_key": f"{fixture_id}:1",
+            "fixture_id": fixture_id,
+            "match_name": "Mainz 05 vs SC Freiburg",
+            "home_name": "Mainz 05",
+            "away_name": "SC Freiburg",
+            "minute": "28'",
+            "scorer_name": "Ransford Königsdörffer",
+            "scoring_team_name": "Mainz 05",
+            "scoring_side": "home",
+            "score_before": "0:0",
+            "score_after": "1:0",
+            "status": "READY",
+            "first_seen_ts": 1000.0,
+            "updated_ts": 1000.0,
+            "hydration": {
+                "fixture_id": fixture_id,
+                "index": 1,
+                "fixture_ssot": {
+                    "home_club": "mainz_05",
+                    "away_club": "sc_freiburg",
+                    "home_lineup": [],
+                    "away_lineup": [],
+                },
+                "event_payload": {
+                    "event_type": "open_play",
+                    "play_pattern": "regular_play",
+                    "home_team": "mainz_05",
+                    "away_team": "sc_freiburg",
+                    "attacking_team": "mainz_05",
+                    "defending_team": "sc_freiburg",
+                    "shooter_id": "koenigsdoerffer",
+                    "goalkeeper_id": "atubolu",
+                    "minute": "28",
+                    "score_home": 0,
+                    "score_away": 0,
+                    "run_mode": "competitive_mode",
+                },
+                "playbook": {"playbook_type": "open_play"},
+                "ingest_warnings": [],
+            },
+        }
+
+    watcher.inbox["goal_double"] = make_item("goal_double", 98765001)
+    status_item = watcher.get_status_payload()["inbox"][0]
+    lineup = status_item["attacking_lineup"]
+    posch = next(player for player in lineup if player["player_id"] == "posch")
+    assert posch["number"] == 4
+    assert posch["label"] == "#4 Posch"
+    assert any(player["player_id"] == "koenigsdoerffer" for player in lineup)
+    assert all(player["player_id"] != "ghost_player" for player in lineup)
+
+    set_live_watcher(watcher)
+    try:
+        for item_id, fixture_id, scene_origin, finish_type in (
+            ("goal_double", 98765001, "double_pass", "finesse"),
+            ("goal_cross", 98765002, "cross_direct_finish", "volley"),
+        ):
+            if item_id != "goal_double":
+                watcher.inbox[item_id] = make_item(item_id, fixture_id)
+            result = asyncio.run(
+                override_inbox_item(
+                    item_id,
+                    DirectorOverrideRequest(
+                        scene_origin=scene_origin,
+                        passer_id="posch",
+                        shooter_id="koenigsdoerffer",
+                        finish_type=finish_type,
+                    ),
+                )
+            )
+            tracks = result["sequencer_tracks"]
+            tracks_by_player = {track["player_id"]: track for track in tracks.values()}
+            assert set(tracks_by_player) == {"posch", "koenigsdoerffer"}
+            passer_actions = tracks_by_player["posch"]["actions"]
+            if scene_origin == "double_pass":
+                assert sum(action["action_type"] == "pass" for action in passer_actions) == 2
+            else:
+                assert any(
+                    action.get("action_type") == "flank" and action.get("pass_style") == "cross"
+                    for action in passer_actions
+                )
+            assert any(
+                action.get("action_type") == "finish"
+                for action in tracks_by_player["koenigsdoerffer"]["actions"]
+            )
+    finally:
+        set_live_watcher(None)
+
+
 def test_core15_cache_guard_clamps_uncached_players_and_lists_cached_clubs():
     cached_clubs = get_locally_cached_clubs(ROOT)
     assert len(cached_clubs) >= 16
@@ -1447,3 +1553,74 @@ def test_rightward_cross_uses_left_foot_chip_l():
     raum_acts = [a["action_id"] for a in raum_ent.get("actions", [])]
     assert "chip_l" in raum_acts, f"Expected left-foot cross chip_l for rightward cross, got {raum_acts}"
     assert "chip_r" not in raum_acts, f"Rightward cross must not use chip_r, got {raum_acts}"
+
+
+def test_open_play_ball_spawn_and_tackle_counter_spacing():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.core.director_prefill import _build_canvas_anchors
+    from pipeline.core.pitch import get_pitch_for_view
+    from pipeline.playbook_models import BallSpawn, OpenPlayPlaybook, PlayStep
+    from pipeline.resolvers.open_play_steps import prepare_tackle_handoffs
+
+    playbook = OpenPlayPlaybook.model_validate({
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "home_team": "werder_bremen",
+        "away_team": "mainz_05",
+        "attacking_team": "werder_bremen",
+        "cast": {"striker": "fullkrug", "defender": "stark", "gk": "bredlow"},
+        "ball_spawn": {"x": 1200, "y": 900},
+        "steps": [
+            {"step_type": "tackle", "actor": "stark", "secondary_actor": "kohr", "target_pos": [0.0, 0.0]},
+            {"step_type": "carry", "actor": "fullkrug", "start_pos": [0.1, 0.1], "target_pos": [4.0, 0.0]},
+            {"step_type": "finish", "actor": "fullkrug", "start_pos": [4.0, 0.0], "finish_type": "power"},
+        ],
+    })
+    assert BallSpawn.model_validate({"actor_id": "fullkrug"}).actor_id == "fullkrug"
+
+    timeline_payload = playbook.model_dump()
+    pitch = get_pitch_for_view("side_view", "home")
+    warnings = prepare_tackle_handoffs(playbook.steps, pitch, playbook)
+    assert warnings and "1.2 m" in warnings[0]
+    tackle_world = pitch.screen_to_logical(*pitch.logical_to_screen(0.0, 0.0))
+    handoff_screen = playbook.steps[1].start_pos
+    handoff_world = tuple(handoff_screen) if isinstance(handoff_screen, list) else pitch.screen_to_logical(handoff_screen["x"], handoff_screen["y"])
+    assert ((handoff_world[0] - tackle_world[0]) ** 2 + (handoff_world[1] - tackle_world[1]) ** 2) ** 0.5 >= 1.19
+
+    anchors = _build_canvas_anchors(playbook.model_dump())
+    assert anchors["ball_spawn"] == {"x": 1200, "y": 900}
+
+    timeline = generate_timeline_from_playbook(timeline_payload)
+    assert timeline["metadata"]["step_start_times"][1] >= 1.8
+    assert timeline["metadata"]["preflight_warnings"]
+    ball_segment = timeline["props"][0]["mode_timeline"][0]
+    assert ball_segment["anim"]["pos"][0]["x"] == 1200
+    assert ball_segment["anim"]["pos"][0]["y"] == 900
+
+    bound_payload = dict(timeline_payload)
+    bound_payload["ball_spawn"] = {"actor_id": "fullkrug"}
+    bound_payload["steps"] = [
+        {"step_type": "tackle", "actor": "stark", "secondary_actor": "kohr", "target_pos": {"x": 1300, "y": 900}},
+        {"step_type": "carry", "actor": "fullkrug", "start_pos": {"x": 1200, "y": 900}, "target_pos": {"x": 1100, "y": 900}},
+        {"step_type": "finish", "actor": "fullkrug", "start_pos": {"x": 1100, "y": 900}, "finish_type": "power"},
+    ]
+    bound_timeline = generate_timeline_from_playbook(bound_payload)
+    bound_ball_segment = bound_timeline["props"][0]["mode_timeline"][0]
+    assert bound_ball_segment["anim"]["pos"][0]["x"] == 1200
+    assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
+
+
+def test_open_play_tackle_preflight_warning_surfaces_in_canvas_anchors():
+    from pipeline.core.director_prefill import _build_canvas_anchors
+
+    anchors = _build_canvas_anchors({
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "steps": [
+            {"step_type": "tackle", "actor": "stark", "target_pos": [0.0, 0.0]},
+            {"step_type": "carry", "actor": "fullkrug", "start_pos": [0.1, 0.1], "target_pos": [4.0, 0.0]},
+        ],
+    })
+    assert "ball_spawn" in anchors
+    assert anchors["preflight_warnings"]
+    assert "Pre-Flight" not in anchors["preflight_warnings"][0]

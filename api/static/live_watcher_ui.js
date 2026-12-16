@@ -39,7 +39,6 @@
             first_shooter_id: '',
             layoff_player_id: '',
             shooter_id: '',
-            action_formula: '',
             finish_type: null,
             target_grid: null,
             commentary_note: '',
@@ -49,14 +48,20 @@
     }
 
     function normalizeOverridePayload(overrides) {
-        const ov = Object.assign({}, overrides || {});
+        const ov = {};
+        for (const field of [
+            'scene_origin', 'assist_type', 'assist_side', 'passer_id',
+            'first_shooter_id', 'layoff_player_id', 'shooter_id', 'finish_type',
+            'target_grid', 'commentary_note', 'commentary_energy', 'celebration_style',
+        ]) {
+            ov[field] = overrides && overrides[field];
+        }
         for (const field of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id']) {
             ov[field] = String(ov[field] || '').trim() || null;
         }
         for (const field of ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'commentary_energy']) {
             if (!ov[field] || ov[field] === 'auto') ov[field] = null;
         }
-        ov.action_formula = String(ov.action_formula || '').trim();
         ov.commentary_note = String(ov.commentary_note || '').trim();
         return ov;
     }
@@ -496,19 +501,23 @@
         const id = esc(item.item_id);
         const ov = defaultOverrideForItem(item);
         const lineup = Array.isArray(item.attacking_lineup) ? item.attacking_lineup : [];
+        const lineupOptions = lineup.map(entry => {
+            if (typeof entry === 'string') return { player_id: entry, label: entry };
+            const playerId = String(entry && (entry.player_id || entry.id) || '');
+            return {
+                player_id: playerId,
+                label: String(entry && (entry.label || entry.name) || playerId),
+            };
+        }).filter(entry => entry.player_id);
         const makeOpts = (selectedVal, emptyLabel) => ['<option value="">' + esc(emptyLabel) + '</option>']
-            .concat(lineup.map(p => `<option value="${esc(p)}" ${selectedVal === p ? 'selected' : ''}>${esc(p)}</option>`))
+            .concat(lineupOptions.map(p => `<option value="${esc(p.player_id)}" ${selectedVal === p.player_id ? 'selected' : ''}>${esc(p.label)}</option>`))
             .join('');
         const origin = ov.scene_origin || 'auto';
 
         let roleFieldsHtml = '';
         if (origin === 'cross_header_post_rebound') {
             roleFieldsHtml = `
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Flankengeber</label>
-                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, 'Auto')}</select>
-                    </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Kopfball (Pfosten)</label>
                         <select data-ov-field="${id}" data-field="first_shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.first_shooter_id, 'Auto')}</select>
@@ -532,11 +541,7 @@
                 </div>`;
         } else if (origin === 'long_freekick_layoff') {
             roleFieldsHtml = `
-                <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Flanke / Langer Ball</label>
-                        <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, 'Auto')}</select>
-                    </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Ablage (Kopfball)</label>
                         <select data-ov-field="${id}" data-field="layoff_player_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.layoff_player_id, 'Optional')}</select>
@@ -546,13 +551,12 @@
                         <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
                     </div>
                 </div>`;
-        } else {
-            roleFieldsHtml = `
-                <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
-                    <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, '(Automatisch / Kein)')}</select>
-                </div>`;
         }
+        const passerFieldHtml = `
+            <div>
+                <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
+                <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, '(Automatisch / Kein)')}</select>
+            </div>`;
         const gridBtns = TARGET_GRID_CELLS.map(c => {
             const active = ov.target_grid ? ov.target_grid === c.id : c.id === 'auto';
             return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:4px 2px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
@@ -564,10 +568,14 @@
                     <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung / Multi-Step-Rezept</label>
                     <select data-ov-field="${id}" data-field="scene_origin" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
                         <option value="auto" ${origin === 'auto' ? 'selected' : ''}>Automatisch / unverändert</option>
-                        <option value="open_play" ${origin === 'open_play' ? 'selected' : ''}>Open Play</option>
+                        <option value="solo_dribble" ${origin === 'solo_dribble' ? 'selected' : ''}>Solo-Lauf / Dribbling</option>
+                        <option value="through_ball_break" ${origin === 'through_ball_break' ? 'selected' : ''}>Steilpass-Durchbruch</option>
+                        <option value="cross_direct_finish" ${origin === 'cross_direct_finish' ? 'selected' : ''}>Flanke &amp; Direktabnahme</option>
+                        <option value="double_pass" ${origin === 'double_pass' ? 'selected' : ''}>Doppelpass</option>
                         <option value="long_freekick_layoff" ${origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Ball / Flanke → Ablage → Volley/Schuss</option>
                         <option value="cross_header_post_rebound" ${origin === 'cross_header_post_rebound' ? 'selected' : ''}>Flanke → Kopfball → Pfosten → Nachschuss</option>
-                        <option value="shot_gk_rebound" ${origin === 'shot_gk_rebound' ? 'selected' : ''}>Schuss → TW-Abpraller → Nachschuss</option>
+                        <option value="shot_gk_rebound" ${origin === 'shot_gk_rebound' ? 'selected' : ''}>Abpraller / Nachschuss (Keeper-Parade)</option>
+                        <option value="open_play" ${origin === 'open_play' ? 'selected' : ''}>Open Play (Standard)</option>
                         <option value="counter" ${origin === 'counter' ? 'selected' : ''}>Konter</option>
                         <option value="corner" ${origin === 'corner' ? 'selected' : ''}>Ecke</option>
                         <option value="direct_freekick" ${origin === 'direct_freekick' ? 'selected' : ''}>Direkter Freistoß</option>
@@ -576,15 +584,7 @@
                         <option value="own_goal" ${origin === 'own_goal' ? 'selected' : ''}>Eigentor</option>
                     </select>
                 </div>
-                <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">⚡ 1-Zeilen-Kurzformel (optional, überschreibt Rezept)</label>
-                    <input type="text" data-ov-field="${id}" data-field="action_formula" value="${esc(ov.action_formula || '')}" placeholder="z.B. flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)" style="width:100%; padding:3px 5px; font-size:9.5px; background:#0f172a; color:#e2e8f0; border:1px solid rgba(56,189,248,0.32); border-radius:4px;">
-                    <div style="display:flex; gap:3px; flex-wrap:wrap; margin-top:4px;">
-                        <button type="button" data-ov-formula="${id}" data-formula="flanke(4) -> abschluss(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">Flanke → Abschluss</button>
-                        <button type="button" data-ov-formula="${id}" data-formula="flanke(4) -> kopfball(9, pfosten) -> nachschuss(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">Pfosten-Abpraller</button>
-                        <button type="button" data-ov-formula="${id}" data-formula="schuss(7, tw_abpraller) -> abstauber(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">TW-Abpraller</button>
-                    </div>
-                </div>
+                ${passerFieldHtml}
                 ${roleFieldsHtml}
                 <div style="display:grid; grid-template-columns:1fr 0.7fr 1fr; gap:4px;">
                     <div>
@@ -687,15 +687,6 @@
                 ov.target_grid = btn.dataset.gridVal === 'auto' ? null : btn.dataset.gridVal;
                 uiState.draftOverrides[id] = ov;
                 renderStatus(uiState.lastStatus);
-            });
-        });
-        rootEl.querySelectorAll('button[data-ov-formula]').forEach(btn => {
-            btn.addEventListener('click', () => {
-                const panel = btn.closest('[data-ov-panel]');
-                const input = panel && panel.querySelector('[data-field="action_formula"]');
-                if (!input) return;
-                input.value = btn.dataset.formula || '';
-                input.dispatchEvent(new Event('change', { bubbles: true }));
             });
         });
         rootEl.querySelectorAll('button[data-ov-render-silent]').forEach(btn => {

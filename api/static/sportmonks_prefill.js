@@ -558,6 +558,8 @@
         }
         if (typeof sequencerSteps !== 'undefined') sequencerSteps = [];
         if (typeof activeSequencerAnchor !== 'undefined') activeSequencerAnchor = null;
+        if (typeof ballSpawn !== 'undefined') ballSpawn = null;
+        if (typeof sequencerPreflightWarnings !== 'undefined') sequencerPreflightWarnings = [];
         const fx = fixtureMeta || state.fixture || {
             fixture_id: goal.fixture_id || 0,
             team_display_overrides: goal.team_display_overrides || {},
@@ -790,6 +792,15 @@
             if (typeof _updateFreekickPositionUI === 'function') _updateFreekickPositionUI();
             if (typeof drawMarker === 'function') drawMarker(currentClickX, currentClickY);
         } else if (pbType === 'open_play') {
+            const caOpenPlay = goal.canvas_anchors || {};
+            if (typeof ballSpawn !== 'undefined') {
+                ballSpawn = caOpenPlay.ball_spawn ? deepClone(caOpenPlay.ball_spawn) : null;
+            }
+            if (typeof sequencerPreflightWarnings !== 'undefined') {
+                sequencerPreflightWarnings = Array.isArray(caOpenPlay.preflight_warnings)
+                    ? caOpenPlay.preflight_warnings.slice()
+                    : [];
+            }
             // Alle aktiven 1-Klick-Template-Markierungen (z.B. 'Doppelpass & Flanke') zurücksetzen,
             // damit kein Demo-Preset (Aouchiche / Adamu) die echte Tor-Szene überschreibt!
             document.querySelectorAll('.btn-seq-tpl').forEach(btn => {

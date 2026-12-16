@@ -95,6 +95,96 @@ def resolve_actor_id(actor_name: Optional[str], playbook: Optional[OpenPlayPlayb
     return actor_str
 
 
+def prepare_tackle_handoffs(
+    steps: List[PlayStep],
+    pitch: Pitch,
+    playbook: OpenPlayPlaybook,
+    min_distance_m: float = 1.2,
+) -> List[str]:
+    """Keep a distinct counter recipient clear of the tackle contact point."""
+    warnings: List[str] = []
+    possession_types = {"carry", "skill", "pass", "flank", "finish", "clearance_fail"}
+
+    def to_logical(pos: Any, fallback: Tuple[float, float]) -> Tuple[float, float]:
+        if isinstance(pos, dict) and "x" in pos and "y" in pos:
+            return pitch.screen_to_logical(float(pos["x"]), float(pos["y"]))
+        if isinstance(pos, (list, tuple)) and len(pos) >= 2:
+            x, y = float(pos[0]), float(pos[1])
+            if abs(x) <= 60.0 and abs(y) <= 40.0:
+                return x, y
+            return pitch.screen_to_logical(x, y)
+        return fallback
+
+    for index, tackle in enumerate(steps):
+        if tackle.step_type != "tackle":
+            continue
+
+        tackler = resolve_actor_id(tackle.actor, playbook, default_role="defender")
+        contact_pos = tackle.target_pos or tackle.start_pos
+        contact_screen = resolve_pos_to_screen(contact_pos, pitch)
+        contact_world = to_logical(contact_pos, pitch.screen_to_logical(*contact_screen))
+
+        for candidate in steps[index + 1:]:
+            if candidate.step_type not in possession_types:
+                continue
+
+            recipient = resolve_actor_id(candidate.actor, playbook, default_role="striker")
+            position_field = "start_pos"
+            raw_position = candidate.start_pos
+
+            if candidate.step_type in ("pass", "flank") and recipient == tackler:
+                receiver = candidate.secondary_actor
+                if not receiver or resolve_actor_id(receiver, playbook) == tackler:
+                    continue
+                recipient = resolve_actor_id(receiver, playbook)
+                position_field = "receiver_start_pos"
+                raw_position = candidate.receiver_start_pos
+
+            if recipient == tackler:
+                continue
+
+            if raw_position is None:
+                raw_position = {"x": contact_screen[0], "y": contact_screen[1]}
+            receiver_screen = resolve_pos_to_screen(raw_position, pitch, contact_screen)
+            receiver_world = to_logical(raw_position, pitch.screen_to_logical(*receiver_screen))
+            dx = float(receiver_world[0] - contact_world[0])
+            dy = float(receiver_world[1] - contact_world[1])
+            distance = math.hypot(dx, dy)
+
+            if distance < min_distance_m:
+                target_screen = resolve_pos_to_screen(candidate.target_pos, pitch, receiver_screen)
+                target_world = to_logical(candidate.target_pos, pitch.screen_to_logical(*target_screen))
+                move_x = float(target_world[0] - receiver_world[0])
+                move_y = float(target_world[1] - receiver_world[1])
+                move_len = math.hypot(move_x, move_y)
+                if move_len < 1e-6:
+                    move_x, move_y, move_len = dx, dy, distance
+                if move_len < 1e-6:
+                    move_x, move_y, move_len = 1.0, 0.0, 1.0
+                corrected_world = (
+                    float(contact_world[0]) + move_x / move_len * min_distance_m,
+                    float(contact_world[1]) + move_y / move_len * min_distance_m,
+                )
+                if (
+                    isinstance(raw_position, (list, tuple))
+                    and len(raw_position) >= 2
+                    and abs(float(raw_position[0])) <= 60.0
+                    and abs(float(raw_position[1])) <= 40.0
+                ):
+                    corrected_position: Any = [round(corrected_world[0], 2), round(corrected_world[1], 2)]
+                else:
+                    corrected_screen = pitch.logical_to_screen(*corrected_world)
+                    corrected_position = {"x": round(corrected_screen[0], 2), "y": round(corrected_screen[1], 2)}
+                setattr(candidate, position_field, corrected_position)
+                warnings.append(
+                    f"Ballübergabe nach Tackle zu {recipient} wurde auf mindestens "
+                    f"{min_distance_m:.1f} m Abstand gesetzt."
+                )
+            break
+
+    return warnings
+
+
 
 @dataclass
 class StepContext:
@@ -4126,7 +4216,61 @@ def execute_play_sequence(
         playbook=playbook
     )
 
+    preflight_warnings = prepare_tackle_handoffs(steps, pitch, playbook)
     state = PlayState(ctx=ctx)
+
+    ball_spawn = getattr(playbook, "ball_spawn", None)
+    if ball_spawn:
+        spawn_actor_id = getattr(ball_spawn, "actor_id", None)
+        spawn_x = getattr(ball_spawn, "x", None)
+        spawn_y = getattr(ball_spawn, "y", None)
+        if isinstance(ball_spawn, dict):
+            spawn_actor_id = ball_spawn.get("actor_id")
+            spawn_x = ball_spawn.get("x")
+            spawn_y = ball_spawn.get("y")
+
+        if spawn_actor_id:
+            spawn_actor = resolve_actor_id(str(spawn_actor_id), playbook)
+            actor_pos = None
+            track_items = tracks_data.items() if isinstance(tracks_data, dict) else []
+            for track_key, track in track_items:
+                track_player_id = (
+                    getattr(track, "player_id", None)
+                    or (track.get("player_id") if isinstance(track, dict) else None)
+                    or track_key
+                )
+                if str(spawn_actor_id) not in (str(track_key), str(track_player_id)):
+                    continue
+                actor_pos = (
+                    getattr(track, "spawn_pos", None)
+                    or (track.get("spawn_pos") if isinstance(track, dict) else None)
+                )
+                spawn_actor = str(track_player_id)
+                break
+            if actor_pos is None:
+                actor_step = next(
+                    (
+                        step for step in steps
+                        if resolve_actor_id(step.actor, playbook) == spawn_actor
+                    ),
+                    None,
+                )
+                actor_pos = actor_step.start_pos if actor_step else None
+            if actor_pos is not None:
+                state.ball_pos = resolve_pos_to_screen(actor_pos, pitch, state.ball_pos)
+                state.ball_carrier = spawn_actor
+        elif spawn_x is not None and spawn_y is not None:
+            state.ball_pos = resolve_pos_to_screen(
+                {"x": float(spawn_x), "y": float(spawn_y)},
+                pitch,
+                state.ball_pos,
+            )
+    elif steps:
+        first_step = steps[0]
+        if first_step.step_type == "tackle":
+            state.ball_pos = resolve_pos_to_screen(first_step.target_pos, pitch, state.ball_pos)
+        elif first_step.step_type in ("carry", "skill", "pass", "flank", "finish"):
+            state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
 
     # Initial-Views der Akteure aus den PlayerTracks vorbelegen
     if tracks_data:
@@ -4786,6 +4930,8 @@ def execute_play_sequence(
         tl["props"].append(ball_prop)
 
     tl.setdefault("metadata", {})["step_start_times"] = list(step_start_times)
+    if preflight_warnings:
+        tl.setdefault("metadata", {})["preflight_warnings"] = list(preflight_warnings)
 
     # ── Pro-Abwehr-Regie (`defense_mode == "pro"` mit Keypoint-Triggern) ──────
     _def_mode = str(getattr(playbook, "defense_mode", "auto") or "auto").strip().lower()
