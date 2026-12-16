@@ -890,7 +890,9 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
 
     # Den Kontaktpunkt beim Ballführer lassen und den Tackler seitlich versetzen.
     tackle_pos = resolve_pos_to_screen(step.target_pos or step.start_pos, ctx.pitch, state.ball_pos)
-    loser_start = state.entity_positions.get(loser, tackle_pos)
+    loser_start = state.entity_positions.get(loser)
+    if loser_start is None:
+        loser_start = state.ball_pos if state.ball_pos is not None else tackle_pos
     loser_lx, loser_ly = ctx.pitch.screen_to_logical(*loser_start)
     existing_winner_pos = state.entity_positions.get(winner)
     requested_winner_pos = (
@@ -940,20 +942,36 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
     loser_view = "CAM_front" if ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
 
     if tackle_style == "stand":
-        approach_dist = math.hypot(contact_root[0] - requested_winner_pos[0], contact_root[1] - requested_winner_pos[1])
-        approach_dur = round(min(0.45, max(0.0, approach_dist / 250.0)), 3)
-        if approach_dur > 0.01:
+        winner_approach_dist = math.hypot(
+            contact_root[0] - requested_winner_pos[0],
+            contact_root[1] - requested_winner_pos[1],
+        )
+        loser_approach_dist = math.hypot(
+            tackle_pos[0] - loser_start[0],
+            tackle_pos[1] - loser_start[1],
+        )
+        approach_dur = round(
+            max(
+                7.0 / ctx.fps,
+                winner_approach_dist / 250.0,
+                loser_approach_dist / 250.0,
+            ),
+            3,
+        )
+        t_contact = round(t_start + approach_dur, 3)
+        tackle_anim_start = round(t_contact - 7.0 / ctx.fps, 3)
+        tackler_approach_dur = round(max(0.0, tackle_anim_start - t_start), 3)
+        if tackler_approach_dur > 0.01:
             state.schedule_actor_action(
                 actor=winner,
                 action_id="fast_run",
                 t_start=t_start,
-                dur=approach_dur,
+                dur=tackler_approach_dur,
                 start_pos=requested_winner_pos,
                 target_pos=contact_root,
                 view=winner_view,
                 loop=True,
             )
-        tackle_anim_start = round(t_start + approach_dur, 3)
         state.schedule_actor_action(
             actor=winner,
             action_id=tackle_action,
@@ -966,11 +984,31 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             start_frame=8,
             frame_sequence=frame_sequence,
         )
-        t_contact = round(tackle_anim_start + contact_offset, 3)
     else:
         slide_start = (contact_root[0] - 40.0 * ctx.direction, contact_root[1])
         ball_lx, ball_ly = ctx.pitch.screen_to_logical(*tackle_pos)
         slide_ball_end = ctx.pitch.logical_to_screen(ball_lx + ctx.direction * 1.5, ball_ly)
+        winner_approach_dist = math.hypot(
+            contact_root[0] - requested_winner_pos[0],
+            contact_root[1] - requested_winner_pos[1],
+        )
+        loser_approach_dist = math.hypot(
+            tackle_pos[0] - loser_start[0],
+            tackle_pos[1] - loser_start[1],
+        )
+        approach_dur = round(
+            max(
+                18.0 / ctx.fps,
+                winner_approach_dist / 250.0,
+                loser_approach_dist / 250.0,
+            ),
+            3,
+        )
+        t_contact = round(t_start + approach_dur, 3)
+        slide_anim_start = round(t_contact - 18.0 / ctx.fps, 3)
+        slide_approach_dur = round(max(0.0, slide_anim_start - t_start), 3)
+        contact_offset = round(18.0 / ctx.fps, 3)
+        tackle_action_dur = round(contact_offset + recovery_sec, 3)
         slide_routes = [
             {"t": 0.0, "x": 0.0, "y": 0.0},
             {
@@ -984,10 +1022,21 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
                 "y": round(slide_ball_end[1] - slide_start[1], 2),
             },
         ]
+        if slide_approach_dur > 0.01:
+            state.schedule_actor_action(
+                actor=winner,
+                action_id="fast_run",
+                t_start=t_start,
+                dur=slide_approach_dur,
+                start_pos=requested_winner_pos,
+                target_pos=slide_start,
+                view=winner_view,
+                loop=True,
+            )
         state.schedule_actor_action(
             actor=winner,
             action_id=tackle_action,
-            t_start=t_start,
+            t_start=slide_anim_start,
             dur=tackle_action_dur,
             start_pos=slide_start,
             target_pos=slide_ball_end,
@@ -995,7 +1044,6 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             loop=False,
             routes=slide_routes,
         )
-        t_contact = round(t_start + contact_offset, 3)
 
     t_recover = round(t_contact + recovery_sec, 3)
     ball_pre_contact_pos = loser_start

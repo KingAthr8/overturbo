@@ -6696,7 +6696,9 @@ function drawMarker(rawX, rawY) {
                     if (playerTracks && Object.keys(playerTracks).length > 0) {
                         payload.player_tracks = JSON.parse(JSON.stringify(playerTracks));
                     }
-                    if (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)) {
+                    if (ballSpawn && typeof ballSpawn.actor_id === 'string' && ballSpawn.actor_id) {
+                        payload.ball_spawn = { actor_id: ballSpawn.actor_id };
+                    } else if (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)) {
                         payload.ball_spawn = { x: ballSpawn.x, y: ballSpawn.y };
                     }
                     if (sequencerSteps && sequencerSteps.length > 0) {
@@ -8105,6 +8107,44 @@ function drawMarker(rawX, rawY) {
             if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
         }
 
+        function resolveBallSpawnActorPoint(actorId) {
+            if (!actorId) return null;
+            for (const [trackId, track] of Object.entries(playerTracks || {})) {
+                if (!track) continue;
+                const playerId = String(track.player_id || trackId || '').trim();
+                if (playerId !== String(actorId) && trackId !== String(actorId)) continue;
+                if (track.spawn_pos && Number.isFinite(track.spawn_pos.x) && Number.isFinite(track.spawn_pos.y)) {
+                    return { x: Number(track.spawn_pos.x), y: Number(track.spawn_pos.y) };
+                }
+            }
+            return null;
+        }
+
+        function setBallSpawnMode(mode, labelText) {
+            if (mode === 'auto') {
+                ballSpawn = null;
+                activeSequencerAnchor = null;
+            } else if (mode === 'free') {
+                const actorPoint = ballSpawn && ballSpawn.actor_id
+                    ? resolveBallSpawnActorPoint(ballSpawn.actor_id)
+                    : null;
+                ballSpawn = actorPoint
+                    ? { x: actorPoint.x, y: actorPoint.y }
+                    : (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)
+                        ? { x: ballSpawn.x, y: ballSpawn.y }
+                        : null);
+                startSettingBallSpawn();
+            } else if (mode) {
+                const actorId = String(mode).trim();
+                if (!actorId) return;
+                ballSpawn = { actor_id: actorId };
+                activeSequencerAnchor = null;
+            }
+            renderBallSpawnControls();
+            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+            updateJsonPreview();
+        }
+
         function clearBallSpawn() {
             ballSpawn = null;
             activeSequencerAnchor = null;
@@ -8687,14 +8727,44 @@ function drawMarker(rawX, rawY) {
         function renderBallSpawnControls() {
             const container = document.getElementById('op_ball_spawn_control');
             if (!container) return;
-            const coords = ballSpawn
+            const actorOptions = new Map();
+            Object.entries(playerTracks || {}).forEach(([trackId, track]) => {
+                if (!track) return;
+                const playerId = String(track.player_id || trackId || '').trim();
+                if (!playerId) return;
+                const label = String(track.label || formatPlayerLabel(playerId) || playerId).trim();
+                actorOptions.set(playerId, `${track.team_role === 'defense' ? '🛡️ Am Fuß von:' : '👤 Am Fuß von:'} ${label} (${playerId})`);
+            });
+            Object.values(playerTracks || {}).forEach(track => {
+                (track?.actions || []).forEach(action => {
+                    const sid = String(action?.secondary_actor || '').trim();
+                    if (sid && !actorOptions.has(sid) && sid !== 'gk') {
+                        actorOptions.set(sid, `👤 Am Fuß von: ${formatPlayerLabel(sid)} (${sid})`);
+                    }
+                });
+            });
+
+            const selectedActorId = ballSpawn && ballSpawn.actor_id
+                ? String(ballSpawn.actor_id)
+                : '';
+            const mode = selectedActorId ? 'actor' : (ballSpawn ? 'free' : 'auto');
+            const coords = ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)
                 ? `(${Math.round(ballSpawn.x)}, ${Math.round(ballSpawn.y)})`
-                : 'nicht gesetzt';
+                : (selectedActorId ? `am Fuß von ${selectedActorId}` : 'automatisch');
             const isArmed = activeSequencerAnchor && activeSequencerAnchor.pointType === 'ball_spawn';
+            const actorOptionsHtml = Array.from(actorOptions.entries()).map(([pid, label]) =>
+                `<option value="${pid.replace(/"/g, '&quot;')}" ${pid === selectedActorId ? 'selected' : ''}>${label}</option>`
+            ).join('');
             container.innerHTML = `
-                <div style="display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border:1px solid rgba(255,255,255,0.14);border-radius:7px;background:rgba(255,255,255,0.025);">
-                    <span style="font-size:12px;font-weight:800;color:#fff;">⚽ BALL-Startpunkt: <span style="color:#80d8ff">${coords}</span></span>
-                    <button type="button" class="btn-player-tab-add" onclick="startSettingBallSpawn()" style="margin-left:auto;${isArmed ? 'border-color:#80d8ff;color:#80d8ff;' : ''}">📍 ${isArmed ? 'Punkt auf dem Feld wählen' : 'Setzen / verschieben'}</button>
+                <div style="display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border:1px solid rgba(255,255,255,0.14);border-radius:7px;background:rgba(255,255,255,0.025);flex-wrap:wrap;">
+                    <label style="font-size:12px;font-weight:800;color:#fff;white-space:nowrap;">⚽ Ball-Start (Spawn)</label>
+                    <select id="op_ball_spawn_mode" onchange="setBallSpawnMode(this.value, this.options[this.selectedIndex]?.text || '')" style="min-width:240px;flex:1;">
+                        <option value="auto" ${mode === 'auto' ? 'selected' : ''}>Automatisch (erster Ballführender)</option>
+                        ${selectedActorId ? `<optgroup label="Akteure">${actorOptionsHtml}</optgroup>` : `<optgroup label="Akteure">${actorOptionsHtml}</optgroup>`}
+                        <option value="free" ${mode === 'free' ? 'selected' : ''}>Freier Punkt (Canvas-Marker)</option>
+                    </select>
+                    <span style="font-size:11px;color:#80d8ff;min-width:120px;">${coords}</span>
+                    ${mode === 'free' ? `<button type="button" class="btn-player-tab-add" onclick="startSettingBallSpawn()" style="${isArmed ? 'border-color:#80d8ff;color:#80d8ff;' : ''}">📍 ${isArmed ? 'Punkt auf dem Feld wählen' : 'Setzen / verschieben'}</button>` : ''}
                     ${ballSpawn ? '<button type="button" class="btn-step-mini danger" onclick="clearBallSpawn()" title="Ball-Startpunkt entfernen">✕</button>' : ''}
                 </div>
             `;
@@ -9375,7 +9445,10 @@ function drawMarker(rawX, rawY) {
             canvas.addEventListener('pointerdown', e => {
                 if (openPlayMode !== 'sequencer' || !ballSpawn || activeSequencerAnchor) return;
                 const point = getSequencerImagePoint(e, canvas);
-                if (!point || Math.hypot(ballSpawn.x - point.x, ballSpawn.y - point.y) > 42) return;
+                const markerPoint = ballSpawn.actor_id
+                    ? resolveBallSpawnActorPoint(ballSpawn.actor_id)
+                    : (Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y) ? ballSpawn : null);
+                if (!point || !markerPoint || Math.hypot(markerPoint.x - point.x, markerPoint.y - point.y) > 42) return;
                 ballSpawnDragPointerId = e.pointerId;
                 canvas.setPointerCapture(e.pointerId);
                 e.preventDefault();
@@ -9384,6 +9457,7 @@ function drawMarker(rawX, rawY) {
                 if (ballSpawnDragPointerId !== e.pointerId) return;
                 const point = getSequencerImagePoint(e, canvas);
                 if (!point) return;
+                // A manual move breaks the actor binding and switches the spawn to a free canvas point.
                 ballSpawn = point;
                 drawOpenPlayRoute();
                 updateJsonPreview();
@@ -9400,7 +9474,11 @@ function drawMarker(rawX, rawY) {
 
         function drawBallSpawnMarker(ctx, mapping) {
             if (!ballSpawn) return;
-            const point = imgToCanvas(ballSpawn.x, ballSpawn.y, mapping);
+            const markerPos = ballSpawn.actor_id
+                ? resolveBallSpawnActorPoint(ballSpawn.actor_id)
+                : ballSpawn;
+            if (!markerPos || !Number.isFinite(markerPos.x) || !Number.isFinite(markerPos.y)) return;
+            const point = imgToCanvas(markerPos.x, markerPos.y, mapping);
             ctx.save();
             ctx.beginPath();
             ctx.arc(point.x, point.y, 13, 0, 2 * Math.PI);

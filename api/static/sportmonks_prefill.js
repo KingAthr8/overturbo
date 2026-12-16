@@ -794,7 +794,8 @@
         } else if (pbType === 'open_play') {
             const caOpenPlay = goal.canvas_anchors || {};
             if (typeof ballSpawn !== 'undefined') {
-                ballSpawn = caOpenPlay.ball_spawn ? deepClone(caOpenPlay.ball_spawn) : null;
+                const hydratedBallSpawn = pb.ball_spawn || caOpenPlay.ball_spawn || null;
+                ballSpawn = hydratedBallSpawn ? deepClone(hydratedBallSpawn) : null;
             }
             if (typeof sequencerPreflightWarnings !== 'undefined') {
                 sequencerPreflightWarnings = Array.isArray(caOpenPlay.preflight_warnings)

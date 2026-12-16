@@ -1617,6 +1617,85 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
 
 
+def test_ball_spawn_actor_tackle_shares_exact_contact_anchor():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "home_team": "1. fsv mainz 05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "1. fsv mainz 05",
+        "cast": {
+            "striker": "koenigsdoerffer",
+            "defender": "kohr",
+            "gk": "atubolu",
+        },
+        "ball_spawn": {"actor_id": "eggestein"},
+        "steps": [
+            {
+                "step_type": "tackle",
+                "actor": "kohr",
+                "secondary_actor": "eggestein",
+                "tackle_style": "stand",
+                "target_pos": [0.0, 0.0],
+            },
+            {
+                "step_type": "carry",
+                "actor": "koenigsdoerffer",
+                "start_pos": [4.0, 0.0],
+                "target_pos": [8.0, 0.0],
+            },
+        ],
+    })
+
+    tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
+    victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "eggestein")
+    assert tackler["actions"]
+    assert victim["actions"]
+
+    tackle_action = next(action for action in tackler["actions"] if action.get("frame_sequence"))
+    preceding_tackler_dur = sum(
+        float(action["duration_sec"])
+        for action in tackler["actions"][:tackler["actions"].index(tackle_action)]
+    )
+    t_contact = round(preceding_tackler_dur + 7.0 / 30.0, 3)
+    assert tackle_action["frame_sequence"][7] == 15
+
+    victim_get_tackled = next(
+        i for i, action in enumerate(victim["actions"])
+        if action["action_id"] == "get_tackled"
+    )
+    victim_contact = sum(
+        float(action["duration_sec"])
+        for action in victim["actions"][:victim_get_tackled]
+    )
+    assert abs(victim_contact - t_contact) <= 0.01
+
+    ball_segments = timeline["props"][0]["mode_timeline"]
+    contact_segments = [
+        segment for segment in ball_segments
+        if any(abs(float(pos.get("t", -1.0)) - t_contact) <= 0.01 for pos in segment.get("anim", {}).get("pos", []))
+    ]
+    assert contact_segments
+    contact_key = next(
+        pos for segment in contact_segments
+        for pos in segment.get("anim", {}).get("pos", [])
+        if abs(float(pos.get("t", -1.0)) - t_contact) <= 0.01
+    )
+    assert abs(float(contact_key["y"]) - float(contact_key["ground_y"])) <= 0.01
+
+    t_recover = round(t_contact + 0.35, 3)
+    ground_pass_segment = next(
+        segment for segment in ball_segments
+        if abs(float(segment.get("t_start", -1.0)) - t_recover) <= 0.02
+    )
+    assert all(
+        abs(float(pos["y"]) - float(pos["ground_y"])) <= 0.01
+        for pos in ground_pass_segment["anim"]["pos"]
+    )
+
+
 def test_tackle_contact_drives_victim_and_auto_ground_pass_to_counter_actor():
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
@@ -1743,12 +1822,10 @@ def test_standing_tackle_ping_pong_and_recovery_handoff():
         if step["action_id"] == tackle_action["action_id"]
     ]
     assert rendered_tackle_frames == tackle_action["frame_sequence"]
-    approach = next(action for action in tackler["actions"] if action["action_id"] == "fast_run")
     winner_spawn = tackler["spawn_offset"]
-    approach_end = approach["routes"][-1]
     winner_contact = (
-        float(winner_spawn["x"]) + float(approach_end["x"]),
-        float(winner_spawn["y"]) + float(approach_end["y"]),
+        float(winner_spawn["x"]),
+        float(winner_spawn["y"]),
     )
     victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
     victim_spawn = victim["spawn_offset"]
