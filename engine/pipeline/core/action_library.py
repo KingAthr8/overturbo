@@ -90,7 +90,55 @@ def get_action_metadata(action_id: str, project_root: Optional[Path | str] = Non
     if not matches:
         raise FileNotFoundError(f"Action JSON for '{action_id}' not found in {actions_dir}")
     with matches[0].open("r", encoding="utf-8-sig") as f:
-        return json.load(f)
+        meta = json.load(f)
+
+    # Enforce CAM_front-only contract for registered front_cam_celebrations
+    try:
+        manifest = load_action_library_manifest(root / "config" / "engine" / "action_library.json")
+        fc_cfg = manifest.get("front_cam_celebrations") or {}
+        fc_actions = set(fc_cfg.get("actions") or [])
+        if action_id in fc_actions:
+            fc_views = list(fc_cfg.get("views") or ["CAM_front"])
+            meta["views"] = fc_views
+            meta.setdefault("role", str(fc_cfg.get("role") or "outfield"))
+            meta.setdefault("category", str(fc_cfg.get("category") or "celebration"))
+    except Exception:
+        pass
+    return meta
+
+
+def get_front_cam_celebrations(
+    manifest: Optional[Dict[str, Any]] = None,
+    project_root: Optional[Path | str] = None,
+) -> List[str]:
+    """Returns the registered CAM_front-only Act-2 celebration action IDs."""
+    if manifest is None:
+        root = _resolve_project_root(project_root)
+        manifest = load_action_library_manifest(root / "config" / "engine" / "action_library.json")
+    fc_cfg = manifest.get("front_cam_celebrations") or {}
+    return list(fc_cfg.get("actions") or [])
+
+
+def get_action_views(
+    action_id: str,
+    manifest: Optional[Dict[str, Any]] = None,
+    project_root: Optional[Path | str] = None,
+) -> List[str]:
+    """Returns the allowed camera views for action_id (e.g. ['CAM_front'] for 1-cam celebrations, else 8 default cameras)."""
+    if manifest is None:
+        root = _resolve_project_root(project_root)
+        manifest = load_action_library_manifest(root / "config" / "engine" / "action_library.json")
+    fc_cfg = manifest.get("front_cam_celebrations") or {}
+    if action_id in set(fc_cfg.get("actions") or []):
+        return list(fc_cfg.get("views") or ["CAM_front"])
+    try:
+        meta = get_action_metadata(action_id, project_root=project_root)
+        views = meta.get("views") or meta.get("cameras")
+        if isinstance(views, list) and views:
+            return [str(v) for v in views]
+    except FileNotFoundError:
+        pass
+    return list(manifest.get("default_cameras") or [])
 
 
 def get_action_render_trim(action_id: str, project_root: Optional[Path | str] = None) -> Tuple[int, int]:

@@ -404,3 +404,69 @@ def test_goalkeeper_black_hands_and_gloves_configuration():
                     assert hands_cfg.get("tint_hex") == "#000000", f"{p.name} hands tint is not #000000: {hands_cfg}"
 
     assert gk_checked >= 8, f"Expected at least 8 goalkeepers checked, found {gk_checked}"
+
+
+def test_front_cam_celebrations_registration_and_away_dry_run():
+    """
+    Validates that all 6 new Act-2 celebration actions are registered as CAM_front-only
+    outfield/celebration actions in action_library.json & config/actions/celebration/*.json,
+    while the standard 8-view away-kit outfield batch stays at 39 actions.
+    """
+    from engine.pipeline.core.action_library import (
+        get_action_metadata,
+        get_action_views,
+        get_front_cam_celebrations,
+    )
+    import subprocess
+    import sys
+
+    expected_celebrations = [
+        "celebrate_salute",
+        "celebrate_sweet",
+        "celebrate_muskle",
+        "celebrate_breakdance",
+        "celebrate_boxing",
+        "celebrate_bow",
+    ]
+    manifest = load_action_library_manifest()
+    registered = get_front_cam_celebrations(manifest=manifest)
+    assert registered == expected_celebrations
+
+    outfield_actions = get_actions_for_role("outfield", manifest=manifest)
+    assert len(outfield_actions) == 39
+
+    cat_celebs = manifest.get("categories", {}).get("celebration", [])
+    for aid in expected_celebrations:
+        assert aid in cat_celebs, f"{aid} missing from categories.celebration"
+        assert aid not in outfield_actions, f"{aid} must NOT be in 8-view roles.outfield.actions"
+        meta = get_action_metadata(aid)
+        assert meta.get("views") == ["CAM_front"], f"{aid} views mismatch: {meta.get('views')}"
+        assert meta.get("role") == "outfield", f"{aid} role mismatch: {meta.get('role')}"
+        assert meta.get("category") == "celebration", f"{aid} category mismatch: {meta.get('category')}"
+        assert get_action_views(aid, manifest=manifest) == ["CAM_front"]
+
+    # Standard away-kit CLI dry-run must remain at 39 outfield actions (0 Blender calls)
+    base_dir = Path(__file__).resolve().parent.parent
+    proc = subprocess.run(
+        [
+            sys.executable,
+            str(base_dir / "engine" / "scripts" / "batch_prerender_squad.py"),
+            "--club",
+            "werder_bremen",
+            "--kit",
+            "away",
+            "--player",
+            "deman",
+            "--dry-run",
+        ],
+        cwd=str(base_dir),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=30,
+    )
+    assert proc.returncode == 0, proc.stderr
+    assert "39 Actions" in proc.stdout, proc.stdout
+    for aid in expected_celebrations:
+        assert aid not in proc.stdout, f"1-cam celebration {aid} leaked into standard away dry-run!"

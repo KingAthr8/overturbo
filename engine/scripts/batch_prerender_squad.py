@@ -49,6 +49,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from config.path_resolver import load_paths_config, normalize_face_mode
 from engine.pipeline.core.action_library import (
     audit_player_action_library,
+    get_action_views,
     get_actions_for_role,
     normalize_role,
 )
@@ -611,8 +612,10 @@ def _plan_club_tasks(
                         act_jobs.append(a)
                 else:
                     # Direkter Disk-Delta-Check für explizit angeforderte Actions (z. B. celebrate_* in CAM_front)
+                    act_allowed_views = get_action_views(a, project_root=root)
+                    check_cams = [c for c in effective_cams if c in act_allowed_views] or act_allowed_views
                     all_cams_ok = True
-                    for cam in effective_cams:
+                    for cam in check_cams:
                         cdir = act_out_root / club_id / p_kit / pid / a / cam
                         if not (cdir.is_dir() and any(cdir.glob("*.webp"))):
                             all_cams_ok = False

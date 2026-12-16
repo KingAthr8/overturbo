@@ -12,6 +12,8 @@
   "views": [
     "CAM_front"
   ],
+  "role": "outfield",
+  "category": "celebration",
   "motion_class": "celebration",
   "semantic_role": "celebration",
   "tags": [

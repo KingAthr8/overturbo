@@ -134,7 +134,13 @@
   },
   "categories": {
     "celebration": [
-      "silly_jump_celebrate"
+      "silly_jump_celebrate",
+      "celebrate_salute",
+      "celebrate_sweet",
+      "celebrate_muskle",
+      "celebrate_breakdance",
+      "celebrate_boxing",
+      "celebrate_bow"
     ],
     "defense": [
       "block_chest_turn_l",
@@ -202,6 +208,22 @@
       "powershot_r",
       "scissor_kick_l",
       "scissor_kick_r"
+    ]
+  },
+  "front_cam_celebrations": {
+    "description": "1-View (CAM_front only) Act-2 closeup celebration actions for outfield players. Excluded from the 8-view standard outfield batch.",
+    "role": "outfield",
+    "category": "celebration",
+    "views": [
+      "CAM_front"
+    ],
+    "actions": [
+      "celebrate_salute",
+      "celebrate_sweet",
+      "celebrate_muskle",
+      "celebrate_breakdance",
+      "celebrate_boxing",
+      "celebrate_bow"
     ]
   },
   "hubs": {
