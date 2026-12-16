@@ -932,3 +932,30 @@ def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():
 
     # 4. Gemischter Lauf (celebrate_* + reguläre Action ohne explizites Tag) -> bleibt <club>__home.tar
     assert resolve_archive_filename("bayern_muenchen", "home", actions=["idle", "celebrate_bow"]) == "bayern_muenchen__home.tar"
+
+
+def test_rightward_cross_uses_left_foot_chip_l():
+    """Köln vs. Leipzig Flanke von links nach rechts (lateral_m: 20 -> -2) nutzt natürlich chip_l statt chip_r."""
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb_dict = {
+        "playbook_type": "open_play",
+        "home_team": "koeln",
+        "away_team": "rb_leipzig",
+        "attacking_team": "rb_leipzig",
+        "defending_team": "koeln",
+        "view": "side_view",
+        "target_goal_side": "away",
+        "cast": {"striker": "nusa", "goalkeeper": "schwaebe", "passer": "raum"},
+        "steps": [
+            {"step_type": "flank", "actor": "raum", "secondary_actor": "orban", "start_pos": {"goal_dist_m": 22.0, "lateral_m": 20.0}, "target_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}},
+            {"step_type": "finish", "actor": "orban", "start_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}, "finish_type": "header", "action_override": "header", "finish_target": "goal_left_corner", "outcome": "miss_post", "rebound_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}},
+            {"step_type": "run", "actor": "nusa", "start_pos": {"goal_dist_m": 15.0, "lateral_m": 4.5}, "target_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}},
+            {"step_type": "finish", "actor": "nusa", "start_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}, "finish_type": "tap_in", "finish_target": "goal_right_down", "outcome": "goal"},
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb_dict)
+    raum_ent = next(e for e in tl["entities"] if e.get("player_id") == "raum")
+    raum_acts = [a["action_id"] for a in raum_ent.get("actions", [])]
+    assert "chip_l" in raum_acts, f"Expected left-foot cross chip_l for rightward cross, got {raum_acts}"
+    assert "chip_r" not in raum_acts, f"Rightward cross must not use chip_r, got {raum_acts}"

@@ -425,7 +425,14 @@ def _predict_next_step_ball_target(
             elif p_foot == "right":
                 pass_action = "chip_r"
             else:
-                pass_action = "chip_r" if anchor_pos[0] >= 960.0 else "chip_l"
+                _sp_raw = getattr(next_step, "start_pos", None)
+                _tp_raw = getattr(next_step, "target_pos", None)
+                _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
+                _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
+                if _s_lat is not None and _t_lat is not None:
+                    pass_action = "chip_l" if float(_s_lat) > float(_t_lat) else "chip_r"
+                else:
+                    pass_action = "chip_r" if anchor_pos[0] >= 960.0 else "chip_l"
         elif style == "through_ball":
             pass_action = "pass_r" if anchor_pos[0] >= 960.0 else "pass_l"
         else:
@@ -1230,13 +1237,25 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             # Default Flanken-Zenith: 200px skaliert mit Passer-Tiefe
             apex_height = round(200.0 * p_sc_passer, 1)
 
-        # Flankenfuß
+        # Flankenfuß: Welt-Seitenrichtung (linke Außenbahn -> rechts ins Zentrum = chip_l, rechte -> links = chip_r)
         if getattr(step, "pass_foot", "auto") == "left":
             pass_action = "chip_l"
         elif getattr(step, "pass_foot", "auto") == "right":
             pass_action = "chip_r"
         else:
-            pass_action = "chip_r" if pass_start_pos[0] >= 960.0 else "chip_l"
+            _sp_raw = getattr(step, "start_pos", None)
+            _tp_raw = getattr(step, "target_pos", None)
+            _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
+            _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
+            if _s_lat is not None and _t_lat is not None:
+                _s_lat, _t_lat = float(_s_lat), float(_t_lat)
+            else:
+                try:
+                    _, _s_lat = ctx.pitch.screen_to_logical(pass_start_pos[0], pass_start_pos[1])
+                    _, _t_lat = ctx.pitch.screen_to_logical(pass_target_pos[0], pass_target_pos[1])
+                except Exception:
+                    _s_lat, _t_lat = (1.0, 0.0) if dx_p >= 0 else (0.0, 1.0)
+            pass_action = "chip_l" if _s_lat > _t_lat else "chip_r"
 
     elif style == "chip":
         flight_dur = float(step.flight_dur or 0.85)
@@ -1246,7 +1265,19 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         elif getattr(step, "pass_foot", "auto") == "right":
             pass_action = "chip_r"
         else:
-            pass_action = "chip_r" if pass_start_pos[0] >= 960.0 else "chip_l"
+            _sp_raw = getattr(step, "start_pos", None)
+            _tp_raw = getattr(step, "target_pos", None)
+            _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
+            _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
+            if _s_lat is not None and _t_lat is not None:
+                _s_lat, _t_lat = float(_s_lat), float(_t_lat)
+            else:
+                try:
+                    _, _s_lat = ctx.pitch.screen_to_logical(pass_start_pos[0], pass_start_pos[1])
+                    _, _t_lat = ctx.pitch.screen_to_logical(pass_target_pos[0], pass_target_pos[1])
+                except Exception:
+                    _s_lat, _t_lat = (1.0, 0.0) if dx_p >= 0 else (0.0, 1.0)
+            pass_action = "chip_l" if _s_lat > _t_lat else "chip_r"
 
     elif style == "through_ball":
         flight_dur = float(step.flight_dur or 0.65)
