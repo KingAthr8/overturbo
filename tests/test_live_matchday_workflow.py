@@ -1696,8 +1696,8 @@ const context = {
 };
 vm.createContext(context);
 vm.runInContext(prefill, context);
-vm.runInContext(section('        function buildPayload()', '        function openFinesseAnchorTool()'), context);
-vm.runInContext(section('        async function startRender()', '        async function sendToColab()'), context);
+vm.runInContext(section('        function buildPayload(', '        function openFinesseAnchorTool()'), context);
+vm.runInContext(section('        async function startRender(', '        async function sendToColab()'), context);
 vm.runInContext(section('        function syncPlayerTracksToSteps()', '        function onSequencerPlayerNameSelect('), context);
 vm.runInContext(section('        function updateTrackActionField(', '        function startSettingTrackAnchor('), context);
 vm.runInContext(section('        function onSequencerPlayerNameSelect(', '        function buildSequencerPlayerSelectorHTML('), context);
@@ -1721,9 +1721,9 @@ context.renderPlayerTracksUI = () => {};
     assert.strictEqual(sent.commentary_energy, 'calm');
     assert.strictEqual(sent.match_context.commentary_note, 'Director');
     assert.strictEqual(sent.match_context.commentary_energy, 'calm');
-    elements.f_silent_preview.checked = true;
-    assert.strictEqual(context.buildPayload().commentary_enabled, false);
-    elements.f_silent_preview.checked = false;
+    assert.strictEqual(context.buildPayload({silentPreview: true}).commentary_enabled, false);
+    assert.strictEqual(context.buildPayload({silentPreview: true}).silent_preview, true);
+    assert.strictEqual(context.buildPayload().commentary_enabled, true);
     elements.f_commentary_enabled.checked = false;
     assert.strictEqual(context.buildPayload().commentary_enabled, false);
     context.window.SportmonksPrefill.hydrateExternalGoal({
@@ -2518,3 +2518,88 @@ def test_open_play_tackle_preflight_warning_surfaces_in_canvas_anchors():
     assert "ball_spawn" in anchors
     assert anchors["preflight_warnings"]
     assert "Pre-Flight" not in anchors["preflight_warnings"][0]
+
+
+def test_paket_a_stateless_silent_preview_and_auto_watcher_guard():
+    index_html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    prefill_js = (ROOT / "api" / "static" / "sportmonks_prefill.js").read_text(encoding="utf-8")
+    watcher_py = (ROOT / "api" / "routes_live_watcher.py").read_text(encoding="utf-8")
+
+    # 1. Stateless 1-click button in Director-UI, no persistent f_silent_preview checkbox or _audioIsMuted
+    assert 'id="silentPreviewBtn"' in index_html
+    assert "startRender({ silentPreview: true })" in index_html
+    assert 'id="f_silent_preview"' not in index_html
+    assert "const isMuted = window._audioIsMuted" not in index_html
+    assert "f_silent_preview" not in prefill_js
+
+    # 2. Auto-watcher cost guard remains silent_preview: bool = True
+    assert "silent_preview: bool = True" in watcher_py
+
+
+def test_paket_a_central_payload_normalizer_audio_and_tackle_actors():
+    from pipeline.playbook_to_timeline import normalize_playbook_payload
+
+    # 1. Silent preview overrides commentary_enabled consistently across top-level and audio dict
+    norm_silent = normalize_playbook_payload({
+        "playbook_type": "open_play",
+        "silent_preview": True,
+        "commentary_enabled": True,
+        "audio": {"enabled": True, "commentary_enabled": True},
+    })
+    assert norm_silent["silent_preview"] is True
+    assert norm_silent["commentary_enabled"] is False
+    assert norm_silent["audio"]["commentary_enabled"] is False
+
+    # 2. Regular render defaults to commentary_enabled=True and resolves ball_spawn + tackle secondary_actor
+    norm_live = normalize_playbook_payload({
+        "playbook_type": "open_play",
+        "player_tracks": {
+            "p1": {"player_id": "friedl"},
+            "p2": {"player_id": "demirovic"},
+        },
+        "ball_spawn": {"actor_id": "p2"},
+        "steps": [
+            {"step_type": "tackle", "actor": "p1", "target_pos": [0.0, 0.0]},
+        ],
+    })
+    assert norm_live["silent_preview"] is False
+    assert norm_live["commentary_enabled"] is True
+    assert norm_live["ball_spawn"]["actor_id"] == "demirovic"
+    assert norm_live["steps"][0]["secondary_actor"] == "demirovic"
+
+
+def test_paket_a_explicit_player_tracks_protected_from_ambient_separation():
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "aspect_ratio": "9:16",
+        "home_team": "werder_bremen",
+        "away_team": "vfb_stuttgart",
+        "home_kit": "away",
+        "away_kit": "away",
+        "home_gk_kit": "gk_away",
+        "away_gk_kit": "gk_away",
+        "ambient_crowd": "full",
+        "player_tracks": {
+            "p1": {
+                "player_id": "lynen",
+                "spawn_pos": {"x": 850.0, "y": 820.0},
+                "actions": [{"action_type": "pass", "target_pos": {"x": 1150.0, "y": 820.0}}],
+            },
+            "p2": {
+                "player_id": "fullkrug",
+                "spawn_pos": {"x": 1150.0, "y": 820.0},
+                "actions": [{"action_type": "finish", "target_pos": {"x": 413.0, "y": 860.0}}],
+            },
+        },
+        "steps": [
+            {"step_type": "pass", "actor": "lynen", "secondary_actor": "fullkrug", "start_pos": [850.0, 820.0], "target_pos": [1150.0, 820.0]},
+            {"step_type": "finish", "actor": "fullkrug", "start_pos": [1150.0, 820.0], "target_pos": [413.0, 860.0], "outcome": "goal"},
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    lynen = next(e for e in tl["entities"] if e.get("player_id") == "lynen")
+    assert abs(float(lynen["spawn_offset"]["x"]) - 850.0) < 2.0
+    assert abs(float(lynen["spawn_offset"]["y"]) - 820.0) < 2.0

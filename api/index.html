@@ -737,6 +737,7 @@ window.onerror = function(msg, url, line, col, error) {
         </div>
 
         <button id="renderBtn" class="render-btn" onclick="startRender()">Render Start</button>
+        <button id="silentPreviewBtn" type="button" onclick="startRender({ silentPreview: true })" style="width:100%; margin-top:6px; padding:9px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.18); background:rgba(255,255,255,0.06); color:#d8e2ef; font-weight:600; font-size:12px; cursor:pointer;" title="Sendet nur für diesen einen Lauf silent_preview=true (0 ElevenLabs-Credits), ohne Einstellungen umzuschalten">🔇 Stumm-Vorschau (0 Credits)</button>
         <button id="colabExportBtn" type="button" onclick="sendToColab()" style="width:100%; margin-top:8px; padding:11px 14px; border-radius:8px; border:1px solid rgba(0,229,255,0.45); background:linear-gradient(135deg, rgba(0,229,255,0.16), rgba(0,230,118,0.14)); color:#e2f8ff; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px;" title="Exportiert das aktuelle Playbook-JSON atomar nach Google Drive (Overturbo_Input) für Google Colab L4">
             <span>☁️ An Colab senden</span>
             <span id="colabStatusPill" style="font-size:10px; font-weight:600; padding:2px 6px; border-radius:999px; background:rgba(255,255,255,0.08); color:var(--text-dim);">Prüfe Drive...</span>
@@ -1985,13 +1986,6 @@ window.onerror = function(msg, url, line, col, error) {
                             <label>Kommentar Lautstärke (<span id="commentary_vol_val">0.85</span>)</label>
                             <input type="range" id="f_commentary_vol" min="0.0" max="1.0" step="0.05" value="0.85" oninput="document.getElementById('commentary_vol_val').textContent=parseFloat(this.value).toFixed(2); updateJsonPreview();">
                         </div>
-                    </div>
-                    <div class="form-row" style="margin-top:6px;align-items:center">
-                        <div class="form-group checkbox-group" style="margin-bottom:0">
-                            <input type="checkbox" id="f_silent_preview" onchange="updateJsonPreview();">
-                            <label for="f_silent_preview">🔇 <strong>Stumme Vorschau (0 TTS-Credits, Kommentar aus)</strong></label>
-                        </div>
-                        <div style="font-size:10px;color:var(--text-dim)">Audio/SFX bleiben aktiv; nur der Voiceover-Aufruf wird übersprungen.</div>
                     </div>
                 </div>
             `;
@@ -6191,7 +6185,7 @@ function drawMarker(rawX, rawY) {
         }
 
         // ─── Build JSON Payload ───────────────────────────────────────────────
-        function buildPayload() {
+        function buildPayload(opts = {}) {
             const type     = document.getElementById('playbookType').value;
             const rawViewVal = document.getElementById('c_view')?.value || '';
             const viewInfo = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'home' };
@@ -6297,25 +6291,24 @@ function drawMarker(rawX, rawY) {
 
             // Audio-SFX Settings
             const audioEnabled = document.getElementById('f_audio_enabled') ? document.getElementById('f_audio_enabled').checked : true;
-            const isMuted = window._audioIsMuted || false;
             const ambientVol = document.getElementById('f_ambient_vol') ? parseFloat(document.getElementById('f_ambient_vol').value) : 0.22;
             const sfxVol = document.getElementById('f_sfx_vol') ? parseFloat(document.getElementById('f_sfx_vol').value) : 0.80;
-            const commentaryEnabled = document.getElementById('f_commentary_enabled') ? document.getElementById('f_commentary_enabled').checked : false;
-            const silentPreview = document.getElementById('f_silent_preview')?.checked || false;
+            const commentaryEnabled = document.getElementById('f_commentary_enabled') ? document.getElementById('f_commentary_enabled').checked : true;
+            const silentPreview = Boolean(opts && opts.silentPreview);
             const effectiveCommentaryEnabled = commentaryEnabled && !silentPreview;
             const commentaryVol = document.getElementById('f_commentary_vol') ? parseFloat(document.getElementById('f_commentary_vol').value) : 0.85;
 
             payload.audio = {
-                enabled: audioEnabled && !isMuted,
-                is_muted: isMuted,
+                enabled: audioEnabled,
                 ambient_volume: ambientVol,
                 sfx_volume: sfxVol,
                 commentary_enabled: effectiveCommentaryEnabled,
                 commentary_volume: commentaryVol
             };
-            payload.audio_enabled = audioEnabled && !isMuted;
+            payload.audio_enabled = audioEnabled;
             payload.ambient_volume = ambientVol;
             payload.sfx_volume = sfxVol;
+            payload.silent_preview = silentPreview;
             payload.commentary_enabled = effectiveCommentaryEnabled;
             payload.commentary_volume = commentaryVol;
             payload.commentary_note = document.getElementById('f_commentary_note')?.value || '';
@@ -12821,18 +12814,20 @@ function drawMarker(rawX, rawY) {
         }
 
         // ————————————————————————————————— Submit ———————————————————————————————————————————————————————————
-        async function startRender() {
+        async function startRender(opts = {}) {
             const type = document.getElementById('playbookType').value;
             if (type === 'prerender') {
                 return startPrerender();
             }
 
             const btn = document.getElementById('renderBtn');
+            const silentBtn = document.getElementById('silentPreviewBtn');
             const videoPlayer = document.getElementById('videoPlayer');
             const loadingOverlay = document.getElementById('loadingOverlay');
             const setupOverlay = document.getElementById('setupOverlay');
             
             btn.disabled = true;
+            if (silentBtn) silentBtn.disabled = true;
             videoPlayer.style.display = 'none';
             videoPlayer.src = '';
             videoPlayer.pause();
@@ -12840,21 +12835,23 @@ function drawMarker(rawX, rawY) {
             if(setupOverlay) setupOverlay.style.display = 'none';
             if(loadingOverlay) loadingOverlay.style.display = 'flex';
             
-            updateStatus('running', '🚀 Submitting to engine...');
+            updateStatus('running', opts && opts.silentPreview ? '🔇 Submitting silent preview (0 Credits)...' : '🚀 Submitting to engine...');
             
             try {
-                const res  = await fetch('/api/v1/playbook', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(buildPayload()) });
+                const res  = await fetch('/api/v1/playbook', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(buildPayload(opts)) });
                 const data = await res.json();
                 if (res.ok && data.status === 'processing') {
                     const firstJobId = data.job_id || (data.job_ids && data.job_ids[0]); connectWebSocket(firstJobId);
                 } else {
                     updateStatus('error', '❌ ' + (data.detail || 'Unknown error'));
                     btn.disabled = false;
+                    if (silentBtn) silentBtn.disabled = false;
                     if(loadingOverlay) loadingOverlay.style.display = 'none';
                 }
             } catch(err) {
                 updateStatus('error', '❌ Network: ' + err.message);
                 btn.disabled = false;
+                if (silentBtn) silentBtn.disabled = false;
                 if(loadingOverlay) loadingOverlay.style.display = 'none';
             }
         }

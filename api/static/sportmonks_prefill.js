@@ -529,8 +529,6 @@
         if (pb.broadcast_overlay_style) setSelectValue('f_broadcast_overlay_style', pb.broadcast_overlay_style);
         const brandTagEl = document.getElementById('f_creator_brand_tag');
         if (brandTagEl && pb.creator_brand_tag) brandTagEl.value = pb.creator_brand_tag;
-        const silentPreviewEl = document.getElementById('f_silent_preview');
-        if (silentPreviewEl) silentPreviewEl.checked = false;
         const comVolEl = document.getElementById('f_commentary_vol');
         if (comVolEl && pb.commentary_volume != null) {
             comVolEl.value = String(pb.commentary_volume);

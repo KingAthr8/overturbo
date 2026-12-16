@@ -21,7 +21,68 @@ from pipeline.playbook_models import get_playbook_model
 from pipeline.core.common import normalize_view_id
 from pipeline.resolvers.ui_resolver import build_ui_elements
 
+def normalize_playbook_payload(playbook_data: dict) -> dict:
+    """Central SSOT normalizer before Pydantic validation.
+
+    Reconciles drift between UI, Sportmonks prefill, and Live-Watcher payloads:
+    1. Audio / commentary / silent_preview flags resolved in one place.
+    2. ball_spawn.actor_id resolved against player_tracks keys -> player_id.
+    3. tackle steps missing secondary_actor inherit ball_spawn.actor_id when distinct.
+    """
+    data = dict(playbook_data)
+
+    # 1. Audio & commentary SSOT
+    silent_preview = bool(data.get("silent_preview", False))
+    raw_audio = data.get("audio")
+    audio_dict = dict(raw_audio) if isinstance(raw_audio, dict) else None
+    if silent_preview:
+        effective_commentary = False
+    elif "commentary_enabled" in data and data["commentary_enabled"] is not None:
+        effective_commentary = bool(data["commentary_enabled"])
+    elif audio_dict is not None and audio_dict.get("commentary_enabled") is not None:
+        effective_commentary = bool(audio_dict["commentary_enabled"])
+    else:
+        effective_commentary = True
+    data["silent_preview"] = silent_preview
+    data["commentary_enabled"] = effective_commentary
+    if audio_dict is not None:
+        audio_dict["commentary_enabled"] = effective_commentary
+        data["audio"] = audio_dict
+
+    # 2. ball_spawn.actor_id & tackle secondary_actor reconciliation
+    tracks = data.get("player_tracks")
+    track_key_to_pid: dict[str, str] = {}
+    if isinstance(tracks, dict):
+        for tk, tv in tracks.items():
+            if isinstance(tv, dict) and tv.get("player_id"):
+                track_key_to_pid[str(tk)] = str(tv["player_id"])
+
+    ball_spawn = data.get("ball_spawn")
+    resolved_spawn_actor = None
+    if isinstance(ball_spawn, dict) and ball_spawn.get("actor_id"):
+        bs_copy = dict(ball_spawn)
+        raw_aid = str(bs_copy["actor_id"])
+        resolved_spawn_actor = track_key_to_pid.get(raw_aid, raw_aid)
+        bs_copy["actor_id"] = resolved_spawn_actor
+        data["ball_spawn"] = bs_copy
+
+    steps = data.get("steps")
+    if isinstance(steps, list) and resolved_spawn_actor:
+        new_steps = []
+        for st in steps:
+            if isinstance(st, dict) and st.get("step_type") == "tackle" and not st.get("secondary_actor"):
+                st_actor = track_key_to_pid.get(str(st.get("actor") or ""), str(st.get("actor") or ""))
+                if st_actor != resolved_spawn_actor:
+                    st = dict(st)
+                    st["secondary_actor"] = resolved_spawn_actor
+            new_steps.append(st)
+        data["steps"] = new_steps
+
+    return data
+
+
 def generate_timeline_from_playbook(playbook_data: dict) -> dict:
+    playbook_data = normalize_playbook_payload(playbook_data)
     playbook_type = playbook_data.get("playbook_type")
     if not playbook_type:
         raise ValueError("Playbook JSON fehlt 'playbook_type'")
@@ -106,9 +167,9 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
                     continue
                 _prot_eids.add(f"player_{resolve_actor_id(step.actor, pb, default_role='striker')}")
                 _prot_eids.add(f"player_{resolve_actor_id(step.secondary_actor, pb, default_role='defender')}")
-            for track in tracks.values():
-                if any(action.action_type == "tackle" for action in track.actions):
-                    _prot_eids.add(f"player_{resolve_actor_id(track.player_id, pb)}")
+            for track_key, track in tracks.items():
+                track_pid = getattr(track, "player_id", None) or track_key
+                _prot_eids.add(f"player_{resolve_actor_id(track_pid, pb)}")
             for entity in tl.get("entities") or []:
                 if any(action.get("action_id") == "get_tackled" for action in entity.get("actions") or []):
                     _prot_eids.add(str(entity.get("entity_id") or ""))
