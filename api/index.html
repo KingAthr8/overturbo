@@ -1983,6 +1983,13 @@ window.onerror = function(msg, url, line, col, error) {
                             <input type="range" id="f_commentary_vol" min="0.0" max="1.0" step="0.05" value="0.85" oninput="document.getElementById('commentary_vol_val').textContent=parseFloat(this.value).toFixed(2); updateJsonPreview();">
                         </div>
                     </div>
+                    <div class="form-row" style="margin-top:6px;align-items:center">
+                        <div class="form-group checkbox-group" style="margin-bottom:0">
+                            <input type="checkbox" id="f_silent_preview" onchange="updateJsonPreview();">
+                            <label for="f_silent_preview">🔇 <strong>Stumme Vorschau (0 TTS-Credits, Kommentar aus)</strong></label>
+                        </div>
+                        <div style="font-size:10px;color:var(--text-dim)">Audio/SFX bleiben aktiv; nur der Voiceover-Aufruf wird übersprungen.</div>
+                    </div>
                 </div>
             `;
         }
@@ -6226,17 +6233,22 @@ function drawMarker(rawX, rawY) {
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
                 defense_mode: (typeof proDefenseMode !== 'undefined' ? proDefenseMode : 'auto'),
                 defense_directives: (typeof proDefenseMode !== 'undefined' && proDefenseMode === 'pro' && Array.isArray(proDefenseDirectives) && proDefenseDirectives.length > 0)
-                    ? proDefenseDirectives.map(d => ({
-                        id: d.id,
-                        preset: d.preset || 'offside_line',
-                        start_pos: {
-                            goal_dist_m: Number(d.goal_dist_m ?? 9.5),
-                            lateral_m: Number(d.lateral_m ?? 0.0),
-                        },
-                        behavior: d.behavior || 'passive',
-                        target_attacker: d.target_attacker || 'striker',
-                        trigger_step: parseInt(d.trigger_step || 0, 10) || 0,
-                    }))
+                    ? proDefenseDirectives.map(d => {
+                        const directive = {
+                            id: d.id,
+                            preset: d.preset || 'offside_line',
+                            behavior: d.behavior || 'passive',
+                            target_attacker: d.target_attacker || 'striker',
+                            trigger_step: parseInt(d.trigger_step || 0, 10) || 0,
+                        };
+                        if (d.manual_position) {
+                            directive.start_pos = {
+                                goal_dist_m: Number(d.goal_dist_m ?? 9.5),
+                                lateral_m: Number(d.lateral_m ?? 0.0),
+                            };
+                        }
+                        return directive;
+                    })
                     : null,
                 match_context: {
                     home_team:  document.getElementById('mc_home_team')?.value  || homeTeam,
@@ -6270,6 +6282,8 @@ function drawMarker(rawX, rawY) {
             const ambientVol = document.getElementById('f_ambient_vol') ? parseFloat(document.getElementById('f_ambient_vol').value) : 0.22;
             const sfxVol = document.getElementById('f_sfx_vol') ? parseFloat(document.getElementById('f_sfx_vol').value) : 0.80;
             const commentaryEnabled = document.getElementById('f_commentary_enabled') ? document.getElementById('f_commentary_enabled').checked : false;
+            const silentPreview = document.getElementById('f_silent_preview')?.checked || false;
+            const effectiveCommentaryEnabled = commentaryEnabled && !silentPreview;
             const commentaryVol = document.getElementById('f_commentary_vol') ? parseFloat(document.getElementById('f_commentary_vol').value) : 0.85;
 
             payload.audio = {
@@ -6277,13 +6291,13 @@ function drawMarker(rawX, rawY) {
                 is_muted: isMuted,
                 ambient_volume: ambientVol,
                 sfx_volume: sfxVol,
-                commentary_enabled: commentaryEnabled,
+                commentary_enabled: effectiveCommentaryEnabled,
                 commentary_volume: commentaryVol
             };
             payload.audio_enabled = audioEnabled && !isMuted;
             payload.ambient_volume = ambientVol;
             payload.sfx_volume = sfxVol;
-            payload.commentary_enabled = commentaryEnabled;
+            payload.commentary_enabled = effectiveCommentaryEnabled;
             payload.commentary_volume = commentaryVol;
 
             const atkClub = CLUBS[teamRoles.atkId] || {};
@@ -6962,7 +6976,7 @@ function drawMarker(rawX, rawY) {
             ctx.fill();
         }
 
-        function switchOpenPlayMode(mode) {
+        function switchOpenPlayMode(mode, options = {}) {
             openPlayMode = mode;
             const btnPreset = document.getElementById('btn_op_mode_preset');
             const btnSeq = document.getElementById('btn_op_mode_sequencer');
@@ -6976,7 +6990,12 @@ function drawMarker(rawX, rawY) {
 
             if (mode === 'sequencer') {
                 if (!playerTracks || Object.keys(playerTracks).length === 0) {
-                    loadSequencerTemplate('doppelpass_flank');
+                    if (options.suppressDefaultTemplate) {
+                        sequencerSteps = [];
+                        if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+                    } else {
+                        loadSequencerTemplate('doppelpass_flank');
+                    }
                 } else {
                     if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
                     if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
@@ -6984,6 +7003,7 @@ function drawMarker(rawX, rawY) {
             }
             if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
             if (typeof updateJsonPreview === 'function') updateJsonPreview();
+            if (typeof window.renderProDefensePanel === 'function') window.renderProDefensePanel();
         }
 
         function loadPlaymakerPreset(tplName) {
@@ -8083,6 +8103,7 @@ function drawMarker(rawX, rawY) {
         function syncPlayerTracksToSteps() {
             if (!playerTracks || Object.keys(playerTracks).length === 0) {
                 sequencerSteps = [];
+                if (typeof window.renderProDefensePanel === 'function') window.renderProDefensePanel();
                 return;
             }
             const trackKeys = Object.keys(playerTracks);
@@ -8478,6 +8499,7 @@ function drawMarker(rawX, rawY) {
             }
 
             sequencerSteps = steps;
+            if (typeof window.renderProDefensePanel === 'function') window.renderProDefensePanel();
         }
 
         function onSequencerPlayerNameSelect(trackId, newPlayerId, optionText) {
@@ -13282,9 +13304,19 @@ async function refreshActionLibraryAudit() {
     window.proDefenseMode = 'auto';
     window.proDefenseDirectives = [];
 
+    function _proDefCurrentSteps() {
+        return (typeof openPlayMode !== 'undefined'
+            && openPlayMode === 'sequencer'
+            && typeof sequencerSteps !== 'undefined'
+            && Array.isArray(sequencerSteps))
+            ? sequencerSteps
+            : [];
+    }
+
     function _proDefStepOptions() {
-        const steps = (typeof openPlaySteps !== 'undefined' && Array.isArray(openPlaySteps) && openPlaySteps.length > 0)
-            ? openPlaySteps
+        const currentSteps = _proDefCurrentSteps();
+        const steps = currentSteps.length > 0
+            ? currentSteps
             : [{ step_type: 'carry' }, { step_type: 'finish' }];
         return steps.map((s, idx) => ({
             idx,
@@ -13294,18 +13326,16 @@ async function refreshActionLibraryAudit() {
 
     function _proDefAttackerOptions() {
         const opts = [{ id: 'striker', label: 'Stürmer (Auto)' }];
-        if (typeof openPlaySteps !== 'undefined' && Array.isArray(openPlaySteps)) {
-            const seen = new Set(['striker']);
-            openPlaySteps.forEach(s => {
-                [s.actor, s.secondary_actor].forEach(a => {
-                    const id = String(a || '').trim().toLowerCase();
-                    if (id && id !== 'gk' && !seen.has(id)) {
-                        seen.add(id);
-                        opts.push({ id, label: id });
-                    }
-                });
+        const seen = new Set(['striker']);
+        _proDefCurrentSteps().forEach(s => {
+            [s.actor, s.secondary_actor].forEach(a => {
+                const id = String(a || '').trim().toLowerCase();
+                if (id && id !== 'gk' && !seen.has(id)) {
+                    seen.add(id);
+                    opts.push({ id, label: id });
+                }
             });
-        }
+        });
         return opts;
     }
 
@@ -13337,6 +13367,7 @@ async function refreshActionLibraryAudit() {
             preset: 'offside_line',
             goal_dist_m: 9.0,
             lateral_m: Number((-3.0 + (idx - 1) * 3.0).toFixed(1)),
+            manual_position: false,
             behavior: 'mark_tight',
             target_attacker: 'striker',
             trigger_step: 0,
@@ -13356,12 +13387,14 @@ async function refreshActionLibraryAudit() {
         if (!d) return;
         if (key === 'preset') {
             d.preset = val;
+            d.manual_position = false;
             if (val === 'offside_line') { d.goal_dist_m = 8.5; }
             else if (val === 'man_mark') { d.goal_dist_m = 10.5; }
             else if (val === 'dm_zone') { d.goal_dist_m = 19.0; }
             window.renderProDefensePanel();
         } else if (key === 'goal_dist_m' || key === 'lateral_m') {
             d[key] = parseFloat(val) || 0;
+            d.manual_position = true;
         } else if (key === 'trigger_step') {
             d[key] = parseInt(val, 10) || 0;
         } else {
@@ -13377,7 +13410,8 @@ async function refreshActionLibraryAudit() {
         const stepOpts = _proDefStepOptions();
         const attOpts = _proDefAttackerOptions();
         host.innerHTML = window.proDefenseDirectives.map((d, idx) => {
-            const stepHtml = stepOpts.map(o => `<option value="${o.idx}" ${Number(d.trigger_step) === o.idx ? 'selected' : ''}>${o.label}</option>`).join('');
+            const selectedTriggerStep = Math.min(Math.max(0, Number(d.trigger_step) || 0), stepOpts.length - 1);
+            const stepHtml = stepOpts.map(o => `<option value="${o.idx}" ${selectedTriggerStep === o.idx ? 'selected' : ''}>${o.label}</option>`).join('');
             const attHtml = attOpts.map(o => `<option value="${o.id}" ${d.target_attacker === o.id ? 'selected' : ''}>${o.label}</option>`).join('');
             const showTarget = (d.behavior === 'mark_tight' || d.behavior === 'tackle' || d.behavior === 'block');
             return `
@@ -13395,6 +13429,7 @@ async function refreshActionLibraryAudit() {
                         <input type="number" step="0.5" min="4.5" max="45" value="${d.goal_dist_m}" title="Tor-Abstand (m)" onchange="updateProDefenderField(${idx},'goal_dist_m',this.value);" style="font-size:11px;padding:3px;">
                         <input type="number" step="0.5" min="-25" max="25" value="${d.lateral_m}" title="Seitlich (m)" onchange="updateProDefenderField(${idx},'lateral_m',this.value);" style="font-size:11px;padding:3px;">
                     </div>
+                    <div style="font-size:9px;color:var(--text-dim);">${d.manual_position ? 'Manuelle Koordinate aktiv' : 'Preset-Position aktiv; Drag oder Zahleneingabe setzt eine manuelle Koordinate.'}</div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:5px;">
                         <select onchange="updateProDefenderField(${idx},'behavior',this.value);" style="font-size:11px;padding:3px;">
                             <option value="passive" ${d.behavior === 'passive' ? 'selected' : ''}>Passiv / Raum</option>
@@ -13423,7 +13458,9 @@ async function refreshActionLibraryAudit() {
             const el = document.createElement('div');
             el.className = 'pro-def-marker';
             el.textContent = `D${idx + 1}`;
-            el.title = `Verteidiger #${idx + 1} ziehen (${d.goal_dist_m}m / ${d.lateral_m}m)`;
+            el.title = d.manual_position
+                ? `Manuelle Position: Verteidiger #${idx + 1} (${d.goal_dist_m}m / ${d.lateral_m}m)`
+                : `Preset-Position (${d.preset}); ziehen für manuelle Koordinate`;
             const pxX = Math.max(8, Math.min(92, 50 + (Number(d.lateral_m) || 0) * 1.6));
             const pxY = Math.max(12, Math.min(90, 22 + (Number(d.goal_dist_m) || 9) * 1.8));
             el.style.cssText = `position:absolute;left:${pxX}%;top:${pxY}%;transform:translate(-50%,-50%);width:24px;height:24px;border-radius:50%;background:#2563eb;color:#fff;font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;border:2px solid #93c5fd;cursor:grab;z-index:45;user-select:none;box-shadow:0 2px 6px rgba(0,0,0,0.45);`;
@@ -13436,6 +13473,7 @@ async function refreshActionLibraryAudit() {
                     const ry = Math.max(0.10, Math.min(0.92, (mv.clientY - r.top) / r.height));
                     d.lateral_m = Number(((rx * 100 - 50) / 1.6).toFixed(1));
                     d.goal_dist_m = Number(Math.max(4.5, Math.min(45, (ry * 100 - 22) / 1.8)).toFixed(1));
+                    d.manual_position = true;
                     el.style.left = `${(rx * 100).toFixed(1)}%`;
                     el.style.top = `${(ry * 100).toFixed(1)}%`;
                 };

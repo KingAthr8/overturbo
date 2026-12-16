@@ -13,6 +13,7 @@ from api.routes_live_watcher import (
     InboxImportJsonRequest,
     InboxRenderRequest,
     get_live_watcher_status,
+    get_live_watcher_inbox_item,
     get_matchday_ssot,
     import_live_watcher_inbox_json,
     override_inbox_item,
@@ -23,6 +24,7 @@ from api.routes_live_watcher import (
 from pipeline.core.commentary_director import build_commentary_script
 from pipeline.core.director_overrides import (
     DirectorOverrideRequest,
+    apply_director_overrides,
     build_director_override_playbook,
     parse_action_formula,
 )
@@ -142,6 +144,135 @@ def test_sportmonks_context_boost_extracts_pre_events_and_hint():
     assert "Ticker:" in rec["context_hint"]
 
 
+def test_sportmonks_roster_name_wins_over_conflicting_id_without_assist_or_rebound():
+    fake_fx = {
+        "id": 777002,
+        "name": "1. FSV Mainz 05 vs SC Freiburg",
+        "participants": [
+            {"id": 10, "name": "1. FSV Mainz 05", "meta": {"location": "home"}},
+            {"id": 20, "name": "SC Freiburg", "meta": {"location": "away"}},
+        ],
+        "lineups": [
+            {
+                "team_id": 10,
+                "player_id": 100,
+                "type_id": 11,
+                "position_id": 25,
+                "formation_field": "2:1",
+                "player_name": "Hollerbach",
+            },
+            {
+                "team_id": 10,
+                "player_id": 101,
+                "type_id": 11,
+                "position_id": 25,
+                "formation_field": "3:1",
+                "player_name": "Ransford Königsdörffer",
+            },
+        ],
+        "events": [
+            {
+                "id": 28,
+                "participant_id": 10,
+                "type_id": 14,
+                "type": {"code": "goal", "name": "Goal"},
+                "player_id": 100,
+                "player_name": "Ransford Königsdörffer",
+                "related_player_id": None,
+                "related_player_name": None,
+                "result": "1-0",
+                "info": "Right foot shot",
+                "minute": 28,
+                "sort_order": 1,
+            }
+        ],
+        "comments": [
+            {
+                "id": 1,
+                "minute": 27,
+                "order": 1,
+                "is_goal": False,
+                "comment": "Attempt saved. Igor Matanovic from Mainz has a shot on goal.",
+            },
+            {
+                "id": 2,
+                "minute": 27,
+                "order": 2,
+                "is_goal": False,
+                "comment": "Mainz continue forward with a pass.",
+            },
+            {
+                "id": 3,
+                "minute": 28,
+                "order": 3,
+                "is_goal": True,
+                "comment": "Goal! Ransford Königsdörffer scores for Mainz.",
+            }
+        ],
+    }
+
+    record = sportmonks_fixture_to_goal_records(fake_fx, project_root=ROOT)[0]
+    event = record["event_payload"]
+
+    assert event.shooter_id == "koenigsdoerffer"
+    assert event.passer_id is None
+    assert event.is_rebound is False
+    assert event.initial_shooter_id is None
+    assert event.player_display_overrides["koenigsdoerffer"]["name"] == "Ransford Königsdörffer"
+    assert event.player_display_overrides.get("hollerbach", {}).get("name") != "Ransford Königsdörffer"
+    assert "igor matanovic" not in str(event.player_display_overrides).lower()
+    assert any("conflicts with event name" in warning for warning in record["ingest_warnings"])
+
+    fake_fx["comments"] = [
+        {
+            "id": 4,
+            "minute": 27,
+            "order": 4,
+            "is_goal": False,
+            "comment": "Attempt saved. Igor Matanovic from Mainz has a left-footed shot.",
+        },
+        {
+            "id": 5,
+            "minute": 28,
+            "order": 5,
+            "is_goal": True,
+            "comment": "Goal! Ransford Königsdörffer scores for Mainz.",
+        },
+    ]
+    record_with_unknown_rebound_shooter = sportmonks_fixture_to_goal_records(fake_fx, project_root=ROOT)[0]
+    rebound_event = record_with_unknown_rebound_shooter["event_payload"]
+
+    assert rebound_event.is_rebound is True
+    assert rebound_event.initial_shooter_id is None
+    assert "igor matanovic" not in str(rebound_event.player_display_overrides).lower()
+    assert any("Igor Matanovic" in warning for warning in record_with_unknown_rebound_shooter["ingest_warnings"])
+
+
+def test_default_director_overrides_preserve_source_assist_and_rebound():
+    base_event = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "shooter_id": "koenigsdoerffer",
+        "passer_id": "posch",
+        "is_rebound": True,
+        "initial_shooter_id": "burkardt",
+        "initial_shot_outcome": "gk_block",
+        "finish_type": "header",
+        "body_part": "head",
+        "target": "goal_left_corner",
+    }
+
+    unchanged = apply_director_overrides(base_event, DirectorOverrideRequest())
+
+    assert unchanged["passer_id"] == "posch"
+    assert unchanged["is_rebound"] is True
+    assert unchanged["initial_shooter_id"] == "burkardt"
+    assert unchanged["initial_shot_outcome"] == "gk_block"
+    assert unchanged["finish_type"] == "header"
+    assert unchanged["body_part"] == "head"
+    assert unchanged["target"] == "goal_left_corner"
+
+
 def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_credits():
     base_ev = {
         "event_type": "open_play",
@@ -189,7 +320,7 @@ def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_cr
         "render": {"match_context": pb["match_context"], "playbook_type": "open_play"},
         "goal_event": {
             "is_goal": True,
-            "t_goal": 2.6,
+            "t_goal": 3.4,
             "scoring_player": "schick",
             "scoring_team": "bayer_leverkusen",
             "distance_m": 11.0,
@@ -220,6 +351,33 @@ def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_cr
     }
     sc_og = build_commentary_script(fake_tl_og, playbook=pb_og, project_root=ROOT)
     assert "EIGENTOR" in sc_og["goal_beat"].upper()
+
+
+def test_commentary_overrides_survive_open_play_model_dump():
+    from pipeline.playbook_models import OpenPlayPlaybook
+
+    note = "Kopfball-Ablage auf den Volley"
+    payload = {
+        "playbook_type": "open_play",
+        "commentary_note": note,
+        "commentary_energy": "traumtor",
+        "match_context": {
+            "home_team": "bayer_leverkusen",
+            "away_team": "werder_bremen",
+            "home_score": 1,
+            "away_score": 1,
+            "time_str": "71:00",
+            "commentary_note": note,
+            "commentary_energy": "traumtor",
+        },
+    }
+
+    dumped = OpenPlayPlaybook.model_validate(payload).model_dump()
+
+    assert dumped["commentary_note"] == note
+    assert dumped["commentary_energy"] == "traumtor"
+    assert dumped["match_context"]["commentary_note"] == note
+    assert dumped["match_context"]["commentary_energy"] == "traumtor"
 
 
 def test_live_watcher_routes_matchday_override_and_silent_preview_zero_credits(tmp_path):
@@ -298,6 +456,106 @@ def test_live_watcher_routes_matchday_override_and_silent_preview_zero_credits(t
         assert ren_data["tts_credits"] == 0
         assert captured_pb["pb"]["commentary_enabled"] is False
         assert captured_pb["pb"]["tts_provider"] == "none"
+    finally:
+        set_live_watcher(None)
+
+
+def test_override_route_returns_persisted_tracks_and_formula_warnings(tmp_path):
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "override_state.json")
+    watcher.inbox["goal_cross"] = {
+        "item_id": "goal_cross",
+        "goal_key": "555002:1",
+        "fixture_id": 555002,
+        "match_name": "Bayer 04 Leverkusen vs SV Werder Bremen",
+        "home_name": "Bayer 04 Leverkusen",
+        "away_name": "SV Werder Bremen",
+        "minute": "38'",
+        "scorer_name": "Patrik Schick",
+        "scoring_team_name": "Bayer 04 Leverkusen",
+        "scoring_side": "home",
+        "score_before": "0:0",
+        "score_after": "1:0",
+        "status": "READY",
+        "first_seen_ts": 1000.0,
+        "updated_ts": 1000.0,
+        "playbook_type": "open_play",
+        "hydration": {
+            "fixture_id": 555002,
+            "index": 1,
+            "event_payload": {
+                "event_type": "open_play",
+                "play_pattern": "regular_play",
+                "start_x": 80.0,
+                "start_y": 42.0,
+                "end_x": 91.0,
+                "end_y": 50.0,
+                "home_team": "bayer_leverkusen",
+                "away_team": "werder_bremen",
+                "attacking_team": "bayer_leverkusen",
+                "defending_team": "werder_bremen",
+                "shooter_id": "schick",
+                "goalkeeper_id": "hein",
+                "minute": "38",
+                "score_home": 0,
+                "score_away": 0,
+                "run_mode": "competitive_mode",
+            },
+            "playbook": {"playbook_type": "open_play"},
+            "ingest_warnings": [],
+        },
+    }
+
+    set_live_watcher(watcher)
+    try:
+        override_data = asyncio.run(
+            override_inbox_item(
+                "goal_cross",
+                DirectorOverrideRequest(
+                    scene_origin="open_play",
+                    assist_type="high_cross",
+                    assist_side="left",
+                    passer_id="garcia",
+                    shooter_id="schick",
+                    finish_type="header",
+                    commentary_note="Hohe Flanke von links",
+                    commentary_energy="traumtor",
+                ),
+            )
+        )
+        assert override_data["ok"] is True
+        assert override_data["commentary_note"] == "Hohe Flanke von links"
+        assert override_data["commentary_energy"] == "traumtor"
+        assert override_data["player_display_overrides"] is not None
+        assert override_data["ingest_warnings"] == []
+
+        tracks = override_data["sequencer_tracks"]
+        tracks_by_player = {track["player_id"]: track for track in tracks.values()}
+        assert set(tracks_by_player) == {"garcia", "schick"}
+        assert any(
+            action.get("action_type") == "flank" and action.get("pass_style") == "cross"
+            for action in tracks_by_player["garcia"]["actions"]
+        )
+        assert any(
+            action.get("action_type") == "finish"
+            for action in tracks_by_player["schick"]["actions"]
+        )
+
+        persisted = watcher.get_inbox_item_hydration("goal_cross")
+        assert persisted is not None
+        assert persisted["hydration"]["director_overrides"]["assist_type"] == "high_cross"
+        assert persisted["hydration"]["sequencer_tracks"] == tracks
+
+        invalid_formula = asyncio.run(
+            override_inbox_item(
+                "goal_cross",
+                DirectorOverrideRequest(action_formula="flanke(4) >> teleport(11)"),
+            )
+        )
+        assert any(
+            "Kurzformel wurde nicht angewendet" in warning
+            for warning in invalid_formula["ingest_warnings"]
+        )
+        assert any("ungültig" in warning or "Unbekannte Aktion" in warning for warning in invalid_formula["ingest_warnings"])
     finally:
         set_live_watcher(None)
 
@@ -450,6 +708,165 @@ def test_live_inbox_persistence_reload_and_st13_import(tmp_path):
         set_live_watcher(None)
 
 
+def test_st13_goal_28_import_rebuilds_roster_identity_and_ui_hydration(tmp_path):
+    wrong_draft = {
+        "event_type": "open_play",
+        "play_pattern": "regular_play",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "shooter_id": "hollerbach",
+        "passer_id": "posch",
+        "goalkeeper_id": "atubolu",
+        "minute": "1'",
+        "score_home": 0,
+        "score_away": 0,
+        "body_part": "left_foot",
+        "shot_modifier": "through_ball",
+        "is_rebound": True,
+        "initial_shot_outcome": "gk_block",
+        "initial_shooter_id": "koenigsdoerffer",
+        "initial_body_part": "left_foot",
+        "initial_start_x": -43.0,
+        "initial_start_y": 7.0,
+        "player_display_overrides": {
+            "koenigsdoerffer": {"name": "Igor Matanovic"},
+            "hollerbach": {"name": "Ransford Königsdörffer", "number": 11},
+            "posch": {"name": "Stefan Posch", "number": 3},
+        },
+    }
+    goals = [
+        {
+            "fixture_id": 99000 + index,
+            "match": "Bayer 04 Leverkusen vs. SV Werder Bremen",
+            "minute": "10'",
+            "scorer_real": "Patrik Schick",
+            "assister_real": None,
+            "score_after": "1-0",
+            "raw_event_type": "open_play",
+            "comment": "",
+            "pre_context": "",
+            "inbox_draft": {
+                "event_payload": {
+                    "event_type": "open_play",
+                    "play_pattern": "regular_play",
+                    "home_team": "bayer_leverkusen",
+                    "away_team": "werder_bremen",
+                    "attacking_team": "bayer_leverkusen",
+                    "defending_team": "werder_bremen",
+                    "shooter_id": "schick",
+                    "minute": "10'",
+                    "score_home": 0,
+                    "score_away": 0,
+                }
+            },
+        }
+        for index in range(1, 28)
+    ]
+    goals.append(
+        {
+            "fixture_id": 19735086,
+            "match": "1. FSV Mainz 05 vs. SC Freiburg",
+            "minute": "1'",
+            "scorer_real": "Ransford Königsdörffer",
+            "assister_real": None,
+            "score_after": "1-0",
+            "raw_event_type": "open_play",
+            "comment": "",
+            "pre_context": "",
+            "inbox_draft": {"event_payload": wrong_draft},
+        }
+    )
+    source = tmp_path / "matchday_goals.json"
+    source.write_text(json.dumps({"goals": goals}, ensure_ascii=False), encoding="utf-8")
+
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "inbox.json")
+    imported = watcher.import_matchday_goals_json(source, apply_goal01_volley_preset=False)
+    assert imported["imported"] == 28
+    assert imported["item_ids"][-1] == "st13_goal_28"
+
+    set_live_watcher(watcher)
+    try:
+        ui_payload = asyncio.run(get_live_watcher_inbox_item("st13_goal_28"))
+    finally:
+        set_live_watcher(None)
+
+    event = ui_payload["event_payload"]
+    assert event["shooter_id"] == "koenigsdoerffer"
+    assert event.get("passer_id") is None
+    assert event["is_rebound"] is False
+    assert event.get("initial_shooter_id") is None
+    assert event["player_display_overrides"]["koenigsdoerffer"] == {
+        "name": "Ransford Königsdörffer",
+        "number": 11,
+    }
+    assert "hollerbach" not in event["player_display_overrides"]
+
+    scorer_tracks = [
+        track for track in ui_payload["sequencer_tracks"].values()
+        if track.get("player_id") == "koenigsdoerffer"
+    ]
+    assert scorer_tracks
+    assert any("Ransford Königsdörffer (#11)" == track.get("label") for track in scorer_tracks)
+    assert {
+        track.get("player_id") for track in ui_payload["sequencer_tracks"].values()
+    } == {"koenigsdoerffer"}
+    assert any("keine Passgeber-Spur erfunden" in warning for warning in ui_payload["ingest_warnings"])
+    payload_text = json.dumps(ui_payload, ensure_ascii=False, default=str)
+    assert "Igor Matanovic" not in payload_text
+    assert "Keeper pariert" not in payload_text
+
+
+def test_matchday_import_does_not_reuse_stale_id_for_unmatched_scorer(tmp_path):
+    source = tmp_path / "unmatched_goal.json"
+    source.write_text(
+        json.dumps(
+            {
+                "goals": [
+                    {
+                        "fixture_id": 19735086,
+                        "match": "1. FSV Mainz 05 vs. SC Freiburg",
+                        "minute": "1'",
+                        "scorer_real": "Unknown Player",
+                        "assister_real": None,
+                        "score_after": "1-0",
+                        "raw_event_type": "open_play",
+                        "comment": "",
+                        "pre_context": "",
+                        "inbox_draft": {
+                            "event_payload": {
+                                "event_type": "open_play",
+                                "play_pattern": "regular_play",
+                                "home_team": "mainz_05",
+                                "away_team": "sc_freiburg",
+                                "attacking_team": "mainz_05",
+                                "defending_team": "sc_freiburg",
+                                "shooter_id": "hollerbach",
+                                "player_display_overrides": {
+                                    "hollerbach": {"name": "Ransford Königsdörffer"}
+                                },
+                            }
+                        },
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "inbox.json")
+    watcher.import_matchday_goals_json(source, apply_goal01_volley_preset=False)
+
+    item = watcher.get_inbox_item_hydration("st13_goal_01")
+    assert item is not None
+    hydration = item["hydration"]
+    assert hydration["event_payload"].get("shooter_id") is None
+    assert "hollerbach" not in hydration["event_payload"].get("player_display_overrides", {})
+    assert hydration["sequencer_tracks"] == {}
+    assert any("vorgebackene Spieler-ID wurde verworfen" in warning for warning in hydration["ingest_warnings"])
+
+
 def test_multistep_recipe_cross_header_post_rebound_and_shot_gk_rebound():
     from pipeline.core.goal_review_replay import build_deadball_3act_timelines
 
@@ -564,7 +981,18 @@ def test_parse_action_formula_numbers_and_names():
     assert res3["shooter_id"] == "karaman"
     assert res3["finish_type"] == "volley"
 
-    # 4. End-to-End Integration über DirectorOverrideRequest(action_formula=...)
+    # 4. Kurzformel-Beispiel unter dem Inbox-Feld: Flanke -> Abschluss
+    res_example = parse_action_formula(
+        "flanke(21) -> abschluss(27)",
+        roster=rbl_field,
+        club_id="rb_leipzig",
+        project_root=ROOT,
+    )
+    assert res_example["parsed"] is True
+    assert res_example["passer_id"] == "aynaoui"
+    assert res_example["shooter_id"] == "gomis"
+
+    # 5. End-to-End Integration über DirectorOverrideRequest(action_formula=...)
     base_ev = {
         "event_type": "open_play",
         "play_pattern": "regular_play",

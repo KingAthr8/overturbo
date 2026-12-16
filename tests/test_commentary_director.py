@@ -71,7 +71,7 @@ def test_cult_persona_adds_live_commentary(monkeypatch):
     tl = {
         "goal_event": {
             "is_goal": True,
-            "t_goal": 2.6,
+            "t_goal": 3.4,
             "distance_m": 14.0,
             "scoring_player": "burkardt",
             "scoring_team": "eintracht_frankfurt",
@@ -106,6 +106,84 @@ def test_cult_persona_adds_live_commentary(monkeypatch):
     save = build_commentary_script(tl, project_root=ROOT)
     assert "hält den Abschluss" in save["goal_beat"]
     assert "JAAA!" not in save["goal_beat"]
+
+
+def test_short_setup_beats_are_compact_for_both_personas(monkeypatch):
+    from pipeline.core.commentary_director import build_commentary_script
+
+    tl = {
+        "goal_event": {
+            "is_goal": True,
+            "t_goal": 2.8,
+            "distance_m": 12.0,
+            "scoring_player": "burkardt",
+            "scoring_team": "eintracht_frankfurt",
+            "finish_label": "TOR",
+        },
+        "render": {
+            "match_context": {
+                "home_team": "eintracht_frankfurt",
+                "away_team": "mainz_05",
+                "home_score": 0,
+                "away_score": 0,
+            }
+        },
+        "entities": [],
+    }
+
+    for persona in ("standard", "cult"):
+        monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", persona)
+        for playbook_type in ("open_play", "corner"):
+            script = build_commentary_script(
+                tl,
+                playbook={"playbook_type": playbook_type},
+                project_root=ROOT,
+            )
+            setup = script["setup_beat"]
+            spoken = setup.split("] ", 1)[1]
+            assert setup.startswith("[tense, fast]")
+            assert "..." not in setup and "—" not in setup
+            assert 2 <= len(spoken.split()) <= 5
+            if playbook_type == "corner":
+                assert spoken == "Achtung, die Ecke!"
+
+
+def test_rebound_goal_uses_short_german_setup(monkeypatch):
+    from pipeline.core.commentary_director import build_commentary_script
+
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "standard")
+    for rebound_marker in (
+        {"is_rebound": True},
+        {"is_rebound_goal": True},
+        {"finish_label": "ABSTAUBER"},
+    ):
+        goal_event = {
+            "is_goal": True,
+            "t_goal": 2.7,
+            "distance_m": 5.0,
+            "scoring_player": "burkardt",
+            "scoring_team": "eintracht_frankfurt",
+            "finish_label": "TOR",
+            **rebound_marker,
+        }
+        script = build_commentary_script(
+            {
+                "goal_event": goal_event,
+                "render": {
+                    "match_context": {
+                        "home_team": "eintracht_frankfurt",
+                        "away_team": "mainz_05",
+                        "home_score": 0,
+                        "away_score": 0,
+                    }
+                },
+                "entities": [],
+            },
+            project_root=ROOT,
+        )
+        assert script["is_rebound_goal"] is True
+        assert script["setup_beat"] == "[excited, fast] Stark gehalten! Nachschuss!"
+        assert "Parade" not in script["setup_beat"]
 
 
 def test_synthesize_commentary_beat_sha256_cache_and_fallback(tmp_path, monkeypatch):
@@ -164,6 +242,7 @@ def test_synthesize_commentary_beat_sha256_cache_and_fallback(tmp_path, monkeypa
         "use_speaker_boost": True,
     }
     assert all(call["voice_settings"] == expected_voice_settings for call in calls)
+    assert all(call["language_code"] == "de" for call in calls)
 
     # 2. Aufruf mit eleven_v3: 100% Cache-Hit -> 0 weitere HTTP-Calls!
     p2, mod2, hit2 = cd.synthesize_commentary_beat(
@@ -175,37 +254,127 @@ def test_synthesize_commentary_beat_sha256_cache_and_fallback(tmp_path, monkeypa
     )
     assert p2 == p1 and hit2 and len(calls) == 2
 
+    p3, mod3, hit3 = cd.synthesize_commentary_beat(
+        "[shouts] TOOR! Upamecano!",
+        provider="elevenlabs",
+        model_id="eleven_multilingual_v2",
+        project_root=ROOT,
+        cache_dir=tmp_path / "multilingual_v2",
+    )
+    assert p3 is not None and mod3 == "eleven_multilingual_v2" and not hit3
+    assert "language_code" not in calls[-1]
+
+
+def test_rebound_setup_is_right_aligned_before_goal(tmp_path, monkeypatch):
+    from pipeline.core import commentary_director as cd
+
+    setup_w = tmp_path / "setup.wav"
+    goal_w = tmp_path / "goal.wav"
+    calls = []
+    ffmpeg_commands = []
+
+    def _fake_synth(raw_text, **kwargs):
+        calls.append(raw_text)
+        wav = goal_w if len(calls) == 1 else setup_w
+        return wav, "eleven_v3", True
+
+    def _fake_track_run(cmd, **kwargs):
+        ffmpeg_commands.append(cmd)
+        _write_silence_wav(Path(cmd[-1]), 8.0)
+
+        class _Result:
+            returncode = 0
+
+        return _Result()
+
+    monkeypatch.setattr(cd, "synthesize_commentary_beat", _fake_synth)
+    monkeypatch.setattr(cd, "_probe_audio_duration_sec", lambda path, **kwargs: 1.5 if Path(path) == setup_w else 2.5)
+    monkeypatch.setattr(cd.subprocess, "run", _fake_track_run)
+
+    result = cd.build_commentary_track(
+        tl_act12={
+            "goal_event": {
+                "is_goal": True,
+                "is_rebound": True,
+                "t_goal": 2.5,
+                "distance_m": 5.0,
+                "scoring_player": "burkardt",
+            },
+            "render": {
+                "match_context": {
+                    "home_team": "eintracht_frankfurt",
+                    "away_team": "mainz_05",
+                    "home_score": 0,
+                    "away_score": 0,
+                }
+            },
+            "entities": [],
+        },
+        total_dur=8.0,
+        out_wav=tmp_path / "rebound_commentary.wav",
+        provider="elevenlabs",
+        project_root=ROOT,
+    )
+
+    assert result["setup_kept"] is True
+    assert result["setup_start_sec"] == 0.85
+    filter_complex = ffmpeg_commands[0][ffmpeg_commands[0].index("-filter_complex") + 1]
+    assert "adelay=850|850" in filter_complex
+
 
 def test_build_commentary_track_overlap_protection(tmp_path, monkeypatch):
     from pipeline.core import commentary_director as cd
 
     setup_w = tmp_path / "setup.wav"
     goal_w = tmp_path / "goal.wav"
-    _write_silence_wav(setup_w, 4.0)  # Viel zu lang für 2.0s Fenster -> muss gedroppt werden
-    _write_silence_wav(goal_w, 2.5)
+    synth_calls = []
+    ffmpeg_commands = []
 
     def _fake_synth(raw_text, **kwargs):
-        return (goal_w, "eleven_v3", True) if "TOOR" in raw_text else (setup_w, "eleven_v3", True)
+        synth_calls.append(raw_text)
+        wav = goal_w if len(synth_calls) % 2 else setup_w
+        return wav, "eleven_v3", True
+
+    def _fake_track_run(cmd, **kwargs):
+        ffmpeg_commands.append(cmd)
+        _write_silence_wav(Path(cmd[-1]), 10.0)
+
+        class _Result:
+            returncode = 0
+
+        return _Result()
 
     monkeypatch.setattr(cd, "synthesize_commentary_beat", _fake_synth)
-    monkeypatch.setattr(cd, "_probe_audio_duration_sec", lambda p, **kw: 4.0 if Path(p) == setup_w else 2.5)
+    monkeypatch.setattr(cd.subprocess, "run", _fake_track_run)
 
     tl = {
         "goal_event": {"is_goal": True, "t_goal": 2.2, "distance_m": 12.0, "scoring_player": "upamecano"},
         "render": {"match_context": {"home_team": "bayern_muenchen", "away_team": "borussia_dortmund", "home_score": 1, "away_score": 1}},
         "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "kobel"}],
     }
-    res = cd.build_commentary_track(
-        tl_act12=tl,
-        total_dur=10.0,
-        out_wav=tmp_path / "out_vo.wav",
-        provider="elevenlabs",
-        project_root=ROOT,
-        ffmpeg_exe=r"C:\tools\ffmpeg\bin\ffmpeg.exe",
-        ffprobe_exe=r"C:\tools\ffmpeg\bin\ffprobe.exe",
-    )
-    assert res["commentary_wav"] is not None and Path(res["commentary_wav"]).is_file()
-    assert res["setup_kept"] is False  # Overlap-Schutz hat zu langen setup_beat sauber gedroppt
+    for setup_dur, expect_kept in ((2.1, True), (4.0, False)):
+        synth_calls.clear()
+        ffmpeg_commands.clear()
+        monkeypatch.setattr(
+            cd,
+            "_probe_audio_duration_sec",
+            lambda path, **kwargs: setup_dur if Path(path) == setup_w else 2.5,
+        )
+        res = cd.build_commentary_track(
+            tl_act12=tl,
+            total_dur=10.0,
+            out_wav=tmp_path / f"out_vo_{setup_dur}.wav",
+            provider="elevenlabs",
+            project_root=ROOT,
+            ffmpeg_exe="ffmpeg",
+            ffprobe_exe="ffprobe",
+        )
+        assert res["commentary_wav"] is not None and Path(res["commentary_wav"]).is_file()
+        assert res["setup_kept"] is expect_kept
+        if expect_kept:
+            assert res["setup_atempo"] == 1.105
+            filter_complex = ffmpeg_commands[0][ffmpeg_commands[0].index("-filter_complex") + 1]
+            assert "atempo=1.105" in filter_complex
 
 
 def test_distance_ssot_matches_tor_card_rounding():
@@ -400,7 +569,7 @@ def test_pronunciation_aouchiche_burkardt_and_steilpass():
     setups = [
         build_commentary_script(
             {
-                "goal_event": {"is_goal": True, "t_goal": 2.6, "distance_m": 14.0, "scoring_player": "burkardt", "scoring_team": "eintracht_frankfurt", "finish_label": "TOR"},
+                "goal_event": {"is_goal": True, "t_goal": 3.4, "distance_m": 14.0, "scoring_player": "burkardt", "scoring_team": "eintracht_frankfurt", "finish_label": "TOR"},
                 "render": {"match_context": {"fixture_id": fid, "minute": 52, "home_team": "eintracht_frankfurt", "away_team": "mainz_05", "home_score": 0, "away_score": 0, "attacking_team": "eintracht_frankfurt"}},
                 "entities": [{"entity_id": "player_gk", "entity_type": "goalkeeper", "player_id": "zentner"}],
             },

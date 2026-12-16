@@ -74,6 +74,113 @@
         sel.dataset.manual = '1';
     }
 
+    function normalizePlayerIdentity(value) {
+        return String(value == null ? '' : value)
+            .replace(/\s*\(#?\d+\)\s*$/, '')
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .toLowerCase()
+            .replace(/[^a-z0-9]+/g, '_')
+            .replace(/^_+|_+$/g, '');
+    }
+
+    function resolveRosterPlayer(value, teamRole) {
+        const rawId = String(value == null ? '' : value).trim();
+        if (!rawId || typeof getClubRosterData !== 'function') {
+            return { playerId: rawId, found: false, rosterAvailable: false };
+        }
+
+        const meta = state.activeMeta || {};
+        const fallbackClubId = teamRole === 'defense'
+            ? document.getElementById('global_away_team')?.value
+            : document.getElementById('global_home_team')?.value;
+        const clubId = teamRole === 'defense'
+            ? (meta.defending_team || fallbackClubId)
+            : (meta.attacking_team || fallbackClubId);
+        const roster = getClubRosterData(clubId);
+        const players = Array.isArray(roster?.all) ? roster.all : [];
+        if (players.length === 0) {
+            return { playerId: rawId, found: false, rosterAvailable: false };
+        }
+
+        const identity = normalizePlayerIdentity(rawId);
+        const overrides = meta.player_display_overrides || {};
+        const match = players.find((playerId) => {
+            const override = overrides[playerId] || {};
+            const aliases = [
+                playerId,
+                typeof formatPlayerLabel === 'function' ? formatPlayerLabel(playerId) : '',
+                override.name,
+            ];
+            return aliases.some(alias => normalizePlayerIdentity(alias) === identity);
+        });
+        return {
+            playerId: match || rawId,
+            found: Boolean(match),
+            rosterAvailable: true,
+        };
+    }
+
+    function normalizeSequencerTracks(tracks) {
+        const overrides = (state.activeMeta && state.activeMeta.player_display_overrides) || {};
+        Object.values(tracks).forEach((track) => {
+            const role = track.team_role === 'defense' ? 'defense' : 'attack';
+            const hasPlayerId = Boolean(String(track.player_id || '').trim());
+            const rawId = String(track.player_id || track.label || '').trim();
+            const resolved = resolveRosterPlayer(rawId, role);
+            track.player_id = resolved.playerId;
+
+            const override = overrides[track.player_id] || {};
+            const name = override.name
+                || (typeof formatPlayerLabel === 'function'
+                    ? formatPlayerLabel(track.player_id)
+                    : track.player_id);
+            const number = override.number;
+            track.label = !hasPlayerId && track.label
+                ? track.label
+                : (number != null && String(number).trim() !== ''
+                    ? `${name} (#${number})`
+                    : name);
+        });
+        return tracks;
+    }
+
+    function getMissingRosterWarnings(goal, playbook) {
+        const event = goal.event_payload || {};
+        const cast = playbook.cast || {};
+        const actors = [
+            {
+                role: 'Torschütze',
+                value: cast.shooter || cast.striker || cast.attacker
+                    || event.shooter_id || goal.scorer_id || goal.scorer_name,
+            },
+            {
+                role: 'Vorlagengeber',
+                value: cast.passer || event.passer_id || goal.assist_id || goal.assist_name,
+            },
+        ];
+        const warnings = [];
+        const seen = new Set();
+        actors.forEach(({ role, value }) => {
+            if (!value) return;
+            const resolved = resolveRosterPlayer(value, 'attack');
+            const identity = normalizePlayerIdentity(value);
+            if ((resolved.rosterAvailable && resolved.found) || seen.has(identity)) return;
+            seen.add(identity);
+            const meta = state.activeMeta || {};
+            const clubId = meta.attacking_team
+                || document.getElementById('global_attacking_team')?.value
+                || document.getElementById('global_home_team')?.value
+                || 'Angriffsteam';
+            const clubName = (typeof CLUBS !== 'undefined' && CLUBS[clubId]?.label) || clubId;
+            warnings.push(resolved.rosterAvailable
+                ? `${role} „${String(value)}“ fehlt im geladenen Kader von ${clubName}; es wurde kein Ersatzspieler ausgewählt.`
+                : `${role} „${String(value)}“ konnte nicht gegen den Kader von ${clubName} geprüft werden; die Spieler-ID bleibt unverändert.`
+            );
+        });
+        return warnings;
+    }
+
     function mapViewOption(viewId, goalSide, replayMode) {
         const rawView = String(viewId || '').trim().toLowerCase();
         const rawReplay = String(replayMode || '').trim().toLowerCase();
@@ -426,6 +533,8 @@
         if (comEnabledEl && pb.commentary_enabled !== undefined) {
             comEnabledEl.checked = Boolean(pb.commentary_enabled);
         }
+        const silentPreviewEl = document.getElementById('f_silent_preview');
+        if (silentPreviewEl) silentPreviewEl.checked = false;
         const comVolEl = document.getElementById('f_commentary_vol');
         if (comVolEl && pb.commentary_volume != null) {
             comVolEl.value = String(pb.commentary_volume);
@@ -443,6 +552,12 @@
 
     function hydrateGoalObject(goal, fixtureMeta) {
         if (!goal) return;
+        if (typeof playerTracks !== 'undefined') {
+            playerTracks = {};
+            activePlayerTrackId = null;
+        }
+        if (typeof sequencerSteps !== 'undefined') sequencerSteps = [];
+        if (typeof activeSequencerAnchor !== 'undefined') activeSequencerAnchor = null;
         const fx = fixtureMeta || state.fixture || {
             fixture_id: goal.fixture_id || 0,
             team_display_overrides: goal.team_display_overrides || {},
@@ -461,6 +576,8 @@
             match_minute: pb.match_minute || goal.minute,
             score: pb.score || goal.score_before,
             out_name: `sm_${fx.fixture_id || goal.fixture_id || 0}_g${goal.index || 1}_${slugify(goal.scorer_name)}`,
+            commentary_note: pb.commentary_note || goal.commentary_note || (pb.match_context && pb.match_context.commentary_note) || '',
+            commentary_energy: pb.commentary_energy || goal.commentary_energy || (pb.match_context && pb.match_context.commentary_energy) || null,
             player_display_overrides: deepClone(pb.player_display_overrides || goal.player_display_overrides || {}),
             team_display_overrides: deepClone(pb.team_display_overrides || goal.team_display_overrides || fx.team_display_overrides || {}),
         };
@@ -729,12 +846,14 @@
                     tracks[k].team_role = (tracks[k].team_role === 'defense') ? 'defense' : 'attack';
                 }
             });
+            tracks = normalizeSequencerTracks(tracks);
+            trackKeys = Object.keys(tracks);
             if (typeof playerTracks !== 'undefined') {
                 playerTracks = tracks;
                 activePlayerTrackId = trackKeys.length > 0 ? trackKeys[0] : null;
             }
             if (typeof switchOpenPlayMode === 'function') {
-                switchOpenPlayMode('sequencer');
+                switchOpenPlayMode('sequencer', { suppressDefaultTemplate: true });
             }
             if (pb.cast) {
                 setPlayerDropdownValue('p_passer', pb.cast.passer);
@@ -748,8 +867,9 @@
         }
 
         const ingestWarnings = Array.isArray(goal.ingest_warnings)
-            ? goal.ingest_warnings
-            : (Array.isArray(pb.ingest_warnings) ? pb.ingest_warnings : []);
+            ? goal.ingest_warnings.slice()
+            : (Array.isArray(pb.ingest_warnings) ? pb.ingest_warnings.slice() : []);
+        ingestWarnings.push(...getMissingRosterWarnings(goal, pb));
         renderFixtureChips();
         renderCommentaryBox(goal.commentary, goal.pre_context_comments, goal.label);
         renderIngestWarnings(ingestWarnings);
@@ -757,7 +877,7 @@
 
         if (typeof updateJsonPreview === 'function') updateJsonPreview();
         if (ingestWarnings.length > 0) {
-            setStatus(`⚠️ Szene geladen (${ingestWarnings.length} Ingest-Hinweis): ${goal.label}`, false);
+            setStatus(`⚠️ Szene geladen (${ingestWarnings.length} Ingest-Hinweis): ${goal.label}`, true);
         } else {
             setStatus(`✅ Szene geladen: ${goal.label}`, false);
         }
@@ -864,7 +984,7 @@
     /**
      * Hook aus `buildPayload()` in `api/index.html`.
      * Behält Sportmonks-Metadaten (`player_display_overrides`, `attacking_team`, `defending_team`,
-     * `gk_kit`, `play_pattern`, `celebration_closeup`, `match_minute`, `score`) bei,
+     * `gk_kit`, `play_pattern`, `celebration_closeup`, `match_minute`, `score` und Kommentar-Regie) bei,
      * OHNE manuelle Dropdown- oder Sequencer-Änderungen des Users zu überschreiben.
      */
     function applyMetadataToPayload(payload) {
@@ -885,6 +1005,16 @@
         if (meta.match_minute) payload.match_minute = meta.match_minute;
         if (meta.score) payload.score = meta.score;
         if (meta.out_name) payload.out_name = meta.out_name;
+        if (meta.commentary_note !== undefined) {
+            payload.commentary_note = meta.commentary_note;
+            payload.match_context = payload.match_context || {};
+            payload.match_context.commentary_note = meta.commentary_note;
+        }
+        if (meta.commentary_energy) {
+            payload.commentary_energy = meta.commentary_energy;
+            payload.match_context = payload.match_context || {};
+            payload.match_context.commentary_energy = meta.commentary_energy;
+        }
         if (meta.player_display_overrides && Object.keys(meta.player_display_overrides).length > 0) {
             payload.player_display_overrides = deepClone(meta.player_display_overrides);
         }

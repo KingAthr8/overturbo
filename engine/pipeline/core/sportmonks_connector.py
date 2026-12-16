@@ -15,6 +15,7 @@ Kapselt:
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import time
@@ -40,6 +41,7 @@ DEFAULT_FIXTURE_INCLUDES = (
     "lineups.player;lineups.position;formations;comments"
 )
 DEFAULT_INPLAY_INCLUDES = "participants;scores;events.type;events.subType;comments"
+logger = logging.getLogger(__name__)
 
 
 # ==============================================================================
@@ -400,6 +402,7 @@ class _TeamSpriteMapper:
         self._used_gks: set[str] = set()
         self._by_sm_id: Dict[int, str] = {}
         self._by_norm_name: Dict[str, str] = {}
+        self.warnings: List[str] = []
         self.display_overrides: Dict[str, Dict[str, Any]] = {}
         self.lineup_meta_by_sm_id: Dict[int, Dict[str, Any]] = {}
         self.lineup_meta_by_norm_name: Dict[str, Dict[str, Any]] = {}
@@ -447,28 +450,48 @@ class _TeamSpriteMapper:
             real_name = _extract_lineup_player_name(lu)
             is_gk = _is_gk_lineup_entry(lu)
             sprite_id = self._pick_next_free(is_gk=is_gk, fallback_idx=len(self._used_outfield))
+            warning = (
+                f"{self.club_id}: lineup player {real_name or sm_pid!r} has no exact cached sprite; "
+                f"using {sprite_id!r} as a render fallback."
+            )
+            self.warnings.append(warning)
+            logger.warning("%s", warning)
             self._bind(sm_pid, real_name, lu.get("jersey_number"), sprite_id, is_gk=is_gk)
 
-    def _find_direct_name_match(self, real_name: str, is_gk: bool) -> Optional[str]:
+    def _find_direct_name_match(
+        self,
+        real_name: str,
+        is_gk: bool,
+        include_used: bool = False,
+    ) -> Optional[str]:
         pool = self.ready_gks if is_gk else self.ready_outfield
         used = self._used_gks if is_gk else self._used_outfield
-        norm = _normalize_text(real_name)
-        if not norm:
+        norm_variants = {_normalize_text(real_name)}
+        transliterated = str(real_name or "").lower().translate(str.maketrans({
+            "ä": "ae", "ö": "oe", "ü": "ue",
+        }))
+        norm_variants.add(_normalize_text(transliterated))
+        norm_variants.discard("")
+        if not norm_variants:
             return None
-        tokens = norm.split()
         # 1. Exakter Match auf Nachname oder Vorname (z. B. "Arthur", "Niclas Füllkrug" -> "fullkrug")
         for cand in pool:
-            if cand in used:
+            if cand in used and not include_used:
                 continue
             cn = _normalize_text(cand.replace("_", " "))
-            if cn == norm or (tokens and cn == tokens[-1]) or (len(tokens) == 1 and cn == tokens[0]):
+            if any(
+                cn == norm
+                or (norm.split() and cn == norm.split()[-1])
+                or (len(norm.split()) == 1 and cn == norm.split()[0])
+                for norm in norm_variants
+            ):
                 return cand
         # 2. Teilstring-Match (>= 5 Zeichen, z. B. "dinkci" in "eren dinkci")
         for cand in pool:
-            if cand in used:
+            if cand in used and not include_used:
                 continue
             cn = _normalize_text(cand.replace("_", " "))
-            if len(cn) >= 5 and cn in norm:
+            if len(cn) >= 5 and any(cn in norm for norm in norm_variants):
                 return cand
         return None
 
@@ -514,22 +537,21 @@ class _TeamSpriteMapper:
         player_name: Optional[str] = None,
         is_gk: bool = False,
         exclude_sprites: Optional[set[str]] = None,
-    ) -> Tuple[str, Dict[str, Any]]:
+    ) -> Tuple[Optional[str], Dict[str, Any]]:
         """
         Löst einen Spieler (Starter, Einwechselspieler oder nur per Name erwähnt) auf eine
         Ready-Pool-Sprite-ID auf und gibt `(sprite_id, override_entry)` zurück.
         """
         excl = exclude_sprites or set()
-        meta: Dict[str, Any] = {}
-        if sm_player_id is not None and int(sm_player_id) in self.lineup_meta_by_sm_id:
-            meta = self.lineup_meta_by_sm_id[int(sm_player_id)]
-        elif player_name and _normalize_text(player_name) in self.lineup_meta_by_norm_name:
-            meta = self.lineup_meta_by_norm_name[_normalize_text(player_name)]
-        elif player_name:
+        name_norm = _normalize_text(player_name or "")
+        id_meta = self.lineup_meta_by_sm_id.get(int(sm_player_id)) if sm_player_id is not None else None
+        meta: Dict[str, Any] = id_meta or {}
+        if player_name and not id_meta and name_norm in self.lineup_meta_by_norm_name:
+            meta = self.lineup_meta_by_norm_name[name_norm]
+        elif player_name and not id_meta:
             # Nachnamen-Lookup in Lineups (z. B. aus Commentary)
-            nt = _normalize_text(player_name)
             for k_norm, m_val in self.lineup_meta_by_norm_name.items():
-                if nt and (nt in k_norm or k_norm in nt):
+                if name_norm and (name_norm in k_norm or k_norm in name_norm):
                     meta = m_val
                     break
 
@@ -537,12 +559,45 @@ class _TeamSpriteMapper:
         eff_num = meta.get("number")
         eff_gk = bool(is_gk or meta.get("is_gk", False))
 
-        # Bereits gemappt?
-        existing: Optional[str] = None
-        if sm_player_id is not None and int(sm_player_id) in self._by_sm_id:
-            existing = self._by_sm_id[int(sm_player_id)]
-        elif eff_name and _normalize_text(eff_name) in self._by_norm_name:
-            existing = self._by_norm_name[_normalize_text(eff_name)]
+        id_name = _normalize_text(str((id_meta or {}).get("name") or ""))
+        name_tokens = set(name_norm.split())
+        id_name_tokens = set(id_name.split())
+        name_conflict = bool(
+            id_meta
+            and name_norm
+            and id_name
+            and name_norm.split()[-1] != id_name.split()[-1]
+            and not name_tokens.issubset(id_name_tokens)
+        )
+        if name_conflict:
+            name_sprite = self._by_norm_name.get(name_norm) or self._find_direct_name_match(
+                eff_name,
+                is_gk=eff_gk,
+                include_used=True,
+            )
+            if name_sprite and name_sprite not in excl:
+                warning = (
+                    f"{self.club_id}: Sportmonks player ID {sm_player_id} conflicts with event name "
+                    f"{player_name!r}; resolved by cached roster name to {name_sprite!r}."
+                )
+                self.warnings.append(warning)
+                logger.warning("%s", warning)
+                name_override = dict(self.display_overrides.get(name_sprite, {}))
+                name_override["name"] = eff_name
+                return name_sprite, name_override
+            warning = (
+                f"{self.club_id}: Sportmonks player ID {sm_player_id} names "
+                f"{id_meta.get('name')!r}, but the event names {player_name!r}; "
+                "no exact cached roster match was found."
+            )
+            self.warnings.append(warning)
+            logger.warning("%s", warning)
+            return None, {}
+
+        # Prefer an exact name mapping when both name and ID are available.
+        existing = self._by_norm_name.get(name_norm) if name_norm else None
+        if not existing and sm_player_id is not None:
+            existing = self._by_sm_id.get(int(sm_player_id))
 
         if existing and existing not in excl:
             ov = dict(self.display_overrides.get(existing, {}))
@@ -561,20 +616,12 @@ class _TeamSpriteMapper:
             self._bind(sm_player_id, eff_name, eff_num, direct, is_gk=eff_gk)
             return direct, dict(self.display_overrides.get(direct, {}))
 
-        # Deterministischer Fallback auf freien Sprite (nicht in excl)
-        pool = self.ready_gks if eff_gk else self.ready_outfield
-        chosen = next((c for c in pool if c not in excl and c not in (self._used_gks if eff_gk else self._used_outfield)), None)
-        if not chosen:
-            chosen = next((c for c in pool if c not in excl), pool[0])
-        ov_out: Dict[str, Any] = {}
-        if eff_name:
-            ov_out["name"] = eff_name
-        if eff_num is not None:
-            try:
-                ov_out["number"] = int(eff_num)
-            except (TypeError, ValueError):
-                pass
-        return chosen, ov_out
+        if not eff_name and sm_player_id is None:
+            return None, {}
+        warning = f"{self.club_id}: player {eff_name or sm_player_id!r} has no exact cached roster match."
+        self.warnings.append(warning)
+        logger.warning("%s", warning)
+        return None, {}
 
     def pick_starting_gk(self) -> Tuple[str, Dict[str, Any]]:
         for sm_pid, meta in self.lineup_meta_by_sm_id.items():
@@ -1023,10 +1070,15 @@ def sportmonks_fixture_to_goal_records(
         has_fk_ctx = ("free kick" in pre_txt_l) and not is_direct_fk
         is_counter = ("fast break" in g_txt_l) or ("counter" in g_txt_l) or ("fast break" in pre_txt_l)
 
-        saved_comment = next(
-            (c for c in reversed(pre_context) if any(k in str(c.get("comment") or "").lower() for k in ("attempt saved", "attempt blocked", "hits the"))),
-            None,
-        )
+        saved_comment = None
+        if pre_context:
+            last_pre_comment = str(pre_context[-1].get("comment") or "")
+            if re.search(
+                r"\battempt (?:saved|blocked)\b|\b(?:hits?|strikes?) the (?:left |right )?(?:post|crossbar|bar|woodwork)\b",
+                last_pre_comment,
+                re.IGNORECASE,
+            ):
+                saved_comment = pre_context[-1]
         is_rebound = False
         initial_shot_outcome: Optional[str] = None
         init_shooter_name: Optional[str] = None
@@ -1085,8 +1137,9 @@ def sportmonks_fixture_to_goal_records(
             player_name=ev.get("player_name"),
             is_gk=False,
         )
-        used_atk.add(shooter_sprite)
-        if shooter_ov:
+        if shooter_sprite:
+            used_atk.add(shooter_sprite)
+        if shooter_ov and shooter_sprite:
             overrides[shooter_sprite] = shooter_ov
 
         # Passer / Assister (oder Eckenschütze)
@@ -1101,8 +1154,9 @@ def sportmonks_fixture_to_goal_records(
             )
         else:
             passer_sprite, passer_ov = atk_mapper.pick_default_outfielder(exclude_sprites=used_atk)
-        used_atk.add(passer_sprite)
-        if passer_ov:
+        if passer_sprite:
+            used_atk.add(passer_sprite)
+        if passer_ov and passer_sprite:
             overrides[passer_sprite] = passer_ov
 
         # Initial-Schütze bei Rebound (z. B. Chuki vor Dinkçi-Abstauber)
@@ -1114,7 +1168,7 @@ def sportmonks_fixture_to_goal_records(
                     is_gk=False,
                     exclude_sprites={passer_sprite},
                 )
-                if init_ov:
+                if init_ov and init_shooter_sprite:
                     overrides[init_shooter_sprite] = init_ov
             else:
                 init_shooter_sprite = shooter_sprite
@@ -1159,7 +1213,7 @@ def sportmonks_fixture_to_goal_records(
             target=target_slot,
             outcome="goal",
             shooter_id=shooter_sprite,
-            passer_id=passer_sprite if (passer_sm_id or passer_name or event_type != "open_play" or shot_modifier in ("through_ball", "cross")) else None,
+            passer_id=passer_sprite if (passer_sm_id or passer_name) else None,
             goalkeeper_id=gk_sprite,
             defender_id=def_sprite,
             body_part=body_part,
@@ -1231,7 +1285,7 @@ def sportmonks_fixture_to_goal_records(
             "minute": minute_str,
             "scoring_side": scoring_side,
             "scoring_team_name": scoring_team_name,
-            "scorer_name": str(ev.get("player_name") or shooter_ov.get("name") or shooter_sprite),
+            "scorer_name": str(ev.get("player_name") or shooter_ov.get("name") or shooter_sprite or ""),
             "assist_name": str(ev.get("related_player_name") or "") or None,
             "score_before": f"{score_h}:{score_a}",
             "score_after": f"{running_h}:{running_a}",
@@ -1239,6 +1293,7 @@ def sportmonks_fixture_to_goal_records(
             "pre_context_comments": [str(c.get("comment") or "") for c in pre_context if c.get("comment")],
             "pre_events": pre_events,
             "context_hint": context_hint,
+            "ingest_warnings": list(dict.fromkeys(home_mapper.warnings + away_mapper.warnings)),
             "event_payload": payload,
         })
 

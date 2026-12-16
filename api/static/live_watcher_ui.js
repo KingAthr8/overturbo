@@ -19,6 +19,7 @@
     };
 
     const TARGET_GRID_CELLS = [
+        { id: 'auto', label: 'AUTO' },
         { id: 'top_left', label: '↖ LO' },
         { id: 'top_center', label: '↑ MO' },
         { id: 'top_right', label: '↗ RO' },
@@ -30,22 +31,34 @@
     function defaultOverrideForItem(item) {
         const existing = uiState.draftOverrides[item.item_id] || item.director_overrides;
         if (existing) return Object.assign({}, existing);
-        const pbt = String(item.playbook_type || 'open_play').toLowerCase();
         return {
-            scene_origin: pbt === 'penalty' ? 'penalty' : (pbt === 'corner' ? 'corner' : (pbt === 'freekick' ? 'direct_freekick' : 'open_play')),
-            assist_type: 'solo',
-            assist_side: 'center',
+            scene_origin: null,
+            assist_type: null,
+            assist_side: null,
             passer_id: '',
             first_shooter_id: '',
             layoff_player_id: '',
             shooter_id: '',
             action_formula: '',
-            finish_type: 'finesse',
-            target_grid: 'top_right',
+            finish_type: null,
+            target_grid: null,
             commentary_note: '',
-            commentary_energy: 'standard',
-            celebration_style: 'auto',
+            commentary_energy: null,
+            celebration_style: null,
         };
+    }
+
+    function normalizeOverridePayload(overrides) {
+        const ov = Object.assign({}, overrides || {});
+        for (const field of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id']) {
+            ov[field] = String(ov[field] || '').trim() || null;
+        }
+        for (const field of ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'commentary_energy']) {
+            if (!ov[field] || ov[field] === 'auto') ov[field] = null;
+        }
+        ov.action_formula = String(ov.action_formula || '').trim();
+        ov.commentary_note = String(ov.commentary_note || '').trim();
+        return ov;
     }
 
     function esc(str) {
@@ -286,6 +299,7 @@
             const scoreFlip = item.score_before
                 ? `${esc(item.score_before)} → <b>${esc(item.score_after)}</b>`
                 : `<b>${esc(item.score_after)}</b>`;
+            const ingestWarnings = Array.isArray(item.ingest_warnings) ? item.ingest_warnings : [];
             return `
                 <div style="padding:7px 8px; border-radius:6px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.10); font-size:11px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:4px;">
@@ -300,6 +314,7 @@
                         ${esc(item.scorer_name)} <span style="font-weight:400; color:#94a3b8;">(${esc(item.scoring_team_name)})</span>
                     </div>
                     ${item.context_hint ? `<div style="font-size:9.5px; color:#fde047; background:rgba(250,204,21,0.09); border:1px solid rgba(250,204,21,0.28); border-radius:4px; padding:3px 5px; margin-top:4px; line-height:1.3;">📌 ${esc(item.context_hint)}</div>` : (item.commentary ? `<div style="font-size:10px; color:#cbd5e1; margin-top:3px; line-height:1.35;">${esc(item.commentary)}</div>` : '')}
+                    ${ingestWarnings.length ? `<div style="font-size:10px; color:#fecaca; background:rgba(127,29,29,0.28); border:1px solid rgba(248,113,113,0.55); border-radius:4px; padding:4px 6px; margin-top:4px; line-height:1.35;">⚠️ Spieler-Zuordnung prüfen: ${ingestWarnings.map(esc).join(' · ')}</div>` : ''}
                     ${item.render_error ? `<div style="font-size:10px; color:#f87171; margin-top:3px;">${esc(item.render_error)}</div>` : ''}
                     <div style="display:flex; gap:5px; margin-top:6px;">
                         ${canOpen ? `
@@ -409,15 +424,32 @@
     async function openInboxItemInDirector(itemId) {
         if (!itemId) return;
         try {
-            const res = await fetch(`/api/live-watcher/inbox/${encodeURIComponent(itemId)}`);
+            const baseUrl = `/api/live-watcher/inbox/${encodeURIComponent(itemId)}`;
+            const draft = uiState.draftOverrides[itemId];
+            const res = draft
+                ? await fetch(`${baseUrl}/override`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(normalizeOverridePayload(draft)),
+                })
+                : await fetch(baseUrl);
             if (!res.ok) {
                 const err = await res.json().catch(() => ({}));
                 throw new Error(err.detail || `HTTP ${res.status}`);
             }
             const payload = await res.json();
             if (window.SportmonksPrefill && typeof window.SportmonksPrefill.hydrateExternalGoal === 'function') {
+                if (draft) {
+                    delete uiState.draftOverrides[itemId];
+                    const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === itemId);
+                    if (item) {
+                        item.director_overrides = payload.director_overrides;
+                        item.ingest_warnings = payload.ingest_warnings || [];
+                    }
+                }
                 window.SportmonksPrefill.hydrateExternalGoal(payload);
                 setMsg(`✅ In Director-UI geladen: ${payload.label || itemId}`, false);
+                if (draft) fetchStatus();
             } else {
                 setMsg('❌ SportmonksPrefill nicht geladen.', true);
             }
@@ -467,7 +499,7 @@
         const makeOpts = (selectedVal, emptyLabel) => ['<option value="">' + esc(emptyLabel) + '</option>']
             .concat(lineup.map(p => `<option value="${esc(p)}" ${selectedVal === p ? 'selected' : ''}>${esc(p)}</option>`))
             .join('');
-        const origin = ov.scene_origin || 'open_play';
+        const origin = ov.scene_origin || 'auto';
 
         let roleFieldsHtml = '';
         if (origin === 'cross_header_post_rebound') {
@@ -522,7 +554,7 @@
                 </div>`;
         }
         const gridBtns = TARGET_GRID_CELLS.map(c => {
-            const active = ov.target_grid === c.id;
+            const active = ov.target_grid ? ov.target_grid === c.id : c.id === 'auto';
             return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:4px 2px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
         }).join('');
 
@@ -531,6 +563,7 @@
                 <div>
                     <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung / Multi-Step-Rezept</label>
                     <select data-ov-field="${id}" data-field="scene_origin" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                        <option value="auto" ${origin === 'auto' ? 'selected' : ''}>Automatisch / unverändert</option>
                         <option value="open_play" ${origin === 'open_play' ? 'selected' : ''}>Open Play</option>
                         <option value="long_freekick_layoff" ${origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Ball / Flanke → Ablage → Volley/Schuss</option>
                         <option value="cross_header_post_rebound" ${origin === 'cross_header_post_rebound' ? 'selected' : ''}>Flanke → Kopfball → Pfosten → Nachschuss</option>
@@ -546,12 +579,18 @@
                 <div>
                     <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">⚡ 1-Zeilen-Kurzformel (optional, überschreibt Rezept)</label>
                     <input type="text" data-ov-field="${id}" data-field="action_formula" value="${esc(ov.action_formula || '')}" placeholder="z.B. flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)" style="width:100%; padding:3px 5px; font-size:9.5px; background:#0f172a; color:#e2e8f0; border:1px solid rgba(56,189,248,0.32); border-radius:4px;">
+                    <div style="display:flex; gap:3px; flex-wrap:wrap; margin-top:4px;">
+                        <button type="button" data-ov-formula="${id}" data-formula="flanke(4) -> abschluss(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">Flanke → Abschluss</button>
+                        <button type="button" data-ov-formula="${id}" data-formula="flanke(4) -> kopfball(9, pfosten) -> nachschuss(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">Pfosten-Abpraller</button>
+                        <button type="button" data-ov-formula="${id}" data-formula="schuss(7, tw_abpraller) -> abstauber(11)" style="padding:2px 5px; font-size:8.5px; border-radius:4px; border:1px solid rgba(56,189,248,0.25); background:rgba(56,189,248,0.08); color:#bae6fd; cursor:pointer;">TW-Abpraller</button>
+                    </div>
                 </div>
                 ${roleFieldsHtml}
                 <div style="display:grid; grid-template-columns:1fr 0.7fr 1fr; gap:4px;">
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2a. Vorlage-Art</label>
                         <select data-ov-field="${id}" data-field="assist_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="auto" ${!ov.assist_type ? 'selected' : ''}>Auto / unverändert</option>
                             <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Solo</option>
                             <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass</option>
                             <option value="through_ball" ${ov.assist_type === 'through_ball' ? 'selected' : ''}>Steilpass</option>
@@ -563,6 +602,7 @@
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2b. Seite</label>
                         <select data-ov-field="${id}" data-field="assist_side" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="auto" ${!ov.assist_side ? 'selected' : ''}>Auto</option>
                             <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
                             <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
                             <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
@@ -571,6 +611,7 @@
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">3. Abschluss</label>
                         <select data-ov-field="${id}" data-field="finish_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="auto" ${!ov.finish_type ? 'selected' : ''}>Auto / unverändert</option>
                             <option value="finesse" ${ov.finish_type === 'finesse' ? 'selected' : ''}>Finesse</option>
                             <option value="power" ${ov.finish_type === 'power' ? 'selected' : ''}>Powershot</option>
                             <option value="volley" ${ov.finish_type === 'volley' ? 'selected' : ''}>Volley</option>
@@ -593,6 +634,7 @@
                     <div>
                         <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Energie</label>
                         <select data-ov-field="${id}" data-field="commentary_energy" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
+                            <option value="auto" ${!ov.commentary_energy ? 'selected' : ''}>Auto</option>
                             <option value="standard" ${ov.commentary_energy === 'standard' ? 'selected' : ''}>Standard</option>
                             <option value="traumtor" ${ov.commentary_energy === 'traumtor' ? 'selected' : ''}>Traumtor</option>
                             <option value="last_minute" ${ov.commentary_energy === 'last_minute' ? 'selected' : ''}>Last-Minute-Ekstase</option>
@@ -628,7 +670,8 @@
                 const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === id);
                 if (!item) return;
                 const ov = defaultOverrideForItem(item);
-                ov[field] = el.value;
+                const noOverrideFields = ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'commentary_energy'];
+                ov[field] = noOverrideFields.includes(field) && el.value === 'auto' ? null : el.value;
                 uiState.draftOverrides[id] = ov;
                 if (field === 'scene_origin') {
                     renderStatus(uiState.lastStatus);
@@ -641,9 +684,18 @@
                 const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === id);
                 if (!item) return;
                 const ov = defaultOverrideForItem(item);
-                ov.target_grid = btn.dataset.gridVal;
+                ov.target_grid = btn.dataset.gridVal === 'auto' ? null : btn.dataset.gridVal;
                 uiState.draftOverrides[id] = ov;
                 renderStatus(uiState.lastStatus);
+            });
+        });
+        rootEl.querySelectorAll('button[data-ov-formula]').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const panel = btn.closest('[data-ov-panel]');
+                const input = panel && panel.querySelector('[data-field="action_formula"]');
+                if (!input) return;
+                input.value = btn.dataset.formula || '';
+                input.dispatchEvent(new Event('change', { bubbles: true }));
             });
         });
         rootEl.querySelectorAll('button[data-ov-render-silent]').forEach(btn => {
@@ -656,12 +708,7 @@
 
     async function renderInboxItemWithConsole(itemId, silentPreview) {
         const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === itemId);
-        const ov = item ? defaultOverrideForItem(item) : null;
-        if (ov) {
-            for (const fk of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id']) {
-                if (!ov[fk]) ov[fk] = null;
-            }
-        }
+        const ov = item ? normalizeOverridePayload(defaultOverrideForItem(item)) : null;
         setMsg(silentPreview ? '🎬 Rendere stumme Vorschau (0 Credits)...' : '🎙️ Rendere Final-Clip inkl. Audio...', false);
         try {
             const res = await fetch(`/api/live-watcher/inbox/${encodeURIComponent(itemId)}/render`, {

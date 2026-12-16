@@ -58,7 +58,12 @@ class AudioConfig(BaseModel):
     commentary_enabled: bool = False
     commentary_volume: float = 0.85
 
-class MatchContext(BaseModel):
+class CommentaryMetadata(BaseModel):
+    commentary_note: Optional[str] = None
+    commentary_energy: Optional[str] = None
+
+
+class MatchContext(CommentaryMetadata):
     home_team: str
     away_team: str
     home_score: int
@@ -76,7 +81,7 @@ class LineupCast(BaseModel):
     home_team: TeamLineup
     away_team: TeamLineup
 
-class LineupPlaybook(BaseModel):
+class LineupPlaybook(CommentaryMetadata):
     playbook_type: Literal["lineup"]
     match_folder: str = ""
     out_name: str = "lineup_demo"
@@ -134,7 +139,7 @@ class FinesseCast(BaseModel):
     gk: str
     defender: str = ""
 
-class FinessePlaybook(BaseModel):
+class FinessePlaybook(CommentaryMetadata):
     playbook_type: Literal["finesse_shot"]
     match_folder: str = ""
     out_name: str = "finesse_demo"
@@ -216,7 +221,7 @@ class FreekickCast(BaseModel):
     striker: Union[str, None] = None
     passer: Union[str, None] = None
 
-class FreekickPlaybook(BaseModel):
+class FreekickPlaybook(CommentaryMetadata):
     playbook_type: Literal["freekick"]
     delivery_type: Literal["direct_shot", "cross", "layoff", "indirect", "indirect_shot"] = "direct_shot"
     finish_type: Literal["header", "volley", "scissor_kick"] = "header"
@@ -350,7 +355,7 @@ class PenaltyCast(BaseModel):
     shooter: str
     gk: str
 
-class PenaltyPlaybook(BaseModel):
+class PenaltyPlaybook(CommentaryMetadata):
     playbook_type: Literal["penalty"]
     match_folder: str = ""
     out_name: str = "penalty_demo"
@@ -475,7 +480,7 @@ class GoalCelebrationOverlay(BaseModel):
     info_text: str
     club: str
 
-class GoalCelebrationPlaybook(BaseModel):
+class GoalCelebrationPlaybook(CommentaryMetadata):
     playbook_type: Literal["goal_celebration"]
     out_name: str = "goal_celebration"
     view: str = "closeup_view"
@@ -497,7 +502,7 @@ class CrossCast(BaseModel):
     passer: str
     gk: str = ""
 
-class CrossPlaybook(BaseModel):
+class CrossPlaybook(CommentaryMetadata):
     playbook_type: Literal["cross"]
     match_folder: str = ""
     out_name: str = "cross_demo"
@@ -547,7 +552,7 @@ class CornerCast(BaseModel):
     shooter: Optional[str] = None
     defenders: List[str] = Field(default_factory=list)
 
-class CornerPlaybook(BaseModel):
+class CornerPlaybook(CommentaryMetadata):
     playbook_type: Literal["corner"]
     match_folder: str = ""
     out_name: str = "corner_demo"
@@ -826,7 +831,7 @@ class PlayerTrack(BaseModel):
     actions: List[PlayerAction] = Field(default_factory=list)
 
 
-class OpenPlayPlaybook(BaseModel):
+class OpenPlayPlaybook(CommentaryMetadata):
     playbook_type: Literal["open_play"] = "open_play"
     match_folder: str = ""
     out_name: str = "open_play_demo"

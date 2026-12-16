@@ -28,7 +28,7 @@ TARGET_GRID_MAP: Dict[str, Tuple[str, float, float]] = {
 
 class DirectorOverrideRequest(BaseModel):
     # 1. Szenen-Ursprung / Multi-Step-Rezept
-    scene_origin: Literal[
+    scene_origin: Optional[Literal[
         "open_play",
         "long_freekick_layoff",
         "cross_header_post_rebound",
@@ -39,17 +39,17 @@ class DirectorOverrideRequest(BaseModel):
         "penalty",
         "rebound",
         "own_goal",
-    ] = "open_play"
+    ]] = None
     # 2. Vorlage & Seite + Multi-Step-Rollen
-    assist_type: Literal[
+    assist_type: Optional[Literal[
         "solo",
         "flat_pass",
         "through_ball",
         "high_cross",
         "header_layoff",
         "rebound_deflect",
-    ] = "solo"
-    assist_side: Literal["left", "center", "right"] = "center"
+    ]] = None
+    assist_side: Optional[Literal["left", "center", "right"]] = None
     passer_id: Optional[str] = None
     first_shooter_id: Optional[str] = None
     layoff_player_id: Optional[str] = None
@@ -57,20 +57,20 @@ class DirectorOverrideRequest(BaseModel):
     # Optional: 1-Zeilen-Kurzformel (z. B. "flanke(21) -> kopfball(14, pfosten) -> nachschuss(27)")
     action_formula: str = Field(default="", max_length=240)
     # 3. Abschluss-Art
-    finish_type: Literal["finesse", "power", "volley", "header", "tap_in"] = "finesse"
+    finish_type: Optional[Literal["finesse", "power", "volley", "header", "tap_in"]] = None
     # 4. 3x2 Tor-Zielraster
-    target_grid: Literal[
+    target_grid: Optional[Literal[
         "top_left",
         "top_center",
         "top_right",
         "bottom_left",
         "bottom_center",
         "bottom_right",
-    ] = "top_right"
+    ]] = None
     # 5. Kommentator-Regiehinweis & Energie-Tag + Act-2 Jubel-Stil
     commentary_note: str = Field(default="", max_length=240)
-    commentary_energy: Literal["standard", "traumtor", "last_minute"] = "standard"
-    celebration_style: Literal[
+    commentary_energy: Optional[Literal["standard", "traumtor", "last_minute"]] = None
+    celebration_style: Optional[Literal[
         "auto",
         "celebrate_salute",
         "celebrate_sweet",
@@ -79,7 +79,7 @@ class DirectorOverrideRequest(BaseModel):
         "celebrate_boxing",
         "celebrate_bow",
         "raise_arms",
-    ] = "auto"
+    ]] = None
 
 
 def _load_club_number_lookup(club_id: Optional[str], project_root: Optional[Path | str] = None) -> Dict[str, str]:
@@ -208,15 +208,39 @@ def parse_action_formula(
     if not raw:
         return {"parsed": False, "tokens": []}
 
-    parts = [p.strip() for p in re.split(r"(?:->|→)", raw) if p.strip()]
+    parts = re.split(r"(?:->|→)", raw)
+    if any(not part.strip() for part in parts):
+        return {
+            "parsed": False,
+            "tokens": [],
+            "error": "Leere Aktionsschritte; Schritte müssen mit '->' oder '→' getrennt sein.",
+        }
+
+    allowed_verbs = {
+        "flanke", "cross", "ecke", "freistoss", "freistoß", "langer_ball", "pass",
+        "steilpass", "ablage", "kopfball", "kopfballablage", "header", "duell",
+        "nachschuss", "abstauber", "tap_in", "tapin", "schuss", "shot", "powershot",
+        "distanzschuss", "fernschuss", "volley", "finish", "abschluss", "direktabnahme",
+        "finesse", "schlenzer",
+    }
     tokens: List[Dict[str, Any]] = []
     used_actors: set[str] = set()
 
-    for part in parts:
-        m = re.match(r"^\s*([a-zA-ZäöüÄÖÜß_]+)\s*(?:\(([^)]*)\))?\s*$", part)
+    for index, part in enumerate(parts, start=1):
+        m = re.fullmatch(r"\s*([a-zA-ZäöüÄÖÜß_]+)\s*(?:\(([^)]*)\))?\s*", part)
         if not m:
-            continue
+            return {
+                "parsed": False,
+                "tokens": [],
+                "error": f"Aktionsschritt {index} ist ungültig: {part.strip()!r}.",
+            }
         verb = m.group(1).strip().lower()
+        if verb not in allowed_verbs:
+            return {
+                "parsed": False,
+                "tokens": [],
+                "error": f"Unbekannte Aktion {verb!r} in Schritt {index}.",
+            }
         args = [a.strip() for a in (m.group(2) or "").split(",") if a.strip()]
         actor_tok = args[0] if args else ""
         mods = [a.lower() for a in args[1:]]
@@ -230,7 +254,7 @@ def parse_action_formula(
         tokens.append({"verb": verb, "actor": actor_id, "modifiers": mods})
 
     if not tokens:
-        return {"parsed": False, "tokens": []}
+        return {"parsed": False, "tokens": [], "error": "Die Kurzformel enthält keine Aktionen."}
 
     verbs = [t["verb"] for t in tokens]
     all_mods = {m for t in tokens for m in t["modifiers"]}
@@ -330,8 +354,9 @@ def apply_director_overrides(
 
     # 1. Szenen-Ursprung
     origin = overrides.scene_origin
-    ev["is_rebound"] = False
-    ev["is_own_goal"] = False
+    if origin is not None:
+        ev["is_rebound"] = origin in ("cross_header_post_rebound", "shot_gk_rebound", "rebound")
+        ev["is_own_goal"] = origin == "own_goal"
 
     if origin == "open_play":
         ev["event_type"] = "open_play"
@@ -355,7 +380,11 @@ def apply_director_overrides(
     elif origin == "corner":
         ev["event_type"] = "corner"
         ev["play_pattern"] = "from_corner"
-        ev["corner_side"] = "left" if overrides.assist_side == "left" else "right"
+        ev["corner_side"] = (
+            "left" if overrides.assist_side == "left" else
+            "right" if overrides.assist_side == "right" else
+            ev.get("corner_side") or "right"
+        )
     elif origin == "direct_freekick":
         ev["event_type"] = "freekick"
         ev["play_pattern"] = "from_free_kick"
@@ -375,7 +404,7 @@ def apply_director_overrides(
     # 2. Vorlage & Seite
     side_y_map = {"left": 18.0, "center": 50.0, "right": 82.0}
     layoff_y_map = {"left": 32.0, "center": 50.0, "right": 68.0}
-    side = overrides.assist_side
+    side = overrides.assist_side or "center"
     atype = overrides.assist_type
 
     if overrides.passer_id:
@@ -419,22 +448,24 @@ def apply_director_overrides(
 
     # 3. Abschluss-Art
     ft = overrides.finish_type
-    ev["finish_type"] = ft
-    if ft == "header":
-        ev["body_part"] = "head"
-    elif ev.get("body_part") == "head":
-        ev["body_part"] = "right_foot"
+    if ft is not None:
+        ev["finish_type"] = ft
+        if ft == "header":
+            ev["body_part"] = "head"
+        elif ev.get("body_part") == "head":
+            ev["body_part"] = "right_foot"
 
     # 4. 3x2 Tor-Zielraster
-    tgt_slot, gm_y, gm_z = TARGET_GRID_MAP[overrides.target_grid]
-    ev["target"] = tgt_slot
-    ev["finish_target"] = tgt_slot
-    ev["goal_mouth_y"] = gm_y
-    ev["goal_mouth_z"] = gm_z
+    if overrides.target_grid is not None:
+        tgt_slot, gm_y, gm_z = TARGET_GRID_MAP[overrides.target_grid]
+        ev["target"] = tgt_slot
+        ev["finish_target"] = tgt_slot
+        ev["goal_mouth_y"] = gm_y
+        ev["goal_mouth_z"] = gm_z
 
     # 5. Kommentator-Regiehinweis & Energie-Tag (als Metadaten für CommentaryDirector)
     ev["_director_commentary_note"] = overrides.commentary_note.strip()
-    ev["_director_commentary_energy"] = overrides.commentary_energy
+    ev["_director_commentary_energy"] = overrides.commentary_energy or "standard"
     ev["_director_overrides"] = overrides.model_dump()
     return ev
 
@@ -451,6 +482,7 @@ def build_director_override_playbook(
     """
     # Optional: 1-Zeilen-Kurzformel zuerst parsen und auf Overrides anwenden
     effective_ov = overrides
+    formula_warning: Optional[str] = None
     if str(overrides.action_formula or "").strip():
         atk_club_f = str(base_event.get("attacking_team") or base_event.get("home_team") or "").strip().lower()
         roster_f: List[str] = []
@@ -476,6 +508,11 @@ def build_director_override_playbook(
             if parsed_f.get("finish_type"):
                 ov_data["finish_type"] = parsed_f["finish_type"]
             effective_ov = DirectorOverrideRequest(**ov_data)
+        else:
+            formula_warning = (
+                "Kurzformel wurde nicht angewendet: "
+                f"{parsed_f.get('error') or 'Aktionen konnten nicht geparst werden.'}"
+            )
 
     merged_ev = apply_director_overrides(base_event, effective_ov, fixture_ctx=fixture_ctx)
     note = str(merged_ev.pop("_director_commentary_note", "") or "")
@@ -505,9 +542,9 @@ def build_director_override_playbook(
 
         shooter_pid = _clamp_atk(effective_ov.shooter_id or cast_d.get("striker") or clean_ev.get("shooter_id"), set())
         used_a = {shooter_pid}
-        tgt_slot = TARGET_GRID_MAP[effective_ov.target_grid][0]
+        tgt_slot = TARGET_GRID_MAP[effective_ov.target_grid or "top_right"][0]
         side_lat = 20.0 if effective_ov.assist_side == "left" else (-20.0 if effective_ov.assist_side == "right" else 16.0)
-        ft_eff = effective_ov.finish_type
+        ft_eff = effective_ov.finish_type or clean_ev.get("finish_type") or "finesse"
 
         if origin_eff == "cross_header_post_rebound":
             first_sh = _clamp_atk(effective_ov.first_shooter_id or cast_d.get("passer"), used_a)
@@ -652,6 +689,10 @@ def build_director_override_playbook(
     pb_dict["commentary_energy"] = energy
     pb_dict["celebration_style"] = str(effective_ov.celebration_style or "auto")
     pb_dict["director_overrides"] = raw_ov
+    if formula_warning:
+        warnings = list(pb_dict.get("ingest_warnings") or [])
+        warnings.append(formula_warning)
+        pb_dict["ingest_warnings"] = list(dict.fromkeys(warnings))
     if overrides.scene_origin == "own_goal":
         pb_dict["is_own_goal"] = True
         mc["is_own_goal"] = True

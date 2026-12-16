@@ -32,9 +32,11 @@ from .director_prefill import (
     build_sequencer_tracks_from_playbook,
 )
 from .sportmonks_connector import (
+    _TeamSpriteMapper,
     _extract_participants_map,
     _format_sportmonks_minute,
     _match_goal_comment_and_pre_context,
+    _normalize_text,
     _pick_default_kits_for_club,
     _resolve_project_root,
     _unwrap_fixture,
@@ -534,6 +536,7 @@ class LiveMatchdayWatcher:
             "pre_context_comments": matched_rec["pre_context_comments"],
             "pre_events": matched_rec.get("pre_events") or [],
             "context_hint": matched_rec.get("context_hint") or "",
+            "ingest_warnings": matched_rec.get("ingest_warnings") or [],
             "fixture_ssot": fx_ctx,
             "director_overrides": None,
             "playbook_type": pb_dict.get("playbook_type"),
@@ -815,11 +818,31 @@ class LiveMatchdayWatcher:
         hyd["canvas_anchors"] = canvas_anchors
         hyd["director_overrides"] = ov_req.model_dump()
         hyd["fixture_ssot"] = fx_ctx
+        hyd["player_display_overrides"] = (
+            new_pb.get("player_display_overrides")
+            or new_ev.get("player_display_overrides")
+            or hyd.get("player_display_overrides")
+            or {}
+        )
+        hyd["commentary_note"] = str(new_pb.get("commentary_note") or ov_req.commentary_note or "").strip()
+        hyd["commentary_energy"] = new_pb.get("commentary_energy") or ov_req.commentary_energy or "standard"
+        retained_warnings = [
+            warning
+            for warning in (hyd.get("ingest_warnings") or [])
+            if not str(warning).startswith("Kurzformel wurde nicht angewendet:")
+        ]
+        hyd["ingest_warnings"] = list(
+            dict.fromkeys([
+                *retained_warnings,
+                *(new_pb.get("ingest_warnings") or []),
+            ])
+        )
 
         with self._lock:
             if item_id in self.inbox:
                 self.inbox[item_id]["hydration"] = hyd
                 self.inbox[item_id]["playbook_type"] = new_pb.get("playbook_type")
+                self.inbox[item_id]["director_overrides"] = ov_req.model_dump()
                 self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
                 self._save_state()
 
@@ -839,8 +862,8 @@ class LiveMatchdayWatcher:
                 for s in steps
             ],
             "director_overrides": ov_req.model_dump(),
-            "event_payload": new_ev,
-            "playbook": new_pb,
+            "hydration": copy.deepcopy(hyd),
+            **hyd,
         }
 
     def render_inbox_item_with_mode(
@@ -1097,7 +1120,7 @@ class LiveMatchdayWatcher:
         Importiert Tore aus `tmp/last_matchday_goals/matchday_goals.json` (Spieltag 13)
         in die persistente Live-Inbox — automatisch auf lokal gecachte Core-15-Klubs & Spieler gemappt.
         """
-        from pipeline.core.director_overrides import DirectorOverrideRequest
+        from pipeline.core.director_overrides import DirectorOverrideRequest, _load_club_number_lookup
         from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
         from pipeline.core.matchday_ssot import (
             clamp_player_to_cached_roster,
@@ -1114,6 +1137,7 @@ class LiveMatchdayWatcher:
         cached_clubs = set(get_locally_cached_clubs(self.project_root))
         imported_ids: List[str] = []
         now_ts = round(float(self._clock()), 3)
+        player_number_cache: Dict[str, Dict[str, int]] = {}
 
         for idx, g in enumerate(goals, start=1):
             raw_draft = g.get("inbox_draft") or {}
@@ -1140,6 +1164,151 @@ class LiveMatchdayWatcher:
             ev["away_kit"] = "home"
             ev["run_mode"] = "competitive_mode"
 
+            ingest_warnings: List[str] = []
+            raw_player_overrides = ev.get("player_display_overrides")
+            player_overrides = {
+                str(player_id): dict(entry)
+                for player_id, entry in (raw_player_overrides.items() if isinstance(raw_player_overrides, dict) else [])
+                if isinstance(entry, dict)
+            }
+            old_actor_ids = {
+                str(ev.get(key)).strip().lower()
+                for key in ("shooter_id", "passer_id", "initial_shooter_id", "second_shooter_id", "rebound_shooter_id")
+                if ev.get(key)
+            }
+            actor_mapper = _TeamSpriteMapper(atk, [], self.project_root)
+            scorer_name = str(g.get("scorer_real") or g.get("scorer_name") or "").strip()
+            mapped_scorer_id: Optional[str] = None
+            unresolved_scorer = False
+            if scorer_name:
+                mapped_scorer_id, _ = actor_mapper.resolve(player_name=scorer_name)
+                if mapped_scorer_id:
+                    ev["shooter_id"] = mapped_scorer_id
+                    number_map = player_number_cache.get(atk)
+                    if number_map is None:
+                        number_map = {
+                            player_id: int(number)
+                            for number, player_id in _load_club_number_lookup(atk, project_root=self.project_root).items()
+                            if str(number).isdigit()
+                        }
+                        player_number_cache[atk] = number_map
+                    matching_old_override = next(
+                        (
+                            entry
+                            for entry in player_overrides.values()
+                            if _normalize_text(str(entry.get("name") or "")) == _normalize_text(scorer_name)
+                        ),
+                        {},
+                    )
+                    scorer_override: Dict[str, Any] = {"name": scorer_name}
+                    jersey_number = number_map.get(mapped_scorer_id) or matching_old_override.get("number")
+                    if jersey_number is not None:
+                        scorer_override["number"] = int(jersey_number)
+                    player_overrides[mapped_scorer_id] = scorer_override
+                else:
+                    unresolved_scorer = True
+                    ev["shooter_id"] = None
+                    ingest_warnings.extend(actor_mapper.warnings)
+                    ingest_warnings.append(
+                        f"Torschütze {scorer_name!r} konnte nicht eindeutig im Kader {atk} aufgelöst werden; "
+                        "die vorgebackene Spieler-ID wurde verworfen."
+                    )
+
+            has_source_event_context = any(key in g for key in ("raw_event_type", "comment", "pre_context"))
+            if "assister_real" in g or "assister_name" in g:
+                assister_name = str(g.get("assister_real") or g.get("assister_name") or "").strip()
+                old_passer_id = str(ev.get("passer_id") or "").strip().lower()
+                mapped_passer_id: Optional[str] = None
+                if assister_name:
+                    mapped_passer_id, _ = actor_mapper.resolve(
+                        player_name=assister_name,
+                        exclude_sprites={mapped_scorer_id} if mapped_scorer_id else None,
+                    )
+                    if mapped_passer_id:
+                        passer_override: Dict[str, Any] = {"name": assister_name}
+                        number_map = player_number_cache.get(atk)
+                        if number_map is None:
+                            number_map = {
+                                player_id: int(number)
+                                for number, player_id in _load_club_number_lookup(atk, project_root=self.project_root).items()
+                                if str(number).isdigit()
+                            }
+                            player_number_cache[atk] = number_map
+                        if number_map.get(mapped_passer_id) is not None:
+                            passer_override["number"] = number_map[mapped_passer_id]
+                        player_overrides[mapped_passer_id] = passer_override
+                    else:
+                        ingest_warnings.extend(actor_mapper.warnings)
+                        ingest_warnings.append(
+                            f"Vorlagengeber {assister_name!r} konnte nicht eindeutig im Kader {atk} aufgelöst werden; "
+                            "die vorgebackene Passgeber-ID wurde entfernt."
+                        )
+                    ev["passer_id"] = mapped_passer_id
+                elif has_source_event_context:
+                    ev["passer_id"] = None
+                if old_passer_id and ev.get("passer_id") != old_passer_id:
+                    player_overrides.pop(old_passer_id, None)
+
+            source_event_type = str(g.get("raw_event_type") or "").strip().lower()
+            source_context = " ".join(
+                str(g.get(key) or "")
+                for key in ("comment", "pre_context")
+            )
+            is_source_rebound = bool(
+                g.get("is_rebound") is True
+                or g.get("initial_shot_outcome")
+                or g.get("initial_shooter_real")
+                or "rebound" in source_event_type
+                or re.search(
+                    r"\b(?:abpraller|nachschuss|rebound|attempt\s+(?:saved|blocked)|"
+                    r"(?:hits?|strikes?)\s+the\s+(?:left\s+|right\s+)?(?:post|crossbar|bar|woodwork))\b",
+                    source_context,
+                    re.IGNORECASE,
+                )
+            )
+            if source_event_type in {"shot", "open_play", "freekick", "penalty", "corner", "pass", "tackle"}:
+                ev["event_type"] = source_event_type
+            if has_source_event_context:
+                ev["is_rebound"] = is_source_rebound
+                if not is_source_rebound:
+                    for key in (
+                        "initial_shot_outcome",
+                        "initial_shooter_id",
+                        "second_shooter_id",
+                        "rebound_shooter_id",
+                        "initial_body_part",
+                        "initial_start_x",
+                        "initial_start_y",
+                        "initial_target",
+                    ):
+                        ev[key] = None
+                    if str(ev.get("shot_modifier") or "").lower() in {
+                        "rebound",
+                        "rebound_post",
+                        "rebound_gk",
+                        "rebound_fumble",
+                    }:
+                        ev["shot_modifier"] = None
+                    for stale_id in old_actor_ids:
+                        if stale_id != mapped_scorer_id and stale_id != ev.get("passer_id"):
+                            player_overrides.pop(stale_id, None)
+            ev["player_display_overrides"] = player_overrides
+            no_source_assister = (
+                ("assister_real" in g or "assister_name" in g)
+                and not str(g.get("assister_real") or g.get("assister_name") or "").strip()
+            )
+            omit_unattributed_through_ball = (
+                no_source_assister
+                and not ev.get("passer_id")
+                and str(ev.get("shot_modifier") or "").lower() == "through_ball"
+                and not unresolved_scorer
+            )
+            if omit_unattributed_through_ball:
+                ingest_warnings.append(
+                    "Die Quelle markiert einen Steilpass, nennt aber keinen Vorlagengeber; "
+                    "es wurde keine Passgeber-Spur erfunden."
+                )
+
             if ev.get("shooter_id"):
                 ev["shooter_id"] = clamp_player_to_cached_roster(ev["shooter_id"], atk, is_gk=False, project_root=self.project_root)
             if ev.get("passer_id"):
@@ -1153,10 +1322,29 @@ class LiveMatchdayWatcher:
 
             allowed = set(MatchEventPayload.model_fields.keys())
             clean_ev = {k: v for k, v in ev.items() if k in allowed and v is not None}
-            try:
-                pb_dict = convert_match_event_to_playbook(MatchEventPayload(**clean_ev), project_root=self.project_root)
-            except Exception:
+            playbook_ev = dict(clean_ev)
+            if omit_unattributed_through_ball:
+                playbook_ev["shot_modifier"] = None
+                if playbook_ev.get("end_x") is not None and playbook_ev.get("end_y") is not None:
+                    playbook_ev["start_x"] = playbook_ev["end_x"]
+                    playbook_ev["start_y"] = playbook_ev["end_y"]
+                playbook_ev["end_x"] = playbook_ev.get("start_x", 88.5)
+                playbook_ev["end_y"] = playbook_ev.get("start_y", 50.0)
+                playbook_ev["ticker_text"] = None
+                playbook_ev["description"] = None
+            if unresolved_scorer:
                 pb_dict = {"playbook_type": str(ev.get("event_type") or "open_play")}
+            else:
+                try:
+                    pb_dict = convert_match_event_to_playbook(MatchEventPayload(**playbook_ev), project_root=self.project_root)
+                except Exception:
+                    pb_dict = {"playbook_type": str(ev.get("event_type") or "open_play")}
+            if omit_unattributed_through_ball and isinstance(pb_dict.get("cast"), dict):
+                pb_dict["cast"]["passer"] = ""
+            if ingest_warnings:
+                pb_dict["ingest_warnings"] = list(
+                    dict.fromkeys([*(pb_dict.get("ingest_warnings") or []), *ingest_warnings])
+                )
 
             is_goal_01 = (idx == 1 and ht == "hamburger_sv" and at == "schalke_04")
             item_id = "goal_01_hsv_s04" if is_goal_01 else f"st13_goal_{idx:02d}"
@@ -1226,6 +1414,8 @@ class LiveMatchdayWatcher:
                         "playbook": pb_dict,
                         "playbook_type": pb_dict.get("playbook_type"),
                         "sequencer_tracks": seq_tracks,
+                        "player_display_overrides": pb_dict.get("player_display_overrides") or player_overrides,
+                        "ingest_warnings": pb_dict.get("ingest_warnings") or [],
                         "fixture_ssot": fx_ctx,
                         "commentary": str(g.get("comment") or ""),
                         "pre_events": [],
@@ -1287,6 +1477,7 @@ class LiveMatchdayWatcher:
                     "commentary": item.get("commentary") or hyd.get("commentary") or "",
                     "pre_events": hyd.get("pre_events") or [],
                     "context_hint": hyd.get("context_hint") or "",
+                    "ingest_warnings": hyd.get("ingest_warnings") or [],
                     "director_overrides": hyd.get("director_overrides"),
                     "attacking_lineup": atk_lineup,
                     "last_silent_preview": item.get("last_silent_preview"),

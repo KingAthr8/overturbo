@@ -149,6 +149,14 @@ def build_commentary_script(
         is_goal = False
     else:
         is_goal = True
+    is_rebound_goal = bool(
+        is_goal
+        and (
+            ge.get("is_rebound")
+            or ge.get("is_rebound_goal")
+            or str(ssot_finish_lbl or finish_label).strip().upper() == "ABSTAUBER"
+        )
+    )
     t_goal_1 = float(ge.get("t_goal") or 2.4)
     dist_m = int(math.floor(float(ssot_dist_m) + 0.5))
     dist_words = number_to_german_words(max(1, dist_m))
@@ -244,7 +252,22 @@ def build_commentary_script(
 
     setup_beat: Optional[str] = None
     if t_goal_1 >= 1.8:
-        if persona == "cult":
+        if is_rebound_goal:
+            setup_beat = "[excited, fast] Stark gehalten! Nachschuss!"
+        elif t_goal_1 < 3.2:
+            if pb_type == "corner":
+                setup_beat = "[tense, fast] Achtung, die Ecke!"
+            elif pb_type == "penalty":
+                setup_beat = f"[tense, fast] Ruhig bleiben, {shooter_last}!"
+            elif pb_type == "freekick":
+                setup_beat = f"[tense, fast] Anlauf, {shooter_last}, jetzt!"
+            elif is_header:
+                setup_beat = f"[tense, fast] Flanke auf {shooter_last}!"
+            elif is_own_goal:
+                setup_beat = "[tense, fast] Achtung, da kommt er!"
+            else:
+                setup_beat = f"[tense, fast] Achtung, {shooter_last}, jetzt!"
+        elif persona == "cult":
             if director_note:
                 setup_beat = f"[tense, speeding up] Schau dir das an... {director_note.rstrip('.!')} — gleich wird's gefährlich..."
             elif is_own_goal:
@@ -307,7 +330,7 @@ def build_commentary_script(
 
     if persona == "cult":
         if not is_goal:
-            goal_beat = f"[excited, shouts] Huiuiui! {gk_last} hält den Abschluss von {shooter_last}... was für eine Parade!"
+            goal_beat = f"[excited, shouts] Huiuiui! {gk_last} hält den Abschluss von {shooter_last}... was für eine Glanzleistung!"
         elif is_own_goal:
             goal_beat = f"[excited, shouts] Huiuiui! Eigentor von {shooter_last}... {score_txt} für {club_call} — ist denn das zu fassen?!"
         elif is_equalizer:
@@ -407,9 +430,9 @@ def build_commentary_script(
     else:
         save_cands = [
             f"[excited, shouts] GEHALTEN! {gk_last} pariert den {action_desc} von {shooter_last}!",
-            f"[excited, shouts] GLANZPARADE! {gk_last} fischt den {action_desc} von {shooter_last} raus!",
+            f"[excited, shouts] GLANZLEISTUNG! {gk_last} fischt den {action_desc} von {shooter_last} raus!",
             f"[excited, shouts] STARK VON {gk_last.upper()}! Der {action_desc} von {shooter_last} ist abgewehrt!",
-            f"[excited, shouts] KEIN VORBEIKOMMEN AN {gk_last.upper()}! Tolle Parade gegen {shooter_last}!",
+            f"[excited, shouts] KEIN VORBEIKOMMEN AN {gk_last.upper()}! Starke Abwehr gegen {shooter_last}!",
         ]
         goal_beat = save_cands[variant % len(save_cands)]
 
@@ -431,6 +454,7 @@ def build_commentary_script(
         "director_note": director_note,
         "director_energy": director_energy,
         "persona": persona,
+        "is_rebound_goal": is_rebound_goal,
     }
 
 
@@ -492,18 +516,22 @@ def synthesize_commentary_beat(
 
     for cand_model in model_chain:
         eff_text = apply_audio_tag_policy(raw_text, prov, cand_model)
-        key_src = f"{prov}|{cand_model}|{eff_voice}|{eff_text}|{voice_settings_key}"
+        language_code = "de" if cand_model != "eleven_multilingual_v2" else None
+        key_src = f"{prov}|{cand_model}|{eff_voice}|{eff_text}|{language_code or ''}|{voice_settings_key}"
         digest16 = hashlib.sha256(key_src.encode("utf-8")).hexdigest()[:16]
         wav_path = cdir / f"com_{digest16}.wav"
         if wav_path.is_file() and wav_path.stat().st_size > 0:
             return wav_path, cand_model, True
 
         url = f"https://api.elevenlabs.io/v1/text-to-speech/{eff_voice}?output_format=mp3_44100_128"
-        payload = json.dumps({
+        request_payload: Dict[str, Any] = {
             "text": eff_text,
             "model_id": cand_model,
             "voice_settings": voice_settings,
-        }).encode("utf-8")
+        }
+        if language_code is not None:
+            request_payload["language_code"] = language_code
+        payload = json.dumps(request_payload).encode("utf-8")
         req = urllib.request.Request(
             url,
             data=payload,
@@ -562,7 +590,7 @@ def build_commentary_track(
 ) -> Dict[str, Any]:
     """
     Erzeugt die synchrone 3-Akt-Kommentator-Spur (`commentary_wav`) aus `setup_beat` + `goal_beat`.
-    Passt `setup_beat` per `atempo <= 1.15x` in das Zeitfenster vor `t_goal_1` ein oder droppt ihn bei Überlappung.
+    Passt `setup_beat` per `atempo <= 1.18x` in das Zeitfenster vor `t_goal_1` ein oder droppt ihn bei Überlappung.
     """
     eff_provider = (provider or os.environ.get("OVERTURBO_TTS_PROVIDER") or "none").strip().lower()
     script = build_commentary_script(tl_act12, playbook=playbook, project_root=project_root)
@@ -602,6 +630,7 @@ def build_commentary_track(
     setup_dur = 0.0
     setup_atempo = 1.0
     setup_kept = False
+    setup_start = 0.15
     if script.get("setup_beat"):
         setup_wav, _, _ = synthesize_commentary_beat(
             script["setup_beat"],
@@ -617,9 +646,11 @@ def build_commentary_track(
             avail = max(0.0, (t_goal_1 - 0.15) - 0.15)
             if setup_dur <= avail:
                 setup_kept = True
-            elif avail > 0.25 and (setup_dur / 1.15) <= avail:
-                setup_atempo = round(min(1.15, setup_dur / avail), 3)
+            elif avail > 0.25 and (setup_dur / 1.18) <= avail:
+                setup_atempo = round(min(1.18, setup_dur / avail), 3)
                 setup_kept = True
+            if setup_kept and script.get("is_rebound_goal"):
+                setup_start = max(0.0, t_goal_1 - (setup_dur / setup_atempo) - 0.15)
 
     out_p = Path(out_wav)
     out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -636,7 +667,8 @@ def build_commentary_track(
         ch = ["aresample=44100", "aformat=sample_fmts=fltp:sample_rates=44100:channel_layouts=stereo"]
         if setup_atempo > 1.001:
             ch.append(f"atempo={setup_atempo:.3f}")
-        ch.append("adelay=150|150")
+        setup_delay_ms = int(round(setup_start * 1000))
+        ch.append(f"adelay={setup_delay_ms}|{setup_delay_ms}")
         filter_parts.append(f"[{idx}:a]{','.join(ch)}[_s]")
         labels.append("[_s]")
         idx += 1
@@ -670,6 +702,7 @@ def build_commentary_track(
         "setup_kept": setup_kept,
         "setup_dur_sec": round(setup_dur, 3),
         "setup_atempo": setup_atempo,
+        "setup_start_sec": round(setup_start, 3),
         "goal_dur_sec": round(eff_goal_dur, 3),
         "goal_atempo": goal_atempo,
         "goal_start_sec": goal_start,
