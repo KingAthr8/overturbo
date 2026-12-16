@@ -542,6 +542,13 @@
         if (pb.celebration_transition) {
             setSelectValue('f_celebration_transition', pb.celebration_transition);
         }
+        const defModelEl = document.getElementById('f_defense_behavior_model');
+        if (defModelEl && !defModelEl.dataset?.userEdited) {
+            const pattern = String(pb.play_pattern || '').toLowerCase();
+            const isCounter = pattern.includes('counter') || (Array.isArray(pb.steps) && pb.steps.some(s => s && s.step_type === 'tackle'));
+            const suggested = pb.defense_behavior_model || (isCounter ? 'high_press_recovery' : 'compact_back4');
+            setSelectValue('f_defense_behavior_model', suggested);
+        }
     }
 
     function hydrateGoalObject(goal, fixtureMeta) {

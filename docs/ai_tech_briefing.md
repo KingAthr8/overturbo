@@ -391,6 +391,9 @@ Ecken/Standards). Open-Play-Steps und Player-Actions unterstützen `camera_focus
 gleichzeitigem Pass und Empfängerlauf hat ein expliziter Pass-Fokus Vorrang;
 andernfalls gilt der Empfänger-Fokus. `camera_mode: static` und die Aufstellungskamera
 bleiben explizite Ausnahmen. HUD-Elemente werden erst nach dem Kamera-Viewport aufgebracht.
+Für die Restverteidigung in `open_play` stellt `engine/pipeline/resolvers/defense_behavior.py`
+4 deterministische Verhaltensmodelle (`none`, `compact_back4`, `low_block`, `high_press_recovery`)
+inkl. `defense_line_offset_m` bereit; aktive Zweikämpfe bleiben exklusiv in `player_tracks`/`tackle`.
 
 #### `composite.json`
 ```json

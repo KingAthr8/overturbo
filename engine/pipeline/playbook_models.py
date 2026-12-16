@@ -107,6 +107,8 @@ class LineupPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -182,6 +184,8 @@ class FinessePlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -236,6 +240,8 @@ class FreekickPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -291,6 +297,8 @@ class FreekickPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -402,6 +410,8 @@ class PenaltyPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -421,6 +431,8 @@ class PenaltyPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -642,6 +654,8 @@ class CornerPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -879,6 +893,8 @@ class OpenPlayPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
@@ -947,6 +963,8 @@ class OpenPlayPlaybook(CommentaryMetadata):
     ambient_crowd: Literal["off", "light", "full"] = "off"
     defense_mode: Literal["auto", "pro"] = "auto"
     defense_directives: Optional[List[Dict[str, Any]]] = None
+    defense_behavior_model: Optional[str] = "compact_back4"
+    defense_line_offset_m: float = 0.0
     broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
     freeze_frame: Optional[List[Dict[str, Any]]] = None
     freeze_frame_t0: Optional[List[Dict[str, Any]]] = None

@@ -1933,24 +1933,25 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                 </div>
 
-                <!-- 🛡️ ABWEHR-REGIE (AUTO / PRO SWITCH) -->
-                <div class="form-row" style="margin-top:6px;margin-bottom:6px;align-items:center;">
-                    <div class="form-group" style="width:100%;margin-bottom:0;">
-                        <label style="display:flex;justify-content:space-between;align-items:center;">
-                            <span>Abwehr-Steuerung</span>
-                            <span style="display:inline-flex;gap:4px;background:rgba(255,255,255,0.04);padding:2px;border-radius:6px;border:1px solid rgba(255,255,255,0.08);">
-                                <button type="button" id="btn_def_mode_auto" onclick="setDefenseMode('auto');" style="padding:3px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;background:var(--accent);color:#000;font-weight:700;">⚡ Auto-Abwehr</button>
-                                <button type="button" id="btn_def_mode_pro" onclick="setDefenseMode('pro');" style="padding:3px 8px;font-size:11px;border:none;border-radius:4px;cursor:pointer;background:transparent;color:var(--text-dim);font-weight:600;">🛡️ Abwehr-Regie (Pro)</button>
-                            </span>
-                        </label>
+                <!-- 🛡️ ABWEHR-VERHALTEN (RESTVERTEIDIGUNG — WEG B) -->
+                <div style="background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.16);border-radius:8px;padding:10px;margin:6px 0 10px;">
+                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🛡️ Abwehr-Verhalten (Restverteidigung)</div>
+                    <div class="form-row" style="margin-bottom:6px;align-items:center;">
+                        <div class="form-group" style="margin-bottom:0;flex:1.4;">
+                            <label for="f_defense_behavior_model">Verhaltensmodell</label>
+                            <select id="f_defense_behavior_model" onchange="this.dataset.userEdited='1'; const h=document.getElementById('defense_behavior_hint'); if(h){const m={none:'Keine automatische Kette — nur manuelle Spieler-Spuren.',compact_back4:'4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel & kontrolliertem Fallenlassen.',low_block:'Enger 4+1-Strafraumriegel (16–18 m) stellt zentrale Schusskorridore zu.',high_press_recovery:'Hohe Linie (35–40 m) sprintet bei Balldurchbruch geschlossen zurück Richtung Tor.'}; h.textContent=m[this.value]||'';} updateJsonPreview();">
+                                <option value="none">Aus (Nur manuelle Tracks)</option>
+                                <option value="compact_back4" selected>4er-Kette kompakt</option>
+                                <option value="low_block">Tiefer Block (16er-Riegel)</option>
+                                <option value="high_press_recovery">Hohes Pressing / Konter-Rücklauf</option>
+                            </select>
+                        </div>
+                        <div class="form-group" style="margin-bottom:0;flex:1;">
+                            <label for="f_defense_line_offset_m">Linienhöhe (<span id="defense_line_offset_val">Standard</span>)</label>
+                            <input type="range" id="f_defense_line_offset_m" min="-4" max="4" step="1" value="0" oninput="const v=parseFloat(this.value)||0; const lbl=document.getElementById('defense_line_offset_val'); if(lbl) lbl.textContent=v<0?`Tiefer (${v} m)`:(v>0?`Höher (+${v} m)`:'Standard'); updateJsonPreview();">
+                        </div>
                     </div>
-                </div>
-                <div id="pro_defense_panel" style="display:none;background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.18);border-radius:8px;padding:10px;margin-bottom:10px;">
-                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                        <span style="font-size:11px;color:var(--text-dim);">Verteidiger-Anweisungen &amp; Keypoint-Trigger (Drag auf Spielfeld oder Preset)</span>
-                        <button type="button" class="btn btn-secondary" onclick="addProDefender();" style="padding:3px 8px;font-size:11px;">+ Verteidiger</button>
-                    </div>
-                    <div id="pro_defense_rows" style="display:flex;flex-direction:column;gap:8px;"></div>
+                    <div id="defense_behavior_hint" style="font-size:10px;color:var(--text-dim);">4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel &amp; kontrolliertem Fallenlassen.</div>
                 </div>
 
                 <!-- 🔊 AUDIO-SFX & AMBIENT ENGINE (SSOT) -->
@@ -6244,6 +6245,8 @@ function drawMarker(rawX, rawY) {
                 away_gk_kit: awayGkKit,
                 gk_kit: (teamRoles.defId === homeTeam) ? homeGkKit : awayGkKit,
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
+                defense_behavior_model: document.getElementById('f_defense_behavior_model')?.value || 'compact_back4',
+                defense_line_offset_m: parseFloat(document.getElementById('f_defense_line_offset_m')?.value || '0') || 0,
                 defense_mode: (typeof proDefenseMode !== 'undefined' ? proDefenseMode : 'auto'),
                 defense_directives: (typeof proDefenseMode !== 'undefined' && proDefenseMode === 'pro' && Array.isArray(proDefenseDirectives) && proDefenseDirectives.length > 0)
                     ? proDefenseDirectives.map(d => {

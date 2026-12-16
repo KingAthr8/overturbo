@@ -1,0 +1,258 @@
+"""Deterministic defensive chain behavior models (Weg B).
+
+Active duels and key defenders are owned exclusively by explicit `player_tracks`.
+This module generates the remaining defensive block ("Restverteidigung") using
+one of four deterministic, ball-oriented behavior models:
+  - "none": no automatic defensive chain
+  - "compact_back4": ball-oriented 4-man backline with defensive sickle (Abwehrsichel)
+  - "low_block": compact 4+1 penalty-box block around 16-18 m
+  - "high_press_recovery": high line (35-40 m) with coordinated recovery sprints
+"""
+from __future__ import annotations
+
+import math
+from typing import Any, Iterable
+
+VALID_DEFENSE_BEHAVIOR_MODELS = (
+    "none",
+    "compact_back4",
+    "low_block",
+    "high_press_recovery",
+)
+
+_FORBIDDEN_AUTONOMOUS_ACTIONS = frozenset({
+    "tackle", "slide_tackle", "clean_tackle", "get_tackled",
+})
+
+
+def normalize_defense_behavior_model(value: Any, default: str = "compact_back4") -> str:
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in VALID_DEFENSE_BEHAVIOR_MODELS:
+        return raw
+    return default
+
+
+def clamp_defense_line_offset(value: Any) -> float:
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(max(-4.0, min(4.0, v)), 2)
+
+
+def _sample_ball_logical(
+    ball_keyframes: list[dict[str, Any]],
+    pitch: Any,
+    t_query: float,
+) -> tuple[float, float]:
+    if not ball_keyframes:
+        return 0.0, 0.0
+    if t_query <= float(ball_keyframes[0].get("t", 0.0)):
+        sx, sy = float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+    elif t_query >= float(ball_keyframes[-1].get("t", 0.0)):
+        sx, sy = float(ball_keyframes[-1]["x"]), float(ball_keyframes[-1]["y"])
+    else:
+        sx, sy = float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+        for a, b in zip(ball_keyframes, ball_keyframes[1:]):
+            t0, t1 = float(a.get("t", 0.0)), float(b.get("t", 0.0))
+            if t0 <= t_query <= t1:
+                u = (t_query - t0) / max(1e-6, t1 - t0)
+                sx = float(a["x"]) + u * (float(b["x"]) - float(a["x"]))
+                sy = float(a["y"]) + u * (float(b["y"]) - float(a["y"]))
+                break
+    lx, ly = pitch.screen_to_logical(sx, sy)
+    return float(lx), float(ly)
+
+
+def _pick_cam_view(dx_scr: float, dy_scr: float, is_front: bool, fallback: str) -> str:
+    if math.hypot(dx_scr, dy_scr) < 8.0:
+        return fallback
+    if is_front:
+        if abs(dx_scr) > abs(dy_scr) * 1.4:
+            return "CAM_side_right" if dx_scr > 0 else "CAM_side_left"
+        return "CAM_front" if dy_scr >= 0 else "CAM_back"
+    if abs(dx_scr) >= abs(dy_scr):
+        return "CAM_side_right" if dx_scr > 0 else "CAM_side_left"
+    return "CAM_front" if dy_scr >= 0 else "CAM_back"
+
+
+def build_defense_behavior_entities(
+    *,
+    model: str,
+    line_offset_m: float,
+    pitch: Any,
+    ball_keyframes: list[dict[str, Any]],
+    duration_sec: float,
+    defending_club: str,
+    defending_kit: str,
+    used_player_ids: Iterable[str],
+    candidate_pool: list[str],
+    goal_x: float = -52.5,
+    is_front: bool = True,
+    view_id: str = "front_view",
+) -> list[dict[str, Any]]:
+    """Generate deterministic, non-overlapping defensive chain entities."""
+    norm_model = normalize_defense_behavior_model(model, default="compact_back4")
+    if norm_model == "none":
+        return []
+
+    offset_m = clamp_defense_line_offset(line_offset_m)
+    dur = max(1.0, float(duration_sec or 4.0))
+    # Direction pointing AWAY from own goal into the pitch (+1 when goal_x == -52.5, -1 when +52.5)
+    outward_sign = 1.0 if goal_x < 0 else -1.0
+
+    # Strict ownership: never clone or overwrite any player already used in tracks/cast/tackles
+    blocked = {str(p).strip().lower() for p in used_player_ids if p}
+    available = [
+        str(p).strip().lower()
+        for p in candidate_pool
+        if str(p).strip() and str(p).strip().lower() not in blocked
+    ]
+    if not available:
+        return []
+
+    # Sample ball trajectory in logical FIFA meters
+    b0_lx, b0_ly = _sample_ball_logical(ball_keyframes, pitch, 0.0)
+    bm_lx, bm_ly = _sample_ball_logical(ball_keyframes, pitch, dur * 0.5)
+    be_lx, be_ly = _sample_ball_logical(ball_keyframes, pitch, dur)
+
+    if norm_model == "compact_back4":
+        base_depth = max(14.0, min(36.0, 24.0 + offset_m))
+        lateral_slots = [-13.5, -4.5, 4.5, 13.5]
+        shift_factor = 0.35
+        shift_clamp = 12.0
+        step_out_m = 2.2
+        neighbor_tuck_m = -0.8
+        far_av_inward = 0.85
+        move_action = "jockey_defend"
+    elif norm_model == "low_block":
+        base_depth = max(11.0, min(22.0, 16.5 + offset_m))
+        lateral_slots = [-9.5, -3.2, 3.2, 9.5, 0.0]  # 4er-Kette + zentraler Sechser
+        shift_factor = 0.20
+        shift_clamp = 6.5
+        step_out_m = 0.9
+        neighbor_tuck_m = -0.3
+        far_av_inward = 0.92
+        move_action = "jockey_defend"
+    else:  # high_press_recovery
+        base_depth = max(28.0, min(44.0, 37.0 + offset_m))
+        lateral_slots = [-14.5, -5.0, 5.0, 14.5]
+        shift_factor = 0.30
+        shift_clamp = 10.0
+        step_out_m = 1.0
+        neighbor_tuck_m = -0.4
+        far_av_inward = 0.90
+        move_action = "fast_run"
+
+    n_slots = min(len(lateral_slots), len(available))
+    chosen_players = available[:n_slots]
+
+    # Detect line breach time for high_press_recovery
+    t_breach: float | None = None
+    if norm_model == "high_press_recovery":
+        steps = max(4, int(math.ceil(dur * 5)))
+        for si in range(steps + 1):
+            tq = min(dur, si / 5.0)
+            blx, _ = _sample_ball_logical(ball_keyframes, pitch, tq)
+            if abs(blx - goal_x) < base_depth - 1.0:
+                t_breach = round(tq, 3)
+                break
+
+    def _slot_world(slot_idx: int, ball_lx: float, ball_ly: float, recovery: bool = False) -> tuple[float, float]:
+        is_dm = (norm_model == "low_block" and slot_idx == 4)
+        base_y = lateral_slots[slot_idx]
+        shift_y = max(-shift_clamp, min(shift_clamp, ball_ly * shift_factor))
+        ly = base_y + shift_y
+
+        # Determine ball-nearest defender in the 4-man line for Abwehrsichel
+        line_count = 4 if norm_model == "low_block" else n_slots
+        ball_dist_to_goal = abs(ball_lx - goal_x)
+        depth = base_depth + (4.5 if is_dm else 0.0)
+
+        if not is_dm and line_count > 0:
+            line_ys = [lateral_slots[i] + shift_y for i in range(min(line_count, n_slots))]
+            nearest_idx = min(range(len(line_ys)), key=lambda i: abs(line_ys[i] - ball_ly))
+            if slot_idx == nearest_idx:
+                depth += step_out_m
+            elif abs(slot_idx - nearest_idx) == 1:
+                depth += neighbor_tuck_m
+            else:
+                # Far-side fullback tucks inward
+                ly = base_y * far_av_inward + shift_y
+
+        # Controlled drop-off when ball enters final third
+        if norm_model == "compact_back4" and ball_dist_to_goal < base_depth + 4.0:
+            drop = min(4.5, (base_depth + 4.0 - ball_dist_to_goal) * 0.45)
+            depth = max(11.0, depth - drop)
+        elif norm_model == "high_press_recovery" and recovery:
+            # Sprint back toward goal, staying behind ball/shooter without overtaking/tackling
+            target_depth = max(10.0, min(depth - 4.0, ball_dist_to_goal + 3.5))
+            depth = target_depth
+
+        lx = goal_x + outward_sign * depth
+        ly = max(-31.0, min(31.0, ly))
+        return round(lx, 2), round(ly, 2)
+
+    default_view = "CAM_front" if is_front else ("CAM_side_right" if outward_sign > 0 else "CAM_side_left")
+    entities: list[dict[str, Any]] = []
+
+    for idx, pid in enumerate(chosen_players):
+        lx0, ly0 = _slot_world(idx, b0_lx, b0_ly, recovery=False)
+        sx0, sy0 = pitch.logical_to_screen(lx0, ly0)
+
+        if norm_model == "high_press_recovery" and t_breach is not None:
+            lx1, ly1 = _slot_world(idx, be_lx, be_ly, recovery=True)
+            sx1, sy1 = pitch.logical_to_screen(lx1, ly1)
+            dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
+            actions: list[dict[str, Any]] = []
+            if t_breach > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": round(t_breach, 3),
+                    "view": default_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_breach, 3), "x": 0.0, "y": 0.0}],
+                })
+            sprint_dur = round(max(0.4, dur - t_breach), 3)
+            sprint_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+            actions.append({
+                "action_id": "fast_run",
+                "duration_sec": sprint_dur,
+                "view": sprint_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": sprint_dur, "x": dx_scr, "y": dy_scr}],
+            })
+        else:
+            lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False)
+            sx1, sy1 = pitch.logical_to_screen(lx_end, ly_end)
+            dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
+            move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
+            actions = [{
+                "action_id": act_id,
+                "duration_sec": round(dur, 3),
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": dx_scr, "y": dy_scr}],
+            }]
+
+        # Safety invariant: never emit autonomous tackle actions
+        assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
+
+        entities.append({
+            "entity_id": f"defense_chain_{idx}",
+            "entity_type": "player",
+            "player_id": pid,
+            "club_id": defending_club,
+            "kit_id": defending_kit,
+            "view": default_view,
+            "is_ambient": True,
+            "is_defense_chain": True,
+            "defense_behavior_model": norm_model,
+            "spawn_offset": {"x": round(sx0, 2), "y": round(sy0, 2)},
+            "actions": actions,
+        })
+
+    return entities

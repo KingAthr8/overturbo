@@ -78,6 +78,16 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
             new_steps.append(st)
         data["steps"] = new_steps
 
+    # 3. Defense behavior model & line offset normalization (Weg B)
+    from pipeline.resolvers.defense_behavior import (
+        clamp_defense_line_offset,
+        normalize_defense_behavior_model,
+    )
+    if "defense_behavior_model" in data and data["defense_behavior_model"] is not None:
+        data["defense_behavior_model"] = normalize_defense_behavior_model(data["defense_behavior_model"])
+    if "defense_line_offset_m" in data and data["defense_line_offset_m"] is not None:
+        data["defense_line_offset_m"] = clamp_defense_line_offset(data["defense_line_offset_m"])
+
     return data
 
 

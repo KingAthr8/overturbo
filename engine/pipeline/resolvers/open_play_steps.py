@@ -5417,15 +5417,16 @@ def execute_play_sequence(
                     _cur_t_d += _run_dur_d
 
                 if _beh in ("tackle", "graetsche"):
-                    _tackle_dur = get_action_duration("slide_tackle", 1.1)
+                    # Weg B: Aktive Tackles laufen exklusiv über `tackle`-Steps; legacy directive fällt auf Jockeying zurück.
+                    _jock_dur = get_action_duration("jockey_defend", 0.9)
                     _d_acts.append({
-                        "action_id": "slide_tackle",
-                        "duration_sec": _tackle_dur,
+                        "action_id": "jockey_defend",
+                        "duration_sec": _jock_dur,
                         "view": _run_view,
-                        "loop_allowed": False,
-                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _tackle_dur, "x": round(_dx_scr * 0.15, 2), "y": round(_dy_scr * 0.15, 2)}],
+                        "loop_allowed": True,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _jock_dur, "x": 0.0, "y": 0.0}],
                     })
-                    _cur_t_d += _tackle_dur
+                    _cur_t_d += _jock_dur
                 elif _beh in ("block", "schussblock"):
                     _blk_dur = get_action_duration("jump_block", 1.0)
                     _d_acts.append({
@@ -5492,6 +5493,79 @@ def execute_play_sequence(
                 "actions": _d_acts,
             })
         tl.setdefault("metadata", {})["defense_mode"] = "pro"
+
+    # ── Weg B: Deterministische Abwehr-Verhaltensmodelle (Restverteidigung) ──
+    _explicit_fields = getattr(playbook, "model_fields_set", set()) or set()
+    _def_model = getattr(playbook, "defense_behavior_model", None)
+    _def_offset_m = float(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
+    _ambient_mode = str(getattr(playbook, "ambient_crowd", "off") or "off").lower()
+    _should_run_defense_model = (
+        _def_model is not None
+        and str(_def_model).strip().lower() != "none"
+        and _ambient_mode != "full"
+        and "defense_behavior_model" in _explicit_fields
+    )
+    if _should_run_defense_model:
+        from pipeline.resolvers.defense_behavior import build_defense_behavior_entities
+        from pipeline.core.common import load_json
+        _used_pids = {
+            str(e.get("player_id") or "").strip().lower()
+            for e in tl.get("entities", [])
+            if e.get("player_id")
+        }
+        for _w_id, _l_id in (state.tackle_opponents or []):
+            if _w_id:
+                _used_pids.add(str(_w_id).strip().lower())
+            if _l_id:
+                _used_pids.add(str(_l_id).strip().lower())
+        _db_club = str(getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "") or "").strip().lower()
+        _db_home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+        _db_kit = (
+            str(getattr(playbook, "home_kit", "home") or "home")
+            if (_db_club and _db_home_c and _db_club == _db_home_c)
+            else str(getattr(playbook, "away_kit", "away") or "away")
+        )
+        _def_club_cfg_path = project_root / "config" / "clubs" / f"{_db_club}.json"
+        _def_pool: List[str] = []
+        if _def_club_cfg_path.exists():
+            try:
+                _def_cfg = load_json(_def_club_cfg_path)
+                _sq = _def_cfg.get("squad") or {}
+                for _grp in ("defense", "midfield", "attack"):
+                    for _p in (_sq.get(_grp) or []):
+                        if isinstance(_p, str) and _p not in _def_pool:
+                            _def_pool.append(_p)
+                for _p in (_def_cfg.get("core_15") or []):
+                    if isinstance(_p, str) and _p not in _def_pool:
+                        _def_pool.append(_p)
+            except Exception:
+                pass
+        _ball_kfs: List[Dict[str, Any]] = []
+        for _pr in tl.get("props", []):
+            if _pr.get("prop_entity_id") == "ball":
+                for _seg in (_pr.get("mode_timeline") or []):
+                    _seg_t0 = float(_seg.get("t_start", 0.0))
+                    for _bk in ((_seg.get("anim") or {}).get("pos") or []):
+                        _ball_kfs.append({
+                            "t": round(_seg_t0 + float(_bk.get("t", 0.0)), 3),
+                            "x": float(_bk["x"]),
+                            "y": float(_bk["y"]),
+                        })
+        _def_chain_entities = build_defense_behavior_entities(
+            model=str(_def_model),
+            line_offset_m=_def_offset_m,
+            pitch=pitch,
+            ball_keyframes=_ball_kfs,
+            duration_sec=total_duration,
+            defending_club=_db_club,
+            defending_kit=_db_kit,
+            used_player_ids=_used_pids,
+            candidate_pool=_def_pool,
+            goal_x=(52.5 if is_away_goal else -52.5),
+            is_front=ctx.is_front,
+            view_id=view_id_str,
+        )
+        tl["entities"].extend(_def_chain_entities)
 
     # Kamera-Regie (Dynamisches 9:16 Framing)
     is_side_view = ("side" in str(view_id_str).lower())
