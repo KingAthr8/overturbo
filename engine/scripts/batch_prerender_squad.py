@@ -1018,10 +1018,12 @@ def resolve_archive_filename(
     kit_name: str,
     actions: Optional[Sequence[str]] = None,
     archive_tag: Optional[str] = None,
+    players: Optional[Sequence[str]] = None,
 ) -> str:
     """
     Bestimmt den sicheren `.tar`-Archivnamen für `Overturbo_Output/actions_stylized_archives/`:
       - Explizites `archive_tag` (z. B. `--archive-tag celebrate`) -> `<club>__<kit>_<tag>.tar`
+      - Reine `ghost_player`-Läufe bei `kit == "home"` -> `<club>__home_ghost.tar`
       - Reine `celebrate_*`-Läufe (alle Actions beginnen mit `celebrate_`) bei `kit == "home"` ->
         `<club>__home_celebrate.tar` (überschreibt NIEMALS das Voll-Archiv `<club>__home.tar`!).
       - Alle übrigen Voll-Batches -> `<club>__<kit>.tar`.
@@ -1030,6 +1032,10 @@ def resolve_archive_filename(
     cid = str(club_id or "").strip().lower()
     kit = str(kit_name or "home").strip().lower()
     tag = str(archive_tag or "").strip().lower().lstrip("_")
+    if not tag and kit == "home" and players:
+        clean_players = [str(p).strip().lower() for p in players if str(p).strip()]
+        if clean_players and all(p == "ghost_player" for p in clean_players):
+            tag = "ghost"
     if not tag and kit == "home" and actions:
         clean_acts = [str(a).strip().lower() for a in actions if str(a).strip()]
         if clean_acts and all(a.startswith("celebrate_") for a in clean_acts):

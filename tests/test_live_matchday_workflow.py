@@ -933,6 +933,10 @@ def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():
     # 4. Gemischter Lauf (celebrate_* + reguläre Action ohne explizites Tag) -> bleibt <club>__home.tar
     assert resolve_archive_filename("bayern_muenchen", "home", actions=["idle", "celebrate_bow"]) == "bayern_muenchen__home.tar"
 
+    # 5. Reiner ghost_player-Lauf bei kit == "home" -> <club>__home_ghost.tar (gemischt -> <club>__home.tar)
+    assert resolve_archive_filename("werder_bremen", "home", players=["ghost_player"]) == "werder_bremen__home_ghost.tar"
+    assert resolve_archive_filename("werder_bremen", "home", players=["ghost_player", "deman"]) == "werder_bremen__home.tar"
+
 
 def test_rightward_cross_uses_left_foot_chip_l():
     """Köln vs. Leipzig Flanke von links nach rechts (lateral_m: 20 -> -2) nutzt natürlich chip_l statt chip_r."""
