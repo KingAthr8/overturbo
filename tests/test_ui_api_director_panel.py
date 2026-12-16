@@ -525,3 +525,134 @@ def test_ui_freekick_layoff_direction_wiring():
     assert 'payload.layoff_direction =' in html
 
 
+def test_timeline_reader_unpack_and_full_ui_hydration():
+    """Verify pasting a *_batch_timeline.json (with nested playbook) hydrates
+    teams, ball_spawn, player_tracks (posch, koenigsdoerffer, eggestein) and defense_behavior_model."""
+    import os
+    import subprocess
+
+    node_exe = r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+    env = dict(os.environ, ELECTRON_RUN_AS_NODE="1")
+    html = Path("api/index.html").read_text(encoding="utf-8")
+    start_marker = "    const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';"
+    end_marker = "    window.addEventListener('load',"
+    i0 = html.index(start_marker)
+    i1 = html.index(end_marker, i0)
+    snippet = html[i0:i1]
+
+    js_test = f"""
+const assert = require('assert');
+const elements = {{}};
+function mk(val='') {{ return {{ value: val, checked: false, textContent: '', dataset: {{}} }}; }}
+for (const id of [
+  'global_home_team','global_away_team','f_home_kit','f_away_kit','playbookType',
+  'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
+  'f_commentary_note','f_commentary_energy','mc_time','mc_home_score','mc_away_score',
+  'f_celebration_closeup','timelineReaderInput','timelineReaderStatus'
+]) elements[id] = mk();
+const document = {{ getElementById: (id) => elements[id] || null }};
+let ballSpawn = null;
+let playerTracks = {{}};
+let activePlayerTrackId = null;
+let synced = 0;
+function syncPlayerTracksToSteps() {{ synced++; }}
+function renderPlayerTracksUI() {{}}
+function drawOpenPlayRoute() {{}}
+function updateJsonPreview() {{}}
+{snippet}
+
+const batchTimeline = {{
+  entities: [{{ entity_id: 'player_posch' }}],
+  props: [{{ prop_entity_id: 'ball' }}],
+  render: {{ out_name: 'sm_19735086_g28' }},
+  playbook: {{
+    playbook_type: 'open_play',
+    home_team: 'mainz_05',
+    away_team: 'sc_freiburg',
+    home_kit: 'home',
+    away_kit: 'away',
+    defense_behavior_model: 'compact_back4',
+    defense_line_offset_m: -2,
+    commentary_note: 'Ballverlust von Eggestein',
+    commentary_energy: 'hype',
+    ball_spawn: {{ actor_id: 'eggestein' }},
+    player_tracks: {{
+      p1: {{ player_id: 'posch', spawn_pos: {{ x: 522, y: 1116 }}, actions: [] }},
+      p2: {{ player_id: 'koenigsdoerffer', spawn_pos: {{ x: 698, y: 859 }}, actions: [] }},
+      p3: {{ player_id: 'eggestein', team_role: 'defense', spawn_pos: {{ x: 555, y: 1073 }}, actions: [] }}
+    }},
+    steps: [{{ step_type: 'tackle' }}, {{ step_type: 'finish' }}]
+  }}
+}};
+
+elements.timelineReaderInput.value = JSON.stringify(batchTimeline);
+loadFromTimelineReader();
+assert.strictEqual(elements.global_home_team.value, 'mainz_05');
+assert.strictEqual(elements.global_away_team.value, 'sc_freiburg');
+assert.strictEqual(elements.f_defense_behavior_model.value, 'compact_back4');
+assert.strictEqual(elements.f_commentary_note.value, 'Ballverlust von Eggestein');
+assert.strictEqual(ballSpawn.actor_id, 'eggestein');
+assert.deepStrictEqual(Object.keys(playerTracks).sort(), ['p1', 'p2', 'p3']);
+assert.strictEqual(playerTracks.p1.player_id, 'posch');
+assert.strictEqual(playerTracks.p2.player_id, 'koenigsdoerffer');
+assert.strictEqual(playerTracks.p3.player_id, 'eggestein');
+assert(synced >= 1);
+assert(elements.timelineReaderStatus.textContent.includes('mainz_05 vs. sc_freiburg'));
+"""
+    res = subprocess.run([node_exe, "-e", js_test], capture_output=True, text=True, env=env)
+    assert res.returncode == 0, f"JS hydration test failed: {res.stderr}"
+
+
+def test_overwrite_existing_prevents_duplicates_and_atomic_replace(tmp_path):
+    from api.main import resolve_output_stem, atomic_replace_file
+
+    existing = tmp_path / "goal_demo.mp4"
+    existing.write_bytes(b"old-video")
+
+    # Without overwrite_existing -> appends _2
+    assert resolve_output_stem("goal_demo", tmp_path, overwrite_existing=False) == "goal_demo_2"
+    # With overwrite_existing -> keeps exact stem and strips trailing _2/_3 suffix
+    assert resolve_output_stem("goal_demo", tmp_path, overwrite_existing=True) == "goal_demo"
+    assert resolve_output_stem("goal_demo_3", tmp_path, overwrite_existing=True) == "goal_demo"
+
+    tmp_new = tmp_path / ".goal_demo.tmp"
+    tmp_new.write_bytes(b"new-video-atomic")
+    atomic_replace_file(tmp_new, existing)
+    assert not tmp_new.exists()
+    assert existing.read_bytes() == b"new-video-atomic"
+
+
+@pytest.mark.anyio
+async def test_api_timeline_apply_validates_and_saves_atomically():
+    from fastapi import HTTPException
+    from starlette.background import BackgroundTasks
+    from api.main import TimelineApplyRequest, apply_edited_timeline
+
+    # 1. Invalid timeline (missing entities/props/render) -> HTTPException(400)
+    with pytest.raises(HTTPException) as exc_info:
+        await apply_edited_timeline(
+            TimelineApplyRequest(timeline={"foo": "bar"}, render_now=False),
+            BackgroundTasks(),
+        )
+    assert exc_info.value.status_code == 400
+
+    # 2. Valid timeline -> atomically saved without queueing render
+    valid_tl = {
+        "entities": [{"entity_id": "player_posch", "player_id": "posch", "actions": []}],
+        "props": [{"prop_entity_id": "ball"}],
+        "render": {"out_name": "unit_test_direct_apply_3", "fps": 30, "duration_sec": 5.0},
+    }
+    body = await apply_edited_timeline(
+        TimelineApplyRequest(timeline=valid_tl, overwrite_existing=True, render_now=False),
+        BackgroundTasks(),
+    )
+    assert body["status"] == "applied"
+    assert body["out_name"] == "unit_test_direct_apply"
+    assert body["render_queued"] is False
+    saved = Path(body["timeline_path"])
+    assert saved.exists()
+    saved_data = json.loads(saved.read_text(encoding="utf-8"))
+    assert saved_data["out_name"] == "unit_test_direct_apply"
+    saved.unlink(missing_ok=True)
+
+

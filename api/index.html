@@ -738,6 +738,10 @@ window.onerror = function(msg, url, line, col, error) {
 
         <button id="renderBtn" class="render-btn" onclick="startRender()">Render Start</button>
         <button id="silentPreviewBtn" type="button" onclick="startRender({ silentPreview: true })" style="width:100%; margin-top:6px; padding:9px 12px; border-radius:8px; border:1px solid rgba(255,255,255,0.18); background:rgba(255,255,255,0.06); color:#d8e2ef; font-weight:600; font-size:12px; cursor:pointer;" title="Sendet nur für diesen einen Lauf silent_preview=true (0 ElevenLabs-Credits), ohne Einstellungen umzuschalten">🔇 Stumm-Vorschau (0 Credits)</button>
+        <div style="display:flex; gap:6px; margin-top:6px;">
+            <button id="overwriteReplaceBtn" type="button" onclick="startRender({ overwriteExisting: true })" style="flex:1.4; padding:8px 10px; border-radius:8px; border:1px solid rgba(0,230,118,0.45); background:rgba(0,230,118,0.14); color:#d8ffe9; font-weight:700; font-size:11px; cursor:pointer;" title="Überschreibt den bestehenden Clip &amp; Timeline atomar ohne _2/_3-Duplikate">💾 Übernehmen &amp; Clip ersetzen</button>
+            <button id="resetDirectorBtn" type="button" onclick="resetDirectorState()" style="flex:0.8; padding:8px 8px; border-radius:8px; border:1px solid rgba(255,107,107,0.35); background:rgba(255,107,107,0.10); color:#ffd6d6; font-weight:600; font-size:11px; cursor:pointer;" title="Löscht den lokal gespeicherten Arbeitsstand und setzt auf Standard zurück">↺ Reset (Neue Szene)</button>
+        </div>
         <button id="colabExportBtn" type="button" onclick="sendToColab()" style="width:100%; margin-top:8px; padding:11px 14px; border-radius:8px; border:1px solid rgba(0,229,255,0.45); background:linear-gradient(135deg, rgba(0,229,255,0.16), rgba(0,230,118,0.14)); color:#e2f8ff; font-weight:700; font-size:13px; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:8px;" title="Exportiert das aktuelle Playbook-JSON atomar nach Google Drive (Overturbo_Input) für Google Colab L4">
             <span>☁️ An Colab senden</span>
             <span id="colabStatusPill" style="font-size:10px; font-weight:600; padding:2px 6px; border-radius:999px; background:rgba(255,255,255,0.08); color:var(--text-dim);">Prüfe Drive...</span>
@@ -745,6 +749,17 @@ window.onerror = function(msg, url, line, col, error) {
 
         <button class="debug-toggle" onclick="toggleDebug()">Show JSON Payload</button>
         <textarea id="jsonOutput" readonly></textarea>
+
+        <!-- 📂 TIMELINE-READER & DIREKT-ÜBERNAHME -->
+        <div style="margin-top:10px; padding:10px; border-radius:8px; border:1px solid rgba(255,255,255,0.12); background:rgba(255,255,255,0.03);">
+            <div style="font-size:11px; font-weight:700; color:#e2f8ff; margin-bottom:6px;">📂 Timeline-Reader (JSON → Director-Pult / Direkt-Apply)</div>
+            <textarea id="timelineReaderInput" rows="4" placeholder="Hier *_batch_timeline.json oder playbook.json einfügen..." style="width:100%; box-sizing:border-box; font-family:monospace; font-size:10px; background:rgba(0,0,0,0.35); color:#d8e2ef; border:1px solid rgba(255,255,255,0.14); border-radius:6px; padding:6px; resize:vertical;"></textarea>
+            <div style="display:flex; gap:6px; margin-top:6px;">
+                <button id="timelineHydrateBtn" type="button" onclick="loadFromTimelineReader()" style="flex:1; padding:7px 8px; border-radius:6px; border:1px solid rgba(0,229,255,0.40); background:rgba(0,229,255,0.12); color:#e2f8ff; font-weight:700; font-size:11px; cursor:pointer;">📥 In Director-Pult laden</button>
+                <button id="timelineApplyDirectBtn" type="button" onclick="applyEditedTimelineDirect()" style="flex:1; padding:7px 8px; border-radius:6px; border:1px solid rgba(255,193,7,0.45); background:rgba(255,193,7,0.14); color:#fff3cd; font-weight:700; font-size:11px; cursor:pointer;">⚡ Geänderte Timeline direkt übernehmen &amp; ersetzen</button>
+            </div>
+            <div id="timelineReaderStatus" style="margin-top:6px; font-size:10px; color:var(--text-dim);"></div>
+        </div>
     </div>
 
     <!-- MAIN CONTENT -->
@@ -6312,6 +6327,7 @@ function drawMarker(rawX, rawY) {
             payload.ambient_volume = ambientVol;
             payload.sfx_volume = sfxVol;
             payload.silent_preview = silentPreview;
+            payload.overwrite_existing = Boolean(opts && opts.overwriteExisting);
             payload.commentary_enabled = effectiveCommentaryEnabled;
             payload.commentary_volume = commentaryVol;
             payload.commentary_note = document.getElementById('f_commentary_note')?.value || '';
@@ -12763,7 +12779,9 @@ function drawMarker(rawX, rawY) {
 
         function updateJsonPreview() {
             const el = document.getElementById('jsonOutput');
-            if (el) el.value = JSON.stringify(buildPayload(), null, 2);
+            const pb = buildPayload();
+            if (el) el.value = JSON.stringify(pb, null, 2);
+            if (typeof scheduleDirectorStateSave === 'function') scheduleDirectorStateSave(pb);
         }
 
         function updateZoomPreview() {
@@ -12859,7 +12877,9 @@ function drawMarker(rawX, rawY) {
             updateStatus('running', opts && opts.silentPreview ? '🔇 Submitting silent preview (0 Credits)...' : '🚀 Submitting to engine...');
             
             try {
-                const res  = await fetch('/api/v1/playbook', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(buildPayload(opts)) });
+                const payloadToSend = buildPayload(opts);
+                if (typeof saveDirectorStateToStorage === 'function') saveDirectorStateToStorage(payloadToSend);
+                const res  = await fetch('/api/v1/playbook', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payloadToSend) });
                 const data = await res.json();
                 if (res.ok && data.status === 'processing') {
                     const firstJobId = data.job_id || (data.job_ids && data.job_ids[0]); connectWebSocket(firstJobId);
@@ -13834,6 +13854,185 @@ async function refreshActionLibraryAudit() {
             stage.appendChild(el);
         });
     }
+
+    // =========================================================================
+    // 📂 TIMELINE-READER HYDRATION, LOCALSTORAGE AUTO-RESTORE & DIRECT APPLY
+    // =========================================================================
+    const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';
+    let _directorSaveTimer = null;
+
+    function saveDirectorStateToStorage(payloadObj) {
+        try {
+            if (typeof localStorage === 'undefined') return;
+            const pb = payloadObj || (typeof buildPayload === 'function' ? buildPayload() : null);
+            if (!pb || !pb.playbook_type) return;
+            localStorage.setItem(DIRECTOR_STORAGE_KEY, JSON.stringify({ saved_at: Date.now(), playbook: pb }));
+        } catch (e) { /* ignore quota/private-mode errors */ }
+    }
+
+    function scheduleDirectorStateSave(payloadObj) {
+        if (_directorSaveTimer) clearTimeout(_directorSaveTimer);
+        _directorSaveTimer = setTimeout(() => saveDirectorStateToStorage(payloadObj), 350);
+    }
+
+    function hydrateDirectorFromPlaybook(rawData) {
+        if (!rawData || typeof rawData !== 'object') {
+            return { ok: false, error: 'Kein gültiges JSON-Objekt übergeben.' };
+        }
+        const pb = (rawData.playbook && typeof rawData.playbook === 'object')
+            ? rawData.playbook
+            : (rawData.playbook_type ? rawData : null);
+        if (!pb) {
+            return { ok: false, error: 'Kein gültiges Playbook-Objekt (weder data.playbook noch data.playbook_type) gefunden.' };
+        }
+
+        const setVal = (id, val) => {
+            const el = document.getElementById(id);
+            if (el && val !== undefined && val !== null && val !== '') el.value = String(val);
+        };
+
+        if (pb.home_team) setVal('global_home_team', pb.home_team);
+        if (pb.away_team) setVal('global_away_team', pb.away_team);
+        if (pb.home_kit) setVal('f_home_kit', pb.home_kit);
+        if (pb.away_kit) setVal('f_away_kit', pb.away_kit);
+        if (pb.playbook_type) setVal('playbookType', pb.playbook_type);
+        if (pb.view || pb.view_id) setVal('c_view', pb.view || pb.view_id);
+        if (pb.aspect_ratio) setVal('c_aspect', pb.aspect_ratio);
+        if (pb.defense_behavior_model) {
+            const defEl = document.getElementById('f_defense_behavior_model');
+            if (defEl) {
+                defEl.value = String(pb.defense_behavior_model);
+                defEl.dataset.userEdited = '1';
+            }
+        }
+        if (pb.defense_line_offset_m !== undefined && pb.defense_line_offset_m !== null) {
+            setVal('f_defense_line_offset_m', pb.defense_line_offset_m);
+        }
+
+        const mc = pb.match_context || {};
+        setVal('f_commentary_note', pb.commentary_note || mc.commentary_note || '');
+        setVal('f_commentary_energy', pb.commentary_energy || mc.commentary_energy || 'auto');
+        if (mc.time_str) setVal('mc_time', mc.time_str);
+        if (mc.home_score !== undefined) setVal('mc_home_score', mc.home_score);
+        if (mc.away_score !== undefined) setVal('mc_away_score', mc.away_score);
+
+        const celEl = document.getElementById('f_celebration_closeup');
+        if (celEl && pb.celebration_closeup !== undefined) celEl.checked = Boolean(pb.celebration_closeup);
+
+        if (pb.ball_spawn && typeof pb.ball_spawn === 'object' && typeof ballSpawn !== 'undefined') {
+            ballSpawn = JSON.parse(JSON.stringify(pb.ball_spawn));
+        }
+        if (pb.player_tracks && typeof pb.player_tracks === 'object' && Object.keys(pb.player_tracks).length > 0 && typeof playerTracks !== 'undefined') {
+            playerTracks = JSON.parse(JSON.stringify(pb.player_tracks));
+            const keys = Object.keys(playerTracks);
+            if (typeof activePlayerTrackId !== 'undefined' && keys.length > 0) {
+                activePlayerTrackId = keys[0];
+            }
+        }
+
+        if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
+        if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+        if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+
+        const trackCount = pb.player_tracks ? Object.keys(pb.player_tracks).length : 0;
+        const stepCount = Array.isArray(pb.steps) ? pb.steps.length : (typeof sequencerSteps !== 'undefined' ? sequencerSteps.length : 0);
+        return {
+            ok: true,
+            home_team: pb.home_team || '',
+            away_team: pb.away_team || '',
+            trackCount,
+            stepCount,
+            playbook: pb,
+        };
+    }
+
+    function loadFromTimelineReader() {
+        const inputEl = document.getElementById('timelineReaderInput');
+        const statusEl = document.getElementById('timelineReaderStatus');
+        const raw = (inputEl && inputEl.value || '').trim();
+        if (!raw) {
+            if (statusEl) statusEl.textContent = '❌ Bitte zuerst eine *_batch_timeline.json oder playbook.json einfügen.';
+            return;
+        }
+        try {
+            const parsed = JSON.parse(raw);
+            const res = hydrateDirectorFromPlaybook(parsed);
+            if (!res.ok) {
+                if (statusEl) statusEl.textContent = '❌ ' + res.error;
+                return;
+            }
+            if (statusEl) {
+                statusEl.textContent = '✅ Szene geladen: ' + (res.home_team || '?') + ' vs. ' + (res.away_team || '?') + ' (' + res.trackCount + ' Tracks, ' + res.stepCount + ' Steps)';
+            }
+            saveDirectorStateToStorage(res.playbook);
+        } catch (err) {
+            if (statusEl) statusEl.textContent = '❌ Ungültiges JSON: ' + err.message;
+        }
+    }
+
+    async function applyEditedTimelineDirect() {
+        const inputEl = document.getElementById('timelineReaderInput');
+        const statusEl = document.getElementById('timelineReaderStatus');
+        const raw = (inputEl && inputEl.value || '').trim();
+        if (!raw) {
+            if (statusEl) statusEl.textContent = '❌ Bitte zuerst eine bearbeitete timeline.json einfügen.';
+            return;
+        }
+        try {
+            const parsed = JSON.parse(raw);
+            if (!Array.isArray(parsed.entities) || !Array.isArray(parsed.props) || !parsed.render) {
+                if (statusEl) statusEl.textContent = '❌ Für Direkt-Apply wird eine vollständige timeline.json (entities, props, render) benötigt.';
+                return;
+            }
+            if (statusEl) statusEl.textContent = '⚡ Übernehme geänderte Timeline...';
+            const resp = await fetch('/api/v1/timeline/apply', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ timeline: parsed, overwrite_existing: true, render_now: true }),
+            });
+            const data = await resp.json();
+            if (!resp.ok) {
+                if (statusEl) statusEl.textContent = '❌ ' + (data.detail || 'Apply fehlgeschlagen');
+                return;
+            }
+            if (statusEl) statusEl.textContent = '✅ Timeline übernommen & Render gestartet: ' + (data.out_name || '');
+            if (data.job_id && typeof connectWebSocket === 'function') connectWebSocket(data.job_id);
+        } catch (err) {
+            if (statusEl) statusEl.textContent = '❌ Fehler: ' + err.message;
+        }
+    }
+
+    function restoreDirectorStateFromStorage() {
+        try {
+            if (typeof localStorage === 'undefined') return false;
+            const raw = localStorage.getItem(DIRECTOR_STORAGE_KEY);
+            if (!raw) return false;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.playbook) return false;
+            const res = hydrateDirectorFromPlaybook(parsed.playbook);
+            if (res.ok) {
+                const statusEl = document.getElementById('timelineReaderStatus');
+                if (statusEl) statusEl.textContent = '♻️ Letzter Arbeitsstand wiederhergestellt (' + (res.home_team || '?') + ' vs. ' + (res.away_team || '?') + ').';
+            }
+            return Boolean(res.ok);
+        } catch (e) {
+            return false;
+        }
+    }
+
+    function resetDirectorState() {
+        try {
+            if (typeof localStorage !== 'undefined') localStorage.removeItem(DIRECTOR_STORAGE_KEY);
+        } catch (e) {}
+        if (typeof window !== 'undefined' && window.location && typeof window.location.reload === 'function') {
+            window.location.reload();
+        }
+    }
+
+    window.addEventListener('load', () => {
+        setTimeout(() => { restoreDirectorStateFromStorage(); }, 450);
+    });
     </script>
 </body>
 </html>

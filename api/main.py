@@ -1423,6 +1423,84 @@ async def run_deadball_3act_pipeline(
         JOB_STORE[job_id] = {"status": "error", "detail": f"3-Akt-Replay-Fehler: {str(e)}"}
 
 
+def resolve_output_stem(base_out_name: str, target_dir: Path, overwrite_existing: bool = False) -> str:
+    """Resolve output filename stem without creating _2/_3 duplicates when overwrite_existing=True."""
+    import re as _re
+    stem = str(base_out_name or "output").strip()
+    if overwrite_existing:
+        stem = _re.sub(r"_\d+$", "", stem) or stem
+        return stem
+    candidate = stem
+    idx = 2
+    while (target_dir / f"{candidate}.mp4").exists():
+        candidate = f"{stem}_{idx}"
+        idx += 1
+    return candidate
+
+
+def atomic_replace_file(tmp_path: Path, final_path: Path) -> Path:
+    """Atomically replace final_path with tmp_path (never leaves a truncated file on abort)."""
+    final_path.parent.mkdir(parents=True, exist_ok=True)
+    os.replace(str(tmp_path), str(final_path))
+    return final_path
+
+
+from pydantic import BaseModel as _PydanticBaseModel
+
+
+class TimelineApplyRequest(_PydanticBaseModel):
+    timeline: dict
+    out_name: Optional[str] = None
+    overwrite_existing: bool = True
+    render_now: bool = False
+    face_mode: Optional[str] = None
+
+
+@app.post("/api/v1/timeline/apply")
+async def apply_edited_timeline(req: TimelineApplyRequest, bg_tasks: BackgroundTasks):
+    """Validate and atomically replace a timeline.json directly (optionally re-rendering it)."""
+    tl = req.timeline
+    if not isinstance(tl, dict):
+        raise HTTPException(status_code=400, detail="Timeline payload must be a JSON object.")
+    if not isinstance(tl.get("entities"), list) or not isinstance(tl.get("props"), list) or not isinstance(tl.get("render"), dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Ungültige timeline.json: 'entities' (list), 'props' (list) und 'render' (dict) sind erforderlich.",
+        )
+
+    eff_face_mode = get_default_face_mode(req.face_mode or tl.get("render", {}).get("face_mode"))
+    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
+    jobs_root = Path(paths_cfg["jobs_root"])
+    tl_dir = jobs_root / "timeline" / "generated"
+    tl_dir.mkdir(parents=True, exist_ok=True)
+
+    raw_out = req.out_name or tl.get("render", {}).get("out_name") or tl.get("out_name") or "edited_timeline"
+    stem = resolve_output_stem(str(raw_out), OUTPUT_DIR, overwrite_existing=bool(req.overwrite_existing))
+    tl["out_name"] = stem
+    tl["render"]["out_name"] = stem
+
+    final_tl_path = tl_dir / f"{stem}_timeline.json"
+    tmp_tl_path = tl_dir / f".{stem}_timeline.{time.time_ns()}.tmp"
+    with tmp_tl_path.open("w", encoding="utf-8") as fh:
+        json.dump(tl, fh, indent=2, ensure_ascii=False)
+    atomic_replace_file(tmp_tl_path, final_tl_path)
+
+    job_id = None
+    if req.render_now:
+        job_id = f"api_job_{time.time_ns()}_timeline_apply"
+        JOB_STORE[job_id] = {"status": "processing", "step": "Geänderte Timeline wird gerendert..."}
+        bg_tasks.add_task(run_build_pipeline, tl, job_id, None, "custom", eff_face_mode)
+
+    return {
+        "status": "processing" if req.render_now else "applied",
+        "job_id": job_id,
+        "out_name": stem,
+        "timeline_path": str(final_tl_path),
+        "overwrite_existing": bool(req.overwrite_existing),
+        "render_queued": bool(req.render_now),
+    }
+
+
 @app.post("/api/v1/playbook")
 async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTasks):
     eff_face_mode = get_default_face_mode(playbook_data.get("face_mode"))
@@ -1447,6 +1525,10 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
         if base_out_name.endswith(_sfx):
             base_out_name = base_out_name[:-len(_sfx)]
             break
+    overwrite_existing = bool(playbook_data.get("overwrite_existing", False))
+    if overwrite_existing:
+        base_out_name = resolve_output_stem(base_out_name, OUTPUT_DIR, overwrite_existing=True)
+        playbook_data["out_name"] = base_out_name
 
     # WP E2: 3-Akt Deadball Broadcast Cut (Front Live -> Club-Wipe Close-Up Jubel -> Goal-Review 0.7x Slow-Mo Replay)
     if "front_to_closeup_to_goal_replay" in views or views == ["front_to_closeup_to_goal_replay"]:
