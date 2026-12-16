@@ -137,3 +137,76 @@ def test_defense_behavior_no_clones_with_tracks_and_tackle_opponents():
     for ent in chain_ents:
         aids = {a["action_id"] for a in ent.get("actions", [])}
         assert not (aids & {"tackle", "slide_tackle", "clean_tackle"})
+
+
+def test_front_view_defense_chain_visible_and_drops_back_for_both_goal_sides():
+    """Verify front_view + goal_side='away' AND 'home' never clamp to y=1300,
+    keep >=2 defenders inside the 9:16 camera window, and drop back (|dy| > 5px)."""
+    for goal_side in ("home", "away"):
+        for model in ("compact_back4", "low_block", "high_press_recovery"):
+            pb = {
+                "playbook_type": "open_play",
+                "view": "front_view",
+                "goal_side": goal_side,
+                "is_away_goal": (goal_side == "away"),
+                "aspect_ratio": "9:16",
+                "home_team": "mainz_05",
+                "away_team": "sc_freiburg",
+                "attacking_team": "mainz_05",
+                "defending_team": "sc_freiburg",
+                "home_kit": "home",
+                "away_kit": "away",
+                "home_gk_kit": "gk_home",
+                "away_gk_kit": "gk_home",
+                "gk_kit": "gk_home",
+                "ambient_crowd": "full",
+                "defense_behavior_model": model,
+                "defense_line_offset_m": 0.0,
+                "ball_spawn": {"actor_id": "eggestein"},
+                "cast": {"striker": "koenigsdoerffer", "gk": "atubolu", "defender": "eggestein"},
+                "player_tracks": {
+                    "p1": {
+                        "player_id": "posch",
+                        "team_role": "attack",
+                        "spawn_pos": {"x": 522.0, "y": 1116.0},
+                        "actions": [
+                            {"action_type": "tackle", "tackle_style": "stand", "secondary_actor": "eggestein", "target_pos": {"x": 555.0, "y": 1073.0}},
+                            {"action_type": "pass", "target_actor": "p2", "target_pos": {"x": 1120.0, "y": 820.0}},
+                        ],
+                    },
+                    "p2": {
+                        "player_id": "koenigsdoerffer",
+                        "team_role": "attack",
+                        "spawn_pos": {"x": 1080.0, "y": 850.0},
+                        "actions": [
+                            {"action_type": "finish", "target_pos": {"x": 1280.0, "y": 710.0}, "outcome": "goal"},
+                        ],
+                    },
+                },
+                "steps": [],
+            }
+            tl = generate_timeline_from_playbook(pb)
+            chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain")]
+            assert len(chain_ents) >= 4
+            cam_track = tl.get("camera_track") or []
+            mid_cam_x = float(cam_track[len(cam_track) // 2]["x"]) if cam_track else 1280.0
+            in_cam_count = 0
+            dropped_count = 0
+            for d in chain_ents:
+                sx0, sy0 = float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"])
+                assert sy0 < 1150.0, f"goal_side={goal_side} model={model} {d['player_id']} clamped low: y={sy0}"
+                if model == "compact_back4":
+                    assert 735.0 <= sy0 <= 960.0, f"compact_back4 ({goal_side}) {d['player_id']} y={sy0} out of [735,960]"
+                ex, ey = sx0, sy0
+                for a in d.get("actions", []):
+                    r = a.get("routes") or []
+                    if r:
+                        ex += float(r[-1].get("x", 0.0))
+                        ey += float(r[-1].get("y", 0.0))
+                assert ey < 1150.0
+                if abs(sx0 - mid_cam_x) <= 420.0 or abs(ex - mid_cam_x) <= 420.0:
+                    in_cam_count += 1
+                if (sy0 - ey) > 5.0:
+                    dropped_count += 1
+            assert in_cam_count >= 2, f"Expected >=2 defenders in 9:16 camera window ({goal_side}/{model}), got {in_cam_count}"
+            assert dropped_count >= 2, f"Expected >=2 defenders dropping toward goal (|dy|>5px) in ({goal_side}/{model}), got {dropped_count}"

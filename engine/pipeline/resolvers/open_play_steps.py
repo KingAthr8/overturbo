@@ -1986,7 +1986,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                     view=rec_view,
                     loop=True
                 )
-            elif style in ("through_ball", "square_pass", "cutback"):
+            elif style in ("through_ball", "square_pass", "cutback") and speed_from_free >= 145.0:
                 # Schnittstellenpass / Querpass / Cutback: Receiver sprintet im vollen Lauf (fast_run) ohne Standpause
                 state.schedule_actor_action(
                     actor=receiver,
@@ -5568,11 +5568,12 @@ def execute_play_sequence(
                             "x": float(_bk["x"]),
                             "y": float(_bk["y"]),
                         })
+        _eff_db_goal_x = -52.5 if ctx.is_front else (52.5 if is_away_goal else -52.5)
         _shot_corridor_w = None
         if shooter and shooter in state.entity_spawns:
             _sh_sx, _sh_sy = state.entity_spawns[shooter]
             _sh_lx, _sh_ly = pitch.screen_to_logical(float(_sh_sx), float(_sh_sy))
-            _shot_corridor_w = ((float(_sh_lx), float(_sh_ly)), (52.5 if is_away_goal else -52.5, 0.0))
+            _shot_corridor_w = ((float(_sh_lx), float(_sh_ly)), (_eff_db_goal_x, 0.0))
         _def_chain_entities = build_defense_behavior_entities(
             model=str(_def_model),
             line_offset_m=_def_offset_m,
@@ -5583,7 +5584,7 @@ def execute_play_sequence(
             defending_kit=_db_kit,
             used_player_ids=_used_pids,
             candidate_pool=_def_pool,
-            goal_x=(52.5 if is_away_goal else -52.5),
+            goal_x=_eff_db_goal_x,
             is_front=ctx.is_front,
             view_id=view_id_str,
             shot_corridor_world=_shot_corridor_w,

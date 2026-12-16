@@ -101,8 +101,18 @@ def build_defense_behavior_entities(
 
     offset_m = clamp_defense_line_offset(line_offset_m)
     dur = max(1.0, float(duration_sec or 4.0))
-    # Direction pointing AWAY from own goal into the pitch (+1 when goal_x == -52.5, -1 when +52.5)
-    outward_sign = 1.0 if goal_x < 0 else -1.0
+    # In front_view, the defended goal is ALWAYS at the top of the frame (y ~ 706px -> lx ~ -52.5m),
+    # regardless of whether goal_side is "home" or "away".
+    if is_front:
+        try:
+            g_lx, _ = pitch.screen_to_logical(1280.0, 706.0)
+            effective_goal_x = float(g_lx)
+        except Exception:
+            effective_goal_x = -52.5
+    else:
+        effective_goal_x = float(goal_x)
+    # Direction pointing AWAY from own goal into the pitch (+1 when goal_x < 0, -1 when > 0)
+    outward_sign = 1.0 if effective_goal_x < 0 else -1.0
 
     # Strict ownership: never clone or overwrite any player already used in tracks/cast/tackles
     blocked = {str(p).strip().lower() for p in used_player_ids if p}
@@ -120,38 +130,39 @@ def build_defense_behavior_entities(
     be_lx, be_ly = _sample_ball_logical(ball_keyframes, pitch, dur)
 
     if is_front:
-        # Front-view perspective homography maps y=706px..1300px to ~0m..18.5m from goal.
-        # Calibrate depth bands inside the visible grass so defenders never project off-screen.
+        # Front-view perspective homography maps y=706px..1140px to ~0m..16.5m from goal.
+        # Keep all 3 models cleanly between the attackers and the top goal (y=706px) with compact
+        # box-centered spacing so 2-3 defenders stay visible inside the dynamic 9:16 camera window.
         try:
-            vis_bot_lx, _ = pitch.screen_to_logical(1280.0, 1260.0)
-            max_vis_depth = max(13.0, min(19.5, abs(float(vis_bot_lx) - goal_x)))
+            vis_bot_lx, _ = pitch.screen_to_logical(1280.0, 1100.0)
+            max_vis_depth = max(12.0, min(17.5, abs(float(vis_bot_lx) - effective_goal_x)))
         except Exception:
-            max_vis_depth = 17.5
+            max_vis_depth = 15.5
         if norm_model == "compact_back4":
-            base_depth = max(9.5, min(max_vis_depth - 1.5, 13.0 + offset_m * 0.6))
-            lateral_slots = [-9.0, -3.0, 3.0, 9.0]
-            shift_factor = 0.28
-            shift_clamp = 5.0
-            step_out_m = 1.8
-            neighbor_tuck_m = -0.6
+            base_depth = max(8.5, min(max_vis_depth - 2.0, 11.5 + offset_m * 0.5))
+            lateral_slots = [-6.8, -2.3, 2.3, 6.8]
+            shift_factor = 0.25
+            shift_clamp = 4.2
+            step_out_m = 1.6
+            neighbor_tuck_m = -0.5
             far_av_inward = 0.85
             move_action = "jockey_defend"
         elif norm_model == "low_block":
-            base_depth = max(7.5, min(max_vis_depth - 3.5, 9.5 + offset_m * 0.5))
-            lateral_slots = [-7.2, -2.4, 2.4, 7.2, 0.0]
-            shift_factor = 0.18
-            shift_clamp = 3.5
-            step_out_m = 0.8
-            neighbor_tuck_m = -0.3
+            base_depth = max(5.5, min(max_vis_depth - 4.0, 7.2 + offset_m * 0.4))
+            lateral_slots = [-5.5, -1.8, 1.8, 5.5, 0.0]
+            shift_factor = 0.16
+            shift_clamp = 2.8
+            step_out_m = 0.7
+            neighbor_tuck_m = -0.25
             far_av_inward = 0.92
             move_action = "jockey_defend"
         else:  # high_press_recovery
-            base_depth = max(12.5, min(max_vis_depth - 0.4, 16.0 + offset_m * 0.6))
-            lateral_slots = [-8.5, -2.8, 2.8, 8.5]
+            base_depth = max(11.5, min(max_vis_depth - 0.5, 14.5 + offset_m * 0.5))
+            lateral_slots = [-7.0, -2.4, 2.4, 7.0]
             shift_factor = 0.22
-            shift_clamp = 4.5
-            step_out_m = 0.9
-            neighbor_tuck_m = -0.4
+            shift_clamp = 4.0
+            step_out_m = 0.8
+            neighbor_tuck_m = -0.35
             far_av_inward = 0.90
             move_action = "fast_run"
     elif norm_model == "compact_back4":
@@ -192,11 +203,17 @@ def build_defense_behavior_entities(
         for si in range(steps + 1):
             tq = min(dur, si / 5.0)
             blx, _ = _sample_ball_logical(ball_keyframes, pitch, tq)
-            if abs(blx - goal_x) < base_depth - 1.0:
+            if abs(blx - effective_goal_x) < base_depth - 1.0:
                 t_breach = round(tq, 3)
                 break
 
-    def _slot_world(slot_idx: int, ball_lx: float, ball_ly: float, recovery: bool = False) -> tuple[float, float]:
+    def _slot_world(
+        slot_idx: int,
+        ball_lx: float,
+        ball_ly: float,
+        recovery: bool = False,
+        is_end_phase: bool = False,
+    ) -> tuple[float, float]:
         is_dm = (norm_model == "low_block" and slot_idx == 4)
         base_y = lateral_slots[slot_idx]
         shift_y = max(-shift_clamp, min(shift_clamp, ball_ly * shift_factor))
@@ -204,8 +221,8 @@ def build_defense_behavior_entities(
 
         # Determine ball-nearest defender in the 4-man line for Abwehrsichel
         line_count = 4 if norm_model == "low_block" else n_slots
-        ball_dist_to_goal = abs(ball_lx - goal_x)
-        depth = base_depth + (4.5 if is_dm else 0.0)
+        ball_dist_to_goal = abs(ball_lx - effective_goal_x)
+        depth = base_depth + (3.2 if (is_dm and is_front) else (4.5 if is_dm else 0.0))
 
         if not is_dm and line_count > 0:
             line_ys = [lateral_slots[i] + shift_y for i in range(min(line_count, n_slots))]
@@ -218,16 +235,23 @@ def build_defense_behavior_entities(
                 # Far-side fullback tucks inward
                 ly = base_y * far_av_inward + shift_y
 
-        # Controlled drop-off when ball enters final third
-        if norm_model == "compact_back4" and ball_dist_to_goal < base_depth + 4.0:
-            drop = min(4.5, (base_depth + 4.0 - ball_dist_to_goal) * 0.45)
-            depth = max(11.0, depth - drop)
+        # Real depth drop-off toward goal during the attack phase (prevents flat dy=0 lateral slide)
+        if norm_model == "compact_back4":
+            if is_end_phase:
+                min_drop = 2.6 if is_front else 3.0
+                ball_drop = max(min_drop, min(4.5, (base_depth + 4.0 - ball_dist_to_goal) * 0.45))
+                depth = max(5.2 if is_front else 11.0, depth - ball_drop)
+            elif ball_dist_to_goal < base_depth + 4.0:
+                drop = min(3.5, (base_depth + 4.0 - ball_dist_to_goal) * 0.30)
+                depth = max(6.5 if is_front else 11.0, depth - drop)
+        elif norm_model == "low_block" and is_end_phase:
+            depth = max(4.5 if is_front else 9.0, depth - (1.8 if is_front else 2.0))
         elif norm_model == "high_press_recovery" and recovery:
             # Sprint back toward goal, staying behind ball/shooter without overtaking/tackling
-            target_depth = max(10.0, min(depth - 4.0, ball_dist_to_goal + 3.5))
+            target_depth = max(6.0 if is_front else 10.0, min(depth - 4.0, ball_dist_to_goal + 3.5))
             depth = target_depth
 
-        lx = goal_x + outward_sign * depth
+        lx = effective_goal_x + outward_sign * depth
         ly = max(-31.0, min(31.0, ly))
         return round(lx, 2), round(ly, 2)
 
@@ -247,7 +271,7 @@ def build_defense_behavior_entities(
             return round(float(sx_val), 2), round(float(sy_val), 2)
         return (
             round(max(140.0, min(2420.0, float(sx_val))), 2),
-            round(max(730.0, min(1300.0, float(sy_val))), 2),
+            round(max(730.0, min(1140.0, float(sy_val))), 2),
         )
 
     for idx, pid in enumerate(chosen_players):
@@ -282,7 +306,7 @@ def build_defense_behavior_entities(
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": sprint_dur, "x": dx_scr, "y": dy_scr}],
             })
         else:
-            lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False)
+            lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False, is_end_phase=True)
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
             move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
