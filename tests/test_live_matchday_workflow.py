@@ -1,7 +1,13 @@
 import asyncio
 import json
+import os
+import re
+import shutil
+import subprocess
 import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -1615,6 +1621,209 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     bound_ball_segment = bound_timeline["props"][0]["mode_timeline"][0]
     assert bound_ball_segment["anim"]["pos"][0]["x"] == 1200
     assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
+
+
+def _run_director_javascript(script):
+    node = shutil.which("node") or shutil.which("nodejs")
+    env = os.environ.copy()
+    if not node and sys.platform == "win32" and env.get("LOCALAPPDATA"):
+        electron = Path(env["LOCALAPPDATA"]) / "Programs" / "Microsoft VS Code" / "Code.exe"
+        if electron.is_file():
+            node = str(electron)
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+    if not node:
+        pytest.skip("Node.js is required to exercise the Director JavaScript")
+
+    result = subprocess.run(
+        [node, "-", str(ROOT / "api" / "index.html"), str(ROOT / "api" / "static" / "sportmonks_prefill.js")],
+        input=script, capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+def test_director_default_render_payload_and_inbox_commentary():
+    html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    checkbox = re.search(r'<input\b[^>]*\bid="f_commentary_enabled"[^>]*>', html)
+    assert checkbox is not None
+    assert re.search(r"\bchecked\b", checkbox.group()) is not None
+
+    script = r"""
+const fs = require('fs');
+const vm = require('vm');
+const assert = require('assert');
+const html = fs.readFileSync(process.argv[2], 'utf8');
+const prefill = fs.readFileSync(process.argv[3], 'utf8');
+function section(start, end) {
+    const from = html.indexOf(start), to = html.indexOf(end, from);
+    assert(from >= 0 && to > from);
+    return html.slice(from, to);
+}
+const checked = /\bchecked\b/.test(html.match(/<input\b[^>]*\bid="f_commentary_enabled"[^>]*>/)[0]);
+const elements = {
+    playbookType: {value: 'open_play'},
+    f_commentary_enabled: {checked},
+    f_silent_preview: {checked: false},
+    f_commentary_note: {value: ''},
+    f_commentary_energy: {value: 'auto', options: ['auto', 'hype', 'calm'].map(value => ({value}))},
+    renderBtn: {},
+    videoPlayer: {style: {}, pause() {}},
+    loadingOverlay: {style: {}},
+    setupOverlay: {style: {}},
+};
+const document = {
+    readyState: 'loading',
+    getElementById: id => elements[id] || null,
+    querySelectorAll: () => [],
+    addEventListener() {},
+};
+let sent;
+const context = {
+    document, console, window: {},
+    getSelectedViewAndSide: () => ({view_id: 'front_view', goal_side: 'away'}),
+    getActiveFaceMode: () => 'auto',
+    getAttackingAndDefendingClubIds: () => ({atkId: 'home', defId: 'away'}),
+    getPlayerValue: () => '',
+    CLUBS: {}, openPlayMode: 'sequencer', playerTracks: {},
+    activePlayerTrackId: null, sequencerSteps: [], activeSequencerAnchor: null,
+    sequencerPreflightWarnings: [], ballSpawn: null,
+    renderForm: () => { elements.f_commentary_enabled.checked = checked; },
+    updateStatus() {},
+    fetch: async (url, options) => {
+        assert.strictEqual(url, '/api/v1/playbook');
+        sent = JSON.parse(options.body);
+        return {ok: false, json: async () => ({detail: 'test'})};
+    },
+};
+vm.createContext(context);
+vm.runInContext(prefill, context);
+vm.runInContext(section('        function buildPayload()', '        function openFinesseAnchorTool()'), context);
+vm.runInContext(section('        async function startRender()', '        async function sendToColab()'), context);
+(async () => {
+    await context.startRender();
+    assert.strictEqual(sent.commentary_enabled, true);
+    assert.strictEqual(sent.audio.commentary_enabled, true);
+    assert.strictEqual(sent.commentary_energy, 'auto');
+    context.window.SportmonksPrefill.hydrateExternalGoal({
+        playbook: {playbook_type: 'open_play', commentary_enabled: false,
+                   commentary_note: 'Inbox', commentary_energy: 'hype'},
+    });
+    elements.f_commentary_note.value = 'Director';
+    elements.f_commentary_energy.value = 'calm';
+    await context.startRender();
+    assert.strictEqual(sent.commentary_enabled, true);
+    assert.strictEqual(sent.audio.commentary_enabled, true);
+    assert.strictEqual(sent.commentary_note, 'Director');
+    assert.strictEqual(sent.commentary_energy, 'calm');
+    assert.strictEqual(sent.match_context.commentary_note, 'Director');
+    assert.strictEqual(sent.match_context.commentary_energy, 'calm');
+    elements.f_silent_preview.checked = true;
+    assert.strictEqual(context.buildPayload().commentary_enabled, false);
+    elements.f_silent_preview.checked = false;
+    elements.f_commentary_enabled.checked = false;
+    assert.strictEqual(context.buildPayload().commentary_enabled, false);
+})().catch(error => { console.error(error); process.exitCode = 1; });
+"""
+    _run_director_javascript(script)
+
+
+def test_director_reel_warnings_and_canvas_boundaries():
+    script = r"""
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const html = fs.readFileSync(process.argv[2], 'utf8');
+function section(start, end) {
+    const from = html.indexOf(start), to = html.indexOf(end, from);
+    assert(from >= 0 && to > from);
+    return html.slice(from, to);
+}
+const warnings = {
+    items: [],
+    set innerHTML(value) { this.items = []; },
+    appendChild(item) { this.items.push(item.textContent); },
+};
+const canvas = {dataset: {}, addEventListener() {}};
+const document = {
+    getElementById: id => ({setupCanvas: canvas, op_preflight_warnings: warnings}[id] || null),
+    createElement: () => ({style: {}}),
+};
+let view = 'front_view';
+const context = {
+    document, window: {},
+    getSelectedViewAndSide: () => ({view_id: view}),
+    resolveBallSpawnActorPoint: id => context.playerTracks[id]?.spawn_pos,
+    formatPlayerLabel: id => id,
+    drawArrowHead() {},
+    activePlayerTrackId: 'a', activeSequencerAnchor: null,
+    ballSpawn: {actor_id: 'b'},
+    sequencerPreflightWarnings: ['Bestehend'],
+    playerTracks: {
+        a: {spawn_pos: {x: 875, y: 900}, actions: [{action_type: 'tackle', target_pos: {x: 1686, y: 900}}]},
+        b: {spawn_pos: {x: 874, y: 900}, actions: []},
+        c: {spawn_pos: {x: 1685, y: 900}, actions: []},
+    },
+};
+vm.createContext(context);
+vm.runInContext(section('        function imgToCanvas(', '        function drawAnchorDots()'), context);
+vm.runInContext(section('        function getReelOffscreenMarkers()', '        function renderPlayerTracksUI()'), context);
+vm.runInContext(section('        function bindBallSpawnDrag(', '        function getOpenPlaySteps()'), context);
+const calls = [];
+const ctx = new Proxy({}, {
+    get: (obj, key) => obj[key] || ((...args) => { if (['strokeRect', 'arc', 'fillText'].includes(key)) calls.push([key, ...args]); }),
+    set: (obj, key, value) => (obj[key] = value, true),
+});
+const mapping = {drawWidth: 2560, drawHeight: 1440, offsetX: 0, offsetY: 0};
+context.drawSequencerRoute(ctx, mapping);
+assert.deepStrictEqual(calls.find(c => c[0] === 'strokeRect'), ['strokeRect', 875, 0, 810, 1440]);
+assert.strictEqual(calls.filter(c => c[0] === 'arc' && c[3] === 19).length, 3);
+assert.strictEqual(calls.filter(c => c[0] === 'fillText' && c[1] === 'Außerhalb 9:16').length, 3);
+assert(calls.some(c => c[0] === 'fillText' && c[1] === '9:16 REEL'));
+assert.strictEqual(warnings.items.length, 4);
+assert(warnings.items.some(text => text.includes('Bestehend')));
+assert(warnings.items.some(text => text.includes('Tackle-Kontakt') && text.includes('Außerhalb 9:16')));
+view = 'side_view';
+calls.length = 0;
+context.drawSequencerRoute(ctx, mapping);
+assert.strictEqual(context.getReelOffscreenMarkers().length, 0);
+assert(!calls.some(c => c[0] === 'strokeRect'));
+assert.deepStrictEqual(warnings.items, ['⚠️ Pre-Flight: Bestehend']);
+"""
+    _run_director_javascript(script)
+
+
+def test_tackle_long_approach_is_not_capped():
+    from math import hypot
+
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    for style in ("stand", "slide"):
+        timeline = generate_timeline_from_playbook({
+            "playbook_type": "open_play",
+            "view": "side_view",
+            "home_team": "werder_bremen",
+            "away_team": "mainz_05",
+            "attacking_team": "werder_bremen",
+            "cast": {"striker": "fullkrug", "defender": "stark", "gk": "bredlow"},
+            "ball_spawn": {"x": 1300, "y": 900},
+            "steps": [{
+                "step_type": "tackle",
+                "actor": "stark",
+                "secondary_actor": "kohr",
+                "tackle_style": style,
+                "start_pos": {"x": 900, "y": 900},
+                "target_pos": {"x": 1300, "y": 900},
+            }],
+        })
+        tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "stark")
+        approach = next(action for action in tackler["actions"] if action["action_id"] == "fast_run")
+        endpoint = approach["routes"][-1]
+        tackle_action = next(action for action in tackler["actions"] if action["action_id"] != "fast_run")
+        contact_route = tackle_action["routes"][1] if style == "slide" else {"x": 0, "y": 0}
+        distance = hypot(endpoint["x"] + contact_route["x"], endpoint["y"] + contact_route["y"])
+        assert distance > 200
+        assert approach["duration_sec"] > 0.45
+        contact = timeline["props"][0]["mode_timeline"][0]["anim"]["pos"][1]["t"]
+        offset = (7 if style == "stand" else 18) / 30
+        assert abs(contact - (approach["duration_sec"] + offset)) < 0.002
+        assert contact == pytest.approx(distance / 250, abs=0.002)
 
 
 def test_front_view_tackle_ball_spawn_stays_midfield_and_ground_pass():

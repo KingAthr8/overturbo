@@ -529,10 +529,6 @@
         if (pb.broadcast_overlay_style) setSelectValue('f_broadcast_overlay_style', pb.broadcast_overlay_style);
         const brandTagEl = document.getElementById('f_creator_brand_tag');
         if (brandTagEl && pb.creator_brand_tag) brandTagEl.value = pb.creator_brand_tag;
-        const comEnabledEl = document.getElementById('f_commentary_enabled');
-        if (comEnabledEl && pb.commentary_enabled !== undefined) {
-            comEnabledEl.checked = Boolean(pb.commentary_enabled);
-        }
         const silentPreviewEl = document.getElementById('f_silent_preview');
         if (silentPreviewEl) silentPreviewEl.checked = false;
         const comVolEl = document.getElementById('f_commentary_vol');
@@ -585,6 +581,16 @@
         };
 
         hydrateCommonTeamsAndContext(pb);
+        const noteEl = document.getElementById('f_commentary_note');
+        if (noteEl) noteEl.value = state.activeMeta.commentary_note;
+        const energyEl = document.getElementById('f_commentary_energy');
+        if (energyEl) {
+            const energy = state.activeMeta.commentary_energy || 'auto';
+            if (!Array.from(energyEl.options).some(option => option.value === energy)) {
+                energyEl.add(new Option(energy, energy));
+            }
+            energyEl.value = energy;
+        }
 
         if (pbType === 'penalty') {
             const penTraj = pb.shot_style === 'panenka' ? 'panenka' : (pb.ball_trajectory || 'power');
@@ -1017,16 +1023,6 @@
         if (meta.match_minute) payload.match_minute = meta.match_minute;
         if (meta.score) payload.score = meta.score;
         if (meta.out_name) payload.out_name = meta.out_name;
-        if (meta.commentary_note !== undefined) {
-            payload.commentary_note = meta.commentary_note;
-            payload.match_context = payload.match_context || {};
-            payload.match_context.commentary_note = meta.commentary_note;
-        }
-        if (meta.commentary_energy) {
-            payload.commentary_energy = meta.commentary_energy;
-            payload.match_context = payload.match_context || {};
-            payload.match_context.commentary_energy = meta.commentary_energy;
-        }
         if (meta.player_display_overrides && Object.keys(meta.player_display_overrides).length > 0) {
             payload.player_display_overrides = deepClone(meta.player_display_overrides);
         }

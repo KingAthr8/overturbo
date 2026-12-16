@@ -1978,12 +1978,26 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                     <div class="form-row" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);align-items:center">
                         <div class="form-group checkbox-group" style="margin-bottom:0">
-                            <input type="checkbox" id="f_commentary_enabled" onchange="updateJsonPreview();">
+                            <input type="checkbox" id="f_commentary_enabled" checked onchange="updateJsonPreview();">
                             <label for="f_commentary_enabled">🎙️ <strong>TV-Kommentar (Voiceover D2)</strong></label>
                         </div>
                         <div class="form-group">
                             <label>Kommentar Lautstärke (<span id="commentary_vol_val">0.85</span>)</label>
                             <input type="range" id="f_commentary_vol" min="0.0" max="1.0" step="0.05" value="0.85" oninput="document.getElementById('commentary_vol_val').textContent=parseFloat(this.value).toFixed(2); updateJsonPreview();">
+                        </div>
+                    </div>
+                    <div class="form-row" style="margin-top:8px">
+                        <div class="form-group">
+                            <label for="f_commentary_note">Kommentar-Anker (Spielgeschehen / Fakten)</label>
+                            <input type="text" id="f_commentary_note" oninput="updateJsonPreview();">
+                        </div>
+                        <div class="form-group">
+                            <label for="f_commentary_energy">Kommentar-Energie</label>
+                            <select id="f_commentary_energy" onchange="updateJsonPreview();">
+                                <option value="auto">Auto</option>
+                                <option value="hype">Hype</option>
+                                <option value="calm">Calm</option>
+                            </select>
                         </div>
                     </div>
                     <div class="form-row" style="margin-top:6px;align-items:center">
@@ -6304,6 +6318,10 @@ function drawMarker(rawX, rawY) {
             payload.sfx_volume = sfxVol;
             payload.commentary_enabled = effectiveCommentaryEnabled;
             payload.commentary_volume = commentaryVol;
+            payload.commentary_note = document.getElementById('f_commentary_note')?.value || '';
+            payload.commentary_energy = document.getElementById('f_commentary_energy')?.value || 'auto';
+            payload.match_context.commentary_note = payload.commentary_note;
+            payload.match_context.commentary_energy = payload.commentary_energy;
 
             const atkClub = CLUBS[teamRoles.atkId] || {};
             const defClub = CLUBS[teamRoles.defId] || {};
@@ -8770,12 +8788,36 @@ function drawMarker(rawX, rawY) {
             `;
         }
 
+        function getReelOffscreenMarkers() {
+            if (getSelectedViewAndSide().view_id !== 'front_view') return [];
+            const markers = [];
+            const addMarker = (position, label) => {
+                if (position && Number.isFinite(position.x) && Number.isFinite(position.y)
+                    && (position.x < 875 || position.x > 1685)) {
+                    markers.push({ position, label });
+                }
+            };
+            const ballPos = ballSpawn?.actor_id ? resolveBallSpawnActorPoint(ballSpawn.actor_id) : ballSpawn;
+            addMarker(ballPos, 'Ball-Spawn');
+            Object.entries(playerTracks || {}).forEach(([id, track]) => {
+                if (!track) return;
+                addMarker(track.spawn_pos, `Spawn ${track.label || id}`);
+                (track.actions || []).forEach((action, index) => {
+                    if (action.action_type === 'tackle') {
+                        addMarker(action.target_pos, `Tackle-Kontakt ${track.label || id} #${index + 1}`);
+                    }
+                });
+            });
+            return markers;
+        }
+
         function renderSequencerPreflightWarnings() {
             const container = document.getElementById('op_preflight_warnings');
             if (!container) return;
             container.innerHTML = '';
-            if (!Array.isArray(sequencerPreflightWarnings) || sequencerPreflightWarnings.length === 0) return;
-            sequencerPreflightWarnings.forEach(warning => {
+            const warnings = Array.isArray(sequencerPreflightWarnings) ? sequencerPreflightWarnings.slice() : [];
+            getReelOffscreenMarkers().forEach(marker => warnings.push(`${marker.label}: Außerhalb 9:16`));
+            warnings.forEach(warning => {
                 const item = document.createElement('div');
                 item.style.cssText = 'margin:6px 0;padding:8px 10px;border:1px solid rgba(255,152,0,0.55);border-radius:6px;background:rgba(255,152,0,0.12);color:#ffcc80;font-size:12px;';
                 item.textContent = `⚠️ Pre-Flight: ${warning}`;
@@ -9501,9 +9543,25 @@ function drawMarker(rawX, rawY) {
             if (!setupCanvas) return;
             bindBallSpawnDrag(setupCanvas);
 
+            const frontView = getSelectedViewAndSide().view_id === 'front_view';
+            if (frontView) {
+                const topLeft = imgToCanvas(875, 0, mapping);
+                const bottomRight = imgToCanvas(1685, 1440, mapping);
+                ctx.save();
+                ctx.strokeStyle = 'rgba(255,255,255,0.55)';
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([6, 5]);
+                ctx.strokeRect(topLeft.x, topLeft.y, bottomRight.x - topLeft.x, bottomRight.y - topLeft.y);
+                ctx.font = 'bold 11px sans-serif';
+                ctx.fillStyle = 'rgba(255,255,255,0.8)';
+                ctx.textAlign = 'left';
+                ctx.fillText('9:16 REEL', topLeft.x + 5, topLeft.y + 14);
+                ctx.restore();
+            }
+            renderSequencerPreflightWarnings();
             const trackKeys = Object.keys(playerTracks || {});
             drawBallSpawnMarker(ctx, mapping);
-            if (trackKeys.length === 0) {
+            if (trackKeys.length === 0 && !ballSpawn) {
                 ctx.save();
                 ctx.font = '14px sans-serif';
                 ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
@@ -9801,6 +9859,23 @@ function drawMarker(rawX, rawY) {
                         }
                     }
                 });
+            });
+
+            getReelOffscreenMarkers().forEach(marker => {
+                const point = imgToCanvas(marker.position.x, marker.position.y, mapping);
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(point.x, point.y, 19, 0, 2 * Math.PI);
+                ctx.strokeStyle = '#ff9800';
+                ctx.lineWidth = 3;
+                ctx.stroke();
+                ctx.font = 'bold 10px sans-serif';
+                ctx.fillStyle = '#ffb74d';
+                ctx.textAlign = 'center';
+                ctx.shadowColor = '#000';
+                ctx.shadowBlur = 4;
+                ctx.fillText('Außerhalb 9:16', point.x, point.y + 32);
+                ctx.restore();
             });
 
             // 4. Active Anchor Prompt Banner
