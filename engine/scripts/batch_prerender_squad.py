@@ -30,7 +30,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Set, Tuple
 
 if sys.platform == "win32":
     try:
@@ -1013,36 +1013,184 @@ def run_squad_prerender(
     return res
 
 
+def get_core_players_for_kit(
+    club_id: str,
+    kit_name: str,
+    project_root: Optional[Path] = None,
+) -> Set[str]:
+    """Liefert alle core_15-Stammspieler eines Klubs passend zur Kit-Rolle (gk_* -> gk, sonst outfield)."""
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    cid = str(club_id or "").strip().lower()
+    kit = str(kit_name or "home").strip().lower()
+    want_role = "gk" if kit.startswith("gk") else "outfield"
+
+    p_dirs = [
+        root / "leagues" / "bundesliga" / cid / "configs" / "players",
+        root / "config" / "players" / cid,
+    ]
+    core_ids: Set[str] = set()
+    for p_dir in p_dirs:
+        if not p_dir.is_dir():
+            continue
+        for pf in p_dir.glob("*.json"):
+            try:
+                data = json.loads(pf.read_text(encoding="utf-8-sig"))
+            except Exception:
+                continue
+            if str(data.get("render_tier") or "").strip().lower() != "core_15":
+                continue
+            pid = str(data.get("player_id") or pf.stem).strip().lower()
+            role = normalize_role(str(data.get("role") or "outfield"))
+            if pid and role == want_role:
+                core_ids.add(pid)
+        if core_ids:
+            break
+    return core_ids
+
+
+def is_partial_player_batch(
+    club_id: str,
+    kit_name: str,
+    players: Optional[Sequence[str]],
+    project_root: Optional[Path] = None,
+) -> bool:
+    """
+    True, wenn ein expliziter --player-Filter übergeben wurde, der NICHT alle core_15-Stammspieler
+    dieses Kits umfasst (z. B. Einzelspieler-Delta oder ghost_player).
+    """
+    if not players:
+        return False
+    clean_players = {str(p).strip().lower() for p in players if str(p).strip()}
+    if not clean_players:
+        return False
+    if clean_players == {"ghost_player"}:
+        return True
+    core_set = get_core_players_for_kit(club_id, kit_name, project_root=project_root)
+    if core_set:
+        return not core_set.issubset(clean_players)
+    return False
+
+
 def resolve_archive_filename(
     club_id: str,
     kit_name: str,
     actions: Optional[Sequence[str]] = None,
     archive_tag: Optional[str] = None,
     players: Optional[Sequence[str]] = None,
+    project_root: Optional[Path] = None,
 ) -> str:
     """
     Bestimmt den sicheren `.tar`-Archivnamen für `Overturbo_Output/actions_stylized_archives/`:
       - Explizites `archive_tag` (z. B. `--archive-tag celebrate`) -> `<club>__<kit>_<tag>.tar`
-      - Reine `ghost_player`-Läufe bei `kit == "home"` -> `<club>__home_ghost.tar`
-      - Reine `celebrate_*`-Läufe (alle Actions beginnen mit `celebrate_`) bei `kit == "home"` ->
-        `<club>__home_celebrate.tar` (überschreibt NIEMALS das Voll-Archiv `<club>__home.tar`!).
+      - Reine `ghost_player`-Läufe -> `<club>__<kit>_ghost.tar` (z. B. `<club>__home_ghost.tar`)
+      - Gezielte Spieler-Delta-Läufe (`players` übergeben und nicht alle Stammspieler des Kits) ->
+        `<club>__<kit>_delta.tar` (z. B. `<club>__home_delta.tar`)
+      - Reine `celebrate_*`-Läufe (alle Actions beginnen mit `celebrate_`) ->
+        `<club>__<kit>_celebrate.tar` (überschreibt NIEMALS das Voll-Archiv `<club>__<kit>.tar`!).
       - Alle übrigen Voll-Batches -> `<club>__<kit>.tar`.
     Die interne Ordnerstruktur in der `.tar` bleibt unverändert `<club>/<kit>/<player>/<action>/...`.
     """
     cid = str(club_id or "").strip().lower()
     kit = str(kit_name or "home").strip().lower()
     tag = str(archive_tag or "").strip().lower().lstrip("_")
-    if not tag and kit == "home" and players:
-        clean_players = [str(p).strip().lower() for p in players if str(p).strip()]
-        if clean_players and all(p == "ghost_player" for p in clean_players):
+    clean_players = [str(p).strip().lower() for p in (players or []) if str(p).strip()]
+    if not tag and clean_players:
+        if all(p == "ghost_player" for p in clean_players):
             tag = "ghost"
-    if not tag and kit == "home" and actions:
+        elif is_partial_player_batch(cid, kit, clean_players, project_root=project_root):
+            tag = "delta"
+    if not tag and actions:
         clean_acts = [str(a).strip().lower() for a in actions if str(a).strip()]
         if clean_acts and all(a.startswith("celebrate_") for a in clean_acts):
             tag = "celebrate"
     if tag:
         return f"{cid}__{kit}_{tag}.tar"
     return f"{cid}__{kit}.tar"
+
+
+def resolve_kit_archive_plan(
+    local_root: Path,
+    club_id: str,
+    kit_name: str,
+    players_rendered: Optional[Sequence[str]] = None,
+    actions: Optional[Sequence[str]] = None,
+    archive_tag: Optional[str] = None,
+    project_root: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Berechnet für ein lokales `<local_root>/<club_id>/<kit_name>`-Verzeichnis den exakten
+    Archivnamen und die zu packenden relativen `tar`-Zielpfade:
+      - Wenn `players_rendered` angegeben ist, werden nur angeforderte Spieler berücksichtigt,
+        die tatsächlich unter `<club>/<kit>/<player>` existieren (fehlt jeder davon, z. B.
+        `gk_home` bei reinem Outfield-Delta, wird `None` zurückgegeben -> Kit überspringen).
+      - Bei Delta-/Ghost-Läufen (nicht alle Stammspieler des Kits angefordert) landen
+        AUSSCHLIESSLICH die angeforderten `<club>/<kit>/<player>`-Ordner im Teil-Archiv
+        (`<club>__<kit>_delta.tar` bzw. `<club>__<kit>_ghost.tar`), niemals hydratisierte
+        Basis-Spieler aus `<club>__<kit>.tar`.
+      - Bei Voll-Läufen ohne `players_rendered` wird `<club>/<kit>` komplett in `<club>__<kit>.tar` gepackt.
+    """
+    cid = str(club_id or "").strip().lower()
+    kit = str(kit_name or "home").strip().lower()
+    kit_dir = Path(local_root) / cid / kit
+    if not kit_dir.is_dir():
+        return None
+
+    disk_players = sorted(p.name for p in kit_dir.iterdir() if p.is_dir())
+    if not disk_players:
+        return None
+
+    has_player_filter = players_rendered is not None and any(str(p).strip() for p in players_rendered)
+    if has_player_filter:
+        req_set = {str(p).strip().lower() for p in (players_rendered or []) if str(p).strip()}
+        packed_players = [p for p in disk_players if p.lower() in req_set]
+        if not packed_players:
+            return None
+        unrequested_base_on_disk = bool(
+            {p.lower() for p in disk_players if p.lower() != "ghost_player"}
+            - {p.lower() for p in packed_players}
+        )
+        is_ghost_only = all(p.lower() == "ghost_player" for p in packed_players)
+        partial = (
+            is_ghost_only
+            or is_partial_player_batch(cid, kit, packed_players, project_root=project_root)
+            or unrequested_base_on_disk
+        )
+    else:
+        packed_players = disk_players
+        is_ghost_only = False
+        partial = False
+
+    eff_actions = list(actions) if actions else [
+        a_dir.name
+        for pid in packed_players
+        for a_dir in sorted((kit_dir / pid).iterdir())
+        if a_dir.is_dir()
+    ]
+
+    eff_tag = str(archive_tag or "").strip()
+    if not eff_tag and partial and not is_ghost_only:
+        eff_tag = "delta"
+
+    archive_name = resolve_archive_filename(
+        club_id=cid,
+        kit_name=kit,
+        actions=eff_actions,
+        archive_tag=eff_tag,
+        players=packed_players if has_player_filter else None,
+        project_root=project_root,
+    )
+
+    if partial or has_player_filter:
+        tar_targets = [f"{cid}/{kit}/{pid}" for pid in packed_players]
+    else:
+        tar_targets = [f"{cid}/{kit}"]
+
+    return {
+        "archive_name": archive_name,
+        "tar_targets": tar_targets,
+        "packed_players": packed_players,
+        "is_partial": partial,
+    }
 
 
 def main():

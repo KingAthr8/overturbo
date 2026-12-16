@@ -911,7 +911,10 @@ def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
 
 
 def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():
-    from engine.scripts.batch_prerender_squad import resolve_archive_filename
+    from engine.scripts.batch_prerender_squad import (
+        get_core_players_for_kit,
+        resolve_archive_filename,
+    )
 
     # 1. Voll-Batch (Standard-Actions) -> <club>__home.tar & <club>__gk_home.tar
     assert resolve_archive_filename("schalke_04", "home", actions=["idle", "fast_run", "powershot_r"]) == "schalke_04__home.tar"
@@ -933,9 +936,62 @@ def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():
     # 4. Gemischter Lauf (celebrate_* + reguläre Action ohne explizites Tag) -> bleibt <club>__home.tar
     assert resolve_archive_filename("bayern_muenchen", "home", actions=["idle", "celebrate_bow"]) == "bayern_muenchen__home.tar"
 
-    # 5. Reiner ghost_player-Lauf bei kit == "home" -> <club>__home_ghost.tar (gemischt -> <club>__home.tar)
+    # 5. Gezielte Spieler-Läufe: ghost_player -> __home_ghost.tar, Teilmenge -> __home_delta.tar, alle Stammspieler -> __home.tar
     assert resolve_archive_filename("werder_bremen", "home", players=["ghost_player"]) == "werder_bremen__home_ghost.tar"
-    assert resolve_archive_filename("werder_bremen", "home", players=["ghost_player", "deman"]) == "werder_bremen__home.tar"
+    assert resolve_archive_filename("werder_bremen", "home", players=["deman"]) == "werder_bremen__home_delta.tar"
+    assert resolve_archive_filename("werder_bremen", "home", players=["ghost_player", "deman"]) == "werder_bremen__home_delta.tar"
+    all_werder_core = sorted(get_core_players_for_kit("werder_bremen", "home"))
+    assert len(all_werder_core) == 14
+    assert resolve_archive_filename("werder_bremen", "home", players=all_werder_core) == "werder_bremen__home.tar"
+    assert resolve_archive_filename("werder_bremen", "gk_home", players=["hein"]) == "werder_bremen__gk_home.tar"
+
+
+def test_colab_delta_archive_plan_packs_only_requested_players(tmp_path):
+    from engine.scripts.batch_prerender_squad import resolve_kit_archive_plan
+
+    # Simuliere hydratisierte Basis-Spieler + neu gerenderte Delta-/Ghost-Spieler auf Colab-SSD
+    for pid in ("arthur", "friedl", "deman", "stage", "ghost_player"):
+        d = tmp_path / "werder_bremen" / "home" / pid / "idle" / "CAM_front"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "0001.webp").write_bytes(b"RIFF")
+    gk_d = tmp_path / "werder_bremen" / "gk_home" / "hein" / "gk_idle" / "CAM_front"
+    gk_d.mkdir(parents=True, exist_ok=True)
+    (gk_d / "0001.webp").write_bytes(b"RIFF")
+
+    # 1. Gezielter Delta-Lauf (deman + stage): nur diese 2 Ordner landen in werder_bremen__home_delta.tar
+    plan_delta = resolve_kit_archive_plan(
+        tmp_path,
+        "werder_bremen",
+        "home",
+        players_rendered=["deman", "stage"],
+    )
+    assert plan_delta is not None
+    assert plan_delta["archive_name"] == "werder_bremen__home_delta.tar"
+    assert plan_delta["packed_players"] == ["deman", "stage"]
+    assert plan_delta["tar_targets"] == ["werder_bremen/home/deman", "werder_bremen/home/stage"]
+    assert plan_delta["is_partial"] is True
+
+    # 2. Unberuehrtes gk_home-Kit wird bei reinem Outfield-Delta komplett uebersprungen
+    plan_gk_skip = resolve_kit_archive_plan(
+        tmp_path,
+        "werder_bremen",
+        "gk_home",
+        players_rendered=["deman", "stage"],
+    )
+    assert plan_gk_skip is None
+
+    # 3. Reiner ghost_player-Lauf: nur ghost_player landet in werder_bremen__home_ghost.tar
+    plan_ghost = resolve_kit_archive_plan(
+        tmp_path,
+        "werder_bremen",
+        "home",
+        players_rendered=["ghost_player"],
+    )
+    assert plan_ghost is not None
+    assert plan_ghost["archive_name"] == "werder_bremen__home_ghost.tar"
+    assert plan_ghost["packed_players"] == ["ghost_player"]
+    assert plan_ghost["tar_targets"] == ["werder_bremen/home/ghost_player"]
+    assert plan_ghost["is_partial"] is True
 
 
 def test_rightward_cross_uses_left_foot_chip_l():
