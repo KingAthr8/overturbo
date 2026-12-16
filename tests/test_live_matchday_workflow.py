@@ -273,7 +273,8 @@ def test_default_director_overrides_preserve_source_assist_and_rebound():
     assert unchanged["target"] == "goal_left_corner"
 
 
-def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_credits():
+def test_director_overrides_header_layoff_volley_traumtor_and_commentary_zero_credits(monkeypatch):
+    monkeypatch.delenv("OVERTURBO_COMMENTARY_PERSONA", raising=False)
     base_ev = {
         "event_type": "open_play",
         "play_pattern": "regular_play",
@@ -1571,7 +1572,7 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
         "cast": {"striker": "fullkrug", "defender": "stark", "gk": "bredlow"},
         "ball_spawn": {"x": 1200, "y": 900},
         "steps": [
-            {"step_type": "tackle", "actor": "stark", "secondary_actor": "kohr", "target_pos": [0.0, 0.0]},
+            {"step_type": "tackle", "actor": "stark", "secondary_actor": "kohr", "tackle_style": "slide", "target_pos": [0.0, 0.0]},
             {"step_type": "carry", "actor": "fullkrug", "start_pos": [0.1, 0.1], "target_pos": [4.0, 0.0]},
             {"step_type": "finish", "actor": "fullkrug", "start_pos": [4.0, 0.0], "finish_type": "power"},
         ],
@@ -1591,11 +1592,17 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     assert anchors["ball_spawn"] == {"x": 1200, "y": 900}
 
     timeline = generate_timeline_from_playbook(timeline_payload)
-    assert timeline["metadata"]["step_start_times"][1] >= 1.8
+    assert timeline["metadata"]["step_start_times"][1] >= 1.3
     assert timeline["metadata"]["preflight_warnings"]
     ball_segment = timeline["props"][0]["mode_timeline"][0]
     assert ball_segment["anim"]["pos"][0]["x"] == 1200
     assert ball_segment["anim"]["pos"][0]["y"] == 900
+    slide_contact = ball_segment["anim"]["pos"][1]
+    slide_end = ball_segment["anim"]["pos"][-1]
+    contact_world = pitch.screen_to_logical(slide_contact["x"], slide_contact["y"])
+    end_world = pitch.screen_to_logical(slide_end["x"], slide_end["y"])
+    assert abs(abs(end_world[0] - contact_world[0]) - 1.5) < 0.05
+    assert abs(end_world[1] - contact_world[1]) < 0.05
 
     bound_payload = dict(timeline_payload)
     bound_payload["ball_spawn"] = {"actor_id": "fullkrug"}
@@ -1608,6 +1615,100 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     bound_ball_segment = bound_timeline["props"][0]["mode_timeline"][0]
     assert bound_ball_segment["anim"]["pos"][0]["x"] == 1200
     assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
+
+
+def test_standing_tackle_ping_pong_and_recovery_handoff():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.core.pitch import get_pitch_for_view
+    from pipeline.timeline_to_composite import _build_inline_sequence
+    from pipeline.resolvers.open_play_steps import convert_player_tracks_to_steps
+
+    pitch = get_pitch_for_view("side_view", "home")
+    converted_steps = convert_player_tracks_to_steps(
+        {
+            "stark": {
+                "player_id": "stark",
+                "role": "defender",
+                "actions": [{
+                    "action_type": "tackle",
+                    "secondary_actor": "kohr",
+                    "tackle_style": "stand",
+                    "target_pos": [0.0, 0.0],
+                }],
+            },
+            "kohr": {"player_id": "kohr", "role": "striker", "actions": []},
+        },
+        pitch,
+    )
+    assert converted_steps[0].tackle_style == "stand"
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "home_team": "werder_bremen",
+        "away_team": "mainz_05",
+        "attacking_team": "werder_bremen",
+        "cast": {"striker": "fullkrug", "defender": "stark", "gk": "bredlow"},
+        "steps": [
+            {
+                "step_type": "tackle",
+                "actor": "stark",
+                "secondary_actor": "kohr",
+                "tackle_style": "stand",
+                "target_pos": [0.0, 0.0],
+            },
+            {
+                "step_type": "carry",
+                "actor": "stark",
+                "target_pos": [4.0, 0.0],
+            },
+        ],
+    })
+
+    tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "stark")
+    tackle_actions = [action for action in tackler["actions"] if action.get("frame_sequence")]
+    assert len(tackle_actions) == 1
+    tackle_action = tackle_actions[0]
+    assert tackle_action["action_id"] in ("pass_l", "pass_r")
+    assert tackle_action["frame_sequence"] == list(range(8, 16)) + list(range(14, 8, -1))
+    rendered_sequence = _build_inline_sequence(tackler, ROOT / "config" / "actions")
+    rendered_tackle_frames = [
+        step["start_frame"]
+        for step in rendered_sequence
+        if step["action_id"] == tackle_action["action_id"]
+    ]
+    assert rendered_tackle_frames == tackle_action["frame_sequence"]
+    approach = next(action for action in tackler["actions"] if action["action_id"] == "fast_run")
+    winner_spawn = tackler["spawn_offset"]
+    approach_end = approach["routes"][-1]
+    winner_contact = (
+        float(winner_spawn["x"]) + float(approach_end["x"]),
+        float(winner_spawn["y"]) + float(approach_end["y"]),
+    )
+    victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "kohr")
+    victim_spawn = victim["spawn_offset"]
+    winner_contact_world = pitch.screen_to_logical(*winner_contact)
+    victim_world = pitch.screen_to_logical(float(victim_spawn["x"]), float(victim_spawn["y"]))
+    contact_spacing = ((winner_contact_world[0] - victim_world[0]) ** 2 + (winner_contact_world[1] - victim_world[1]) ** 2) ** 0.5
+    assert abs(contact_spacing - 0.45) < 0.02
+
+    preceding_dur = sum(
+        float(action["duration_sec"])
+        for action in tackler["actions"][:tackler["actions"].index(tackle_action)]
+    )
+    t_contact = preceding_dur + 7.0 / 30.0
+    counter_start = timeline["metadata"]["step_start_times"][1]
+    assert counter_start == round(t_contact + 0.35, 3)
+
+    victim_actions = victim["actions"]
+    get_tackled_index = next(i for i, action in enumerate(victim_actions) if action["action_id"] == "get_tackled")
+    victim_contact = sum(float(action["duration_sec"]) for action in victim_actions[:get_tackled_index])
+    assert abs(victim_contact - t_contact) <= 0.01
+
+    ball_segment = timeline["props"][0]["mode_timeline"][0]
+    assert abs(ball_segment["anim"]["pos"][1]["t"] - t_contact) <= 0.01
+    assert ball_segment["anim"]["pos"][1]["x"] == ball_segment["anim"]["pos"][-1]["x"]
+    assert ball_segment["anim"]["pos"][1]["y"] == ball_segment["anim"]["pos"][-1]["y"]
 
 
 def test_open_play_tackle_preflight_warning_surfaces_in_canvas_anchors():

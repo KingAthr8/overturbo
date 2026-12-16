@@ -287,7 +287,8 @@ def build_sequencer_tracks_from_playbook(
                 "target_pos": target_px,
                 "outcome": step.get("outcome") or "won",
                 "secondary_actor": step.get("secondary_actor") or "opponent",
-                "action_override": step.get("action_override") or "slide_tackle",
+                "tackle_style": step.get("tackle_style") or "stand",
+                "action_override": step.get("action_override"),
             })
 
         elif s_type == "finish":

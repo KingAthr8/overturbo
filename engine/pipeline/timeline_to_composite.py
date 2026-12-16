@@ -54,8 +54,22 @@ def _build_inline_sequence(entity: dict[str, Any], actions_dir: Path) -> list[di
             step["view"] = str(act["view"])
         if "ball_foil_action" in act:
             step["ball_foil_action"] = str(act["ball_foil_action"])
-            
-        seq.append(step)
+        frame_sequence = act.get("frame_sequence")
+        if isinstance(frame_sequence, list) and frame_sequence:
+            action_fps = float((step["action_cfg"].get("timing") or {}).get("fps", 30.0) or 30.0)
+            frame_duration = 1.0 / action_fps
+            for frame in frame_sequence:
+                frame_step = dict(step)
+                frame_step["start_frame"] = int(frame)
+                frame_step["duration_sec"] = frame_duration
+                frame_step["routes"] = [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": frame_duration, "x": 0.0, "y": 0.0},
+                ]
+                frame_step["route"] = frame_step["routes"]
+                seq.append(frame_step)
+        else:
+            seq.append(step)
     return seq
 
 

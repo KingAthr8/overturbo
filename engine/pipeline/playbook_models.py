@@ -753,6 +753,7 @@ class PlayStep(BaseModel):
     finish_trajectory: Optional[str] = "curveshoot"
     outcome: Optional[str] = "goal"        # 'goal', 'gk_catch', 'gk_block', 'won', 'missed', 'foul', etc.
     block_direction: Optional[str] = "ins_feld"
+    tackle_style: Literal["stand", "slide"] = "stand"
     victim_behavior: Optional[Literal["ground_freeze", "get_up"]] = "ground_freeze"
     gk_behavior: Optional[Literal["stay_on_line", "rush_out", "catch", "block", "claim_cross"]] = "stay_on_line"
     shot_modifier: Optional[str] = None
@@ -806,6 +807,7 @@ class PlayerAction(BaseModel):
     finish_trajectory: Optional[str] = "curveshoot"
     outcome: Optional[str] = "goal"
     block_direction: Optional[str] = "ins_feld"
+    tackle_style: Literal["stand", "slide"] = "stand"
     # Skill:
     skill_type: Optional[str] = "finesse_spin"
     # Paket J1 Primitives:

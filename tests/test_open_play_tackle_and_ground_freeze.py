@@ -117,6 +117,7 @@ def test_open_play_tackle_step_execution_and_padding_freeze(pitch_and_bg):
                 actor="chabot",
                 secondary_actor="fullkrug",
                 action_override="slide_tackle",
+                tackle_style="slide",
                 target_pos={"x": 1280.0, "y": 900.0}
             ),
             PlayStep(

@@ -231,6 +231,16 @@ def build_commentary_script(
         or ge.get("commentary_note")
         or ""
     ).strip()
+    is_fact_note = bool(
+        re.search(r"\b(?:saison|rekord|meilenstein|jubiläum|zum\s+ersten\s+mal)\b", director_note, re.IGNORECASE)
+        or re.match(r"\s*\d+\.\s", director_note)
+    )
+    note_in_setup = bool(
+        director_note
+        and not is_fact_note
+        and t_goal_1 >= 3.2
+        and not is_rebound_goal
+    )
     director_energy = str(
         mc.get("commentary_energy")
         or (playbook or {}).get("commentary_energy")
@@ -268,7 +278,7 @@ def build_commentary_script(
             else:
                 setup_beat = f"[tense, fast] Achtung, {shooter_last}, jetzt!"
         elif persona == "cult":
-            if director_note:
+            if note_in_setup:
                 setup_beat = f"[tense, speeding up] Schau dir das an... {director_note.rstrip('.!')} — gleich wird's gefährlich..."
             elif is_own_goal:
                 setup_beat = "[tense, speeding up] Huiuiui! Der Ball kommt gefährlich rein... wer ist da noch dran?"
@@ -282,7 +292,7 @@ def build_commentary_script(
                 setup_beat = f"[tense, speeding up] Huiuiui! Die Ecke kommt rein... {shooter_last} lauert schon..."
             else:
                 setup_beat = f"[tense, speeding up] Schau dir das an... {shooter_last} hat Platz — er zieht ab..."
-        elif director_note:
+        elif note_in_setup:
             setup_beat = f"[like a sports commentator, speeding up] {director_note.rstrip('.!')}..."
         else:
             if is_own_goal:
@@ -436,6 +446,9 @@ def build_commentary_script(
         ]
         goal_beat = save_cands[variant % len(save_cands)]
 
+    if director_note and not note_in_setup:
+        goal_beat = f"{goal_beat} — {director_note}"
+
     return {
         "setup_beat": setup_beat,
         "goal_beat": goal_beat,
@@ -452,6 +465,7 @@ def build_commentary_script(
         "is_comeback": is_comeback,
         "is_late_goal": is_late_goal,
         "director_note": director_note,
+        "director_note_in_setup": note_in_setup,
         "director_energy": director_energy,
         "persona": persona,
         "is_rebound_goal": is_rebound_goal,
@@ -610,21 +624,17 @@ def build_commentary_track(
         return {"commentary_wav": None, "script": script, "provider": eff_provider, "model_used": None}
 
     t_goal_1 = float(script["t_goal_1"])
-    goal_start = round(max(0.0, t_goal_1 - 0.05), 3)
-    goal_dur = _probe_audio_duration_sec(goal_wav, ffprobe_exe=ffprobe_exe)
 
-    # Overflow-Schutz für Beat 2: niemals am Clip-Ende hart abschneiden!
-    goal_atempo = 1.0
-    remaining = max(0.5, float(total_dur) - goal_start - 0.15)
-    if goal_dur > remaining:
-        # 1. Startpunkt maximal bis direkt an den Tor-Impact (t_goal_1 - 0.05) vorziehen
-        earliest_start = round(max(0.0, t_goal_1 - 0.05), 3)
-        if goal_start > earliest_start:
-            goal_start = earliest_start
-            remaining = max(0.5, float(total_dur) - goal_start - 0.15)
-        # 2. Wenn Beat 2 weiterhin länger als remaining ist -> sanft per atempo <= 1.12 komprimieren
-        if goal_dur > remaining:
-            goal_atempo = round(min(1.12, goal_dur / remaining), 3)
+    def measure_goal_timing(wav_path: Path) -> Tuple[float, float, float]:
+        start = round(max(0.0, t_goal_1 - 0.05), 3)
+        duration = _probe_audio_duration_sec(wav_path, ffprobe_exe=ffprobe_exe)
+        atempo = 1.0
+        remaining_sec = max(0.5, float(total_dur) - start - 0.15)
+        if duration > remaining_sec:
+            atempo = round(min(1.12, duration / remaining_sec), 3)
+        return start, duration, atempo
+
+    goal_start, goal_dur, goal_atempo = measure_goal_timing(goal_wav)
 
     setup_wav: Optional[Path] = None
     setup_dur = 0.0
@@ -651,6 +661,32 @@ def build_commentary_track(
                 setup_kept = True
             if setup_kept and script.get("is_rebound_goal"):
                 setup_start = max(0.0, t_goal_1 - (setup_dur / setup_atempo) - 0.15)
+
+    note_fallback_used = False
+    if script.get("director_note_in_setup") and not setup_kept:
+        note = str(script.get("director_note") or "").strip()
+        if note:
+            script["goal_beat"] = f"{script['goal_beat']} — {note}"
+            script["director_note_in_setup"] = False
+            goal_wav, model_used, goal_hit = synthesize_commentary_beat(
+                script["goal_beat"],
+                provider=eff_provider,
+                voice_id=voice_id,
+                model_id=model_used or model_id,
+                project_root=project_root,
+                ffmpeg_exe=ffmpeg_exe,
+                cache_dir=cache_dir,
+            )
+            if goal_wav is None:
+                return {
+                    "commentary_wav": None,
+                    "script": script,
+                    "provider": eff_provider,
+                    "model_used": model_used,
+                    "director_note_fallback_failed": True,
+                }
+            goal_start, goal_dur, goal_atempo = measure_goal_timing(goal_wav)
+            note_fallback_used = True
 
     out_p = Path(out_wav)
     out_p.parent.mkdir(parents=True, exist_ok=True)
@@ -706,6 +742,7 @@ def build_commentary_track(
         "goal_dur_sec": round(eff_goal_dur, 3),
         "goal_atempo": goal_atempo,
         "goal_start_sec": goal_start,
+        "director_note_fallback_used": note_fallback_used,
     }
 
 

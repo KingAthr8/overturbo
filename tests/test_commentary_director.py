@@ -19,9 +19,10 @@ def _write_silence_wav(path: Path, dur_sec: float = 1.0) -> None:
         wf.writeframes(b"\x00\x00\x00\x00" * n)
 
 
-def test_commentary_script_all_types_pronunciation_and_tag_policy():
+def test_commentary_script_all_types_pronunciation_and_tag_policy(monkeypatch):
     from pipeline.core.commentary_director import apply_audio_tag_policy, build_commentary_script
 
+    monkeypatch.delenv("OVERTURBO_COMMENTARY_PERSONA", raising=False)
     for pb_type, finish_lbl, expect_word in (
         ("open_play", "KOPFBALL", "Kopfball"),
         ("freekick", "TOR", "Freistoß"),
@@ -106,6 +107,124 @@ def test_cult_persona_adds_live_commentary(monkeypatch):
     save = build_commentary_script(tl, project_root=ROOT)
     assert "hält den Abschluss" in save["goal_beat"]
     assert "JAAA!" not in save["goal_beat"]
+
+
+def test_commentary_note_is_kept_as_setup_or_goal_anchor(monkeypatch):
+    from pipeline.core.commentary_director import build_commentary_script
+
+    base = {
+        "goal_event": {
+            "is_goal": True,
+            "t_goal": 3.5,
+            "distance_m": 12.0,
+            "scoring_player": "burkardt",
+            "scoring_team": "eintracht_frankfurt",
+        },
+        "render": {
+            "match_context": {
+                "home_team": "eintracht_frankfurt",
+                "away_team": "mainz_05",
+                "home_score": 0,
+                "away_score": 0,
+            }
+        },
+        "entities": [],
+    }
+
+    for persona in ("standard", "cult"):
+        monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", persona)
+
+        gameplay_note = "Balleroberung im Aufbau"
+        gameplay_script = build_commentary_script(
+            base,
+            playbook={"commentary_note": gameplay_note},
+            project_root=ROOT,
+        )
+        assert gameplay_note in gameplay_script["setup_beat"]
+
+        fact_note = "10. Kopfballtor diese Saison"
+        fact_script = build_commentary_script(
+            base,
+            playbook={"commentary_note": fact_note},
+            project_root=ROOT,
+        )
+        assert fact_note not in fact_script["setup_beat"]
+        assert fact_note in fact_script["goal_beat"]
+
+    short_note = "Balleroberung im Aufbau"
+    base["goal_event"]["t_goal"] = 2.5
+    short_script = build_commentary_script(
+        base,
+        playbook={"commentary_note": short_note},
+        project_root=ROOT,
+    )
+    assert short_note in short_script["goal_beat"]
+
+
+def test_commentary_note_moves_to_goal_when_setup_does_not_fit(tmp_path, monkeypatch):
+    from pipeline.core import commentary_director as cd
+
+    note = "Balleroberung im Aufbau"
+    setup_wav = tmp_path / "setup.wav"
+    original_goal_wav = tmp_path / "goal.wav"
+    fallback_goal_wav = tmp_path / "goal_with_note.wav"
+    synthesized_texts = []
+
+    def fake_synthesize(text, **kwargs):
+        synthesized_texts.append(text)
+        if text.startswith("[like a sports commentator"):
+            return setup_wav, "eleven_v3", False
+        if note in text:
+            return fallback_goal_wav, "eleven_v3", False
+        return original_goal_wav, "eleven_v3", False
+
+    def fake_run(cmd, **kwargs):
+        _write_silence_wav(Path(cmd[-1]), 8.0)
+
+        class Result:
+            returncode = 0
+
+        return Result()
+
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "standard")
+    monkeypatch.setattr(cd, "synthesize_commentary_beat", fake_synthesize)
+    monkeypatch.setattr(
+        cd,
+        "_probe_audio_duration_sec",
+        lambda path, **kwargs: 4.0 if Path(path) == setup_wav else 2.5,
+    )
+    monkeypatch.setattr(cd.subprocess, "run", fake_run)
+
+    result = cd.build_commentary_track(
+        tl_act12={
+            "goal_event": {
+                "is_goal": True,
+                "t_goal": 3.5,
+                "distance_m": 12.0,
+                "scoring_player": "burkardt",
+            },
+            "render": {
+                "match_context": {
+                    "home_team": "eintracht_frankfurt",
+                    "away_team": "mainz_05",
+                    "home_score": 0,
+                    "away_score": 0,
+                }
+            },
+            "entities": [],
+        },
+        total_dur=8.0,
+        out_wav=tmp_path / "commentary.wav",
+        provider="elevenlabs",
+        playbook={"commentary_note": note},
+        project_root=ROOT,
+    )
+
+    assert result["setup_kept"] is False
+    assert result["director_note_fallback_used"] is True
+    assert note in result["script"]["goal_beat"]
+    assert result["script"]["director_note_in_setup"] is False
+    assert len(synthesized_texts) == 3
 
 
 def test_short_setup_beats_are_compact_for_both_personas(monkeypatch):
@@ -401,9 +520,10 @@ def test_distance_ssot_matches_tor_card_rounding():
     assert s_12_5["distance_words"] == "dreizehn"
 
 
-def test_equalizer_penalty_own_goal_late_goal_and_variance():
+def test_equalizer_penalty_own_goal_late_goal_and_variance(monkeypatch):
     from pipeline.core.commentary_director import build_commentary_script
 
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "standard")
     def _mk_tl(fixture_id=100, minute=60, sh=1, sa=1, pb="open_play", fl="TOR", dist=14.0, og=False, pid="kane"):
         return {
             "goal_event": {
@@ -547,9 +667,10 @@ def test_gk_ssot_fallback_resolves_defending_club_gk():
     assert sc_scf["gk"] == "Backhaus"
 
 
-def test_pronunciation_aouchiche_burkardt_and_steilpass():
+def test_pronunciation_aouchiche_burkardt_and_steilpass(monkeypatch):
     from pipeline.core.commentary_director import build_commentary_script
 
+    monkeypatch.setenv("OVERTURBO_COMMENTARY_PERSONA", "standard")
     tl_a = {
         "goal_event": {"is_goal": True, "t_goal": 2.6, "distance_m": 16.0, "scoring_player": "aouchiche", "scoring_team": "schalke_04", "finish_label": "TOR"},
         "render": {"match_context": {"fixture_id": 10, "minute": 40, "home_team": "schalke_04", "away_team": "sc_freiburg", "home_score": 0, "away_score": 0, "attacking_team": "schalke_04"}},

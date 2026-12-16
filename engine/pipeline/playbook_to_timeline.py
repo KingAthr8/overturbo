@@ -94,6 +94,13 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         from pipeline.core.tactical_ambient import enforce_all_players_min_separation
         _scorer_eid = str((tl.get("goal_event") or {}).get("scorer_id") or "").strip()
         _prot_eids = {x for x in (_scorer_eid, "player_shooter", "player_striker", "player_gk") if x}
+        if playbook_type == "open_play":
+            from pipeline.resolvers.open_play_steps import resolve_actor_id
+            for step in getattr(pb, "steps", []) or []:
+                if getattr(step, "step_type", "") != "tackle":
+                    continue
+                _prot_eids.add(f"player_{resolve_actor_id(step.actor, pb, default_role='striker')}")
+                _prot_eids.add(f"player_{resolve_actor_id(step.secondary_actor, pb, default_role='defender')}")
         enforce_all_players_min_separation(tl.get("entities") or [], pitch, min_dist_m=1.45, protected_eids=_prot_eids)
         from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
         insert_hub_bridges_into_timeline(tl)

@@ -1958,6 +1958,7 @@ def convert_match_event_to_playbook(
             start_pos=[round(lx + step_dir * 1.5, 2), round(ly + 1.0, 2)],
             target_pos=[lx, ly],
             action_override="slide_tackle_r",
+            tackle_style="slide",
             victim_behavior="ground_freeze",
             outcome="won",
             duration=1.4,

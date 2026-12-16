@@ -749,6 +749,8 @@ class PlayState:
         view: str = "CAM_front",
         loop: bool = False,
         start_frame: int = 1,
+        frame_sequence: Optional[List[int]] = None,
+        routes: Optional[List[Dict[str, Any]]] = None,
     ):
         """Plant eine Aktion für einen Akteur ein.
 
@@ -815,11 +817,13 @@ class PlayState:
             "view": view,
             "loop_allowed": loop,
             "start_frame": start_frame,
-            "routes": [
+            "routes": routes or [
                 {"t": 0.0, "x": 0.0, "y": 0.0},
                 {"t": dur, "x": dx, "y": dy}
             ]
         })
+        if frame_sequence:
+            self.entity_actions[actor][-1]["frame_sequence"] = list(frame_sequence)
         self.entity_positions[actor] = target_pos
         effective_start = max(cur_end, t_start)
         self.entity_end_times[actor] = round(effective_start + dur, 3)
@@ -877,80 +881,171 @@ class PlayState:
 # ── 1. TACKLE STEP ────────────────────────────────────────────────────────────
 
 def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
-    """Zweikampf / Balleroberung:
-    Der Sieger (actor) erobert den Ball vom Verlierer (secondary_actor) via Grätsche oder Stochern.
-    """
+    """Resolve a tackle contact, then hold the possession handoff until recovery."""
     winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
     loser = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="defender")
     t_start = state.current_time
     v_beh = getattr(step, "victim_behavior", "ground_freeze") or "ground_freeze"
     state.victim_behaviors[loser] = v_beh
 
-    # Position der Grätsche
+    # Den Kontaktpunkt beim Ballführer lassen und den Tackler seitlich versetzen.
     tackle_pos = resolve_pos_to_screen(step.target_pos or step.start_pos, ctx.pitch, state.ball_pos)
-    winner_start = (tackle_pos[0] - 40.0, tackle_pos[1])
-    loser_start = tackle_pos
+    loser_start = state.entity_positions.get(loser, tackle_pos)
+    loser_lx, loser_ly = ctx.pitch.screen_to_logical(*loser_start)
+    existing_winner_pos = state.entity_positions.get(winner)
+    requested_winner_pos = (
+        resolve_pos_to_screen(step.start_pos, ctx.pitch, tackle_pos)
+        if step.start_pos is not None
+        else existing_winner_pos
+    )
+    if requested_winner_pos is None:
+        requested_winner_pos = (tackle_pos[0] - 40.0 * ctx.direction, tackle_pos[1])
+    winner_lx, winner_ly = ctx.pitch.screen_to_logical(*requested_winner_pos)
+    side_sign = 1.0 if winner_ly <= loser_ly else -1.0
+    if abs(winner_ly - loser_ly) < 0.2:
+        side_sign = 1.0 if ctx.direction >= 0 else -1.0
+    contact_root = ctx.pitch.logical_to_screen(loser_lx, loser_ly + side_sign * 0.45)
 
-    tackle_action = step.action_override or "slide_tackle"
     from pipeline.playbook_helpers import get_action_duration
-    tackle_dur = get_action_duration(tackle_action, 54.0 / 30.0) # 1.80s (1..54, HUB_RUN -> HUB_RUN)
-    get_tackled_dur = get_action_duration("get_tackled", 49.0 / 30.0) # 1.633s (1..49, HUB_RUN -> GROUND_FIELD)
-    t_contact_offset = 18.0 / 30.0 # 0.60s (frame 18 contact)
-    t_contact = round(t_start + t_contact_offset, 3)
+    tackle_style = getattr(step, "tackle_style", "stand") or "stand"
+    if tackle_style == "stand":
+        ball_side_sign = -side_sign
+        tackle_action = (
+            step.action_override
+            if step.action_override in ("pass_l", "pass_r")
+            else ("pass_l" if ball_side_sign > 0 else "pass_r")
+        )
+        frame_sequence = list(range(8, 16)) + list(range(14, 8, -1))
+        tackle_action_dur = len(frame_sequence) / ctx.fps
+        contact_offset = 7.0 / ctx.fps
+        recovery_sec = 0.35
+    else:
+        tackle_action = step.action_override or "slide_tackle"
+        if tackle_action in ("slide_tackle_l", "slide_tackle_r"):
+            tackle_action = "slide_tackle"
+        frame_sequence = None
+        contact_offset = 18.0 / ctx.fps
+        recovery_sec = 0.70
+        tackle_action_dur = contact_offset + recovery_sec
 
-    dx_t = tackle_pos[0] - winner_start[0]
-    dy_t = tackle_pos[1] - winner_start[1]
-    winner_view = determine_step_view(step, dx_t, dy_t, ctx, current_view=state.entity_views.get(winner), default_front="CAM_back")
+    get_tackled_dur = get_action_duration("get_tackled", 49.0 / 30.0)
+    winner_view = determine_step_view(
+        step,
+        contact_root[0] - requested_winner_pos[0],
+        contact_root[1] - requested_winner_pos[1],
+        ctx,
+        current_view=state.entity_views.get(winner),
+        default_front="CAM_back",
+    )
     loser_view = "CAM_front" if ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
 
-    # Sieger: slide_tackle (1..54, steht ab Frame 35..54 auf -> HUB_RUN)
-    state.schedule_actor_action(
-        actor=winner,
-        action_id=tackle_action,
-        t_start=t_start,
-        dur=tackle_dur,
-        start_pos=winner_start,
-        target_pos=tackle_pos,
-        view=winner_view,
-        loop=False
-    )
+    if tackle_style == "stand":
+        approach_dist = math.hypot(contact_root[0] - requested_winner_pos[0], contact_root[1] - requested_winner_pos[1])
+        approach_dur = round(min(0.45, max(0.0, approach_dist / 250.0)), 3)
+        if approach_dur > 0.01:
+            state.schedule_actor_action(
+                actor=winner,
+                action_id="fast_run",
+                t_start=t_start,
+                dur=approach_dur,
+                start_pos=requested_winner_pos,
+                target_pos=contact_root,
+                view=winner_view,
+                loop=True,
+            )
+        tackle_anim_start = round(t_start + approach_dur, 3)
+        state.schedule_actor_action(
+            actor=winner,
+            action_id=tackle_action,
+            t_start=tackle_anim_start,
+            dur=tackle_action_dur,
+            start_pos=contact_root,
+            target_pos=contact_root,
+            view=winner_view,
+            loop=False,
+            start_frame=8,
+            frame_sequence=frame_sequence,
+        )
+        t_contact = round(tackle_anim_start + contact_offset, 3)
+    else:
+        slide_start = (contact_root[0] - 40.0 * ctx.direction, contact_root[1])
+        slide_routes = [
+            {"t": 0.0, "x": 0.0, "y": 0.0},
+            {
+                "t": contact_offset,
+                "x": round(contact_root[0] - slide_start[0], 2),
+                "y": round(contact_root[1] - slide_start[1], 2),
+            },
+            {
+                "t": tackle_action_dur,
+                "x": round(contact_root[0] - slide_start[0], 2),
+                "y": round(contact_root[1] - slide_start[1], 2),
+            },
+        ]
+        state.schedule_actor_action(
+            actor=winner,
+            action_id=tackle_action,
+            t_start=t_start,
+            dur=tackle_action_dur,
+            start_pos=slide_start,
+            target_pos=contact_root,
+            view=winner_view,
+            loop=False,
+            routes=slide_routes,
+        )
+        t_contact = round(t_start + contact_offset, 3)
 
-    # Verlierer: get_tackled (1..49 -> GROUND_FIELD)
+    t_recover = round(t_contact + recovery_sec, 3)
+    if t_contact > t_start:
+        state.schedule_actor_action(
+            actor=loser,
+            action_id="idle",
+            t_start=t_start,
+            dur=round(t_contact - t_start, 3),
+            start_pos=loser_start,
+            target_pos=loser_start,
+            view=loser_view,
+            loop=True,
+        )
     state.schedule_actor_action(
         actor=loser,
         action_id="get_tackled",
-        t_start=t_start,
+        t_start=t_contact,
         dur=get_tackled_dur,
         start_pos=loser_start,
-        target_pos=(loser_start[0] + 15.0, loser_start[1] + 5.0),
+        target_pos=loser_start,
         view=loser_view,
         loop=False
     )
 
-    # Ball: Liegt/rollt zur Tackle-Position und wird vom Sieger übernommen
+    ball_end_pos = tackle_pos
+    if tackle_style == "slide":
+        ball_lx, ball_ly = ctx.pitch.screen_to_logical(*tackle_pos)
+        ball_end_pos = ctx.pitch.logical_to_screen(ball_lx + ctx.direction * 1.5, ball_ly)
+
     b_sc = get_step_ball_scale(tackle_pos[1], ctx)
     ball_pos_keys = [
         {"t": t_start, "x": state.ball_pos[0], "y": state.ball_pos[1], "ground_y": state.ball_pos[1]},
         {"t": t_contact, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
-        {"t": t_start + tackle_dur, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
+        {"t": t_recover, "x": ball_end_pos[0], "y": ball_end_pos[1], "ground_y": ball_end_pos[1]},
     ]
     ball_scale_keys = [
         {"t": t_start, "s": b_sc},
         {"t": t_contact, "s": b_sc},
-        {"t": t_start + tackle_dur, "s": b_sc},
+        {"t": t_recover, "s": get_step_ball_scale(ball_end_pos[1], ctx)},
     ]
     dx_tackle = tackle_pos[0] - state.ball_pos[0]
     tackle_rot_dir = -1.0 if dx_tackle < -5.0 else 1.0
     ball_rot_keys = [
         {"t": t_start, "r": 0.0},
         {"t": t_contact, "r": round(tackle_rot_dir * 90.0, 1)},
-        {"t": t_start + tackle_dur, "r": round(tackle_rot_dir * 90.0, 1)},
+        {"t": t_recover, "r": round(tackle_rot_dir * 450.0, 1) if tackle_style == "slide" else round(tackle_rot_dir * 90.0, 1)},
     ]
-    state.add_ball_segment(t_start, t_start + tackle_dur, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+    state.add_ball_segment(t_start, t_recover, ball_pos_keys, ball_scale_keys, ball_rot_keys)
 
-    state.current_time = round(t_start + tackle_dur, 3)
-    state.ball_pos = tackle_pos
-    state.ball_carrier = winner
+    state.current_time = t_recover
+    state.ball_pos = ball_end_pos
+    state.ball_carrier = None if step.outcome == "loose" else winner
 
 
 # ── 2. CARRY STEP ─────────────────────────────────────────────────────────────
@@ -3552,7 +3647,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     step_type="tackle",
                     actor=actor_id_map[k],
                     secondary_actor=sec_actor,
-                    action_override=get_val(act, "action_override", "slide_tackle"),
+                    action_override=get_val(act, "action_override", None),
+                    tackle_style=get_val(act, "tackle_style", "stand") or "stand",
                     victim_behavior=get_val(act, "victim_behavior", "ground_freeze"),
                     start_pos=cur_pos[k],
                     target_pos=t_pos
@@ -3858,7 +3954,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 step_type="tackle",
                 actor=p_actor,
                 secondary_actor=sec_actor,
-                action_override=get_val(act, "action_override", "slide_tackle"),
+                action_override=get_val(act, "action_override", None),
+                tackle_style=get_val(act, "tackle_style", "stand") or "stand",
                 victim_behavior=get_val(act, "victim_behavior", "ground_freeze"),
                 start_pos=cur_pos[cur_k],
                 target_pos=t_pos

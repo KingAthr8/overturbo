@@ -7485,6 +7485,7 @@ function drawMarker(rawX, rawY) {
                     action_type: 'tackle',
                     secondary_actor: otherTrackKey,
                     outcome: 'won',
+                    tackle_style: 'stand',
                     victim_behavior: 'ground_freeze',
                     target_pos: { x: curPos.x - 40, y: Math.max(700, curPos.y - 40) }
                 };
@@ -8180,7 +8181,8 @@ function drawMarker(rawX, rawY) {
                             step_type: 'tackle',
                             actor: actorIdMap[k],
                             secondary_actor: secActor,
-                            action_override: act.action_override || 'slide_tackle',
+                            action_override: act.action_override || null,
+                            tackle_style: act.tackle_style || 'stand',
                             victim_behavior: act.victim_behavior || 'ground_freeze',
                             start_pos: { x: curPos[k].x, y: curPos[k].y },
                             target_pos: { x: tPos.x, y: tPos.y }
@@ -8483,7 +8485,8 @@ function drawMarker(rawX, rawY) {
                         step_type: 'tackle',
                         actor: pActor,
                         secondary_actor: secActor,
-                        action_override: act.action_override || 'slide_tackle',
+                        action_override: act.action_override || null,
+                        tackle_style: act.tackle_style || 'stand',
                         victim_behavior: act.victim_behavior || 'ground_freeze',
                         start_pos: { x: curPos[curK].x, y: curPos[curK].y },
                         target_pos: { x: tPos.x, y: tPos.y }
@@ -8857,6 +8860,13 @@ function drawMarker(rawX, rawY) {
                 if (act.action_type === 'tackle') {
                     specificFields = `
                         <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group">
+                                <label>Tackle-Stil</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'tackle_style', this.value)">
+                                    <option value="stand" ${(!act.tackle_style || act.tackle_style === 'stand') ? 'selected' : ''}>Stehend (Bein reinstellen)</option>
+                                    <option value="slide" ${act.tackle_style === 'slide' ? 'selected' : ''}>Grätsche</option>
+                                </select>
+                            </div>
                             <div class="form-group">
                                 <label>Gegenspieler (Ballführer)</label>
                                 <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'secondary_actor', this.value)">
