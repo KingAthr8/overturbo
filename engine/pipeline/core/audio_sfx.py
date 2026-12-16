@@ -459,50 +459,33 @@ def synthesize_commentary_voiceover(
             except Exception:
                 pass
 
-    # Tier 1: ElevenLabs
+    # Tier 1: Real ElevenLabs TTS via commentary_director SSOT (eleven_v4_turbo + DEFAULT_VOICE_ID)
     api_key = os.environ.get("ELEVENLABS_API_KEY", "").strip()
-    if api_key and not force_fallback:
+    tts_provider = os.environ.get("OVERTURBO_TTS_PROVIDER", "elevenlabs").strip().lower()
+    if api_key and tts_provider != "none" and not force_fallback:
         try:
-            from pipeline.audio_helpers import generate_tts, get_audio_duration
-            res_path = generate_tts(text_clean, mp3_cache_path, voice_id=voice_id)
+            from pipeline.core.commentary_director import (
+                DEFAULT_VOICE_ID,
+                _probe_audio_duration_sec,
+                synthesize_commentary_beat,
+            )
+            eff_voice = voice_id if (voice_id and not voice_id.startswith("commentator_de_")) else DEFAULT_VOICE_ID
+            res_path, _model_id, _hit = synthesize_commentary_beat(
+                raw_text=text_clean,
+                voice_id=eff_voice,
+                project_root=root,
+                provider="elevenlabs",
+            )
             if res_path and Path(res_path).is_file():
-                dur = get_audio_duration(res_path)
-                return Path(res_path), dur
+                res_dur = float(_probe_audio_duration_sec(Path(res_path)) or 0.0)
+                if res_dur > 0.05:
+                    return Path(res_path), res_dur
         except Exception as e:
-            print(f"[TTS] Tier 1 (ElevenLabs) Fallback: {e}", flush=True)
+            print(f"[TTS] ElevenLabs unavailable, skipping commentary (no placeholder fallback): {e}", flush=True)
 
-    # Tier 2: Local Python TTS (e.g. pyttsx3 or edge_tts if installed)
-    if not force_fallback:
-        try:
-            import pyttsx3
-            engine = pyttsx3.init()
-            engine.save_to_file(text_clean, str(wav_cache_path))
-            engine.runAndWait()
-            if wav_cache_path.is_file() and wav_cache_path.stat().st_size > 100:
-                with wave.open(str(wav_cache_path), "rb") as wf:
-                    frames = wf.getnframes()
-                    rate = wf.getframerate()
-                    dur = round(frames / float(rate), 3)
-                    return wav_cache_path, dur
-        except Exception:
-            pass
-
-    # Tier 3: Zero-Dependency Formant Speech Synthesizer
-    dur_words = max(2.5, min(5.5, round(len(text_clean.split()) * 0.24, 2)))
-    lp_c1 = TwoPoleLP(550, sample_rate)
-    lp_c2 = TwoPoleLP(1500, sample_rate)
-
-    def _com_gen(t: float, dur: float) -> float:
-        syllable = (math.sin(2.0 * math.pi * 3.8 * t) + 1.0) * 0.5
-        pitch_f0 = 125.0 + 20.0 * math.sin(2.0 * math.pi * 1.5 * t)
-        glottal = math.sin(2.0 * math.pi * pitch_f0 * t) + 0.4 * math.sin(4.0 * math.pi * pitch_f0 * t)
-        f1 = lp_c1.process(glottal) * 0.60
-        f2 = lp_c2.process(glottal) * 0.35
-        env = math.sin(math.pi * min(1.0, t / dur)) ** 0.5 if dur > 0 else 1.0
-        return (f1 + f2) * syllable * env * 0.80
-
-    _generate_pcm_wav(wav_cache_path, dur_words, _com_gen, sample_rate)
-    return wav_cache_path, dur_words
+    # No silent placeholder / robotic formant fallback!
+    print("[TTS] Skipped commentary voiceover (no live ElevenLabs TTS available).", flush=True)
+    return None, 0.0
 
 
 def generate_commentary_script(
@@ -844,6 +827,8 @@ def generate_commentary_script(
         language="de",
         project_root=root,
     )
+    if cached_path is None or dur_syn <= 0.0:
+        return None
     dur_est = dur_syn
     # Align commentary start with t_goal / t_shot so "TOR!" lands on the goal, not 1.5s early
     t_goal_ev = float((ge_meta.get("t_goal") if isinstance(ge_meta, dict) else 0.0) or 0.0)
@@ -1094,16 +1079,19 @@ def extract_audio_cues_from_timeline(
 
     if com_enabled:
         if "commentary" not in timeline or not isinstance(timeline["commentary"], dict):
-            timeline["commentary"] = generate_commentary_script(timeline, config=config, project_root=root)
-        com = timeline["commentary"]
-        c_src = com.get("src") or str(root / "assets" / "sfx" / "commentary_placeholder.wav")
-        c_t = float(com.get("t_start", 0.20))
-        c_dur = float(com.get("duration_sec", 3.2))
-        c_vol = float(audio_settings.get("commentary_volume", com.get("volume", 0.85)))
-        com["src"] = str(c_src).replace("\\", "/")
-        com["volume"] = c_vol
-        com["duration_sec"] = c_dur
-        raw_events.append((round(c_t, 3), "commentary_track", com.get("text", "voiceover commentary")))
+            generated_com = generate_commentary_script(timeline, config=config, project_root=root)
+            if isinstance(generated_com, dict):
+                timeline["commentary"] = generated_com
+        com = timeline.get("commentary")
+        c_src = str((com or {}).get("src") or "").strip()
+        if isinstance(com, dict) and c_src and not c_src.replace("\\", "/").endswith("commentary_placeholder.wav"):
+            c_t = float(com.get("t_start", 0.20))
+            c_dur = float(com.get("duration_sec", 3.2))
+            c_vol = float(audio_settings.get("commentary_volume", com.get("volume", 0.85)))
+            com["src"] = c_src.replace("\\", "/")
+            com["volume"] = c_vol
+            com["duration_sec"] = c_dur
+            raw_events.append((round(c_t, 3), "commentary_track", com.get("text", "voiceover commentary")))
 
     # Sort events chronologically
     sorted_events = sorted(raw_events, key=lambda x: x[0])
@@ -1125,7 +1113,10 @@ def extract_audio_cues_from_timeline(
     for t_val, cue_name, desc in filtered_events:
         if cue_name == "commentary_track" and isinstance(timeline.get("commentary"), dict):
             com_d = timeline["commentary"]
-            abs_asset = Path(str(com_d.get("src") or (root / "assets" / "sfx" / "commentary_placeholder.wav")))
+            raw_src = str(com_d.get("src") or "").strip()
+            if not raw_src or raw_src.replace("\\", "/").endswith("commentary_placeholder.wav"):
+                continue
+            abs_asset = Path(raw_src)
             rel_path_str = str(com_d.get("rel_path") or abs_asset).replace("\\", "/")
             vol = float(com_d.get("volume", 0.85))
             cues_output.append({

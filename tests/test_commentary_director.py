@@ -701,3 +701,32 @@ def test_pronunciation_aouchiche_burkardt_and_steilpass(monkeypatch):
     ]
     assert all("Ball rein auf" not in s for s in setups)
     assert any("Steilpass auf" in s for s in setups)
+
+
+def test_audio_sfx_no_placeholder_fallback_when_tts_unavailable(monkeypatch, tmp_path):
+    from pipeline.core import audio_sfx
+
+    monkeypatch.setenv("OVERTURBO_TTS_PROVIDER", "none")
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
+
+    tl = {
+        "duration_sec": 7.5,
+        "commentary_enabled": True,
+        "audio_settings": {"enabled": True, "commentary_enabled": True},
+        "playbook": {"playbook_type": "open_play", "commentary_energy": "hype"},
+        "render": {
+            "duration_sec": 7.5,
+            "match_context": {"commentary_note": "Ballverlust Eggestein", "commentary_energy": "hype"},
+            "goal_event": {"is_goal": True, "t_shot": 3.5, "t_goal": 4.2, "scoring_player": "koenigsdoerffer"},
+        },
+        "goal_event": {"is_goal": True, "t_shot": 3.5, "t_goal": 4.2, "scoring_player": "koenigsdoerffer"},
+        "entities": [],
+        "props": [],
+    }
+    res = audio_sfx.generate_commentary_script(tl, config={"commentary": {"enabled": True}}, project_root=tmp_path)
+    assert res is None, f"Expected None when TTS unavailable (no placeholder fallback), got {res}"
+
+    cues = audio_sfx.extract_audio_cues_from_timeline(tl, config={"commentary": {"enabled": True}}, project_root=tmp_path)
+    for c in cues:
+        assert "commentary_placeholder" not in str(c.get("src", "")), f"Placeholder leaked into audio cues: {c}"
+        assert c.get("cue_id") != "commentary_track"

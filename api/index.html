@@ -1705,6 +1705,12 @@ window.onerror = function(msg, url, line, col, error) {
             if (meta && meta.attacking_team && meta.attacking_team === awayId && awayId !== homeId) {
                 return { atkId: awayId, defId: homeId };
             }
+            if (typeof window !== 'undefined' && window._hydratedTeamRoles && window._hydratedTeamRoles.atkId && window._hydratedTeamRoles.defId) {
+                const hr = window._hydratedTeamRoles;
+                if ((hr.atkId === homeId && hr.defId === awayId) || (hr.atkId === awayId && hr.defId === homeId)) {
+                    return { atkId: hr.atkId, defId: hr.defId };
+                }
+            }
             return { atkId: homeId, defId: awayId };
         }
 
@@ -1975,11 +1981,6 @@ window.onerror = function(msg, url, line, col, error) {
                     <div class="form-group checkbox-group" style="margin-bottom:0">
                         <input type="checkbox" id="f_audio_enabled" checked onchange="toggleAudioFields(); updateJsonPreview();">
                         <label for="f_audio_enabled"><strong>Audio-Engine aktivieren</strong></label>
-                    </div>
-                    <div class="form-group" style="display:flex;justify-content:flex-end">
-                        <button type="button" id="btn_audio_mute" class="btn btn-secondary" onclick="toggleAudioMute(); updateJsonPreview();" style="padding:4px 10px;font-size:11px;">
-                            🔊 Mute: Off
-                        </button>
                     </div>
                 </div>
                 <div id="audio_controls_fields" style="background:rgba(255,255,255,0.02);border:1px solid rgba(255,255,255,0.06);border-radius:8px;padding:10px 12px;margin-bottom:10px">
@@ -13890,11 +13891,44 @@ async function refreshActionLibraryAudit() {
             const el = document.getElementById(id);
             if (el && val !== undefined && val !== null && val !== '') el.value = String(val);
         };
+        const setSelectEnsureOption = (id, val) => {
+            const el = document.getElementById(id);
+            if (!el || val === undefined || val === null || val === '') return;
+            const s = String(val);
+            if (el.options && typeof document !== 'undefined' && typeof document.createElement === 'function') {
+                const exists = Array.from(el.options).some(o => o.value === s);
+                if (!exists) {
+                    const opt = document.createElement('option');
+                    opt.value = s;
+                    opt.textContent = s;
+                    el.appendChild(opt);
+                }
+            }
+            el.value = s;
+        };
 
-        if (pb.home_team) setVal('global_home_team', pb.home_team);
-        if (pb.away_team) setVal('global_away_team', pb.away_team);
+        const renderObj = (rawData.render && typeof rawData.render === 'object') ? rawData.render : {};
+        const renderMc = (renderObj.match_context && typeof renderObj.match_context === 'object') ? renderObj.match_context : {};
+        const mc = (pb.match_context && typeof pb.match_context === 'object') ? pb.match_context : renderMc;
+
+        const homeTeamVal = pb.home_team || renderObj.home_team || mc.home_team || renderMc.home_team || '';
+        const awayTeamVal = pb.away_team || renderObj.away_team || mc.away_team || renderMc.away_team || '';
+        const atkTeamVal = pb.attacking_team || renderObj.attacking_team || homeTeamVal;
+        const defTeamVal = pb.defending_team || renderObj.defending_team || ((atkTeamVal && atkTeamVal === homeTeamVal) ? awayTeamVal : homeTeamVal);
+
+        // Set clubs, match_context team names, and kits BEFORE hydrating playerTracks
+        if (homeTeamVal) setSelectEnsureOption('global_home_team', homeTeamVal);
+        if (awayTeamVal) setSelectEnsureOption('global_away_team', awayTeamVal);
+        if (typeof window !== 'undefined' && atkTeamVal && defTeamVal) {
+            window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal };
+        }
+        setVal('mc_home_team', mc.home_team || renderMc.home_team || homeTeamVal);
+        setVal('mc_away_team', mc.away_team || renderMc.away_team || awayTeamVal);
         if (pb.home_kit) setVal('f_home_kit', pb.home_kit);
         if (pb.away_kit) setVal('f_away_kit', pb.away_kit);
+        if (pb.home_gk_kit) setVal('f_home_gk_kit', pb.home_gk_kit);
+        if (pb.away_gk_kit) setVal('f_away_gk_kit', pb.away_gk_kit);
+        if (pb.goal_side) setVal('f_goal_side', pb.goal_side);
         if (pb.playbook_type) setVal('playbookType', pb.playbook_type);
         if (pb.view || pb.view_id) setVal('c_view', pb.view || pb.view_id);
         if (pb.aspect_ratio) setVal('c_aspect', pb.aspect_ratio);
@@ -13909,12 +13943,13 @@ async function refreshActionLibraryAudit() {
             setVal('f_defense_line_offset_m', pb.defense_line_offset_m);
         }
 
-        const mc = pb.match_context || {};
-        setVal('f_commentary_note', pb.commentary_note || mc.commentary_note || '');
-        setVal('f_commentary_energy', pb.commentary_energy || mc.commentary_energy || 'auto');
-        if (mc.time_str) setVal('mc_time', mc.time_str);
+        setVal('f_commentary_note', pb.commentary_note || mc.commentary_note || renderMc.commentary_note || '');
+        setVal('f_commentary_energy', pb.commentary_energy || mc.commentary_energy || renderMc.commentary_energy || 'auto');
+        if (mc.time_str || renderMc.time_str) setVal('mc_time', mc.time_str || renderMc.time_str);
         if (mc.home_score !== undefined) setVal('mc_home_score', mc.home_score);
+        else if (renderMc.home_score !== undefined) setVal('mc_home_score', renderMc.home_score);
         if (mc.away_score !== undefined) setVal('mc_away_score', mc.away_score);
+        else if (renderMc.away_score !== undefined) setVal('mc_away_score', renderMc.away_score);
 
         const celEl = document.getElementById('f_celebration_closeup');
         if (celEl && pb.celebration_closeup !== undefined) celEl.checked = Boolean(pb.celebration_closeup);

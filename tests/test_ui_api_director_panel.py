@@ -545,11 +545,16 @@ const assert = require('assert');
 const elements = {{}};
 function mk(val='') {{ return {{ value: val, checked: false, textContent: '', dataset: {{}} }}; }}
 for (const id of [
-  'global_home_team','global_away_team','f_home_kit','f_away_kit','playbookType',
+  'global_home_team','global_away_team','f_home_kit','f_away_kit','f_home_gk_kit','f_away_gk_kit','f_goal_side','playbookType',
   'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
-  'f_commentary_note','f_commentary_energy','mc_time','mc_home_score','mc_away_score',
+  'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
   'f_celebration_closeup','timelineReaderInput','timelineReaderStatus'
 ]) elements[id] = mk();
+elements.global_home_team.value = 'bayern_muenchen';
+elements.global_away_team.value = 'werder_bremen';
+elements.mc_home_team.value = 'FCB';
+elements.mc_away_team.value = 'SVW';
+const window = {{}};
 const document = {{ getElementById: (id) => elements[id] || null }};
 let ballSpawn = null;
 let playerTracks = {{}};
@@ -564,11 +569,13 @@ function updateJsonPreview() {{}}
 const batchTimeline = {{
   entities: [{{ entity_id: 'player_posch' }}],
   props: [{{ prop_entity_id: 'ball' }}],
-  render: {{ out_name: 'sm_19735086_g28' }},
+  render: {{ out_name: 'sm_19735086_g28', match_context: {{ home_team: 'mainz_05', away_team: 'sc_freiburg' }} }},
   playbook: {{
     playbook_type: 'open_play',
     home_team: 'mainz_05',
     away_team: 'sc_freiburg',
+    attacking_team: 'mainz_05',
+    defending_team: 'sc_freiburg',
     home_kit: 'home',
     away_kit: 'away',
     defense_behavior_model: 'compact_back4',
@@ -589,6 +596,10 @@ elements.timelineReaderInput.value = JSON.stringify(batchTimeline);
 loadFromTimelineReader();
 assert.strictEqual(elements.global_home_team.value, 'mainz_05');
 assert.strictEqual(elements.global_away_team.value, 'sc_freiburg');
+assert.strictEqual(elements.mc_home_team.value, 'mainz_05');
+assert.strictEqual(elements.mc_away_team.value, 'sc_freiburg');
+assert.strictEqual(window._hydratedTeamRoles.atkId, 'mainz_05');
+assert.strictEqual(window._hydratedTeamRoles.defId, 'sc_freiburg');
 assert.strictEqual(elements.f_defense_behavior_model.value, 'compact_back4');
 assert.strictEqual(elements.f_commentary_note.value, 'Ballverlust von Eggestein');
 assert.strictEqual(ballSpawn.actor_id, 'eggestein');
@@ -601,6 +612,7 @@ assert(elements.timelineReaderStatus.textContent.includes('mainz_05 vs. sc_freib
 """
     res = subprocess.run([node_exe, "-e", js_test], capture_output=True, text=True, env=env)
     assert res.returncode == 0, f"JS hydration test failed: {res.stderr}"
+    assert 'id="btn_audio_mute"' not in html
 
 
 def test_overwrite_existing_prevents_duplicates_and_atomic_replace(tmp_path):
