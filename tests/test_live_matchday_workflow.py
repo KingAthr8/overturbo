@@ -1617,6 +1617,71 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
 
 
+def test_tackle_contact_drives_victim_and_auto_ground_pass_to_counter_actor():
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    timeline = generate_timeline_from_playbook({
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "home_team": "1. fsv mainz 05",
+        "away_team": "werder_bremen",
+        "attacking_team": "1. fsv mainz 05",
+        "cast": {
+            "striker": "koenigsdoerffer",
+            "defender": "prass",
+            "gk": "zetterer",
+        },
+        "steps": [
+            {
+                "step_type": "tackle",
+                "actor": "prass",
+                "secondary_actor": "eggestein",
+                "tackle_style": "stand",
+                "target_pos": [0.0, 0.0],
+            },
+            {
+                "step_type": "carry",
+                "actor": "koenigsdoerffer",
+                "start_pos": [4.0, 0.0],
+                "target_pos": [8.0, 0.0],
+            },
+        ],
+    })
+
+    tackler = next(entity for entity in timeline["entities"] if entity.get("player_id") == "prass")
+    tackle_action = next(action for action in tackler["actions"] if action.get("frame_sequence"))
+    preceding_tackler_dur = sum(
+        float(action["duration_sec"])
+        for action in tackler["actions"][:tackler["actions"].index(tackle_action)]
+    )
+    t_contact = round(preceding_tackler_dur + 7.0 / 30.0, 3)
+
+    victim = next(entity for entity in timeline["entities"] if entity.get("player_id") == "eggestein")
+    get_tackled_index = next(
+        i for i, action in enumerate(victim["actions"])
+        if action["action_id"] == "get_tackled"
+    )
+    victim_contact = sum(
+        float(action["duration_sec"])
+        for action in victim["actions"][:get_tackled_index]
+    )
+    assert abs(victim_contact - t_contact) <= 0.01
+
+    t_recover = round(t_contact + 0.35, 3)
+    ball_segments = timeline["props"][0]["mode_timeline"]
+    ground_pass_segment = next(
+        segment for segment in ball_segments
+        if len(segment.get("anim", {}).get("pos", [])) >= 2
+        and abs(float(segment.get("t_start", -1.0)) - t_recover) <= 0.02
+    )
+    pass_pos_keys = ground_pass_segment["anim"]["pos"]
+    assert all(
+        abs(float(key["y"]) - float(key["ground_y"])) <= 0.01
+        for key in pass_pos_keys
+    )
+    assert pass_pos_keys[-1]["y"] == pass_pos_keys[-1]["ground_y"]
+
+
 def test_standing_tackle_ping_pong_and_recovery_handoff():
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
     from pipeline.core.pitch import get_pitch_for_view
@@ -1707,8 +1772,8 @@ def test_standing_tackle_ping_pong_and_recovery_handoff():
 
     ball_segment = timeline["props"][0]["mode_timeline"][0]
     assert abs(ball_segment["anim"]["pos"][1]["t"] - t_contact) <= 0.01
-    assert ball_segment["anim"]["pos"][1]["x"] == ball_segment["anim"]["pos"][-1]["x"]
-    assert ball_segment["anim"]["pos"][1]["y"] == ball_segment["anim"]["pos"][-1]["y"]
+    assert ball_segment["anim"]["pos"][1]["y"] == ball_segment["anim"]["pos"][1]["ground_y"]
+    assert ball_segment["anim"]["pos"][-1]["y"] == ball_segment["anim"]["pos"][-1]["ground_y"]
 
 
 def test_open_play_tackle_preflight_warning_surfaces_in_canvas_anchors():

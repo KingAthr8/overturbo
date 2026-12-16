@@ -880,7 +880,7 @@ class PlayState:
 
 # ── 1. TACKLE STEP ────────────────────────────────────────────────────────────
 
-def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
+def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Resolve a tackle contact, then hold the possession handoff until recovery."""
     winner = resolve_actor_id(step.actor, ctx.playbook, default_role="striker")
     loser = resolve_actor_id(step.secondary_actor, ctx.playbook, default_role="defender")
@@ -969,6 +969,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
         t_contact = round(tackle_anim_start + contact_offset, 3)
     else:
         slide_start = (contact_root[0] - 40.0 * ctx.direction, contact_root[1])
+        ball_lx, ball_ly = ctx.pitch.screen_to_logical(*tackle_pos)
+        slide_ball_end = ctx.pitch.logical_to_screen(ball_lx + ctx.direction * 1.5, ball_ly)
         slide_routes = [
             {"t": 0.0, "x": 0.0, "y": 0.0},
             {
@@ -978,8 +980,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
             },
             {
                 "t": tackle_action_dur,
-                "x": round(contact_root[0] - slide_start[0], 2),
-                "y": round(contact_root[1] - slide_start[1], 2),
+                "x": round(slide_ball_end[0] - slide_start[0], 2),
+                "y": round(slide_ball_end[1] - slide_start[1], 2),
             },
         ]
         state.schedule_actor_action(
@@ -988,7 +990,7 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
             t_start=t_start,
             dur=tackle_action_dur,
             start_pos=slide_start,
-            target_pos=contact_root,
+            target_pos=slide_ball_end,
             view=winner_view,
             loop=False,
             routes=slide_routes,
@@ -996,7 +998,27 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
         t_contact = round(t_start + contact_offset, 3)
 
     t_recover = round(t_contact + recovery_sec, 3)
-    if t_contact > t_start:
+    ball_pre_contact_pos = loser_start
+    initial_ball_pos = state.ball_pos
+    if (
+        loser not in state.entity_positions
+        and initial_ball_pos is not None
+        and math.hypot(initial_ball_pos[0] - loser_start[0], initial_ball_pos[1] - loser_start[1]) > 6.0
+    ):
+        ball_pre_contact_pos = initial_ball_pos
+    loser_to_tackle = math.hypot(tackle_pos[0] - loser_start[0], tackle_pos[1] - loser_start[1])
+    if loser_to_tackle > 6.0 and t_contact > t_start:
+        state.schedule_actor_action(
+            actor=loser,
+            action_id="fast_run",
+            t_start=t_start,
+            dur=round(t_contact - t_start, 3),
+            start_pos=loser_start,
+            target_pos=tackle_pos,
+            view=loser_view,
+            loop=True,
+        )
+    elif t_contact > t_start:
         state.schedule_actor_action(
             actor=loser,
             action_id="idle",
@@ -1012,20 +1034,20 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
         action_id="get_tackled",
         t_start=t_contact,
         dur=get_tackled_dur,
-        start_pos=loser_start,
-        target_pos=loser_start,
+        start_pos=tackle_pos,
+        target_pos=tackle_pos,
         view=loser_view,
         loop=False
     )
 
-    ball_end_pos = tackle_pos
+    ball_end_pos = contact_root
     if tackle_style == "slide":
         ball_lx, ball_ly = ctx.pitch.screen_to_logical(*tackle_pos)
         ball_end_pos = ctx.pitch.logical_to_screen(ball_lx + ctx.direction * 1.5, ball_ly)
 
     b_sc = get_step_ball_scale(tackle_pos[1], ctx)
     ball_pos_keys = [
-        {"t": t_start, "x": state.ball_pos[0], "y": state.ball_pos[1], "ground_y": state.ball_pos[1]},
+        {"t": t_start, "x": ball_pre_contact_pos[0], "y": ball_pre_contact_pos[1], "ground_y": ball_pre_contact_pos[1]},
         {"t": t_contact, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
         {"t": t_recover, "x": ball_end_pos[0], "y": ball_end_pos[1], "ground_y": ball_end_pos[1]},
     ]
@@ -1043,9 +1065,68 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext):
     ]
     state.add_ball_segment(t_start, t_recover, ball_pos_keys, ball_scale_keys, ball_rot_keys)
 
-    state.current_time = t_recover
-    state.ball_pos = ball_end_pos
-    state.ball_carrier = None if step.outcome == "loose" else winner
+    next_actor = None
+    if next_step is not None:
+        next_actor = resolve_actor_id(
+            getattr(next_step, "actor", None) or state.ball_carrier,
+            ctx.playbook,
+            default_role="striker",
+        )
+
+    explicit_pass = (
+        next_step is not None
+        and str(getattr(next_step, "step_type", "") or "").lower() in ("pass", "flank")
+    )
+    can_auto_ground_pass = (
+        next_step is not None
+        and next_actor != winner
+        and not explicit_pass
+        and str(getattr(next_step, "step_type", "") or "").lower() in ("carry", "receive", "finish", "lob_finish")
+    )
+
+    if can_auto_ground_pass:
+        next_start = state.entity_positions.get(next_actor)
+        if getattr(next_step, "start_pos", None) is not None:
+            next_start = resolve_pos_to_screen(next_step.start_pos, ctx.pitch, next_start or ball_end_pos)
+        if next_start is None:
+            next_start = ball_end_pos
+
+        pass_distance = math.hypot(next_start[0] - ball_end_pos[0], next_start[1] - ball_end_pos[1])
+        pass_dur = round(max(0.30, min(0.90, pass_distance / 420.0)), 3)
+        t_arrive = round(t_recover + pass_dur, 3)
+
+        pass_action = "pass_r" if next_start[0] >= ball_end_pos[0] else "pass_l"
+        state.schedule_actor_action(
+            actor=winner,
+            action_id=pass_action,
+            t_start=t_recover,
+            dur=pass_dur,
+            start_pos=ball_end_pos,
+            target_pos=ball_end_pos,
+            view=winner_view,
+            loop=False,
+        )
+
+        pass_pos_keys = [
+            {"t": t_recover, "x": ball_end_pos[0], "y": ball_end_pos[1], "ground_y": ball_end_pos[1]},
+            {"t": t_arrive, "x": next_start[0], "y": next_start[1], "ground_y": next_start[1]},
+        ]
+        pass_scale_keys = [
+            {"t": t_recover, "s": get_step_ball_scale(ball_end_pos[1], ctx)},
+            {"t": t_arrive, "s": get_step_ball_scale(next_start[1], ctx)},
+        ]
+        pass_rot_keys = [
+            {"t": t_recover, "r": 0.0},
+            {"t": t_arrive, "r": 540.0 if next_start[0] >= ball_end_pos[0] else -540.0},
+        ]
+        state.add_ball_segment(t_recover, t_arrive, pass_pos_keys, pass_scale_keys, pass_rot_keys)
+        state.current_time = t_arrive
+        state.ball_pos = next_start
+        state.ball_carrier = next_actor
+    else:
+        state.current_time = t_recover
+        state.ball_pos = ball_end_pos
+        state.ball_carrier = None if step.outcome == "loose" else winner
 
 
 # ── 2. CARRY STEP ─────────────────────────────────────────────────────────────
@@ -4391,7 +4472,7 @@ def execute_play_sequence(
             imm_next,
         )
         if step.step_type == "tackle":
-            resolve_tackle_step(step, state, ctx)
+            resolve_tackle_step(step, state, ctx, next_step=imm_next)
         elif step.step_type == "carry":
             resolve_carry_step(step, state, ctx, next_step=next_actor_step)
         elif step.step_type == "skill":
