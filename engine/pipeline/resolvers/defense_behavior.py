@@ -120,6 +120,226 @@ def _pick_cam_view(dx_scr: float, dy_scr: float, is_front: bool, fallback: str) 
     return "CAM_front" if dy_scr >= 0 else "CAM_back"
 
 
+def build_corner_defense_entities(
+    *,
+    line_offset_m: float,
+    pitch: Any,
+    ball_keyframes: list[dict[str, Any]],
+    duration_sec: float,
+    defending_club: str,
+    defending_kit: str,
+    used_player_ids: Iterable[str],
+    candidate_pool: list[str],
+    goal_x: float = -52.5,
+    is_front: bool = True,
+    view_id: str = "front_view",
+    shot_corridor_world: tuple[tuple[float, float], tuple[float, float]] | None = None,
+    t_kick: float = 0.0,
+    t_goal: float | None = None,
+    corner_side: str | None = None,
+) -> list[dict[str, Any]]:
+    """Decoupled Set-Piece Corner Defense Builder (6-7 staggered defenders, NO back4 line!).
+
+    Roles (staggered across 5m-box, 11m-zone, and 16m-edge in canonical FIFA meters):
+      1. near_post        (~2.6 m depth, near 5m post): anchors near post, minimal shift
+      2. six_yard_center  (~5.2 m depth, 5m center): shifts compactly toward ball zone
+      3. far_post         (~5.6 m depth, far 5m post): guards back post
+      4. pen_spot_near    (~9.4 m depth, near 11m): marks near penalty-spot corridor
+      5. pen_spot_far     (~10.6 m depth, far 11m): marks far penalty-spot corridor
+      6. box_edge_near    (~14.8 m depth, near 16m edge): steps out on 2nd-ball clearance
+      7. box_edge_center  (~16.2 m depth, central 16m edge): secures central Rückraum / rebound
+    """
+    offset_m = clamp_defense_line_offset(line_offset_m)
+    dur = max(1.0, float(duration_sec or 4.0))
+    if is_front:
+        try:
+            g_lx, _ = pitch.screen_to_logical(1280.0, 706.0)
+            effective_goal_x = float(g_lx)
+        except Exception:
+            effective_goal_x = -52.5
+    else:
+        effective_goal_x = float(goal_x)
+    outward_sign = 1.0 if effective_goal_x < 0 else -1.0
+
+    blocked = {str(p).strip().lower() for p in used_player_ids if p}
+    available = [
+        str(p).strip().lower()
+        for p in candidate_pool
+        if str(p).strip() and str(p).strip().lower() not in blocked
+    ]
+    if not available:
+        return []
+
+    chosen_players = available[:7]
+
+    # Infer corner side ("left" vs "right") from explicit arg or initial ball position
+    b0_scr = _sample_ball_screen(ball_keyframes, 0.0)
+    if corner_side in ("left", "right"):
+        eff_corner_side = corner_side
+    elif b0_scr is not None:
+        if is_front:
+            eff_corner_side = "right" if b0_scr[0] >= 1280.0 else "left"
+        else:
+            _, b0_ly_tmp = _sample_ball_logical(ball_keyframes, pitch, 0.0)
+            eff_corner_side = "right" if b0_ly_tmp >= 0.0 else "left"
+    else:
+        eff_corner_side = "left"
+    side_sign = 1.0 if eff_corner_side == "right" else -1.0
+
+    t_kick_clamped = max(0.0, min(dur - 0.25, float(t_kick or 0.0)))
+    t_goal_clamped = (
+        max(0.25, min(dur, float(t_goal)))
+        if (t_goal is not None and float(t_goal) > 0.0)
+        else None
+    )
+    t_active_end = (
+        t_goal_clamped
+        if (t_goal_clamped is not None and t_goal_clamped > t_kick_clamped + 0.15)
+        else dur
+    )
+    ball_mid_lx, ball_mid_ly = _sample_ball_logical(ball_keyframes, pitch, (t_kick_clamped + t_active_end) * 0.5)
+    ball_end_lx, ball_end_ly = _sample_ball_logical(ball_keyframes, pitch, t_active_end)
+
+    # (role, depth_m, lateral_m, reaction_delay_s, depth_shift_gain, lat_shift_gain, max_shift_m)
+    corner_roles: list[tuple[str, float, float, float, float, float, float]] = [
+        ("near_post",       2.6,  side_sign * 4.4,  0.12, 0.04, 0.05, 0.6),
+        ("six_yard_center", 5.2, -side_sign * 0.6,  0.08, 0.14, 0.18, 2.2),
+        ("far_post",        5.6, -side_sign * 4.6,  0.14, 0.12, 0.16, 2.0),
+        ("pen_spot_near",   9.4,  side_sign * 2.8,  0.05, 0.18, 0.22, 2.8),
+        ("pen_spot_far",   10.6, -side_sign * 3.2,  0.18, 0.16, 0.20, 2.5),
+        ("box_edge_near",  14.8,  side_sign * 5.2,  0.10, 0.22, 0.28, 3.6),
+        ("box_edge_center",16.2, -side_sign * 1.4,  0.22, 0.20, 0.24, 3.2),
+    ]
+
+    def _point_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        dx, dy = x2 - x1, y2 - y1
+        l2 = dx * dx + dy * dy
+        if l2 < 1e-9:
+            return math.hypot(px - x1, py - y1)
+        u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+        return math.hypot(px - (x1 + u * dx), py - (y1 + u * dy))
+
+    def _clamp_corner_grass(sx_val: float, sy_val: float) -> tuple[float, float]:
+        if is_front:
+            return (
+                round(max(140.0, min(2420.0, float(sx_val))), 2),
+                round(max(715.0, min(1140.0, float(sy_val))), 2),
+            )
+        return (
+            round(max(80.0, min(2480.0, float(sx_val))), 2),
+            round(max(420.0, min(1280.0, float(sy_val))), 2),
+        )
+
+    default_view = "CAM_front" if is_front else ("CAM_side_right" if outward_sign > 0 else "CAM_side_left")
+    entities: list[dict[str, Any]] = []
+    placed_world: list[tuple[float, float]] = []
+
+    def _ball_facing_view(def_x: float, def_y: float, t_q: float) -> str:
+        b_pt = _sample_ball_screen(ball_keyframes, t_q)
+        if b_pt is None:
+            return default_view
+        return _pick_8way_cam_view(b_pt[0] - def_x, b_pt[1] - def_y, default_view)
+
+    for idx, pid in enumerate(chosen_players):
+        role_name, base_d, base_ly, delay_s, d_gain, y_gain, max_shift_m = corner_roles[idx]
+        depth0 = max(2.2, base_d + offset_m * (0.25 if base_d < 6.0 else 0.45))
+        lx0 = round(effective_goal_x + outward_sign * depth0, 2)
+        ly0 = round(max(-30.0, min(30.0, base_ly)), 2)
+
+        # Keep clear of direct shot corridor & maintain >= 1.5 m separation from previously placed defenders
+        if shot_corridor_world is not None and role_name not in ("near_post",):
+            (cx1, cy1), (cx2, cy2) = shot_corridor_world
+            if _point_seg_dist(lx0, ly0, cx1, cy1, cx2, cy2) < 1.8:
+                nudge_dir = 1.0 if (ly0 - cy1) >= 0.0 else -1.0
+                ly0 = round(max(-30.0, min(30.0, ly0 + nudge_dir * 2.0)), 2)
+        for px, py in placed_world:
+            if math.hypot(lx0 - px, ly0 - py) < 1.6:
+                ly0 = round(max(-30.0, min(30.0, ly0 + (1.8 if ly0 >= py else -1.8))), 2)
+        placed_world.append((lx0, ly0))
+
+        sx0, sy0 = _clamp_corner_grass(*pitch.logical_to_screen(lx0, ly0))
+
+        # Role-specific active reaction target during ball flight & 2nd ball (NOT uniform back4 slide!)
+        if role_name == "near_post":
+            lx1, ly1 = lx0, ly0
+        elif role_name.startswith("box_edge"):
+            # Rückraum defenders step toward the cleared 2nd-ball wing / edge of box
+            target_bx, target_by = ball_mid_lx, ball_mid_ly
+            dd = max(-max_shift_m, min(max_shift_m, (abs(target_bx - effective_goal_x) - depth0) * d_gain))
+            dy_m = max(-max_shift_m, min(max_shift_m, (target_by - ly0) * y_gain))
+            lx1 = round(effective_goal_x + outward_sign * max(11.0, depth0 + dd), 2)
+            ly1 = round(max(-28.0, min(28.0, ly0 + dy_m)), 2)
+        else:
+            # 5m & 11m defenders shift compactly toward ball trajectory / box zone
+            dd = max(-max_shift_m, min(max_shift_m, (abs(ball_end_lx - effective_goal_x) - depth0) * d_gain))
+            dy_m = max(-max_shift_m, min(max_shift_m, (ball_end_ly - ly0) * y_gain))
+            lx1 = round(effective_goal_x + outward_sign * max(3.5, depth0 + dd), 2)
+            ly1 = round(max(-26.0, min(26.0, ly0 + dy_m)), 2)
+
+        sx1, sy1 = _clamp_corner_grass(*pitch.logical_to_screen(lx1, ly1))
+        dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
+
+        pre_dur = round(min(t_active_end - 0.15, t_kick_clamped + delay_s), 3) if t_kick_clamped > 0.05 else 0.0
+        pre_view = _ball_facing_view(sx0, sy0, 0.0)
+        mid_t = round((max(pre_dur, t_kick_clamped) + t_active_end) * 0.5, 3)
+        act_id = "jockey_defend" if (role_name != "near_post" and math.hypot(dx_scr, dy_scr) >= 8.0) else "idle"
+        move_view = (
+            _pick_8way_cam_view(dx_scr, dy_scr, pre_view)
+            if act_id != "idle"
+            else _ball_facing_view(sx0, sy0, mid_t)
+        )
+        post_view = _ball_facing_view(sx1, sy1, t_active_end)
+
+        actions: list[dict[str, Any]] = []
+        if pre_dur > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": pre_dur,
+                "view": pre_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": pre_dur, "x": 0.0, "y": 0.0}],
+            })
+        active_dur = round(max(0.15, t_active_end - pre_dur), 3)
+        actions.append({
+            "action_id": act_id,
+            "duration_sec": active_dur,
+            "view": move_view,
+            "loop_allowed": True,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": active_dur, "x": dx_scr if act_id != "idle" else 0.0, "y": dy_scr if act_id != "idle" else 0.0},
+            ],
+        })
+        post_dur = round(dur - t_active_end, 3)
+        if t_goal_clamped is not None and post_dur > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": post_dur,
+                "view": post_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+            })
+
+        assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
+
+        entities.append({
+            "entity_id": f"defense_corner_{idx}",
+            "entity_type": "player",
+            "player_id": pid,
+            "club_id": defending_club,
+            "kit_id": defending_kit,
+            "view": actions[0]["view"] if actions else pre_view,
+            "is_ambient": True,
+            "is_defense_chain": True,
+            "defense_behavior_model": "corner_box_defense",
+            "corner_role": role_name,
+            "spawn_offset": {"x": round(sx0, 2), "y": round(sy0, 2)},
+            "actions": actions,
+        })
+
+    return entities
+
+
 def build_defense_behavior_entities(
     *,
     model: str,
@@ -137,11 +357,30 @@ def build_defense_behavior_entities(
     shot_corridor_world: tuple[tuple[float, float], tuple[float, float]] | None = None,
     t_kick: float = 0.0,
     t_goal: float | None = None,
+    corner_side: str | None = None,
 ) -> list[dict[str, Any]]:
     """Generate deterministic, non-overlapping defensive chain entities."""
     norm_model = normalize_defense_behavior_model(model, default="compact_back4")
     if norm_model == "none":
         return []
+    if norm_model == "corner_box_defense":
+        return build_corner_defense_entities(
+            line_offset_m=line_offset_m,
+            pitch=pitch,
+            ball_keyframes=ball_keyframes,
+            duration_sec=duration_sec,
+            defending_club=defending_club,
+            defending_kit=defending_kit,
+            used_player_ids=used_player_ids,
+            candidate_pool=candidate_pool,
+            goal_x=goal_x,
+            is_front=is_front,
+            view_id=view_id,
+            shot_corridor_world=shot_corridor_world,
+            t_kick=t_kick,
+            t_goal=t_goal,
+            corner_side=corner_side,
+        )
 
     offset_m = clamp_defense_line_offset(line_offset_m)
     dur = max(1.0, float(duration_sec or 4.0))

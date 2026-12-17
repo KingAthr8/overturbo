@@ -163,7 +163,7 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
     ref_roster = _roster_signature(master_tl)
     assert ref_dur > 1.0 and ref_t_goal > 0.0
     assert any(eid == "player_gk" for eid, _, _, _ in ref_roster), "Expected player_gk in roster"
-    assert sum(1 for eid, _, _, _ in ref_roster if eid.startswith("defense_chain_")) == 4
+    assert sum(1 for eid, _, _, _ in ref_roster if eid.startswith(("defense_chain_", "defense_corner_"))) >= 6
 
     paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
 
@@ -200,7 +200,7 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
             "CAM_front_left", "CAM_front_right", "CAM_back_left", "CAM_back_right",
         }
         chain = [e for e in tl["entities"] if e.get("is_defense_chain")]
-        assert len(chain) == 4
+        assert len(chain) >= 6
         for d in chain:
             sx = float(d["spawn_offset"]["x"])
             sy = float(d["spawn_offset"]["y"])

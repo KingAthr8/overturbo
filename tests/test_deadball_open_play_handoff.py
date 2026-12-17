@@ -179,17 +179,35 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     assert tl["goal_event"]["scorer_id"] == "player_koenigsdoerffer"
     assert "raise_arms" in [a["action_id"] for a in koenig["actions"]]
 
-    # 5. defense_behavior auto-switches to corner_box_defense: idle pre-kick, shift in play, idle post-goal
+    # 5. Decoupled corner_box_defense: >= 6 staggered defenders (5m-box to 16m-edge), 0 duplicates, idle pre-kick & post-goal
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_front = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
+    pitch_front = Pitch(bg_ctx=bg_front)
+
     chain_ents = [e for e in ents if e.get("is_defense_chain")]
-    assert len(chain_ents) == 4
+    assert len(chain_ents) >= 6, f"Expected >= 6 staggered corner defenders, got {len(chain_ents)}"
+    all_pids = [str(e.get("player_id") or "").lower() for e in ents if e.get("player_id")]
+    assert len(all_pids) == len(set(all_pids)), f"Duplicate player_id found in timeline entities: {all_pids}"
+
+    def_lxs = []
     for d in chain_ents:
         assert d["club_id"] == "sc_freiburg"
         assert d["defense_behavior_model"] == "corner_box_defense"
+        assert str(d["entity_id"]).startswith("defense_corner_")
         sx, sy = float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"])
-        assert 100.0 <= sx <= 2460.0 and 720.0 <= sy <= 1150.0, f"{d['player_id']} off grass: {(sx, sy)}"
+        assert 100.0 <= sx <= 2460.0 and 710.0 <= sy <= 1150.0, f"{d['player_id']} off grass: {(sx, sy)}"
+        lx_d, _ = pitch_front.screen_to_logical(sx, sy)
+        def_lxs.append(float(lx_d))
         d_acts = d["actions"]
         assert d_acts[0]["action_id"] == "idle", f"Pre-kick defender must stand idle, got {d_acts[0]['action_id']}"
         assert d_acts[-1]["action_id"] == "idle", f"Post-goal defender must stop in idle, got {d_acts[-1]['action_id']}"
+
+    depth_spread_m = max(def_lxs) - min(def_lxs)
+    assert depth_spread_m >= 6.0, f"Corner defenders sit on a flat line (spread={depth_spread_m:.2f} m < 6.0 m): {def_lxs}"
 
     # 5b. Aerial head contact height on corner_kick -> clearance(header): never drops to ground_y
     flight_segs = [
@@ -564,9 +582,9 @@ def test_right_corner_defense_ball_facing_and_header_clearance_8way():
     hdr_act = next(a for a in eggestein["actions"] if a["action_id"] == "header")
     assert hdr_act["view"] in right_facing, f"Header clearance to right got {hdr_act['view']!r}, expected {right_facing}"
 
-    # 2. All corner_box_defense defenders face toward right corner flag during pre-kick idle (NOT generic CAM_front)
+    # 2. All 6-7 corner_box_defense defenders face toward right corner flag during pre-kick idle (NOT generic CAM_front)
     chain = [e for e in tl["entities"] if e.get("is_defense_chain")]
-    assert len(chain) == 4
+    assert len(chain) >= 6
     for d in chain:
         assert d["defense_behavior_model"] == "corner_box_defense"
         pre_act = d["actions"][0]

@@ -97,9 +97,9 @@ def _clamp_entity_pos(
 ) -> tuple[float, float]:
     if is_defense_chain:
         if dst_view == "front_view":
-            return round(max(140.0, min(2420.0, x)), 2), round(max(730.0, min(1140.0, y)), 2)
+            return round(max(140.0, min(2420.0, x)), 2), round(max(715.0, min(1140.0, y)), 2)
         if dst_view == "goal_review":
-            return round(max(140.0, min(2420.0, x)), 2), round(max(650.0, min(1260.0, y)), 2)
+            return round(max(140.0, min(2420.0, x)), 2), round(max(645.0, min(1260.0, y)), 2)
         return round(max(80.0, min(2480.0, x)), 2), round(max(420.0, min(1280.0, y)), 2)
     if is_gk:
         return round(max(40.0, min(2520.0, x)), 2), round(max(300.0, min(1360.0, y)), 2)

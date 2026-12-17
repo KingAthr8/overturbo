@@ -5976,6 +5976,7 @@ def execute_play_sequence(
             shot_corridor_world=_shot_corridor_w,
             t_kick=_t_kick_def,
             t_goal=_t_goal_def,
+            corner_side=getattr(steps[0], "corner_side", None) if _starts_with_corner else None,
         )
         tl["entities"].extend(_def_chain_entities)
 
