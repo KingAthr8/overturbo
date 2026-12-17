@@ -875,3 +875,84 @@ console.log(JSON.stringify({ inside, outside, jogBudget, sprintBudget, runupBudg
     assert abs(out["sprintBudget"]["rMaxM"] - 8.5) < 1e-3
     assert abs(out["runupBudget"]["rMaxM"] - 5.0) < 1e-3
 
+
+def test_ui_player_position_vs_ball_target_chaining():
+    """Verifies [corner_kick(target=box), move(target=halfspace)] anchors action #2 on corner-flag spawn, NOT box ball target."""
+    import os
+    import re
+    import tempfile
+
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+
+    def _extract_js_fn(src: str, name: str) -> str:
+        m = re.search(rf"function\s+{re.escape(name)}\s*\(", src)
+        assert m, f"Missing JS function {name}"
+        idx = m.start()
+        brace_start = src.index("{", m.end())
+        depth = 0
+        for pos in range(brace_start, len(src)):
+            if src[pos] == "{":
+                depth += 1
+            elif src[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[idx : pos + 1]
+        raise AssertionError(f"Unclosed JS function {name}")
+
+    js_script = "\n\n".join([
+        _extract_js_fn(html, "doesActionMovePlayer"),
+        _extract_js_fn(html, "resolveActiveAnchorPhysicsRef"),
+    ]) + r"""
+var playerTracks = {
+    p1: {
+        player_id: 'beste',
+        spawn_pos: { x: 95, y: 718 },
+        actions: [
+            { action_type: 'corner_kick', target_pos: { x: 1180, y: 800 } },
+            { action_type: 'move', target_pos: { x: 380, y: 860 }, duration: 1.5 },
+            { action_type: 'flank', target_pos: { x: 1320, y: 790 } },
+            { action_type: 'run', target_pos: { x: 500, y: 920 }, duration: 1.2 },
+        ],
+    },
+};
+const flags = {
+    corner_kick: doesActionMovePlayer('corner_kick'),
+    free_kick: doesActionMovePlayer('free_kick'),
+    pass: doesActionMovePlayer('pass'),
+    flank: doesActionMovePlayer('flank'),
+    clearance: doesActionMovePlayer('clearance'),
+    finish: doesActionMovePlayer('finish'),
+    move: doesActionMovePlayer('move'),
+    run: doesActionMovePlayer('run'),
+    carry: doesActionMovePlayer('carry'),
+};
+const refAfterCorner = resolveActiveAnchorPhysicsRef('p1', 1, 'target');
+const refAfterFlank = resolveActiveAnchorPhysicsRef('p1', 3, 'target');
+console.log(JSON.stringify({ flags, refAfterCorner, refAfterFlank }));
+"""
+    node_exe = Path(r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+    env = {**os.environ, "ELECTRON_RUN_AS_NODE": "1"}
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_script)
+        tmp_js = tf.name
+    try:
+        proc = subprocess.run([str(node_exe), tmp_js], env=env, capture_output=True, text=True, check=True)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
+
+    out = json.loads(proc.stdout.strip())
+    assert out["flags"]["corner_kick"] is False
+    assert out["flags"]["free_kick"] is False
+    assert out["flags"]["pass"] is False
+    assert out["flags"]["flank"] is False
+    assert out["flags"]["clearance"] is False
+    assert out["flags"]["finish"] is False
+    assert out["flags"]["move"] is True
+    assert out["flags"]["run"] is True
+    assert out["flags"]["carry"] is True
+    # Action #2 ('move') after 'corner_kick' MUST anchor at corner-flag spawn (95, 718), NOT box ball target (1180, 800)!
+    assert out["refAfterCorner"]["refPt"] == {"x": 95, "y": 718}
+    # Action #4 ('run') after 'flank' MUST anchor at end of Action #2 'move' (380, 860), NOT flank target (1320, 790)!
+    assert out["refAfterFlank"]["refPt"] == {"x": 380, "y": 860}
+

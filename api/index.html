@@ -7496,10 +7496,10 @@ function drawMarker(rawX, rawY) {
             const track = playerTracks[activePlayerTrackId];
             if (!track.actions) track.actions = [];
 
-            // Spatial continuity: determine current position (pass/flank/finish/turn do not move actor physically)
+            // Spatial continuity: determine current player position using SSOT doesActionMovePlayer()
             let curPos = track.spawn_pos ? { ...track.spawn_pos } : { x: 1250, y: 950 };
             (track.actions || []).forEach(a => {
-                if (a.action_type !== 'pass' && a.action_type !== 'flank' && a.action_type !== 'finish' && a.action_type !== 'turn' && a.target_pos) {
+                if (a && a.target_pos && (typeof doesActionMovePlayer === 'function' ? doesActionMovePlayer(a.action_type) : (a.action_type === 'run' || a.action_type === 'carry' || a.action_type === 'tackle'))) {
                     curPos = { ...a.target_pos };
                 }
             });
@@ -10105,15 +10105,15 @@ function drawMarker(rawX, rawY) {
                         ctx.save();
                         ctx.globalAlpha = alpha;
                         ctx.beginPath();
-                        if (act.action_type === 'flank') {
+                        if (act.action_type === 'flank' || act.action_type === 'corner_kick' || act.action_type === 'free_kick') {
                             ctx.setLineDash([10, 4, 3, 4]);
-                            ctx.strokeStyle = '#e040fb';
+                            ctx.strokeStyle = act.action_type === 'flank' ? '#e040fb' : '#00e5ff';
                             ctx.lineWidth = lineWidth + 1.2;
-                        } else if (act.action_type === 'pass') {
+                        } else if (act.action_type === 'pass' || act.action_type === 'clearance') {
                             ctx.setLineDash([8, 5]);
-                            ctx.strokeStyle = '#00e5ff';
+                            ctx.strokeStyle = act.action_type === 'clearance' ? '#ff8a65' : '#00e5ff';
                             ctx.lineWidth = lineWidth + 0.5;
-                        } else if (act.action_type === 'run') {
+                        } else if (act.action_type === 'run' || act.action_type === 'move') {
                             ctx.setLineDash([6, 3]);
                             ctx.strokeStyle = color;
                             ctx.lineWidth = lineWidth;
@@ -10139,7 +10139,7 @@ function drawMarker(rawX, rawY) {
                         ctx.lineTo(tPos.x, tPos.y);
                         ctx.stroke();
 
-                        drawArrowHead(ctx, sPos.x, sPos.y, tPos.x, tPos.y, act.action_type === 'flank' ? '#e040fb' : (act.action_type === 'pass' ? '#00e5ff' : color), 12);
+                        drawArrowHead(ctx, sPos.x, sPos.y, tPos.x, tPos.y, act.action_type === 'flank' ? '#e040fb' : (act.action_type === 'clearance' ? '#ff8a65' : (act.action_type === 'pass' || act.action_type === 'corner_kick' || act.action_type === 'free_kick' ? '#00e5ff' : color)), 12);
 
                         // Midpoint label
                         const midX = (sPos.x + tPos.x) / 2;
@@ -10149,11 +10149,14 @@ function drawMarker(rawX, rawY) {
                         ctx.textAlign = 'center';
                         const recName = playerTracks[act.target_actor]?.label || formatPlayerLabel(act.target_actor) || 'Mitspieler';
                         const labelText = act.action_type === 'flank' ? `🚀 Flanke an ${recName} (${act.apex_height || 200}px Arc)`
+                            : (act.action_type === 'corner_kick' ? `🚩 Ecke an ${recName}`
+                            : (act.action_type === 'free_kick' ? `🎯 Freistoß an ${recName}`
+                            : (act.action_type === 'clearance' ? `🧹 Klärung`
                             : (act.action_type === 'pass' ? `👟 Pass an ${recName}`
-                            : (act.action_type === 'run' ? `🏃 Lauf`
+                            : (act.action_type === 'run' || act.action_type === 'move' ? `🏃 Lauf`
                             : (act.action_type === 'carry' ? `⚽ Dribble`
                             : (act.action_type === 'skill' ? `💫 Skill`
-                            : `🛡️ Tackle`))));
+                            : `🛡️ Tackle`)))))));
                         ctx.fillText(labelText, midX, midY - 6);
 
                         // Target waypoint node: check if this is a meeting point with a pass/flank/receiver
@@ -10234,7 +10237,7 @@ function drawMarker(rawX, rawY) {
                         }
                         ctx.restore();
 
-                        if (act.action_type !== 'pass' && act.action_type !== 'flank') {
+                        if (typeof doesActionMovePlayer === 'function' ? doesActionMovePlayer(act.action_type) : (act.action_type === 'run' || act.action_type === 'carry' || act.action_type === 'tackle')) {
                             curPos = { ...act.target_pos };
                         }
                     }
@@ -12694,24 +12697,44 @@ function drawMarker(rawX, rawY) {
             };
         }
 
+        function doesActionMovePlayer(actionType) {
+            const t = String(actionType || '').trim().toLowerCase();
+            return (
+                t === 'move'
+                || t === 'run'
+                || t === 'jog'
+                || t === 'fast_run'
+                || t === 'sprint'
+                || t === 'carry'
+                || t === 'dribble'
+                || t === 'approach_run'
+                || t === 'tackle'
+                || t === 'self_layoff'
+            );
+        }
+
         function resolveActiveAnchorPhysicsRef(trackId, actionIndex, pointType) {
             const tr = (playerTracks && trackId) ? playerTracks[trackId] : null;
             if (!tr) return null;
             const acts = Array.isArray(tr.actions) ? tr.actions : [];
             if (pointType === 'target' && actionIndex !== undefined && acts[actionIndex]) {
                 const act = acts[actionIndex];
-                if (act.action_type !== 'run' && act.action_type !== 'carry') return null;
+                if (!doesActionMovePlayer(act.action_type)) return null;
+                // Only advance refPt from prior actions that physically moved the player (never ball targets!)
                 let refPt = tr.spawn_pos || null;
                 for (let i = actionIndex - 1; i >= 0; i--) {
-                    if (acts[i] && acts[i].target_pos) { refPt = acts[i].target_pos; break; }
+                    if (acts[i] && acts[i].target_pos && doesActionMovePlayer(acts[i].action_type)) {
+                        refPt = acts[i].target_pos;
+                        break;
+                    }
                 }
                 if (!refPt) return null;
                 const dt = Math.max(0.35, Number(act.duration) || 1.25);
-                const aType = act.action_override || (act.action_type === 'carry' ? 'fast_run' : 'fast_run');
+                const aType = act.action_override || (act.action_type === 'jog' ? 'jog' : (act.action_type === 'sprint' ? 'sprint' : 'fast_run'));
                 return { refPt, currentPt: act.target_pos || null, dtSec: dt, actionType: aType };
             }
             if (pointType === 'spawn') {
-                const firstMove = acts.find(a => a && (a.action_type === 'run' || a.action_type === 'carry') && a.target_pos);
+                const firstMove = acts.find(a => a && doesActionMovePlayer(a.action_type) && a.target_pos);
                 if (firstMove) {
                     const dt = Math.max(0.35, Number(firstMove.duration) || 1.25);
                     return { refPt: firstMove.target_pos, currentPt: tr.spawn_pos || null, dtSec: dt, actionType: firstMove.action_override || 'fast_run' };
