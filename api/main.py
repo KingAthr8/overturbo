@@ -1616,57 +1616,37 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             else:
                 goal_side = "home"
 
-        from pipeline.core.pitch import resolve_physical_source_view, transform_playbook_between_views
+        from pipeline.core.pitch import resolve_physical_source_view
+        from pipeline.multiview_projection import project_timeline_to_view
         from pipeline.playbook_helpers import trim_timeline_for_replay
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
         src_view = resolve_physical_source_view(playbook_data)
 
-        # Segment 1: Side view live play with celebration zoom (from_view VOR transform beibehalten!)
-        pb_seg1 = copy.deepcopy(playbook_data)
-        pb_seg1["view"] = src_view
-        pb_seg1["view_id"] = src_view
-        pb_seg1["source_view"] = src_view
-        if isinstance(pb_seg1.get("camera"), dict):
-            pb_seg1["camera"]["view"] = src_view
-        if src_view != "side_view":
-            pb_seg1 = transform_playbook_between_views(pb_seg1, "side_view", goal_side)
-        pb_seg1["view"] = f"side_view:{goal_side}"
-        pb_seg1["view_id"] = "side_view"
-        if isinstance(pb_seg1.get("camera"), dict):
-            pb_seg1["camera"]["view"] = "side_view"
-        pb_seg1["goal_side"] = goal_side
-        pb_seg1["is_away_goal"] = (goal_side == "away")
-        pb_seg1["out_name"] = f"{base_out_name}_seg1"
-        tl_seg1 = generate_timeline_from_playbook(pb_seg1)
+        # Simulate ONCE on canonical source view, then project 1:1 to Side (Live) & Front (Replay)
+        pb_master = copy.deepcopy(playbook_data)
+        pb_master["view"] = f"{src_view}:{goal_side}"
+        pb_master["view_id"] = src_view
+        pb_master["source_view"] = src_view
+        if isinstance(pb_master.get("camera"), dict):
+            pb_master["camera"]["view"] = src_view
+        pb_master["goal_side"] = goal_side
+        pb_master["is_away_goal"] = (goal_side == "away")
+        pb_master["out_name"] = base_out_name
+        tl_master = generate_timeline_from_playbook(pb_master)
 
-        # Segment 2: Front view replay trimmed to core window
-        # WICHTIG: from_view ('side_view') darf NICHT vor transform_playbook_between_views ueberschrieben werden!
-        pb_seg2 = copy.deepcopy(playbook_data)
-        pb_seg2["view"] = src_view
-        pb_seg2["view_id"] = src_view
-        pb_seg2["source_view"] = src_view
-        if isinstance(pb_seg2.get("camera"), dict):
-            pb_seg2["camera"]["view"] = src_view
-        if src_view != "front_view":
-            pb_seg2 = transform_playbook_between_views(pb_seg2, "front_view", goal_side)
-        pb_seg2["view"] = f"front_view:{goal_side}"
-        pb_seg2["view_id"] = "front_view"
-        if isinstance(pb_seg2.get("camera"), dict):
-            pb_seg2["camera"]["view"] = "front_view"
-        # Ensure identical kits & GK across Segment 1 (side_view) and Segment 2 (front_view)
-        for _kit_key in ("home_kit", "away_kit", "home_gk_kit", "away_gk_kit", "gk_kit", "attacking_team", "defending_team"):
-            if _kit_key in playbook_data and playbook_data[_kit_key] is not None:
-                pb_seg1[_kit_key] = playbook_data[_kit_key]
-                pb_seg2[_kit_key] = playbook_data[_kit_key]
-        if isinstance(playbook_data.get("cast"), dict) and playbook_data["cast"].get("gk"):
-            pb_seg1.setdefault("cast", {})["gk"] = playbook_data["cast"]["gk"]
-            pb_seg2.setdefault("cast", {})["gk"] = playbook_data["cast"]["gk"]
-
-        pb_seg2["goal_side"] = goal_side
-        pb_seg2["is_away_goal"] = (goal_side == "away")
-        pb_seg2["out_name"] = f"{base_out_name}_seg2"
-        tl_seg2 = generate_timeline_from_playbook(pb_seg2)
+        tl_seg1 = project_timeline_to_view(
+            tl_master,
+            "side_view",
+            goal_side=goal_side,
+            out_name=f"{base_out_name}_seg1",
+        )
+        tl_seg2 = project_timeline_to_view(
+            tl_master,
+            "front_view",
+            goal_side=goal_side,
+            out_name=f"{base_out_name}_seg2",
+        )
         tl_seg2 = trim_timeline_for_replay(tl_seg2)
 
         job_id = f"api_job_{time.time_ns()}_highlight"
@@ -1678,6 +1658,11 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
         return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
 
     timelines = []
+    _batch_master_tl = None
+    _use_multiview_projection = (
+        len(views) > 1
+        and str(playbook_data.get("playbook_type", playbook_data.get("type", "open_play"))).strip().lower() == "open_play"
+    )
 
     for v in views:
         # Erstelle ein Kopie des Playbooks für diese spezifische View
@@ -1715,6 +1700,7 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             import pipeline.core.player_segments
             import pipeline.core.props_resolver
             import pipeline.playbook_to_timeline
+            import pipeline.multiview_projection
             importlib.reload(pipeline.physics.player_physics)
             importlib.reload(pipeline.playbook_helpers)
             importlib.reload(pipeline.resolvers.gk_resolver)
@@ -1727,9 +1713,29 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
             importlib.reload(pipeline.core.player_segments)
             importlib.reload(pipeline.core.props_resolver)
             importlib.reload(pipeline.playbook_to_timeline)
+            importlib.reload(pipeline.multiview_projection)
             from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+            from pipeline.multiview_projection import project_timeline_to_view
 
-            timeline = generate_timeline_from_playbook(single_pb)
+            if _use_multiview_projection:
+                if _batch_master_tl is None:
+                    from pipeline.core.pitch import resolve_physical_source_view
+                    _src_v = resolve_physical_source_view(playbook_data)
+                    _master_pb = copy.deepcopy(playbook_data)
+                    _master_pb["view"] = _src_v
+                    _master_pb["view_id"] = _src_v
+                    _master_pb["goal_side"] = g_side
+                    _master_pb["is_away_goal"] = (g_side == "away")
+                    _master_pb["out_name"] = base_out_name
+                    _batch_master_tl = generate_timeline_from_playbook(_master_pb)
+                timeline = project_timeline_to_view(
+                    _batch_master_tl,
+                    str(v_id),
+                    goal_side=str(g_side),
+                    out_name=f"{base_out_name}_{v_id}",
+                )
+            else:
+                timeline = generate_timeline_from_playbook(single_pb)
             timeline["face_mode"] = eff_face_mode
             if isinstance(timeline.get("render"), dict):
                 timeline["render"]["face_mode"] = eff_face_mode
