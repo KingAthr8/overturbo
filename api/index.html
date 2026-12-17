@@ -9967,6 +9967,26 @@ function drawMarker(rawX, rawY) {
                 return;
             }
 
+            // Draw perspective physics reach circle when editing a movement anchor
+            if (activeSequencerAnchor && activeSequencerAnchor.trackId && typeof resolveActiveAnchorPhysicsRef === 'function') {
+                const physRef = resolveActiveAnchorPhysicsRef(
+                    activeSequencerAnchor.trackId,
+                    activeSequencerAnchor.actionIndex,
+                    activeSequencerAnchor.pointType
+                );
+                if (physRef && physRef.refPt && typeof drawPhysicsReachCircle === 'function') {
+                    const vs = (typeof getSelectedViewAndSide === 'function')
+                        ? getSelectedViewAndSide()
+                        : { view_id: lastActiveViewId || 'front_view', goal_side: lastActiveGoalSide || 'home' };
+                    const curCheck = physRef.currentPt
+                        ? clampScreenPointToPhysicsBudget(physRef.refPt, physRef.currentPt, physRef.dtSec, physRef.actionType, vs.view_id, vs.goal_side)
+                        : null;
+                    const rMax = Math.round(getRouteMaxSpeedMps(physRef.actionType) * physRef.dtSec * 100) / 100;
+                    const isAtLimit = Boolean(curCheck && (curCheck.clamped || curCheck.distM >= rMax * 0.95));
+                    drawPhysicsReachCircle(ctx, mapping, physRef.refPt, rMax, physRef.dtSec, isAtLimit, vs.view_id, vs.goal_side);
+                }
+            }
+
             // Draw inactive tracks first so the active track is drawn vibrantly on top
             const sortedTrackKeys = trackKeys.slice().sort((a, b) => (a === activePlayerTrackId ? 1 : (b === activePlayerTrackId ? -1 : 0)));
 
@@ -10510,6 +10530,29 @@ function drawMarker(rawX, rawY) {
                         imgX = bestSnap.x;
                         imgY = bestSnap.y;
                         snappedToast = `🧲 Magnet-Snap an [${bestSnap.label}] (${imgX}, ${imgY})`;
+                    }
+
+                    // Soft-clamp movement anchors to physical FIFA speed budget (R_max_m = v_max * dt)
+                    if (typeof resolveActiveAnchorPhysicsRef === 'function' && typeof clampScreenPointToPhysicsBudget === 'function') {
+                        const physRef = resolveActiveAnchorPhysicsRef(trackId, actionIndex, pointType);
+                        if (physRef && physRef.refPt) {
+                            const vs = (typeof getSelectedViewAndSide === 'function')
+                                ? getSelectedViewAndSide()
+                                : { view_id: lastActiveViewId || 'front_view', goal_side: lastActiveGoalSide || 'home' };
+                            const clRes = clampScreenPointToPhysicsBudget(
+                                physRef.refPt,
+                                { x: imgX, y: imgY },
+                                physRef.dtSec,
+                                physRef.actionType,
+                                vs.view_id,
+                                vs.goal_side
+                            );
+                            if (clRes && clRes.clamped && clRes.screenPos) {
+                                imgX = clRes.screenPos.x;
+                                imgY = clRes.screenPos.y;
+                                snappedToast = '⚡ Speed-Limit erreicht (Max ~' + clRes.rMaxM.toFixed(1) + 'm / ' + clRes.dtSec.toFixed(1) + 's)';
+                            }
+                        }
                     }
 
                     if (pointType === 'spawn') {
@@ -12573,6 +12616,160 @@ function drawMarker(rawX, rawY) {
             posObj.lateral_m = wp.lateral_m;
             if ('world_pos' in posObj) delete posObj.world_pos;
             return posObj;
+        }
+
+        // ── Physik-Budget-SSOT (spiegelt ROUTE_SPEED_MAX_MPS aus open_play_steps.py) ──
+        const ROUTE_SPEED_MAX_MPS = {
+            jog: 4.8,
+            run_up: 5.0,
+            fast_run: 7.2,
+            sprint: 8.5,
+        };
+
+        function getRouteMaxSpeedMps(actionType) {
+            const aid = String(actionType || 'fast_run').toLowerCase();
+            if (aid.includes('jog')) return ROUTE_SPEED_MAX_MPS.jog;
+            if (aid.includes('run_up') || aid.includes('corner') || aid.includes('free_kick')) return ROUTE_SPEED_MAX_MPS.run_up;
+            if (aid.includes('sprint')) return ROUTE_SPEED_MAX_MPS.sprint;
+            return ROUTE_SPEED_MAX_MPS.fast_run;
+        }
+
+        function computePhysicsSpeedBudget(originWorld, candidateWorld, dtSec, actionType) {
+            const vMax = getRouteMaxSpeedMps(actionType);
+            const dt = Math.max(0.15, Number(dtSec) || 1.2);
+            const rMaxM = Math.round(vMax * dt * 100) / 100;
+            const ox = Number(originWorld.lx);
+            const oy = Number(originWorld.ly);
+            const cx = Number(candidateWorld.lx);
+            const cy = Number(candidateWorld.ly);
+            const dx = cx - ox;
+            const dy = cy - oy;
+            const distM = Math.hypot(dx, dy);
+            if (distM > rMaxM && distM > 1e-6) {
+                const scale = rMaxM / distM;
+                return {
+                    vMax,
+                    dtSec: dt,
+                    rMaxM,
+                    distM: Math.round(distM * 100) / 100,
+                    clamped: true,
+                    worldPos: {
+                        lx: Math.round((ox + dx * scale) * 1000) / 1000,
+                        ly: Math.round((oy + dy * scale) * 1000) / 1000,
+                    },
+                };
+            }
+            return {
+                vMax,
+                dtSec: dt,
+                rMaxM,
+                distM: Math.round(distM * 100) / 100,
+                clamped: false,
+                worldPos: { lx: cx, ly: cy },
+            };
+        }
+
+        function clampScreenPointToPhysicsBudget(anchorScreen, candidateScreen, dtSec, actionType, viewId, goalSide) {
+            if (!anchorScreen || !candidateScreen || typeof screenToLogicalPitch !== 'function' || typeof logicalToScreenPitch !== 'function') {
+                return null;
+            }
+            const { v, s } = _normalizeViewSidePairJS(viewId, goalSide);
+            const originW = screenToLogicalPitch(anchorScreen.x, anchorScreen.y, v, s);
+            const candW = screenToLogicalPitch(candidateScreen.x, candidateScreen.y, v, s);
+            if (!originW || !candW || isNaN(originW.lx) || isNaN(candW.lx)) return null;
+            const res = computePhysicsSpeedBudget(originW, candW, dtSec, actionType);
+            if (!res.clamped) {
+                return { ...res, screenPos: { x: candidateScreen.x, y: candidateScreen.y } };
+            }
+            const clScr = logicalToScreenPitch(res.worldPos.lx, res.worldPos.ly, v, s);
+            if (!clScr || isNaN(clScr.x) || isNaN(clScr.y)) {
+                return { ...res, screenPos: { x: candidateScreen.x, y: candidateScreen.y } };
+            }
+            return {
+                ...res,
+                screenPos: {
+                    x: Math.round(Math.max(40.0, Math.min(2520.0, clScr.x)) * 10) / 10,
+                    y: Math.round(Math.max(120.0, Math.min(1400.0, clScr.y)) * 10) / 10,
+                },
+            };
+        }
+
+        function resolveActiveAnchorPhysicsRef(trackId, actionIndex, pointType) {
+            const tr = (playerTracks && trackId) ? playerTracks[trackId] : null;
+            if (!tr) return null;
+            const acts = Array.isArray(tr.actions) ? tr.actions : [];
+            if (pointType === 'target' && actionIndex !== undefined && acts[actionIndex]) {
+                const act = acts[actionIndex];
+                if (act.action_type !== 'run' && act.action_type !== 'carry') return null;
+                let refPt = tr.spawn_pos || null;
+                for (let i = actionIndex - 1; i >= 0; i--) {
+                    if (acts[i] && acts[i].target_pos) { refPt = acts[i].target_pos; break; }
+                }
+                if (!refPt) return null;
+                const dt = Math.max(0.35, Number(act.duration) || 1.25);
+                const aType = act.action_override || (act.action_type === 'carry' ? 'fast_run' : 'fast_run');
+                return { refPt, currentPt: act.target_pos || null, dtSec: dt, actionType: aType };
+            }
+            if (pointType === 'spawn') {
+                const firstMove = acts.find(a => a && (a.action_type === 'run' || a.action_type === 'carry') && a.target_pos);
+                if (firstMove) {
+                    const dt = Math.max(0.35, Number(firstMove.duration) || 1.25);
+                    return { refPt: firstMove.target_pos, currentPt: tr.spawn_pos || null, dtSec: dt, actionType: firstMove.action_override || 'fast_run' };
+                }
+                // Receiver spawn anchored to incoming pass/flank reception point
+                for (const [oKey, oTr] of Object.entries(playerTracks || {})) {
+                    if (oKey === trackId || !oTr || !Array.isArray(oTr.actions)) continue;
+                    const inc = oTr.actions.find(a => a && (a.action_type === 'pass' || a.action_type === 'flank') && a.target_actor === trackId && a.target_pos);
+                    if (inc) {
+                        const dt = Math.max(0.45, Number(inc.flight_dur) || 1.15);
+                        return { refPt: inc.target_pos, currentPt: tr.spawn_pos || null, dtSec: dt, actionType: 'fast_run' };
+                    }
+                }
+            }
+            return null;
+        }
+
+        function drawPhysicsReachCircle(ctx, mapping, centerScreen, rMaxM, dtSec, isAtLimit, viewId, goalSide) {
+            if (!ctx || !centerScreen || typeof screenToLogicalPitch !== 'function' || typeof logicalToScreenPitch !== 'function') return;
+            const { v, s } = _normalizeViewSidePairJS(viewId, goalSide);
+            const cLog = screenToLogicalPitch(centerScreen.x, centerScreen.y, v, s);
+            if (!cLog || isNaN(cLog.lx) || isNaN(cLog.ly)) return;
+            const pts = [];
+            const steps = 36;
+            for (let i = 0; i <= steps; i++) {
+                const ang = (i / steps) * Math.PI * 2;
+                const wx = Math.max(-52.5, Math.min(52.5, cLog.lx + Math.cos(ang) * rMaxM));
+                const wy = Math.max(-34.0, Math.min(34.0, cLog.ly + Math.sin(ang) * rMaxM));
+                const scr = logicalToScreenPitch(wx, wy, v, s);
+                if (scr && !isNaN(scr.x) && !isNaN(scr.y)) {
+                    pts.push(imgToCanvas(scr.x, scr.y, mapping));
+                }
+            }
+            if (pts.length < 4) return;
+            ctx.save();
+            ctx.beginPath();
+            pts.forEach((p, idx) => {
+                if (idx === 0) ctx.moveTo(p.x, p.y);
+                else ctx.lineTo(p.x, p.y);
+            });
+            ctx.closePath();
+            ctx.setLineDash([7, 5]);
+            ctx.lineWidth = 2.0;
+            ctx.strokeStyle = isAtLimit ? 'rgba(255, 112, 67, 0.92)' : 'rgba(0, 229, 255, 0.72)';
+            ctx.fillStyle = isAtLimit ? 'rgba(255, 112, 67, 0.08)' : 'rgba(0, 229, 255, 0.05)';
+            ctx.fill();
+            ctx.stroke();
+            ctx.setLineDash([]);
+            const topPt = pts.reduce((best, p) => (p.y < best.y ? p : best), pts[0]);
+            const label = 'Max: ~' + Number(rMaxM).toFixed(1) + 'm (' + Number(dtSec).toFixed(1) + 's)' + (isAtLimit ? ' ⚡ Speed-Limit' : '');
+            ctx.font = 'bold 11px sans-serif';
+            const tw = ctx.measureText(label).width;
+            ctx.fillStyle = 'rgba(12, 16, 24, 0.82)';
+            ctx.fillRect(topPt.x - tw / 2 - 5, topPt.y - 18, tw + 10, 16);
+            ctx.fillStyle = isAtLimit ? '#ff8a65' : '#80d8ff';
+            ctx.textAlign = 'center';
+            ctx.fillText(label, topPt.x, topPt.y - 6);
+            ctx.restore();
         }
 
         function transformCamBetweenViewsJS(camView, fromView, fromSide, toView, toSide) {

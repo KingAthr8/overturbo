@@ -803,3 +803,75 @@ def test_ui_deadball_locks_ball_spawn_control():
     assert "Dead-Ball-SSOT aktiv" in html
     assert "_hasDeadBallStart" in html
 
+
+def test_ui_physics_speed_budget_and_vector_clamp():
+    """Executes extracted UI physics-budget helpers via Node to verify R_max = v_max * dt & direction-preserving clamp."""
+    import math
+    import os
+    import re
+    import tempfile
+
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+    assert "drawPhysicsReachCircle" in html
+    assert "Speed-Limit erreicht" in html
+
+    def _extract_js_fn(src: str, name: str) -> str:
+        m = re.search(rf"function\s+{re.escape(name)}\s*\(", src)
+        assert m, f"Missing JS function {name}"
+        idx = m.start()
+        brace_start = src.index("{", m.end())
+        depth = 0
+        for pos in range(brace_start, len(src)):
+            if src[pos] == "{":
+                depth += 1
+            elif src[pos] == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[idx : pos + 1]
+        raise AssertionError(f"Unclosed JS function {name}")
+
+    m_const = re.search(r"const\s+ROUTE_SPEED_MAX_MPS\s*=\s*\{[\s\S]*?\};", html)
+    assert m_const, "Missing ROUTE_SPEED_MAX_MPS constant in api/index.html"
+
+    js_script = "\n\n".join([
+        m_const.group(0),
+        _extract_js_fn(html, "getRouteMaxSpeedMps"),
+        _extract_js_fn(html, "computePhysicsSpeedBudget"),
+    ]) + r"""
+const origin = { lx: -40.0, ly: 0.0 };
+const inside = computePhysicsSpeedBudget(origin, { lx: -36.0, ly: 3.0 }, 1.0, 'fast_run'); // dist=5.0 <= 7.2
+const outside = computePhysicsSpeedBudget(origin, { lx: -25.0, ly: 20.0 }, 1.0, 'fast_run'); // dist=25.0 > 7.2
+const jogBudget = computePhysicsSpeedBudget(origin, { lx: -30.0, ly: 0.0 }, 1.5, 'jog'); // rMax = 7.2
+const sprintBudget = computePhysicsSpeedBudget(origin, { lx: -20.0, ly: 0.0 }, 1.0, 'sprint'); // rMax = 8.5
+const runupBudget = computePhysicsSpeedBudget(origin, { lx: -30.0, ly: 0.0 }, 1.0, 'run_up'); // rMax = 5.0
+console.log(JSON.stringify({ inside, outside, jogBudget, sprintBudget, runupBudget }));
+"""
+    node_exe = Path(r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+    env = {**os.environ, "ELECTRON_RUN_AS_NODE": "1"}
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_script)
+        tmp_js = tf.name
+    try:
+        proc = subprocess.run([str(node_exe), tmp_js], env=env, capture_output=True, text=True, check=True)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
+
+    out = json.loads(proc.stdout.strip())
+    assert out["inside"]["clamped"] is False
+    assert abs(out["inside"]["rMaxM"] - 7.2) < 1e-3
+
+    assert out["outside"]["clamped"] is True
+    assert abs(out["outside"]["rMaxM"] - 7.2) < 1e-3
+    cl_dx = out["outside"]["worldPos"]["lx"] - (-40.0)
+    cl_dy = out["outside"]["worldPos"]["ly"] - 0.0
+    assert abs(math.hypot(cl_dx, cl_dy) - 7.2) < 0.05
+    # Verify exact direction preserved: dot product of unit vectors > 0.999
+    raw_dx, raw_dy = 15.0, 20.0
+    dot = (cl_dx * raw_dx + cl_dy * raw_dy) / (math.hypot(cl_dx, cl_dy) * math.hypot(raw_dx, raw_dy))
+    assert dot > 0.999
+
+    assert abs(out["jogBudget"]["rMaxM"] - 7.2) < 1e-3
+    assert abs(out["sprintBudget"]["rMaxM"] - 8.5) < 1e-3
+    assert abs(out["runupBudget"]["rMaxM"] - 5.0) < 1e-3
+
