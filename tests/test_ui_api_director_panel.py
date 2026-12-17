@@ -57,6 +57,8 @@ async def test_api_action_library_audit_single_player():
     assert "ready_actions" in data
     assert "missing_actions" in data
     assert "stale_actions" in data
+    all_audit_actions = set(data["ready_actions"]) | set(data["missing_actions"]) | set(data["stale_actions"])
+    assert "volley_l" in all_audit_actions and "volley_r" in all_audit_actions
     assert "completion_percentage" in data["summary"]
     assert "status" in data["summary"]
 
@@ -322,11 +324,11 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     Verifiziert, dass der Audit Werder Bremen mit 35 Spielern (30 Outfield * 37 + 5 GK * 20 = 1210 Actions)
     und VfB Stuttgart mit 36 Spielern (31 Outfield * 37 + 5 GK * 20 = 1247 Actions) exakt berechnet.
     """
-    # 1. Werder Bremen: 31 Outfield (inkl. ghost_player) * 39 + 5 GK * 20 = 1309 Actions
+    # 1. Werder Bremen: 31 Outfield (inkl. ghost_player) * 41 + 5 GK * 20 = 1371 Actions
     audit_wb = get_action_library_audit(club_id="werder_bremen", kit_type="away")
     summary_wb = audit_wb["summary"]
     assert summary_wb["total_players"] == 36, f"Expected 36 players, got {summary_wb['total_players']}"
-    assert summary_wb["total_required_actions"] == 1309, f"Expected 1309 actions, got {summary_wb['total_required_actions']}"
+    assert summary_wb["total_required_actions"] == 1371, f"Expected 1371 actions, got {summary_wb['total_required_actions']}"
 
     # Zähle Rollen
     wb_outfield = [p for p in audit_wb["players"] if p.get("role") == "outfield"]
@@ -336,13 +338,13 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     for g in wb_gk:
         assert g["total_actions"] == 20
     for p in wb_outfield:
-        assert p["total_actions"] == 39
+        assert p["total_actions"] == 41
 
-    # 2. VfB Stuttgart: 32 Outfield (inkl. ghost_player) * 39 + 5 GK * 20 = 1348 Actions
+    # 2. VfB Stuttgart: 32 Outfield (inkl. ghost_player) * 41 + 5 GK * 20 = 1412 Actions
     audit_vfb = get_action_library_audit(club_id="vfb_stuttgart", kit_type="away")
     summary_vfb = audit_vfb["summary"]
     assert summary_vfb["total_players"] == 37, f"Expected 37 players, got {summary_vfb['total_players']}"
-    assert summary_vfb["total_required_actions"] == 1348, f"Expected 1348 actions, got {summary_vfb['total_required_actions']}"
+    assert summary_vfb["total_required_actions"] == 1412, f"Expected 1412 actions, got {summary_vfb['total_required_actions']}"
 
     vfb_outfield = [p for p in audit_vfb["players"] if p.get("role") == "outfield"]
     vfb_gk = [p for p in audit_vfb["players"] if p.get("role") == "gk"]
@@ -351,7 +353,7 @@ async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     for g in vfb_gk:
         assert g["total_actions"] == 20
     for p in vfb_outfield:
-        assert p["total_actions"] == 39
+        assert p["total_actions"] == 41
 
 
 @pytest.mark.anyio
@@ -367,12 +369,12 @@ async def test_api_batch_prerender_strict_role_separation():
     bg = BackgroundTasks()
     outfield_acts = get_actions_for_role("outfield")
     gk_acts = get_actions_for_role("gk")
-    all_58_actions = list(set(outfield_acts + gk_acts))
-    assert len(all_58_actions) == 58
+    all_60_actions = list(set(outfield_acts + gk_acts))
+    assert len(all_60_actions) == 60
 
     req = {
         "player_ids": ["topp", "hein"],
-        "action_ids": all_58_actions,
+        "action_ids": all_60_actions,
         "views": ["CAM_front", "CAM_back"],
         "club_id": "werder_bremen",
         "kit_type": "away"
@@ -382,12 +384,12 @@ async def test_api_batch_prerender_strict_role_separation():
     assert res["status"] == "processing"
     assert "player_jobs" in res
     assert "total_actions" in res
-    assert res["total_actions"] == 59  # 39 for outfield + 20 for gk (fast_run shared)
+    assert res["total_actions"] == 61  # 41 for outfield + 20 for gk (fast_run shared)
 
     topp_jobs = res["player_jobs"]["topp"]
     hein_jobs = res["player_jobs"]["hein"]
 
-    assert len(topp_jobs) == 39
+    assert len(topp_jobs) == 41
     assert len(hein_jobs) == 20
 
     # Verifiziere: Kein Feldspieler hat GK-spezifische Actions
@@ -429,7 +431,7 @@ async def test_api_batch_prerender_delta_mode():
     assert "player_jobs" in res
     assert "total_actions" in res
     # Delta-Modus plant nur noch wirklich fehlende Actions (0 wenn bereits lokal gecacht)
-    assert 0 <= len(res["player_jobs"]["topp"]) <= 39
+    assert 0 <= len(res["player_jobs"]["topp"]) <= 41
     assert 0 <= len(res["player_jobs"]["hein"]) <= 20
     assert res["total_actions"] == len(res["player_jobs"]["topp"]) + len(res["player_jobs"]["hein"])
 
@@ -456,11 +458,11 @@ def test_ui_html_role_badges_and_filter_buttons():
     assert "Nur Torhüter (GK)" in index_html
 
     # Rollen-Tags und Icons in der Spieler-Liste
-    assert "Outfield - 37 Actions" in index_html
+    assert "Outfield - 41 Actions" in index_html
     assert "GK - 20 Actions" in index_html
 
     # Delta Bestätigungs-Popup
-    assert "Feldspieler (${outfieldCount}): je max. 37 Actions" in index_html
+    assert "Feldspieler (${outfieldCount}): je max. 41 Actions" in index_html
     assert "Torhüter (${gkCount}): je max. 20 Actions" in index_html
     assert "Gesamt zu rendernde Spieler-Action-Pakete: ${totalPackages}" in index_html
     assert "delta: true" in index_html
@@ -955,4 +957,44 @@ console.log(JSON.stringify({ flags, refAfterCorner, refAfterFlank }));
     assert out["refAfterCorner"]["refPt"] == {"x": 95, "y": 718}
     # Action #4 ('run') after 'flank' MUST anchor at end of Action #2 'move' (380, 860), NOT flank target (1320, 790)!
     assert out["refAfterFlank"]["refPt"] == {"x": 380, "y": 860}
+
+
+@pytest.mark.anyio
+async def test_colab_export_prerender_and_ui_volley_wiring(tmp_path):
+    """Prüft Pre-Render Colab-Export (Spieler + volley_l/volley_r) und Director-UI-Verdrahtung."""
+    from api.main import export_playbook_to_colab
+
+    res = await export_playbook_to_colab({
+        "playbook_type": "prerender",
+        "club_id": "bayer_leverkusen",
+        "kit_type": "away",
+        "player_ids": ["arthur"],
+        "action_ids": ["volley_l", "volley_r"],
+        "face_mode": "stylized",
+        "_colab_input_dir": str(tmp_path),
+    })
+    assert res["status"] == "ok"
+    assert res["mode"] == "prerender"
+    assert res["exported_players"] == ["arthur"]
+    assert res["exported_actions"] == ["volley_l", "volley_r"]
+
+    p_written = json.loads((tmp_path / "arthur.json").read_text(encoding="utf-8"))
+    assert p_written["player_id"] == "arthur"
+    assert p_written["club_id"] == "bayer_leverkusen"
+    assert p_written["kit_id"] == "away"
+
+    for sub in ("action", "actions"):
+        for aid in ("volley_l", "volley_r"):
+            a_file = tmp_path / sub / f"{aid}.json"
+            assert a_file.is_file(), f"Missing exported action JSON: {a_file}"
+            a_data = json.loads(a_file.read_text(encoding="utf-8"))
+            assert a_data["action_id"] == aid
+            assert a_data["timing"]["frame_end"] == 62
+
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+    assert "finishAct.finish_foot === 'left' ? 'volley_l' : 'volley_r'" in html
+    assert "action_override: 'volley_r'" in html
+    assert "playbook_type: 'prerender'" in html
+    assert "Pre-Render Tools sind kein Playbook" not in html
 

@@ -831,7 +831,7 @@ def test_volley_actions_registered_and_selected():
         assert meta["action_id"] == aid
         assert meta["blender_action"] == aid
         assert meta["timing"]["frame_start"] == 1
-        assert meta["timing"]["frame_end"] == 67
+        assert meta["timing"]["frame_end"] == 62
         assert meta["timing"]["contact_frame"] == 41
         assert meta["hubs"] == {"start_hub": "HUB_IDLE", "end_hub": "HUB_IDLE"}
         assert get_action_hubs(aid) == ("HUB_IDLE", "HUB_IDLE")
@@ -903,3 +903,71 @@ def test_ui_sequencer_exposes_corner_kick_button_and_presets():
     assert "{ x: 95, y: 718 }" in html
     assert "{ x: 2465, y: 718 }" in html
     assert "_prevMc" in html
+
+
+def test_volley_sprite_fallback_to_powershot_when_missing(tmp_path):
+    """Falls volley_l/volley_r-Sprites für einen Spieler fehlen, greift sauberer Fallback auf powershot_l/powershot_r."""
+    from pipeline.core.player_segments import build_player_layers
+
+    actions_root = tmp_path / "assets" / "actions_stylized"
+    club_id, kit_id, player_id = "test_club", "home", "test_striker"
+    for ps_act in ("powershot_l", "powershot_r"):
+        d = actions_root / club_id / kit_id / player_id / ps_act / "CAM_back"
+        d.mkdir(parents=True, exist_ok=True)
+        for f in range(1, 5):
+            (d / f"{f:04d}.webp").write_bytes(b"RIFF0000WEBP")
+
+    bg_ctx = {"view_id": "front_view", "canvas": {"width": 2560, "height": 1440}}
+    entity = {
+        "entity_id": "player_striker",
+        "player_id": player_id,
+        "club_id": club_id,
+        "kit_id": kit_id,
+        "view": "CAM_back",
+        "use_projection_scale": False,
+        "scale_mul": 0.25,
+    }
+    volley_cfg = {"timing": {"fps": 30.0, "frame_start": 1, "frame_end": 62, "contact_frame": 41}}
+
+    for volley_act, expected_fb in (("volley_l", "powershot_l"), ("volley_r", "powershot_r")):
+        layers, _ = build_player_layers(
+            entity=entity,
+            sequence=[{
+                "action_id": volley_act,
+                "action_cfg": volley_cfg,
+                "duration_sec": 2.067,
+                "view": "CAM_back",
+            }],
+            initial_pos=(1280.0, 900.0),
+            anchors={},
+            bg_ctx=bg_ctx,
+            action_out_dir=actions_root,
+            player_cfg={},
+        )
+        assert len(layers) == 1
+        assert layers[0]["action_id"] == expected_fb
+        assert f"/{expected_fb}/CAM_back/" in layers[0]["png"].replace("\\", "/")
+
+    # Sobald volley_l-Sprites im Cache vorhanden sind, wird direkt volley_l genutzt
+    vl_dir = actions_root / club_id / kit_id / player_id / "volley_l" / "CAM_back"
+    vl_dir.mkdir(parents=True, exist_ok=True)
+    for f in range(1, 5):
+        (vl_dir / f"{f:04d}.webp").write_bytes(b"RIFF0000WEBP")
+
+    layers_ok, _ = build_player_layers(
+        entity=entity,
+        sequence=[{
+            "action_id": "volley_l",
+            "action_cfg": volley_cfg,
+            "duration_sec": 2.067,
+            "view": "CAM_back",
+        }],
+        initial_pos=(1280.0, 900.0),
+        anchors={},
+        bg_ctx=bg_ctx,
+        action_out_dir=actions_root,
+        player_cfg={},
+    )
+    assert len(layers_ok) == 1
+    assert layers_ok[0]["action_id"] == "volley_l"
+    assert "/volley_l/CAM_back/" in layers_ok[0]["png"].replace("\\", "/")

@@ -42,8 +42,9 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 39 active outfield actions (archived dead/duplicate: celebrate, jump, tpose) + 20 gk (including fast_run)
-    assert len(outfield_actions) == 39, f"Expected 39 outfield actions, got {len(outfield_actions)}"
+    # 41 active outfield actions (incl. volley_l/volley_r; archived dead/duplicate: celebrate, jump, tpose) + 20 gk (including fast_run)
+    assert len(outfield_actions) == 41, f"Expected 41 outfield actions, got {len(outfield_actions)}"
+    assert "volley_l" in outfield_actions and "volley_r" in outfield_actions
     assert len(gk_actions) == 20, f"Expected 20 goalkeeper actions, got {len(gk_actions)}"
     for archived_act in ("celebrate", "celebrate_thankful", "jump", "tpose"):
         assert archived_act not in outfield_actions, f"Archived action {archived_act} must not be in outfield manifest"
@@ -436,7 +437,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
     assert registered == expected_celebrations
 
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
-    assert len(outfield_actions) == 39
+    assert len(outfield_actions) == 41
 
     cat_celebs = manifest.get("categories", {}).get("celebration", [])
     for aid in expected_celebrations:
@@ -448,7 +449,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         assert meta.get("category") == "celebration", f"{aid} category mismatch: {meta.get('category')}"
         assert get_action_views(aid, manifest=manifest) == ["CAM_front"]
 
-    # Standard away-kit CLI dry-run must remain at 39 outfield actions (0 Blender calls)
+    # Standard away-kit CLI dry-run must remain at 41 outfield actions (0 Blender calls)
     base_dir = Path(__file__).resolve().parent.parent
     proc = subprocess.run(
         [
@@ -470,7 +471,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         timeout=30,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "39 Actions" in proc.stdout, proc.stdout
+    assert "41 Actions" in proc.stdout, proc.stdout
     for aid in expected_celebrations:
         assert aid not in proc.stdout, f"1-cam celebration {aid} leaked into standard away dry-run!"
 

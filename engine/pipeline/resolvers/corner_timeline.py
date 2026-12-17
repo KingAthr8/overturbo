@@ -591,7 +591,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     raw_finish = getattr(playbook, "finish_type", "header").lower()
     raw_foot = str(getattr(playbook, "striker_foot", "right")).lower()
     is_left_foot = raw_foot in ["left", "l"]
-    if raw_finish in ["volley", "power"]:
+    if raw_finish == "volley":
+        finish_action = "volley_l" if is_left_foot else "volley_r"
+    elif raw_finish == "power":
         finish_action = "powershot_l" if is_left_foot else "powershot_r"
     elif raw_finish in ["scissor_kick", "scissor", "overhead_kick", "bicycle_kick"]:
         finish_action = "scissor_kick_l" if is_left_foot else "scissor_kick_r"

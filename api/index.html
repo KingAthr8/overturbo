@@ -8202,14 +8202,14 @@ function drawMarker(rawX, rawY) {
             let finishAct = recTrack.actions.find(a => a.action_type === 'finish');
             if (finishAct) {
                 finishAct.finish_type = 'volley';
-                finishAct.action_override = (finishAct.finish_foot === 'left' ? 'powershot_l' : 'powershot_r');
+                finishAct.action_override = (finishAct.finish_foot === 'left' ? 'volley_l' : 'volley_r');
                 finishAct.finish_target = finishAct.finish_target || 'goal_left_corner';
                 finishAct.outcome = finishAct.outcome || 'goal';
             } else {
                 recTrack.actions.push({
                     action_type: 'finish',
                     finish_type: 'volley',
-                    action_override: 'powershot_r',
+                    action_override: 'volley_r',
                     finish_foot: 'right',
                     finish_target: 'goal_left_corner',
                     outcome: 'goal',
@@ -13454,15 +13454,37 @@ function drawMarker(rawX, rawY) {
 
         async function sendToColab() {
             const type = document.getElementById('playbookType').value;
-            if (type === 'prerender') {
-                updateStatus('error', '❌ Pre-Render Tools sind kein Playbook — wähle erst eine Spielszene.');
-                return;
-            }
             const btn = document.getElementById('colabExportBtn');
+            let payload = null;
+            let statusMsg = '☁️ Sende Playbook-JSON an Google Drive (Overturbo_Input)...';
+
+            if (type === 'prerender') {
+                const club_id = document.getElementById('pre_club')?.value || '';
+                const kit_type = document.getElementById('pre_kit')?.value || 'home';
+                const player_ids = Array.from(document.querySelectorAll('input[name="pre_player_cb"]:checked')).map(cb => cb.value);
+                const action_ids = Array.from(document.querySelectorAll('input[name="pre_action_cb"]:checked')).map(cb => cb.value);
+                const force = Boolean(document.getElementById('pre_force_rerender')?.checked);
+                if (!club_id || player_ids.length === 0) {
+                    updateStatus('error', '❌ Bitte wähle mindestens einen Spieler für den Colab Pre-Render-Export aus.');
+                    return;
+                }
+                payload = {
+                    playbook_type: 'prerender',
+                    club_id,
+                    kit_type,
+                    player_ids,
+                    action_ids,
+                    force,
+                    face_mode: typeof getActiveFaceMode === 'function' ? getActiveFaceMode() : 'stylized'
+                };
+                statusMsg = `☁️ Sende Pre-Render-Batch (${player_ids.length} Spieler${action_ids.length ? `, ${action_ids.length} Actions` : ''}) an Google Drive (Overturbo_Input)...`;
+            } else {
+                payload = buildPayload();
+            }
+
             if (btn) btn.disabled = true;
-            updateStatus('running', '☁️ Sende Playbook-JSON an Google Drive (Overturbo_Input)...');
+            updateStatus('running', statusMsg);
             try {
-                const payload = buildPayload();
                 const res = await fetch('/api/v1/colab/export', {
                     method: 'POST',
                     headers: {'Content-Type': 'application/json'},
@@ -13666,7 +13688,7 @@ function drawMarker(rawX, rawY) {
                     const isStarter = starting11.has(p);
                     const role = isGk ? 'gk' : 'outfield';
                     const icon = isGk ? '🧤' : '🏃';
-                    const label = isGk ? 'GK - 20 Actions' : 'Outfield - 37 Actions';
+                    const label = isGk ? 'GK - 20 Actions' : 'Outfield - 41 Actions';
                     const starterBadge = isStarter ? '<span style="background:rgba(0,229,255,0.18);color:#00e5ff;border:1px solid rgba(0,229,255,0.4);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;margin-left:4px;">STARTELF</span>' : '';
                     return `
                     <div class="form-group checkbox-group" style="margin-bottom:4px;display:flex;align-items:center;justify-content:space-between;padding:2px 4px;border-radius:4px;${isStarter ? 'background:rgba(0,229,255,0.06);' : ''}">
@@ -13882,7 +13904,7 @@ async function refreshActionLibraryAudit() {
             const action_ids = Array.from(deltaActions);
 
             const confirmMsg = `⚡ Delta-Render starten?\n\n` +
-                `Feldspieler (${outfieldCount}): je max. 37 Actions\n` +
+                `Feldspieler (${outfieldCount}): je max. 41 Actions\n` +
                 `Torhüter (${gkCount}): je max. 20 Actions\n` +
                 `Gesamt zu rendernde Spieler-Action-Pakete: ${totalPackages}\n\n` +
                 `Fortfahren?`;

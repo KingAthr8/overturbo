@@ -1817,18 +1817,116 @@ async def export_playbook_to_colab(req: dict):
     }
     pb_type = str(pb_data.get("playbook_type") or "").strip()
     ev_type = str(pb_data.get("event_type") or "").strip()
+    eff_face_mode = get_default_face_mode(pb_data.get("face_mode"))
+
     if pb_type == "prerender":
-        raise HTTPException(
-            status_code=400,
-            detail="Pre-Render-Utility ist kein Playbook. Waehle zuerst eine echte Spielszene (z. B. Open Play, Freekick, Penalty, Corner).",
+        club_id = str(pb_data.get("club_id") or "").strip()
+        raw_players = pb_data.get("player_ids")
+        player_ids = [str(p).strip() for p in raw_players if str(p).strip()] if isinstance(raw_players, list) else []
+        raw_actions = pb_data.get("action_ids")
+        action_ids = [str(a).strip() for a in raw_actions if str(a).strip()] if isinstance(raw_actions, list) else []
+        kit_type = str(pb_data.get("kit_type") or "home").strip().lower()
+        if kit_type not in ("home", "away", "gk_home", "gk_away"):
+            kit_type = "home"
+
+        if not club_id or not player_ids:
+            raise HTTPException(
+                status_code=400,
+                detail="Pre-Render Colab-Export benoetigt 'club_id' und mindestens einen Spieler in 'player_ids'.",
+            )
+
+        target_dir = resolve_colab_input_dir(target_dir_override)
+        if not target_dir.is_dir():
+            if target_dir_override:
+                target_dir.mkdir(parents=True, exist_ok=True)
+            else:
+                raise HTTPException(
+                    status_code=503,
+                    detail=f"Colab-Input-Ordner nicht erreichbar: {target_dir} (Google Drive gemountet? Alternativ OVERTURBO_COLAB_INPUT_DIR in .env setzen.)",
+                )
+
+        from pipeline.core.action_library import normalize_role
+        from pipeline.core.common import resolve_action_path
+        from pipeline.physics.player_physics import load_player_config
+
+        exported_players: List[str] = []
+        exported_actions: List[str] = []
+        actions_cfg_dir = BASE_DIR / "config" / "actions"
+
+        for pid in player_ids:
+            ssot_player_path = BASE_DIR / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{pid}.json"
+            if ssot_player_path.is_file():
+                p_cfg = json.loads(ssot_player_path.read_text(encoding="utf-8-sig"))
+            else:
+                p_cfg = dict(load_player_config(pid) or {})
+
+            raw_role = p_cfg.get("role") or p_cfg.get("position")
+            is_gk = normalize_role(raw_role) == "gk"
+            eff_kit = kit_type
+            if is_gk and kit_type in ("home", "away"):
+                eff_kit = f"gk_{kit_type}"
+
+            p_cfg["player_id"] = pid
+            p_cfg["club_id"] = club_id
+            p_cfg["kit_id"] = eff_kit
+
+            dest_p = target_dir / f"{pid}.json"
+            tmp_p = target_dir / f".{pid}.json.tmp"
+            try:
+                tmp_p.write_text(json.dumps(p_cfg, indent=2, ensure_ascii=False), encoding="utf-8")
+                os.replace(str(tmp_p), str(dest_p))
+            finally:
+                if tmp_p.exists():
+                    try:
+                        tmp_p.unlink()
+                    except Exception:
+                        pass
+            exported_players.append(pid)
+
+        if action_ids:
+            for sub_name in ("actions", "action"):
+                (target_dir / sub_name).mkdir(parents=True, exist_ok=True)
+            for aid in action_ids:
+                a_src = resolve_action_path(actions_cfg_dir, aid)
+                if not a_src.is_file():
+                    continue
+                a_text = a_src.read_text(encoding="utf-8")
+                for sub_name in ("actions", "action"):
+                    dest_a = target_dir / sub_name / f"{aid}.json"
+                    tmp_a = target_dir / sub_name / f".{aid}.json.tmp"
+                    try:
+                        tmp_a.write_text(a_text, encoding="utf-8")
+                        os.replace(str(tmp_a), str(dest_a))
+                    finally:
+                        if tmp_a.exists():
+                            try:
+                                tmp_a.unlink()
+                            except Exception:
+                                pass
+                exported_actions.append(aid)
+
+        summary_label = f"{len(exported_players)} Spieler" + (
+            f" + {len(exported_actions)} Actions" if exported_actions else ""
         )
+        return {
+            "status": "ok",
+            "mode": "prerender",
+            "club_id": club_id,
+            "kit_type": kit_type,
+            "exported_players": exported_players,
+            "exported_actions": exported_actions,
+            "filename": summary_label,
+            "input_dir": str(target_dir),
+            "face_mode": eff_face_mode,
+            "playbook_type": "prerender",
+        }
+
     if not pb_type and not ev_type:
         raise HTTPException(
             status_code=400,
             detail="Ungueltiges JSON fuer Colab-Export: weder 'playbook_type' noch 'event_type' gesetzt.",
         )
 
-    eff_face_mode = get_default_face_mode(pb_data.get("face_mode"))
     pb_data["face_mode"] = eff_face_mode
     if pb_type:
         resolve_team_cast(pb_data)

@@ -462,22 +462,24 @@ def build_player_layers(
                     valid_dir = _get_valid_dir(actual_act_id, actual_view)
             
             if not valid_dir:
-                alt_map = {
-                    "pass_l": "pass_r",
-                    "pass_r": "pass_l",
-                    "chip_l": "chip_r",
-                    "chip_r": "chip_l",
-                    "powershot_l": "powershot_r",
-                    "powershot_r": "powershot_l",
-                    "spin_to_l": "spin_to_r",
-                    "spin_to_r": "spin_to_l",
-                    "turn_to_l": "turn_to_r",
-                    "turn_to_r": "turn_to_l",
-                    "turn_to_run_l": "turn_to_run_r",
-                    "turn_to_run_r": "turn_to_run_l",
+                alt_map: dict[str, tuple[str, ...]] = {
+                    "volley_l": ("powershot_l", "volley_r", "powershot_r"),
+                    "volley_r": ("powershot_r", "volley_l", "powershot_l"),
+                    "pass_l": ("pass_r",),
+                    "pass_r": ("pass_l",),
+                    "chip_l": ("chip_r",),
+                    "chip_r": ("chip_l",),
+                    "powershot_l": ("powershot_r",),
+                    "powershot_r": ("powershot_l",),
+                    "spin_to_l": ("spin_to_r",),
+                    "spin_to_r": ("spin_to_l",),
+                    "turn_to_l": ("turn_to_r",),
+                    "turn_to_r": ("turn_to_l",),
+                    "turn_to_run_l": ("turn_to_run_r",),
+                    "turn_to_run_r": ("turn_to_run_l",),
                 }
-                alt_act = alt_map.get(actual_act_id)
-                if alt_act:
+                alt_candidates = alt_map.get(actual_act_id, ())
+                for alt_act in alt_candidates:
                     base_alt = None
                     if club_id and kit_id:
                         base_alt = action_out_dir / club_id / kit_id / player_id / alt_act
@@ -502,9 +504,16 @@ def build_player_layers(
                     if base_alt and base_alt.exists():
                         avail = [d.name for d in base_alt.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                         if avail:
+                            orig_act = actual_act_id
                             actual_act_id = alt_act
                             actual_view = _pick_best_view(actual_view, avail)
-                            valid_dir = _get_valid_dir(actual_act_id, actual_view)
+                            valid_dir = _get_valid_dir(actual_act_id, actual_view) or (base_alt / actual_view)
+                            if orig_act != actual_act_id:
+                                print(
+                                    f"   [FALLBACK] Sprites fuer '{orig_act}' fehlen ({club_id}/{kit_id}/{player_id}) -> nutze '{actual_act_id}' ({actual_view}).",
+                                    flush=True,
+                                )
+                            break
 
             # Ultimate Safeguard: Falls nach allen Versuchen immer noch kein Ordner existiert, auf idle oder fast_run ausweichen
             if not valid_dir:
@@ -512,17 +521,25 @@ def build_player_layers(
                 for safe_act in safe_candidates:
                     safe_dir = None
                     if club_id and kit_id:
-                        safe_dir = project_root / "assets" / "actions" / club_id / kit_id / player_id / safe_act
+                        safe_dir = action_out_dir / club_id / kit_id / player_id / safe_act
+                        if not safe_dir.exists():
+                            safe_dir = project_root / "assets" / "actions" / club_id / kit_id / player_id / safe_act
                     if not safe_dir or not safe_dir.exists():
                         if club_id:
                             for sub in KIT_SUBDIR_FALLBACKS:
-                                b = Path(project_root, "assets", "actions", club_id, *sub, player_id, safe_act)
+                                b = Path(action_out_dir, club_id, *sub, player_id, safe_act)
                                 if b.exists():
                                     safe_dir = b
                                     break
+                                b2 = Path(project_root, "assets", "actions", club_id, *sub, player_id, safe_act)
+                                if b2.exists():
+                                    safe_dir = b2
+                                    break
                     if not safe_dir or not safe_dir.exists():
                         if not club_id:
-                            safe_dir = project_root / "assets" / "actions" / player_id / safe_act
+                            safe_dir = action_out_dir / player_id / safe_act
+                            if not safe_dir.exists():
+                                safe_dir = project_root / "assets" / "actions" / player_id / safe_act
                     if safe_dir and safe_dir.exists():
                         avail = [d.name for d in safe_dir.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                         if avail:
