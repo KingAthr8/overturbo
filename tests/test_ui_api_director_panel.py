@@ -794,3 +794,12 @@ console.log(JSON.stringify({ srcPair, results, beforeRT, afterRT }));
     assert out["results"]["front_view"] == out["results"]["side_view"] == out["results"]["goal_review"]
     assert out["beforeRT"] == out["afterRT"]
 
+
+def test_ui_deadball_locks_ball_spawn_control():
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+    assert "Automatisch durch Standard-Position (Eckfahne)" in html
+    assert "Automatisch durch Standard-Position (Freistoßpunkt)" in html
+    assert "Dead-Ball-SSOT aktiv" in html
+    assert "_hasDeadBallStart" in html
+

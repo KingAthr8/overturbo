@@ -733,7 +733,7 @@ class StepType(str, Enum):
 class PlayStep(BaseModel):
     step_type: Literal[
         "tackle", "carry", "skill", "pass", "flank", "finish", "turn", "run", "idle",
-        "corner_kick", "clearance",
+        "corner_kick", "free_kick", "clearance",
         "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
         "gk_parry", "gk_parry_step"
     ]
@@ -796,7 +796,7 @@ class PlayStep(BaseModel):
 class PlayerAction(BaseModel):
     action_type: Literal[
         "run", "carry", "turn", "pass", "flank", "finish", "tackle", "skill", "idle",
-        "corner_kick", "clearance",
+        "corner_kick", "free_kick", "clearance",
         "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
         "gk_parry", "gk_parry_step"
     ]

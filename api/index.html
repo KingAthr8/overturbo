@@ -6789,10 +6789,16 @@ function drawMarker(rawX, rawY) {
                     if (playerTracks && Object.keys(playerTracks).length > 0) {
                         payload.player_tracks = JSON.parse(JSON.stringify(playerTracks));
                     }
-                    if (ballSpawn && typeof ballSpawn.actor_id === 'string' && ballSpawn.actor_id) {
-                        payload.ball_spawn = { actor_id: ballSpawn.actor_id };
-                    } else if (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)) {
-                        payload.ball_spawn = { x: ballSpawn.x, y: ballSpawn.y };
+                    const _hasDeadBallStart = (
+                        (Array.isArray(sequencerSteps) && sequencerSteps[0] && (sequencerSteps[0].step_type === 'corner_kick' || sequencerSteps[0].step_type === 'free_kick'))
+                        || Object.values(playerTracks || {}).some(t => t && Array.isArray(t.actions) && t.actions[0] && (t.actions[0].action_type === 'corner_kick' || t.actions[0].action_type === 'free_kick'))
+                    );
+                    if (!_hasDeadBallStart) {
+                        if (ballSpawn && typeof ballSpawn.actor_id === 'string' && ballSpawn.actor_id) {
+                            payload.ball_spawn = { actor_id: ballSpawn.actor_id };
+                        } else if (ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)) {
+                            payload.ball_spawn = { x: ballSpawn.x, y: ballSpawn.y };
+                        }
                     }
                     if (sequencerSteps && sequencerSteps.length > 0) {
                         payload.steps = JSON.parse(JSON.stringify(sequencerSteps));
@@ -9047,6 +9053,27 @@ function drawMarker(rawX, rawY) {
                 ? String(ballSpawn.actor_id)
                 : '';
             const mode = selectedActorId ? 'actor' : (ballSpawn ? 'free' : 'auto');
+            const firstDeadBall = (
+                Array.isArray(sequencerSteps) && sequencerSteps[0]
+                && (sequencerSteps[0].step_type === 'corner_kick' || sequencerSteps[0].step_type === 'free_kick')
+            )
+                ? sequencerSteps[0].step_type
+                : (Object.values(playerTracks || {}).map(t => (t && Array.isArray(t.actions) && t.actions[0]) ? t.actions[0].action_type : null).find(a => a === 'corner_kick' || a === 'free_kick') || null);
+
+            if (firstDeadBall) {
+                const deadLabel = (firstDeadBall === 'corner_kick')
+                    ? '🚩 Automatisch durch Standard-Position (Eckfahne)'
+                    : '🚩 Automatisch durch Standard-Position (Freistoßpunkt)';
+                container.innerHTML = `
+                    <div style="display:flex;align-items:center;gap:8px;margin:8px 0;padding:8px 10px;border:1px solid rgba(0,229,255,0.35);border-radius:7px;background:rgba(0,229,255,0.08);flex-wrap:wrap;">
+                        <label style="font-size:12px;font-weight:800;color:#fff;white-space:nowrap;">⚽ Ball-Start (Spawn)</label>
+                        <input id="op_ball_spawn_mode" type="text" readonly disabled value="${deadLabel}" style="min-width:260px;flex:1;background:rgba(0,0,0,0.28);color:#80d8ff;border:1px solid rgba(0,229,255,0.35);border-radius:5px;padding:6px 10px;font-size:11px;font-weight:700;cursor:not-allowed;">
+                        <span style="font-size:10px;color:rgba(255,255,255,0.75);">🔒 Dead-Ball-SSOT aktiv</span>
+                    </div>
+                `;
+                return;
+            }
+
             const coords = ballSpawn && Number.isFinite(ballSpawn.x) && Number.isFinite(ballSpawn.y)
                 ? `(${Math.round(ballSpawn.x)}, ${Math.round(ballSpawn.y)})`
                 : (selectedActorId ? `am Fuß von ${selectedActorId}` : 'automatisch');

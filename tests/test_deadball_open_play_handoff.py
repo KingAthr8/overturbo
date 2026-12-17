@@ -33,7 +33,8 @@ def _check_no_nans(obj, path="root"):
 
 
 def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
-    corner_flag = {"x": 95.0, "y": 718.0}
+    # Intentionally pass a stale mid-pitch spawn/ball_spawn to prove corner_kick hard-snaps to true corner flag!
+    stale_mid_pos = {"x": 820.0, "y": 910.0}
     box_def_pos = {"x": 1180.0, "y": 800.0}
     wing_recycle_pos = {"x": 380.0, "y": 860.0}
     striker_box_pos = {"x": 1340.0, "y": 790.0}
@@ -54,12 +55,13 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
         "ambient_crowd": "full",
         "defense_behavior_model": "compact_back4",
         "defense_line_offset_m": 0.0,
+        "ball_spawn": {"actor_id": "posch"},
         "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
         "player_tracks": {
             "p1": {
                 "player_id": "posch",
                 "team_role": "attack",
-                "spawn_pos": corner_flag,
+                "spawn_pos": stale_mid_pos,
                 "actions": [
                     {
                         "action_type": "corner_kick",
@@ -91,11 +93,12 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
             "p3": {
                 "player_id": "koenigsdoerffer",
                 "team_role": "attack",
-                "spawn_pos": {"x": 1420.0, "y": 830.0},
+                "spawn_pos": {"x": 1460.0, "y": 870.0},
                 "actions": [
                     {
                         "action_type": "finish",
-                        "finish_type": "volley",
+                        "finish_type": "header",
+                        "body_part": "head",
                         "target_pos": {"x": 1280.0, "y": 710.0},
                         "outcome": "goal",
                     },
@@ -108,14 +111,14 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     tl = generate_timeline_from_playbook(payload)
     _check_no_nans(tl)
 
-    # 1. Ball starts stationary at t=0.0 at true left corner flag (95, 718)
+    # 1. Ball starts stationary at t=0.0 snapped to TRUE left corner flag (~111.4, 706.5), ignoring stale ball_spawn (820, 910)
     ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
     first_seg = ball["mode_timeline"][0]
     assert first_seg["prop_mode_id"] == "ball_still"
     assert float(first_seg["t_start"]) == 0.0
     b0 = first_seg["anim"]["pos"][0]
     b1 = first_seg["anim"]["pos"][-1]
-    assert math.hypot(float(b0["x"]) - 95.0, float(b0["y"]) - 718.0) < 5.0
+    assert math.hypot(float(b0["x"]) - 111.4, float(b0["y"]) - 706.5) < 25.0, f"Ball not snapped to left corner flag: {b0}"
     assert math.hypot(float(b1["x"]) - float(b0["x"]), float(b1["y"]) - float(b0["y"])) < 1.0
 
     # 2. Strict actor isolation & 0 duplicates
@@ -131,12 +134,34 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     eggestein = by_pid["eggestein"][0]
     koenig = by_pid["koenigsdoerffer"][0]
 
-    # 2b. True dead-ball free_kick_r on left corner (anchored at corner flag) & header clearance on defender
+    # 2b. Taker runs up from behind the corner flag (fast_run) -> free_kick_r; defender clears with header
     posch_actions = [a["action_id"] for a in posch["actions"]]
     egg_actions = [a["action_id"] for a in eggestein["actions"]]
+    assert posch_actions[0] == "fast_run", f"Expected run-up fast_run behind corner flag, got {posch_actions[:3]}"
     assert "free_kick_r" in posch_actions, f"Expected free_kick_r in posch actions, got {posch_actions}"
-    assert posch_actions[0] == "idle", f"Expected posch anchored in idle at corner flag first, got {posch_actions[:3]}"
+    assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) >= 15.0
     assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
+
+    # 2c. Striker (koenigsdoerffer) holds idle during prior steps and approaches monotonically (no >120 deg reversal before header)
+    pre_finish_vecs = []
+    saw_idle_before_run = False
+    for a in koenig["actions"]:
+        aid = a["action_id"]
+        if aid == "header":
+            break
+        if aid == "idle":
+            saw_idle_before_run = True
+        rts = a.get("routes") or []
+        if len(rts) >= 2:
+            vx = float(rts[-1]["x"]) - float(rts[0]["x"])
+            vy = float(rts[-1]["y"]) - float(rts[0]["y"])
+            if math.hypot(vx, vy) > 5.0:
+                pre_finish_vecs.append((vx, vy))
+    assert saw_idle_before_run, f"Expected striker to hold idle before approach, got {[a['action_id'] for a in koenig['actions']]}"
+    for v1, v2 in zip(pre_finish_vecs, pre_finish_vecs[1:]):
+        cos_ang = (v1[0] * v2[0] + v1[1] * v2[1]) / (math.hypot(*v1) * math.hypot(*v2))
+        ang_deg = math.degrees(math.acos(max(-1.0, min(1.0, cos_ang))))
+        assert ang_deg <= 120.0, f"Striker reversed direction ({ang_deg:.1f} deg) before header: {pre_finish_vecs}"
 
     # 3. Correct team kits (defender D keeps defending team sc_freiburg during clearance!)
     assert posch["club_id"] == "mainz_05" and posch["kit_id"] == "home"
@@ -377,6 +402,83 @@ def test_scorebug_away_score_contrast_and_match_context_flip(tmp_path):
     assert mc_top["home_score"] == 2
     assert mc_top["away_score"] == 1
     assert mc_top["time_str"] == "73:00"
+
+
+def test_free_kick_runup_distance_and_kick():
+    """Verifies free_kick dead-ball step spawns taker >= 2.0 m behind ball and runs up before free_kick_r/l."""
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+
+    fk_spot = {"x": 880.0, "y": 950.0}
+    target_box = {"x": 1320.0, "y": 790.0}
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "set_piece_type": "free_kick",
+                        "target_actor": "p2",
+                        "target_pos": target_box,
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1380.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "body_part": "head",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    seg0 = ball["mode_timeline"][0]
+    assert seg0["prop_mode_id"] == "ball_still"
+    b0 = seg0["anim"]["pos"][0]
+
+    posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+    p_acts = [a["action_id"] for a in posch["actions"]]
+    assert p_acts[0] == "fast_run", f"Expected free-kick run-up fast_run first, got {p_acts}"
+    assert any(a in ("free_kick_r", "free_kick_l") for a in p_acts), f"Expected free_kick_r/l, got {p_acts}"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
+    pitch = Pitch(bg_ctx=bg)
+    sp_lx, sp_ly = pitch.screen_to_logical(float(posch["spawn_offset"]["x"]), float(posch["spawn_offset"]["y"]))
+    b_lx, b_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
+    runup_m = math.hypot(float(sp_lx) - float(b_lx), float(sp_ly) - float(b_ly))
+    assert runup_m >= 2.0, f"Expected free-kick run-up >= 2.0 m behind ball, got {runup_m:.2f} m"
 
 
 def test_ui_sequencer_exposes_corner_kick_button_and_presets():
