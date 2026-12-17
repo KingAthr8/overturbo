@@ -1139,6 +1139,18 @@ window.onerror = function(msg, url, line, col, error) {
                     setupGoals.src = `/assets/backgrounds/side_view/${subfolder}/${goalFile}?v=20261017_hs`;
                     setupGoals.style.display = 'block';
                 }
+            } else if (newView === 'goal_review') {
+                if (setupBg) {
+                    setupBg.src = '/assets/backgrounds/goal_review/pitch.png?v=20261217_gr';
+                }
+                if (setupNet) {
+                    setupNet.src = '/assets/backgrounds/goal_review/net.png?v=20261217_gr';
+                    setupNet.style.display = 'block';
+                }
+                if (setupGoals) {
+                    setupGoals.src = '/assets/backgrounds/goal_review/goal_post.png?v=20261217_gr';
+                    setupGoals.style.display = 'block';
+                }
             } else {
                 if (setupBg) {
                     setupBg.src = `/assets/backgrounds/front_view/preview.png?v=20261007_v2`;
@@ -14171,16 +14183,87 @@ async function refreshActionLibraryAudit() {
         _directorSaveTimer = setTimeout(() => saveDirectorStateToStorage(payloadObj), 350);
     }
 
+    function resolvePlaybookSourceViewSide(rawData) {
+        const renderObj = (rawData && rawData.render && typeof rawData.render === 'object') ? rawData.render : {};
+        const pb = (rawData && rawData.playbook && typeof rawData.playbook === 'object')
+            ? rawData.playbook
+            : ((rawData && rawData.playbook_type) ? rawData : {});
+        const rawSrc = renderObj.original_view_id
+            || renderObj.view_id
+            || pb.source_view
+            || pb.coordinate_view
+            || pb.view_id
+            || pb.view
+            || 'front_view';
+        const rawSide = renderObj.goal_side
+            || pb.goal_side
+            || ((renderObj.is_away_goal || pb.is_away_goal) ? 'away' : 'home');
+        if (typeof _normalizeViewSidePairJS === 'function') {
+            return _normalizeViewSidePairJS(rawSrc, rawSide);
+        }
+        return { v: String(rawSrc || 'front_view').split(':')[0], s: String(rawSide || 'home') };
+    }
+
+    function normalizePlaybookPositionsToWorldSSOT(pb, sourceView, sourceSide, targetView, targetSide) {
+        if (!pb || typeof pb !== 'object') return pb;
+        if (typeof reprojectPosObjWithWorldSSOT !== 'function') return pb;
+        const normPos = (p) => {
+            if (!p || typeof p !== 'object' || Array.isArray(p)) return p;
+            if (typeof p.x !== 'number' && typeof p.goal_dist_m !== 'number' && !(p.world_pos && typeof p.world_pos.goal_dist_m === 'number')) {
+                return p;
+            }
+            return reprojectPosObjWithWorldSSOT(p, sourceView, sourceSide, targetView, targetSide);
+        };
+        if (pb.ball_spawn && typeof pb.ball_spawn === 'object') {
+            pb.ball_spawn = normPos(pb.ball_spawn);
+        }
+        if (pb.player_tracks && typeof pb.player_tracks === 'object') {
+            for (const tr of Object.values(pb.player_tracks)) {
+                if (!tr || typeof tr !== 'object') continue;
+                if (tr.spawn_pos && typeof tr.spawn_pos === 'object') {
+                    tr.spawn_pos = normPos(tr.spawn_pos);
+                }
+                if (Array.isArray(tr.actions)) {
+                    for (const act of tr.actions) {
+                        if (!act || typeof act !== 'object') continue;
+                        if (act.start_pos && typeof act.start_pos === 'object') {
+                            act.start_pos = normPos(act.start_pos);
+                        }
+                        if (act.target_pos && typeof act.target_pos === 'object') {
+                            act.target_pos = normPos(act.target_pos);
+                        }
+                        if (act.rebound_pos && typeof act.rebound_pos === 'object') {
+                            act.rebound_pos = normPos(act.rebound_pos);
+                        }
+                    }
+                }
+            }
+        }
+        if (Array.isArray(pb.steps)) {
+            for (const st of pb.steps) {
+                if (!st || typeof st !== 'object') continue;
+                if (st.start_pos && typeof st.start_pos === 'object') st.start_pos = normPos(st.start_pos);
+                if (st.target_pos && typeof st.target_pos === 'object') st.target_pos = normPos(st.target_pos);
+                if (st.receiver_start_pos && typeof st.receiver_start_pos === 'object') st.receiver_start_pos = normPos(st.receiver_start_pos);
+                if (st.rebound_pos && typeof st.rebound_pos === 'object') st.rebound_pos = normPos(st.rebound_pos);
+            }
+        }
+        pb.source_view = targetView;
+        pb.coordinate_view = targetView;
+        return pb;
+    }
+
     function hydrateDirectorFromPlaybook(rawData) {
         if (!rawData || typeof rawData !== 'object') {
             return { ok: false, error: 'Kein gültiges JSON-Objekt übergeben.' };
         }
-        const pb = (rawData.playbook && typeof rawData.playbook === 'object')
+        const pbSrc = (rawData.playbook && typeof rawData.playbook === 'object')
             ? rawData.playbook
             : (rawData.playbook_type ? rawData : null);
-        if (!pb) {
+        if (!pbSrc) {
             return { ok: false, error: 'Kein gültiges Playbook-Objekt (weder data.playbook noch data.playbook_type) gefunden.' };
         }
+        const pb = JSON.parse(JSON.stringify(pbSrc));
 
         const setVal = (id, val) => {
             const el = document.getElementById(id);
@@ -14267,6 +14350,18 @@ async function refreshActionLibraryAudit() {
         const celEl = document.getElementById('f_celebration_closeup');
         if (celEl && pb.celebration_closeup !== undefined) celEl.checked = Boolean(pb.celebration_closeup);
 
+        // Normalize all pixel coordinates from JSON's true source_view into canonical FIFA world meters
+        // (goal_dist_m, lateral_m) independent of whichever UI camera tab was active before import.
+        const srcPair = resolvePlaybookSourceViewSide(rawData);
+        const activePair = (typeof getSelectedViewAndSide === 'function')
+            ? getSelectedViewAndSide()
+            : { view_id: srcPair.v, goal_side: srcPair.s };
+        const tgtView = activePair.view_id || srcPair.v;
+        const tgtSide = activePair.goal_side || srcPair.s;
+        normalizePlaybookPositionsToWorldSSOT(pb, srcPair.v, srcPair.s, tgtView, tgtSide);
+        if (typeof lastActiveViewId !== 'undefined') lastActiveViewId = tgtView;
+        if (typeof lastActiveGoalSide !== 'undefined') lastActiveGoalSide = tgtSide;
+
         if (pb.ball_spawn && typeof pb.ball_spawn === 'object' && typeof ballSpawn !== 'undefined') {
             ballSpawn = JSON.parse(JSON.stringify(pb.ball_spawn));
         }
@@ -14307,6 +14402,9 @@ async function refreshActionLibraryAudit() {
         if (ovDefender) setSelectEnsureOption('p_defender', ovDefender);
         if (ovGk) setSelectEnsureOption('p_gk', ovGk);
 
+        if (typeof onViewChange === 'function') {
+            try { onViewChange({ skipReproject: true }); } catch (e) {}
+        }
         if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
         if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
         if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
@@ -14324,7 +14422,7 @@ async function refreshActionLibraryAudit() {
         };
     }
 
-    function loadFromTimelineReader() {
+    async function loadFromTimelineReader() {
         const inputEl = document.getElementById('timelineReaderInput');
         const statusEl = document.getElementById('timelineReaderStatus');
         const raw = (inputEl && inputEl.value || '').trim();
@@ -14334,6 +14432,15 @@ async function refreshActionLibraryAudit() {
         }
         try {
             const parsed = JSON.parse(raw);
+            // Preload homography matrices for JSON's source_view and active target view before normalizing to world SSOT
+            if (typeof loadViewAnchors === 'function') {
+                const srcPair = resolvePlaybookSourceViewSide(parsed);
+                await loadViewAnchors(srcPair.v, srcPair.s, true);
+                const curPair = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: srcPair.v, goal_side: srcPair.s };
+                if (curPair.view_id !== srcPair.v || curPair.goal_side !== srcPair.s) {
+                    await loadViewAnchors(curPair.view_id, curPair.goal_side, true);
+                }
+            }
             const res = hydrateDirectorFromPlaybook(parsed);
             if (!res.ok) {
                 if (statusEl) statusEl.textContent = '❌ ' + res.error;

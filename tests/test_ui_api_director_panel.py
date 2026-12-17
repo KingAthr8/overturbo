@@ -676,3 +676,121 @@ async def test_api_timeline_apply_validates_and_saves_atomically():
     saved.unlink(missing_ok=True)
 
 
+def test_ui_timeline_reader_world_ssot_and_goal_review_bg_sync():
+    """Verifies goal_review BG parity with backend and view-independent world-meter SSOT on timeline load."""
+    import os
+    import re
+    import tempfile
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+
+    # 1. goal_review BG in UI matches backend resolve_background()
+    paths_cfg = load_paths_config(base_dir / "config" / "paths_config.json")
+    gr_bg = resolve_background({"view_id": "goal_review", "original_view_id": "goal_review", "goal_side": "home"}, paths_cfg)
+    assert str(gr_bg["bg_src"]).replace("\\", "/").endswith("assets/backgrounds/goal_review/pitch.png")
+    assert "else if (newView === 'goal_review')" in html
+    assert "/assets/backgrounds/goal_review/pitch.png" in html
+    assert "/assets/backgrounds/goal_review/net.png" in html
+    assert "/assets/backgrounds/goal_review/goal_post.png" in html
+
+    # 2. loadFromTimelineReader / hydrateDirectorFromPlaybook normalize via JSON source_view
+    assert "resolvePlaybookSourceViewSide" in html
+    assert "normalizePlaybookPositionsToWorldSSOT" in html
+
+    # 3. Execute actual extracted JS functions via Node to verify view-independent (goal_dist_m, lateral_m) SSOT
+    def _extract_js_fn(src: str, name: str) -> str:
+        m = re.search(rf"function\s+{re.escape(name)}\s*\(", src)
+        assert m, f"Missing JS function {name}"
+        idx = m.start()
+        brace_start = src.index("{", m.end())
+        depth = 0
+        for pos in range(brace_start, len(src)):
+            ch = src[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[idx : pos + 1]
+        raise AssertionError(f"Unclosed JS function {name}")
+
+    fn_names = [
+        "logicalToGoalRelativeJS",
+        "goalRelativeToLogicalJS",
+        "_normalizeViewSidePairJS",
+        "reprojectPosObjWithWorldSSOT",
+        "resolvePlaybookSourceViewSide",
+        "normalizePlaybookPositionsToWorldSSOT",
+    ]
+    extracted = "\n\n".join(_extract_js_fn(html, n) for n in fn_names)
+
+    js_test = extracted + r"""
+// Deterministic affine mock pitch projection per view for verifying world-coordinate invariance
+function screenToLogicalPitch(x, y, viewId, goalSide) {
+    if (viewId === 'front_view') return { lx: -52.5 + (y - 706) * 0.05, ly: (x - 1280) * 0.02 };
+    if (viewId === 'goal_review') return { lx: -52.5 + (y - 639.5) * 0.03, ly: (x - 1276.8) * 0.012 };
+    return { lx: (x - 1280) * 0.04, ly: (y - 870) * 0.05 };
+}
+function logicalToScreenPitch(lx, ly, viewId, goalSide) {
+    if (viewId === 'front_view') return { x: 1280 + ly / 0.02, y: 706 + (lx + 52.5) / 0.05 };
+    if (viewId === 'goal_review') return { x: 1276.8 + ly / 0.012, y: 639.5 + (lx + 52.5) / 0.03 };
+    return { x: 1280 + lx / 0.04, y: 870 + ly / 0.05 };
+}
+
+const timelineJson = {
+    render: { view_id: 'front_view', original_view_id: 'front_view', goal_side: 'home' },
+    playbook: {
+        playbook_type: 'open_play',
+        view: 'front_view',
+        ball_spawn: { x: 1180, y: 800 },
+        player_tracks: {
+            p1: {
+                player_id: 'posch',
+                spawn_pos: { x: 95, y: 718 },
+                actions: [{ action_type: 'corner_kick', target_pos: { x: 1180, y: 800 } }],
+            },
+        },
+        steps: [{ start_pos: { x: 95, y: 718 }, target_pos: { x: 1180, y: 800 } }],
+    },
+};
+
+const srcPair = resolvePlaybookSourceViewSide(timelineJson);
+const results = {};
+for (const activeTab of ['front_view', 'side_view', 'goal_review']) {
+    const pb = JSON.parse(JSON.stringify(timelineJson.playbook));
+    normalizePlaybookPositionsToWorldSSOT(pb, srcPair.v, srcPair.s, activeTab, 'away');
+    results[activeTab] = {
+        ball: [pb.ball_spawn.goal_dist_m, pb.ball_spawn.lateral_m],
+        spawn: [pb.player_tracks.p1.spawn_pos.goal_dist_m, pb.player_tracks.p1.spawn_pos.lateral_m],
+        target: [pb.player_tracks.p1.actions[0].target_pos.goal_dist_m, pb.player_tracks.p1.actions[0].target_pos.lateral_m],
+    };
+}
+// Also verify round-trip view switches front -> side -> goal_review -> front keep identical world coords
+const pbRT = JSON.parse(JSON.stringify(timelineJson.playbook));
+normalizePlaybookPositionsToWorldSSOT(pbRT, srcPair.v, srcPair.s, 'front_view', 'away');
+const beforeRT = [pbRT.ball_spawn.goal_dist_m, pbRT.ball_spawn.lateral_m];
+reprojectPosObjWithWorldSSOT(pbRT.ball_spawn, 'front_view', 'away', 'side_view', 'away');
+reprojectPosObjWithWorldSSOT(pbRT.ball_spawn, 'side_view', 'away', 'goal_review', 'away');
+reprojectPosObjWithWorldSSOT(pbRT.ball_spawn, 'goal_review', 'away', 'front_view', 'away');
+const afterRT = [pbRT.ball_spawn.goal_dist_m, pbRT.ball_spawn.lateral_m];
+
+console.log(JSON.stringify({ srcPair, results, beforeRT, afterRT }));
+"""
+    node_exe = Path(r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe")
+    env = {**os.environ, "ELECTRON_RUN_AS_NODE": "1"}
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_test)
+        tmp_js = tf.name
+    try:
+        proc = subprocess.run([str(node_exe), tmp_js], env=env, capture_output=True, text=True, check=True)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
+
+    out = json.loads(proc.stdout.strip())
+    assert out["srcPair"]["v"] == "front_view"
+    assert out["results"]["front_view"] == out["results"]["side_view"] == out["results"]["goal_review"]
+    assert out["beforeRT"] == out["afterRT"]
+
