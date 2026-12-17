@@ -134,11 +134,16 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     eggestein = by_pid["eggestein"][0]
     koenig = by_pid["koenigsdoerffer"][0]
 
-    # 2b. Taker runs up from behind the corner flag (fast_run) -> free_kick_r; defender clears with header
+    # 2b. Taker runs up from behind the corner flag (fast_run) -> free_kick_r (with >= 0.45s follow-through after t_kick)
     posch_actions = [a["action_id"] for a in posch["actions"]]
     egg_actions = [a["action_id"] for a in eggestein["actions"]]
     assert posch_actions[0] == "fast_run", f"Expected run-up fast_run behind corner flag, got {posch_actions[:3]}"
     assert "free_kick_r" in posch_actions, f"Expected free_kick_r in posch actions, got {posch_actions}"
+    fk_act = next(a for a in posch["actions"] if a["action_id"] == "free_kick_r")
+    # free_kick_r contact_frame = 23 @ 30fps (~0.767s); follow-through after t_kick must be >= 0.45s
+    assert float(fk_act["duration_sec"]) >= 0.767 + 0.45, (
+        f"free_kick_r cut off too early before follow-through: dur={fk_act['duration_sec']}"
+    )
     assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) >= 15.0
     assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
 
@@ -479,6 +484,96 @@ def test_free_kick_runup_distance_and_kick():
     b_lx, b_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
     runup_m = math.hypot(float(sp_lx) - float(b_lx), float(sp_ly) - float(b_ly))
     assert runup_m >= 2.0, f"Expected free-kick run-up >= 2.0 m behind ball, got {runup_m:.2f} m"
+
+
+def test_right_corner_defense_ball_facing_and_header_clearance_8way():
+    """Verifies right-facing 8-way CAM_* on header clearance to the right & corner_box_defense facing right flag."""
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "compact_back4",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 2465.0, "y": 718.0},
+                "actions": [
+                    {
+                        "action_type": "corner_kick",
+                        "set_piece_type": "corner",
+                        "corner_side": "right",
+                        "target_actor": "p2",
+                        "target_pos": {"x": 1180.0, "y": 800.0},
+                    },
+                    {
+                        "action_type": "flank",
+                        "target_actor": "p3",
+                        "target_pos": {"x": 1340.0, "y": 790.0},
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "eggestein",
+                "team_role": "defense",
+                "spawn_pos": {"x": 1180.0, "y": 800.0},
+                "actions": [
+                    {
+                        "action_type": "clearance",
+                        "clearance_style": "header",
+                        "target_actor": "p1",
+                        "target_pos": {"x": 2150.0, "y": 860.0},
+                    },
+                ],
+            },
+            "p3": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1400.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "body_part": "head",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+
+    right_facing = {"CAM_side_right", "CAM_front_right", "CAM_back_right"}
+
+    # 1. Header clearance to the right must face right (NOT generic CAM_front)
+    eggestein = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "eggestein")
+    hdr_act = next(a for a in eggestein["actions"] if a["action_id"] == "header")
+    assert hdr_act["view"] in right_facing, f"Header clearance to right got {hdr_act['view']!r}, expected {right_facing}"
+
+    # 2. All corner_box_defense defenders face toward right corner flag during pre-kick idle (NOT generic CAM_front)
+    chain = [e for e in tl["entities"] if e.get("is_defense_chain")]
+    assert len(chain) == 4
+    for d in chain:
+        assert d["defense_behavior_model"] == "corner_box_defense"
+        pre_act = d["actions"][0]
+        assert pre_act["action_id"] == "idle"
+        assert pre_act["view"] in right_facing, (
+            f"Defender {d['player_id']} pre-kick view={pre_act['view']!r} not facing right corner flag ({right_facing})"
+        )
 
 
 def test_ui_sequencer_exposes_corner_kick_button_and_presets():

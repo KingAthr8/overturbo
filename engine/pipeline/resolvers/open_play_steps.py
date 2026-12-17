@@ -1937,7 +1937,15 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         state.add_ball_segment(t_start, round(t_start + turn_dur, 3), turn_pos_keys, turn_scale_keys, turn_rot_keys)
         state.ball_pos = end_turn_pos
     else:
-        if turn_setting in (False, "none", "False", "false") and (not step.view_override or step.view_override in ("auto", "")):
+        _force_target_view = (
+            step.step_type == "clearance"
+            or str(step.action_override or "").lower() in ("header", "free_kick_r", "free_kick_l")
+        )
+        if (
+            not _force_target_view
+            and turn_setting in (False, "none", "False", "false")
+            and (not step.view_override or step.view_override in ("auto", ""))
+        ):
             oct_d = get_octant_distance(prev_passer_view, target_passer_view)
             passer_view = target_passer_view if oct_d <= 1 else prev_passer_view
         else:
@@ -2114,8 +2122,13 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     ball_target_x = round(pass_target_pos[0] + rec_contact_anc_x, 2)
     ball_target_y = round(pass_target_pos[1] + rec_contact_anc_y, 2)
 
-    # Passer: Pass- / Flanken-Animation
-    pass_dur = round(contact_sec + (0.50 if is_flank_step else 0.35), 3)
+    # Passer: Pass- / Flanken- / Dead-Ball-Animation inkl. vollem Follow-Through nach t_kick
+    if str(actual_pass_action or "").lower() in ("free_kick_r", "free_kick_l"):
+        full_clip_dur = get_action_duration(str(actual_pass_action), 1.533)
+        follow_through = max(0.55, min(0.85, float(full_clip_dur) - float(contact_sec)))
+        pass_dur = round(contact_sec + follow_through, 3)
+    else:
+        pass_dur = round(contact_sec + (0.50 if is_flank_step else 0.35), 3)
     state.schedule_actor_action(
         actor=passer,
         action_id=actual_pass_action,

@@ -194,7 +194,11 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
             f"{vname}: start camera drift |cam_x(0)={cam0_x} - ball_x(0)={bx0}| > {visible_half_w}"
         )
 
-        # 4. Zero out-of-bounds defenders (start and end within canvas grass bounds)
+        # 4. Zero out-of-bounds defenders (start and end within canvas grass bounds) & valid 8-way CAM_* views
+        valid_8way = {
+            "CAM_front", "CAM_back", "CAM_side_left", "CAM_side_right",
+            "CAM_front_left", "CAM_front_right", "CAM_back_left", "CAM_back_right",
+        }
         chain = [e for e in tl["entities"] if e.get("is_defense_chain")]
         assert len(chain) == 4
         for d in chain:
@@ -203,6 +207,7 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
             assert 40.0 <= sx <= 2520.0 and 380.0 <= sy <= 1320.0, f"{vname}: {d['player_id']} spawn OOB {(sx, sy)}"
             ex, ey = sx, sy
             for act in d.get("actions", []):
+                assert act.get("view") in valid_8way, f"{vname}: invalid 8-way view {act.get('view')!r}"
                 rts = act.get("routes") or []
                 if rts:
                     ex += float(rts[-1].get("x", 0.0))

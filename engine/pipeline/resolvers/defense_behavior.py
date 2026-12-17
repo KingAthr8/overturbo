@@ -67,6 +67,47 @@ def _sample_ball_logical(
     return float(lx), float(ly)
 
 
+_OCTANTS_CW = (
+    "CAM_back",
+    "CAM_back_right",
+    "CAM_side_right",
+    "CAM_front_right",
+    "CAM_front",
+    "CAM_front_left",
+    "CAM_side_left",
+    "CAM_back_left",
+)
+
+
+def _sample_ball_screen(
+    ball_keyframes: list[dict[str, Any]],
+    t_query: float,
+) -> tuple[float, float] | None:
+    if not ball_keyframes:
+        return None
+    if t_query <= float(ball_keyframes[0].get("t", 0.0)):
+        return float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+    if t_query >= float(ball_keyframes[-1].get("t", 0.0)):
+        return float(ball_keyframes[-1]["x"]), float(ball_keyframes[-1]["y"])
+    for a, b in zip(ball_keyframes, ball_keyframes[1:]):
+        t0, t1 = float(a.get("t", 0.0)), float(b.get("t", 0.0))
+        if t0 <= t_query <= t1:
+            u = (t_query - t0) / max(1e-6, t1 - t0)
+            return (
+                float(a["x"]) + u * (float(b["x"]) - float(a["x"])),
+                float(a["y"]) + u * (float(b["y"]) - float(a["y"])),
+            )
+    return float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+
+
+def _pick_8way_cam_view(dx_scr: float, dy_scr: float, fallback: str) -> str:
+    if math.hypot(dx_scr, dy_scr) < 8.0:
+        return fallback
+    angle_deg = math.degrees(math.atan2(dx_scr, -dy_scr))
+    oct_idx = int(round(angle_deg / 45.0)) % 8
+    return _OCTANTS_CW[oct_idx]
+
+
 def _pick_cam_view(dx_scr: float, dy_scr: float, is_front: bool, fallback: str) -> str:
     if math.hypot(dx_scr, dy_scr) < 8.0:
         return fallback
@@ -311,11 +352,17 @@ def build_defense_behavior_entities(
                 ly0 = round(max(-31.0, min(31.0, ly0 + nudge_dir * 2.4)), 2)
         sx0, sy0 = _clamp_front_grass(*pitch.logical_to_screen(lx0, ly0))
 
+        def _ball_facing_view(def_x: float, def_y: float, t_q: float) -> str:
+            b_pt = _sample_ball_screen(ball_keyframes, t_q)
+            if b_pt is None:
+                return default_view
+            return _pick_8way_cam_view(b_pt[0] - def_x, b_pt[1] - def_y, default_view)
+
         if norm_model == "corner_box_defense":
             # 3-Phase corner box defense:
-            # 1) Pre-kick (0 .. t_kick): stationary zonal/man-marking in idle (no jockey dancing)
+            # 1) Pre-kick (0 .. t_kick): stationary zonal/man-marking in idle facing the ball (corner flag)
             # 2) Active flight & 2nd ball (t_kick .. t_active_end): controlled shift toward ball/2nd-ball
-            # 3) Post-goal (t_active_end .. dur): stop moving and hold idle during goal celebration
+            # 3) Post-goal (t_active_end .. dur): stop moving and hold idle facing ball/goal
             t_active_end = (
                 t_goal_clamped
                 if (t_goal_clamped is not None and t_goal_clamped > t_kick_clamped + 0.1)
@@ -325,13 +372,21 @@ def build_defense_behavior_entities(
             lx_end, ly_end = _slot_world(idx, ball_end_lx, ball_end_ly, recovery=False, is_end_phase=True)
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
-            move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+            pre_view = _ball_facing_view(sx0, sy0, 0.0)
+            mid_t = round((t_kick_clamped + t_active_end) * 0.5, 3)
+            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
+            move_view = (
+                _pick_8way_cam_view(dx_scr, dy_scr, pre_view)
+                if act_id != "idle"
+                else _ball_facing_view(sx0, sy0, mid_t)
+            )
+            post_view = _ball_facing_view(sx1, sy1, t_active_end)
             actions = []
             if t_kick_clamped > 0.05:
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": round(t_kick_clamped, 3),
-                    "view": default_view,
+                    "view": pre_view,
                     "loop_allowed": True,
                     "routes": [
                         {"t": 0.0, "x": 0.0, "y": 0.0},
@@ -339,7 +394,6 @@ def build_defense_behavior_entities(
                     ],
                 })
             active_dur = round(max(0.2, t_active_end - t_kick_clamped), 3)
-            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
             actions.append({
                 "action_id": act_id,
                 "duration_sec": active_dur,
@@ -355,7 +409,7 @@ def build_defense_behavior_entities(
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": post_dur,
-                    "view": default_view,
+                    "view": post_view,
                     "loop_allowed": True,
                     "routes": [
                         {"t": 0.0, "x": 0.0, "y": 0.0},
@@ -376,7 +430,7 @@ def build_defense_behavior_entities(
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": round(t_breach, 3),
-                    "view": default_view,
+                    "view": _ball_facing_view(sx0, sy0, 0.0),
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_breach, 3), "x": 0.0, "y": 0.0}],
                 })
@@ -394,7 +448,7 @@ def build_defense_behavior_entities(
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": post_dur,
-                    "view": default_view,
+                    "view": _ball_facing_view(sx1, sy1, t_active_end),
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
                 })
@@ -412,7 +466,7 @@ def build_defense_behavior_entities(
             actions = [{
                 "action_id": act_id,
                 "duration_sec": round(t_active_end, 3),
-                "view": move_view,
+                "view": move_view if act_id != "idle" else _ball_facing_view(sx0, sy0, 0.0),
                 "loop_allowed": True,
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": dx_scr, "y": dy_scr}],
             }]
@@ -421,7 +475,7 @@ def build_defense_behavior_entities(
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": post_dur,
-                    "view": default_view,
+                    "view": _ball_facing_view(sx1, sy1, t_active_end),
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
                 })
@@ -435,7 +489,7 @@ def build_defense_behavior_entities(
             "player_id": pid,
             "club_id": defending_club,
             "kit_id": defending_kit,
-            "view": default_view,
+            "view": actions[0]["view"] if actions else default_view,
             "is_ambient": True,
             "is_defense_chain": True,
             "defense_behavior_model": norm_model,
