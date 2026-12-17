@@ -121,6 +121,23 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     assert math.hypot(float(b0["x"]) - 111.4, float(b0["y"]) - 706.5) < 25.0, f"Ball not snapped to left corner flag: {b0}"
     assert math.hypot(float(b1["x"]) - float(b0["x"]), float(b1["y"]) - float(b0["y"])) < 1.0
 
+    # 1b. Hard Dead-Ball Lock: for ALL t < t_kick, ball stays 100% motionless (max_drift == 0.0) in ball_still,
+    #     and taker's free_kick_r is active across t_kick (t_start < t_kick < t_end, NO idle/bind_to_idle before t_kick).
+    first_flight = next(
+        seg for seg in ball["mode_timeline"]
+        if len((seg.get("anim") or {}).get("pos") or []) >= 5
+    )
+    t_kick_corner = float(first_flight["t_start"])
+    pre_kick_segs = [seg for seg in ball["mode_timeline"] if float(seg["t_end"]) <= t_kick_corner + 1e-4]
+    assert pre_kick_segs, "Expected stationary ball_still segments before t_kick"
+    max_pre_drift = 0.0
+    for seg in pre_kick_segs:
+        assert seg["prop_mode_id"] == "ball_still", f"Pre-kick ball segment must be ball_still, got {seg['prop_mode_id']}"
+        for kf in (seg.get("anim") or {}).get("pos") or []:
+            drift = math.hypot(float(kf["x"]) - float(b0["x"]), float(kf["y"]) - float(b0["y"]))
+            max_pre_drift = max(max_pre_drift, drift)
+    assert max_pre_drift == 0.0, f"Ball drifted {max_pre_drift:.2f} px before t_kick={t_kick_corner}"
+
     # 2. Strict actor isolation & 0 duplicates
     ents = tl["entities"]
     by_pid = {}
@@ -152,6 +169,23 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     )
     assert any(a in ("pass_l", "pass_r") for a in posch_actions), (
         f"Expected clean pass_l/pass_r for half-space 2nd-ball flank, got {posch_actions}"
+    )
+
+    # Verify free_kick_r is active across t_kick_corner with NO idle/bind_to_idle before t_kick
+    t_cursor = 0.0
+    fk_t_start = fk_t_end = None
+    for a in posch["actions"]:
+        a_dur = float(a.get("duration_sec", 0.0))
+        a_end = t_cursor + a_dur
+        if a["action_id"] == "free_kick_r":
+            fk_t_start, fk_t_end = t_cursor, a_end
+            break
+        assert "idle" not in str(a["action_id"]).lower(), (
+            f"Unexpected idle/bind_to_idle before t_kick on corner taker: {a}"
+        )
+        t_cursor = a_end
+    assert fk_t_start is not None and fk_t_start < t_kick_corner < fk_t_end, (
+        f"free_kick_r window [{fk_t_start}, {fk_t_end}] does not span t_kick={t_kick_corner}"
     )
 
     # 2c. Striker (koenigsdoerffer) holds idle during prior steps and approaches monotonically (no >120 deg reversal before header)
@@ -239,6 +273,35 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     assert float(clearance_flight_first["y"]) < float(clearance_flight_first["ground_y"]) - 25.0, (
         f"Header clearance started too low (dropped to ground): {clearance_flight_first}"
     )
+
+    # 5c. Speed-Budget SSOT (FIFA world meters/sec): dead-ball run-up <= 5.5 m/s, striker approach <= 8.6 m/s
+    runup_act = posch["actions"][0]
+    ru_pts = runup_act["routes"]
+    ru_lx0, ru_ly0 = pitch_front.screen_to_logical(
+        float(posch["spawn_offset"]["x"]) + float(ru_pts[0]["x"]),
+        float(posch["spawn_offset"]["y"]) + float(ru_pts[0]["y"]),
+    )
+    ru_lx1, ru_ly1 = pitch_front.screen_to_logical(
+        float(posch["spawn_offset"]["x"]) + float(ru_pts[-1]["x"]),
+        float(posch["spawn_offset"]["y"]) + float(ru_pts[-1]["y"]),
+    )
+    runup_mps = math.hypot(float(ru_lx1) - float(ru_lx0), float(ru_ly1) - float(ru_ly0)) / max(0.05, float(runup_act["duration_sec"]))
+    assert runup_mps <= 5.5, f"Dead-ball corner run-up too fast: {runup_mps:.2f} m/s > 5.5 m/s"
+
+    k_cur_x, k_cur_y = float(koenig["spawn_offset"]["x"]), float(koenig["spawn_offset"]["y"])
+    for a in koenig["actions"]:
+        if a["action_id"] == "header":
+            break
+        rts = a.get("routes") or []
+        if len(rts) >= 2:
+            nx = k_cur_x + float(rts[-1]["x"])
+            ny = k_cur_y + float(rts[-1]["y"])
+            if math.hypot(nx - k_cur_x, ny - k_cur_y) > 5.0:
+                klx0, kly0 = pitch_front.screen_to_logical(k_cur_x, k_cur_y)
+                klx1, kly1 = pitch_front.screen_to_logical(nx, ny)
+                kmps = math.hypot(float(klx1) - float(klx0), float(kly1) - float(kly0)) / max(0.05, float(a["duration_sec"]))
+                assert kmps <= 8.6, f"Striker approach {a['action_id']} too fast: {kmps:.2f} m/s > 8.6 m/s"
+            k_cur_x, k_cur_y = nx, ny
 
     # 6. Compile full composite job and verify FFmpeg scale expression ('s' key, never KeyError!)
     from config.path_resolver import load_paths_config
@@ -518,6 +581,27 @@ def test_free_kick_runup_distance_and_kick():
     b_lx, b_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
     runup_m = math.hypot(float(sp_lx) - float(b_lx), float(sp_ly) - float(b_ly))
     assert runup_m >= 2.0, f"Expected free-kick run-up >= 2.0 m behind ball, got {runup_m:.2f} m"
+    fk_runup_mps = runup_m / max(0.05, float(posch["actions"][0]["duration_sec"]))
+    assert fk_runup_mps <= 5.5, f"Free-kick run-up too fast: {fk_runup_mps:.2f} m/s > 5.5 m/s"
+
+    # Hard dead-ball lock on free_kick: 0.0 px drift before t_kick & free_kick_* active across t_kick
+    fk_flight = next(seg for seg in ball["mode_timeline"] if len((seg.get("anim") or {}).get("pos") or []) >= 5)
+    t_kick_fk = float(fk_flight["t_start"])
+    for seg in ball["mode_timeline"]:
+        if float(seg["t_end"]) <= t_kick_fk + 1e-4:
+            assert seg["prop_mode_id"] == "ball_still"
+            for kf in (seg.get("anim") or {}).get("pos") or []:
+                assert math.hypot(float(kf["x"]) - float(b0["x"]), float(kf["y"]) - float(b0["y"])) == 0.0
+    tc = 0.0
+    fk_span = None
+    for a in posch["actions"]:
+        d = float(a.get("duration_sec", 0.0))
+        if a["action_id"] in ("free_kick_r", "free_kick_l"):
+            fk_span = (tc, tc + d)
+            break
+        assert "idle" not in str(a["action_id"]).lower()
+        tc += d
+    assert fk_span is not None and fk_span[0] < t_kick_fk < fk_span[1]
 
 
 def test_right_corner_defense_ball_facing_and_header_clearance_8way():

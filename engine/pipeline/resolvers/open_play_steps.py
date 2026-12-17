@@ -1474,6 +1474,96 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
 
 # ── 4. PASS STEP ──────────────────────────────────────────────────────────────
 
+ROUTE_SPEED_MAX_MPS: Dict[str, float] = {
+    "jog": 4.8,
+    "run_up": 5.0,
+    "fast_run": 7.2,
+    "sprint": 8.5,
+}
+
+
+def _compute_dead_ball_runup_dur(
+    runup_start: Tuple[float, float],
+    ball_pos: Tuple[float, float],
+    pitch: Any,
+    target_mps: float = 4.5,
+) -> float:
+    """Compute realistic dead-ball run-up duration from true FIFA world-meter distance."""
+    try:
+        lx0, ly0 = pitch.screen_to_logical(float(runup_start[0]), float(runup_start[1]))
+        lx1, ly1 = pitch.screen_to_logical(float(ball_pos[0]), float(ball_pos[1]))
+        dist_m = math.hypot(float(lx1) - float(lx0), float(ly1) - float(ly0))
+        if dist_m > 0.1:
+            return round(max(0.45, min(0.95, dist_m / max(1.0, float(target_mps)))), 3)
+    except Exception:
+        pass
+    return 0.55
+
+
+def _enforce_route_speed_budget(
+    start_pos: Tuple[float, float],
+    target_pos: Tuple[float, float],
+    run_dur: float,
+    action_id: str,
+    pitch: Any,
+    *,
+    idle_buffer: float = 0.0,
+) -> Tuple[Tuple[float, float], float, float]:
+    """Enforce realistic FIFA world-meter speed budget (`v_max`) for open-play routes.
+
+    Step A: If `dist_m > v_max * run_dur` and `idle_buffer > 0`, borrow time from `idle_buffer`
+            so the run starts earlier without exceeding `v_max`.
+    Step B: If still over budget, preserve exact direction `(start -> target)` and clamp
+            `start_pos` along that vector to `d_max = v_max * eff_dur` before `target_pos`.
+    Returns `(eff_start_pos, eff_run_dur, remaining_idle_buffer)`.
+    """
+    aid = str(action_id or "fast_run").lower()
+    if "jog" in aid:
+        v_max = ROUTE_SPEED_MAX_MPS["jog"]
+    elif "sprint" in aid:
+        v_max = ROUTE_SPEED_MAX_MPS["sprint"]
+    elif "run_up" in aid:
+        v_max = ROUTE_SPEED_MAX_MPS["run_up"]
+    else:
+        v_max = ROUTE_SPEED_MAX_MPS["fast_run"]
+
+    eff_dur = max(0.15, float(run_dur))
+    rem_idle = max(0.0, float(idle_buffer))
+    try:
+        lx0, ly0 = pitch.screen_to_logical(float(start_pos[0]), float(start_pos[1]))
+        lx1, ly1 = pitch.screen_to_logical(float(target_pos[0]), float(target_pos[1]))
+        dx_m = float(lx1) - float(lx0)
+        dy_m = float(ly1) - float(ly0)
+        dist_m = math.hypot(dx_m, dy_m)
+    except Exception:
+        return start_pos, round(eff_dur, 3), round(rem_idle, 3)
+
+    if dist_m <= v_max * eff_dur + 1e-3:
+        return start_pos, round(eff_dur, 3), round(rem_idle, 3)
+
+    # Step A: Borrow from idle buffer before the run
+    needed_dur = dist_m / v_max
+    if rem_idle > 0.0:
+        borrow = min(rem_idle, needed_dur - eff_dur)
+        eff_dur += borrow
+        rem_idle -= borrow
+
+    if dist_m <= v_max * eff_dur + 1e-3:
+        return start_pos, round(eff_dur, 3), round(rem_idle, 3)
+
+    # Step B: Clamp start_pos along exact (start -> target) direction to d_max = v_max * eff_dur
+    d_max = v_max * eff_dur
+    ratio = d_max / max(1e-6, dist_m)
+    cl_lx = float(lx1) - dx_m * ratio
+    cl_ly = float(ly1) - dy_m * ratio
+    try:
+        cx, cy = pitch.logical_to_screen(cl_lx, cl_ly)
+        clamped_start = (round(float(cx), 2), round(float(cy), 2))
+        return clamped_start, round(eff_dur, 3), round(rem_idle, 3)
+    except Exception:
+        return start_pos, round(eff_dur, 3), round(rem_idle, 3)
+
+
 def _compute_dead_ball_runup_start(
     ball_pos: Tuple[float, float],
     target_pos: Tuple[float, float],
@@ -1543,9 +1633,12 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
     corner_pos = _resolve_true_corner_flag_pos(step, raw_start, ctx)
     target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     t0 = round(float(state.current_time), 3)
-    runup_dur = 0.45
 
-    # Ball rests stationary at true corner flag during taker run-up
+    # Place taker ~2.5 m behind the corner flag and compute realistic run-up duration from world distance
+    runup_start = _compute_dead_ball_runup_start(corner_pos, target_pos, 2.5, ctx)
+    runup_dur = _compute_dead_ball_runup_dur(runup_start, corner_pos, ctx.pitch, target_mps=4.5)
+
+    # Ball rests stationary at true corner flag during taker run-up (0.0 px drift)
     ground_y = round(float(corner_pos[1]), 2)
     b_sc = get_step_ball_scale(ground_y, ctx)
     state.mode_timeline.append({
@@ -1564,8 +1657,6 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
         },
     })
 
-    # Place taker ~2.5 m behind the corner flag and run smoothly up to the ball
-    runup_start = _compute_dead_ball_runup_start(corner_pos, target_pos, 2.5, ctx)
     if not state.entity_actions.get(taker):
         state.entity_spawns[taker] = runup_start
         state.entity_positions[taker] = runup_start
@@ -1627,9 +1718,12 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
     fk_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
     target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     t0 = round(float(state.current_time), 3)
-    runup_dur = 0.55
 
-    # Ball rests stationary at free-kick spot during taker run-up
+    # Place taker ~3.5 m behind free-kick spot along reverse kick line & compute realistic run-up duration
+    runup_start = _compute_dead_ball_runup_start(fk_pos, target_pos, 3.5, ctx)
+    runup_dur = _compute_dead_ball_runup_dur(runup_start, fk_pos, ctx.pitch, target_mps=4.5)
+
+    # Ball rests stationary at free-kick spot during taker run-up (0.0 px drift)
     ground_y = round(float(fk_pos[1]), 2)
     b_sc = get_step_ball_scale(ground_y, ctx)
     state.mode_timeline.append({
@@ -1648,8 +1742,6 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         },
     })
 
-    # Place taker ~3.5 m behind free-kick spot along reverse kick line
-    runup_start = _compute_dead_ball_runup_start(fk_pos, target_pos, 3.5, ctx)
     if not state.entity_actions.get(taker):
         state.entity_spawns[taker] = runup_start
         state.entity_positions[taker] = runup_start
@@ -2157,10 +2249,36 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         loop=False,
     )
 
-    # Ball Phase 1: Bis zum Treffpunkt ruhig am Fuß / Exit-Anchor halten (kein Geister-Rutschen beim Ausholen).
-    # Bei direktem Luft-/Kopfball-Handoff ist der Ball bereits im Anflug bis t_kick -> kein Windup-Overlay nach t_kick!
+    # Ball Phase 1: Bis zum Treffpunkt ruhig halten.
+    # Bei Dead-Ball-Kicks (free_kick_r / free_kick_l) bleibt der Ball zu 100 % unbeweglich (`ball_still`, 0.0 px Drift)
+    # exakt auf Eckfahne/Freistoßpunkt bis `t_kick`!
     b_sc_start = get_step_ball_scale(pass_start_pos[1], ctx)
-    if not (is_aerial_header_kick and isinstance(incoming_aerial, dict)):
+    is_dead_ball_kick = str(actual_pass_action or "").lower() in ("free_kick_r", "free_kick_l")
+    if is_dead_ball_kick:
+        locked_spot = state.ball_pos if state.ball_pos is not None else pass_start_pos
+        lx_lock = round(float(locked_spot[0]), 2)
+        ly_lock = round(float(locked_spot[1]), 2)
+        kick_ball_pos = (lx_lock, ly_lock)
+        kick_ground_y = ly_lock
+        lock_dur = round(max(0.0, t_kick - t_pass_start), 3)
+        b_sc_lock = get_step_ball_scale(ly_lock, ctx)
+        if lock_dur > 0.0:
+            state.mode_timeline.append({
+                "prop_mode_id": "ball_still",
+                "t_start": round(t_pass_start, 3),
+                "t_end": round(t_kick, 3),
+                "anim": {
+                    "pos": [
+                        {"t": 0.0, "x": lx_lock, "y": ly_lock, "ground_y": ly_lock},
+                        {"t": lock_dur, "x": lx_lock, "y": ly_lock, "ground_y": ly_lock},
+                    ],
+                    "scale": [
+                        {"t": 0.0, "s": b_sc_lock},
+                        {"t": lock_dur, "s": b_sc_lock},
+                    ],
+                },
+            })
+    elif not (is_aerial_header_kick and isinstance(incoming_aerial, dict)):
         windup_start_pos = state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos
         if is_aerial_header_kick:
             windup_y = round(min(float(windup_start_pos[1]), float(kick_ball_pos[1])), 2)
@@ -2250,6 +2368,15 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         # davor hält er sauber Position (idle) statt frühzeitig zu tief in den 5er zu driften.
         waiting_from_earlier_steps = (rec_free_time + 0.25 < t_start)
 
+        _has_explicit_track_spawn = False
+        _pb_tracks = getattr(ctx.playbook, "player_tracks", None) or {}
+        for _tk, _tv in (_pb_tracks.items() if isinstance(_pb_tracks, dict) else []):
+            _tpid = str(getattr(_tv, "player_id", None) or (_tv.get("player_id") if isinstance(_tv, dict) else _tk)).lower()
+            _tsp = getattr(_tv, "spawn_pos", None) or (_tv.get("spawn_pos") if isinstance(_tv, dict) else None)
+            if _tpid == str(receiver).lower() and _tsp is not None:
+                _has_explicit_track_spawn = True
+                break
+
         if dist_rec < 8.0 or chosen_rec_act == "idle":
             state.schedule_actor_action(
                 actor=receiver,
@@ -2262,10 +2389,17 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 loop=True
             )
         elif waiting_from_earlier_steps:
-            # Halte Position (idle) während vorheriger Schritte, dann direkter monotoner Anlauf zum Kontaktpunkt
+            # Halte Position (idle) während vorheriger Schritte, dann direkter monotoner Anlauf <= v_max zum Kontaktpunkt
             approach_cap = max(0.35, round(target_rec_time - max(rec_free_time, t_start - 0.15), 3))
             run_dur = round(max(0.35, min(approach_cap, dist_rec / nat_speed)), 3)
             idle_dur = round(max(0.0, total_avail_window - run_dur), 3)
+            eff_start, run_dur, idle_dur = _enforce_route_speed_budget(
+                rec_start, pass_target_pos, run_dur, chosen_rec_act, ctx.pitch, idle_buffer=idle_dur
+            )
+            if (not _has_explicit_track_spawn) and eff_start != rec_start and not state.entity_actions.get(receiver):
+                state.entity_spawns[receiver] = eff_start
+                state.entity_positions[receiver] = eff_start
+                rec_start = eff_start
             if idle_dur > 0.05:
                 idle_view = state.entity_views.get(receiver, rec_view)
                 state.schedule_actor_action(
@@ -2291,11 +2425,20 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         else:
             speed_from_free = dist_rec / total_avail_window
             if speed_from_free >= min_speed:
+                eff_dur = total_avail_window
+                if not _has_explicit_track_spawn:
+                    eff_start, eff_dur, _ = _enforce_route_speed_budget(
+                        rec_start, pass_target_pos, total_avail_window, chosen_rec_act, ctx.pitch, idle_buffer=0.0
+                    )
+                    if eff_start != rec_start and not state.entity_actions.get(receiver):
+                        state.entity_spawns[receiver] = eff_start
+                        state.entity_positions[receiver] = eff_start
+                        rec_start = eff_start
                 state.schedule_actor_action(
                     actor=receiver,
                     action_id=chosen_rec_act,
                     t_start=rec_free_time,
-                    dur=total_avail_window,
+                    dur=eff_dur,
                     start_pos=rec_start,
                     target_pos=pass_target_pos,
                     view=rec_view,

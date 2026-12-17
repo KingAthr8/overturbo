@@ -156,6 +156,12 @@ def insert_hub_bridges_into_actions(
             out.append(act_next)
             continue
 
+        # Dead-Ball Kick Guard: never inject bind_run_to_idle before free_kick_r / free_kick_l
+        # so the run-up flows directly into the strike without braking to idle before t_kick.
+        if next_id in ("free_kick_r", "free_kick_l"):
+            out.append(act_next)
+            continue
+
         # For Goalkeepers, only bridge between standing GK hubs (HUB_GK <-> HUB_GK_BALL), never after a dive
         if is_goalkeeper:
             _, prev_eh = get_action_hubs(prev_id)
