@@ -169,19 +169,86 @@ def normalize_display_overrides(
     return out
 
 
-_PHONETIC_ONLY_TV_EXCLUDE = {
-    "aouchiche", "burkardt", "coufal", "dinkci", "guirassy",
-    "hlozek", "kramaric", "lochoshvili", "machida", "oermann",
-}
+# Visual TV display overrides: strictly real orthographic spellings (umlauts, diacritics, compound names).
+# NEVER read `config/engine/pronunciation.json` here — that file is strictly audio/TTS-only!
+_PHONETIC_ONLY_TV_EXCLUDE = frozenset()
 _TV_SURNAME_OVERRIDES = {
+    "al_dakhil": "AL-DAKHIL",
+    "bade": "BADÉ",
+    "baertl": "BÄRTL",
+    "buelter": "BÜLTER",
+    "ebimbe": "EBIMBÉ",
+    "finkgraefe": "FINKGRÄFE",
+    "fuehrich": "FÜHRICH",
+    "fullkrug": "FÜLLKRUG",
+    "goetze": "GÖTZE",
+    "groenbaek": "GRÖNBÄK",
+    "grueger": "GRÜGER",
+    "grull": "GRÜLL",
+    "guenter": "GÜNTER",
+    "guenther": "GÜNTHER",
     "hlozek": "HLOŽEK",
+    "hoecker": "HÖCKER",
+    "hoejlund": "HÖJLUND",
+    "hoeler": "HÖLER",
+    "huebers": "HÜBERS",
+    "irie": "IRIÉ",
+    "koebbing": "KÖBBING",
+    "koehn": "KÖHN",
+    "koemuer": "KÖMÜR",
+    "koenigsdoerffer": "KÖNIGSDÖRFFER",
+    "konate": "KONATÉ",
+    "kone": "KONÉ",
+    "kuebler": "KÜBLER",
+    "kuehn": "KÜHN",
+    "laessig": "LÄSSIG",
+    "mala": "MALEK EL MALA",
+    "mane": "MANÉ",
+    "mittelstaedt": "MITTELSTÄDT",
+    "moerstedt": "MÖRSTEDT",
+    "mueller": "MÜLLER",
+    "nuebel": "NÜBEL",
+    "olise": "OLISÉ",
+    "proemel": "PRÖMEL",
+    "roennow": "RÖNNOW",
+    "said_el_mala": "SAID EL MALA",
+    "schaefer": "SCHÄFER",
+    "schwaebe": "SCHWÄBE",
+    "stoeger": "STÖGER",
+    "woeber": "WÖBER",
 }
+
+_PLAYER_DISPLAY_NAME_CACHE: Dict[str, Dict[str, str]] = {}
+
+
+def _lookup_player_config_display_name(pid: str, root: Path) -> str:
+    """Reads explicit `display_name` / `tv_name` from player JSON configs if present (never pronunciation.json)."""
+    key = str(root.resolve())
+    cache = _PLAYER_DISPLAY_NAME_CACHE.get(key)
+    if cache is None:
+        cache = {}
+        leagues_dir = root / "leagues"
+        if leagues_dir.is_dir():
+            for pjson in leagues_dir.rglob("configs/players/*.json"):
+                try:
+                    data = json.loads(pjson.read_text(encoding="utf-8-sig"))
+                except Exception:
+                    continue
+                if not isinstance(data, dict):
+                    continue
+                disp = str(data.get("tv_name") or data.get("display_name") or "").strip()
+                if disp:
+                    p_stem = str(data.get("player_id") or pjson.stem).strip().lower()
+                    if p_stem:
+                        cache[p_stem] = disp
+        _PLAYER_DISPLAY_NAME_CACHE[key] = cache
+    return cache.get(pid, "")
 
 
 def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:
     """
-    Löst `player_id` einheitlich in den TV-Nachnamen in Großbuchstaben mit echten Umlauten auf.
-    Nutzt `config/engine/pronunciation.json -> players` als SSOT (ohne rein phonetische TTS-Einträge).
+    Löst `player_id` einheitlich in den echten visuellen TV-Nachnamen in Großbuchstaben auf
+    (inkl. echter Umlaute/Diakritika, strikt OHNE TTS-Aussprachehilfen aus `pronunciation.json`).
     """
     raw_pid = str(player_id or "").strip()
     pid = raw_pid.lower()
@@ -193,15 +260,10 @@ def resolve_tv_surname(player_id: str, base_dir: Optional[Path] = None) -> str:
         return _TV_SURNAME_OVERRIDES[pid]
 
     root = base_dir if base_dir is not None else Path(__file__).resolve().parent.parent.parent.parent
-    pfile = root / "config" / "engine" / "pronunciation.json"
-    if pfile.is_file() and pid not in _PHONETIC_ONLY_TV_EXCLUDE:
-        try:
-            pron = json.loads(pfile.read_text(encoding="utf-8-sig"))
-            mapped = (pron.get("players") or {}).get(pid)
-            if mapped:
-                return str(mapped).replace("ø", "ö").replace("Ø", "Ö").strip().upper()
-        except Exception:
-            pass
+    cfg_disp = _lookup_player_config_display_name(pid, root)
+    if cfg_disp:
+        return cfg_disp.replace("ø", "ö").replace("Ø", "Ö").strip().upper()
+
     return pid.replace("_", " ").upper()
 
 

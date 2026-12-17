@@ -755,6 +755,69 @@ def test_sideline_carry_flank_still_allows_chip():
     )
 
 
+def test_lower_third_uses_display_name_never_tts_pronunciation():
+    """Verifies Matanovic renders as MATANOVIC in visual overlays even though pronunciation.json maps matanovic -> Matanowitsch."""
+    import json
+    from config.path_resolver import load_paths_config
+    from pipeline.core.live_ingest_helpers import resolve_player_display, resolve_tv_surname
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    # 1. Confirm TTS pronunciation.json retains phonetic spelling for audio synthesis
+    pron = json.loads((ROOT / "config" / "engine" / "pronunciation.json").read_text(encoding="utf-8-sig"))
+    assert pron["players"]["matanovic"] == "Matanowitsch"
+
+    # 2. Visual helpers MUST return real orthographic display name, NEVER phonetic TTS spelling
+    assert resolve_tv_surname("matanovic", ROOT) == "MATANOVIC"
+    assert resolve_tv_surname("bellingham", ROOT) == "BELLINGHAM"
+    assert resolve_tv_surname("banks", ROOT) == "BANKS"
+    disp_name, jersey = resolve_player_display("matanovic", club_id="sc_freiburg", base_dir=ROOT)
+    assert disp_name == "MATANOVIC"
+    assert jersey == 31
+
+    # 3. End-to-end composite job for a Matanovic goal: Lower-Third / UI elements must NEVER contain MATANOWITSCH
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "sc_freiburg",
+        "defending_team": "mainz_05",
+        "goal_side": "away",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "matanovic", "passer": "beste", "gk": "zentner"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "matanovic",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1240.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "body_part": "head",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp = generate_composite_job(tl, paths_cfg)
+    ui_blob = json.dumps(comp.get("ui_elements", []), ensure_ascii=False).upper()
+    assert "MATANOWITSCH" not in ui_blob, f"TTS phonetic leak in visual ui_elements: {ui_blob}"
+    assert "MATANOVIC" in ui_blob, f"Expected real display name MATANOVIC in visual ui_elements"
+
+
 def test_ui_sequencer_exposes_corner_kick_button_and_presets():
     html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
     assert "addTrackAction('corner_kick')" in html
