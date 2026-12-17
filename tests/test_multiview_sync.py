@@ -221,3 +221,48 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
             if scale_keys:
                 expr = piecewise(scale_keys, "s", "t")
                 assert isinstance(expr, str) and expr
+
+    # 6. Explicit world-meter depth-parity check: front_view vs side_view for every defense_corner_* entity
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+
+    front_pitch = Pitch(
+        bg_ctx=resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": goal_side}, paths_cfg)
+    )
+    side_pitch = Pitch(
+        bg_ctx=resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": goal_side}, paths_cfg)
+    )
+
+    def _end_xy(ent: dict) -> tuple[float, float]:
+        ex, ey = float(ent["spawn_offset"]["x"]), float(ent["spawn_offset"]["y"])
+        for act in ent.get("actions", []):
+            rts = act.get("routes") or []
+            if rts:
+                ex += float(rts[-1].get("x", 0.0))
+                ey += float(rts[-1].get("y", 0.0))
+        return ex, ey
+
+    f_defs = {e["entity_id"]: e for e in views["front_view"]["entities"] if e.get("is_defense_chain")}
+    s_defs = {e["entity_id"]: e for e in views["side_view"]["entities"] if e.get("is_defense_chain")}
+    assert set(f_defs.keys()) == set(s_defs.keys()) and len(f_defs) >= 6
+
+    for eid in sorted(f_defs.keys()):
+        ef, es = f_defs[eid], s_defs[eid]
+        for phase, (fx, fy), (sx, sy) in (
+            ("spawn", (float(ef["spawn_offset"]["x"]), float(ef["spawn_offset"]["y"])), (float(es["spawn_offset"]["x"]), float(es["spawn_offset"]["y"]))),
+            ("end", _end_xy(ef), _end_xy(es)),
+        ):
+            lx_f, ly_f = front_pitch.screen_to_logical(fx, fy)
+            lx_s, ly_s = side_pitch.screen_to_logical(sx, sy)
+            if goal_side == "away":
+                lx_s, ly_s = -lx_s, -ly_s
+            assert abs(float(lx_f) - float(lx_s)) <= 0.6, (
+                f"{eid} ({phase}, {goal_side}): lx drift front={lx_f:.2f}m vs side={lx_s:.2f}m"
+            )
+            assert abs(float(ly_f) - float(ly_s)) <= 0.6, (
+                f"{eid} ({phase}, {goal_side}): ly drift front={ly_f:.2f}m vs side={ly_s:.2f}m"
+            )
+            goal_dist_f = 52.5 + float(lx_f)
+            assert 2.0 <= goal_dist_f <= 16.8, (
+                f"{eid} ({phase}, {goal_side}): defender outside [2.0m, 16.8m] box range (goal_dist={goal_dist_f:.2f}m)"
+            )

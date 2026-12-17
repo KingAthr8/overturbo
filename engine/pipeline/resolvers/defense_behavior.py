@@ -207,8 +207,8 @@ def build_corner_defense_entities(
         ("far_post",        5.6, -side_sign * 4.6,  0.14, 0.12, 0.16, 2.0),
         ("pen_spot_near",   9.4,  side_sign * 2.8,  0.05, 0.18, 0.22, 2.8),
         ("pen_spot_far",   10.6, -side_sign * 3.2,  0.18, 0.16, 0.20, 2.5),
-        ("box_edge_near",  14.8,  side_sign * 5.2,  0.10, 0.22, 0.28, 3.6),
-        ("box_edge_center",16.2, -side_sign * 1.4,  0.22, 0.20, 0.24, 3.2),
+        ("box_edge_near",  13.8,  side_sign * 5.2,  0.10, 0.22, 0.28, 2.2),
+        ("box_edge_center",15.2, -side_sign * 1.4,  0.22, 0.20, 0.24, 1.4),
     ]
 
     def _point_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
@@ -263,11 +263,11 @@ def build_corner_defense_entities(
         if role_name == "near_post":
             lx1, ly1 = lx0, ly0
         elif role_name.startswith("box_edge"):
-            # Rückraum defenders step toward the cleared 2nd-ball wing / edge of box
+            # Rückraum defenders step toward the cleared 2nd-ball wing / edge of box (capped at 16.2 m box line)
             target_bx, target_by = ball_mid_lx, ball_mid_ly
             dd = max(-max_shift_m, min(max_shift_m, (abs(target_bx - effective_goal_x) - depth0) * d_gain))
             dy_m = max(-max_shift_m, min(max_shift_m, (target_by - ly0) * y_gain))
-            lx1 = round(effective_goal_x + outward_sign * max(11.0, depth0 + dd), 2)
+            lx1 = round(effective_goal_x + outward_sign * max(11.0, min(16.2, depth0 + dd)), 2)
             ly1 = round(max(-28.0, min(28.0, ly0 + dy_m)), 2)
         else:
             # 5m & 11m defenders shift compactly toward ball trajectory / box zone
