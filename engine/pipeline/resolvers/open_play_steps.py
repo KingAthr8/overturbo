@@ -5026,6 +5026,8 @@ def execute_play_sequence(
                     eff_run_dy = round(eff_run_dy, 1)
 
                 celeb_run_vec = (eff_run_dx, eff_run_dy)
+                if ctx.is_front and eff_run_dy > 15.0:
+                    celeb_run_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
                 actions.append({
                     "action_id": "fast_run",
                     "duration_sec": run_dur,
@@ -5036,10 +5038,14 @@ def execute_play_sequence(
 
                 min_raise_reserve = 1.65
                 rem_pad = max(min_raise_reserve, round(total_duration - (cur_end + dur_turn + run_dur), 3))
+                if ctx.is_front:
+                    raise_view = "CAM_front_right" if eff_run_dx > 10.0 else ("CAM_front_left" if eff_run_dx < -10.0 else "CAM_front")
+                else:
+                    raise_view = celeb_run_view
                 actions.append({
                     "action_id": "raise_arms",
                     "duration_sec": rem_pad,
-                    "view": celeb_run_view,
+                    "view": raise_view,
                     "loop_allowed": False,
                     "routes": [
                         {"t": 0.0, "x": 0.0, "y": 0.0},

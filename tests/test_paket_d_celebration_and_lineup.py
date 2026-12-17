@@ -66,8 +66,19 @@ def test_dynamic_celebration_camera_pan_follow_and_canvas_clamp():
     scorer_ent = next(e for e in tl_916["entities"] if e.get("entity_id") == arrive_kfs[0].get("target_id"))
     celeb_runs = [a for a in scorer_ent["actions"] if a.get("action_id") == "fast_run"]
     assert celeb_runs and abs(float(celeb_runs[-1]["routes"][-1]["x"])) >= 240.0
+    # 8-way celebration camera angles in front_view: diagonal forward run -> CAM_front_left/right; raise_arms faces camera
+    last_run = celeb_runs[-1]
+    r_dx = float(last_run["routes"][-1]["x"])
+    r_dy = float(last_run["routes"][-1]["y"])
+    if r_dy > 15.0:
+        assert last_run["view"] == ("CAM_front_right" if r_dx >= 0.0 else "CAM_front_left"), (
+            f"Expected diagonal celebration fast_run view CAM_front_*, got {last_run['view']} for ({r_dx}, {r_dy})"
+        )
     raise_acts = [a for a in scorer_ent["actions"] if a.get("action_id") == "raise_arms"]
     assert raise_acts and float(raise_acts[-1].get("duration_sec", 0.0)) >= 1.2
+    assert raise_acts[-1]["view"] in ("CAM_front", "CAM_front_left", "CAM_front_right"), (
+        f"Expected raise_arms in front_view to face camera, got {raise_acts[-1]['view']}"
+    )
 
     # Verify compiled composite camera track stays strictly inside 2560x1440 canvas (no black borders!)
     paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
