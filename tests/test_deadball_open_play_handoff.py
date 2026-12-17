@@ -319,7 +319,7 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
 
 def test_right_corner_free_kick_l_and_clearance_styles():
     for style, expected_actions in (
-        ("volley", {"powershot_l", "powershot_r"}),
+        ("volley", {"volley_l", "volley_r"}),
         ("block", {"jump_block"}),
         ("foot", {"pass_l", "pass_r"}),
     ):
@@ -816,6 +816,79 @@ def test_lower_third_uses_display_name_never_tts_pronunciation():
     ui_blob = json.dumps(comp.get("ui_elements", []), ensure_ascii=False).upper()
     assert "MATANOWITSCH" not in ui_blob, f"TTS phonetic leak in visual ui_elements: {ui_blob}"
     assert "MATANOVIC" in ui_blob, f"Expected real display name MATANOVIC in visual ui_elements"
+
+
+def test_volley_actions_registered_and_selected():
+    """Verifies volley_l / volley_r JSON registration, HUB_IDLE hubs, and finish_type='volley' selection."""
+    from pipeline.core.action_hubs import get_action_hubs
+    from pipeline.core.action_library import get_action_metadata, load_action_library_manifest
+
+    manifest = load_action_library_manifest()
+    shoots_cat = manifest.get("categories", {}).get("shoots", [])
+    for aid in ("volley_l", "volley_r"):
+        assert aid in shoots_cat, f"{aid} missing from action_library.json categories.shoots"
+        meta = get_action_metadata(aid)
+        assert meta["action_id"] == aid
+        assert meta["blender_action"] == aid
+        assert meta["timing"]["frame_start"] == 1
+        assert meta["timing"]["frame_end"] == 67
+        assert meta["timing"]["contact_frame"] == 41
+        assert meta["hubs"] == {"start_hub": "HUB_IDLE", "end_hub": "HUB_IDLE"}
+        assert get_action_hubs(aid) == ("HUB_IDLE", "HUB_IDLE")
+        assert len(meta.get("anchors_by_view") or {}) == 8
+
+    for foot, expected_action in (("right", "volley_r"), ("left", "volley_l")):
+        payload = {
+            "playbook_type": "open_play",
+            "view": "front_view",
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "mainz_05",
+            "defending_team": "sc_freiburg",
+            "home_kit": "home",
+            "away_kit": "away",
+            "home_gk_kit": "gk_home",
+            "away_gk_kit": "gk_home",
+            "gk_kit": "gk_home",
+            "ambient_crowd": "off",
+            "defense_behavior_model": "none",
+            "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+            "player_tracks": {
+                "p1": {
+                    "player_id": "posch",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 520.0, "y": 870.0},
+                    "actions": [
+                        {
+                            "action_type": "flank",
+                            "target_actor": "p2",
+                            "target_pos": {"x": 1240.0, "y": 830.0},
+                        },
+                    ],
+                },
+                "p2": {
+                    "player_id": "koenigsdoerffer",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 1240.0, "y": 830.0},
+                    "actions": [
+                        {
+                            "action_type": "finish",
+                            "finish_type": "volley",
+                            "finish_foot": foot,
+                            "target_pos": {"x": 1280.0, "y": 710.0},
+                            "outcome": "goal",
+                        },
+                    ],
+                },
+            },
+            "steps": [],
+        }
+        tl = generate_timeline_from_playbook(payload)
+        _check_no_nans(tl)
+        koenig = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "koenigsdoerffer")
+        k_acts = [a["action_id"] for a in koenig["actions"]]
+        assert expected_action in k_acts, f"finish_foot={foot}: expected {expected_action} in {k_acts}"
 
 
 def test_ui_sequencer_exposes_corner_kick_button_and_presets():

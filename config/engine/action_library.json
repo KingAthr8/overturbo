@@ -207,7 +207,9 @@
       "powershot_l",
       "powershot_r",
       "scissor_kick_l",
-      "scissor_kick_r"
+      "scissor_kick_r",
+      "volley_l",
+      "volley_r"
     ]
   },
   "front_cam_celebrations": {

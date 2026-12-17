@@ -547,6 +547,8 @@ def _predict_next_step_ball_target(
             f_action = next_step.action_override
         elif f_type in ("tap_in", "tapin", "square_finish", "lob", "lob_finish"):
             f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
+        elif f_type == "volley":
+            f_action = "volley_l" if f_foot in ("left", "l") else "volley_r"
         elif f_type == "chip":
             f_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
         else:
@@ -2093,7 +2095,9 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 finish_action = next_step.action_override
             elif f_type in ("header", "flying_header"):
                 finish_action = "header"
-            elif f_type in ("volley", "power", "powershot"):
+            elif f_type == "volley":
+                finish_action = "volley_l" if f_foot in ("left", "l") else "volley_r"
+            elif f_type in ("power", "powershot"):
                 finish_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
             elif f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
                 finish_action = "scissor_kick_l" if f_foot in ("left", "l") else "scissor_kick_r"
@@ -2966,7 +2970,9 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         f_action = resolve_lob_finish_action(f_foot)
     elif f_type in ("tap_in", "tapin", "square_finish"):
         f_action = "pass_l" if f_foot in ("left", "l") else "pass_r"
-    elif f_type in ("power", "powershot", "volley"):
+    elif f_type == "volley":
+        f_action = "volley_l" if f_foot in ("left", "l") else "volley_r"
+    elif f_type in ("power", "powershot"):
         f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
     elif f_type == "chip":
         f_action = "chip_l" if f_foot in ("left", "l") else "chip_r"
@@ -5125,7 +5131,7 @@ def execute_play_sequence(
                 p_foot = str(getattr(step, "pass_foot", "auto") or "auto").lower()
                 use_left = (p_foot == "left") or (p_foot not in ("right", "left") and dx_c < 0.0)
                 if c_style == "volley":
-                    mapped_act = "powershot_l" if use_left else "powershot_r"
+                    mapped_act = "volley_l" if use_left else "volley_r"
                 elif c_style == "block":
                     mapped_act = "jump_block"
                 elif c_style == "foot":

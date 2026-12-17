@@ -1,0 +1,240 @@
+{
+  "action_id": "volley_l",
+  "blender_action": "volley_l",
+  "description": "Volley-Abschluss (Volley Shot) - Left Foot.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 67,
+    "contact_frame": 41
+  },
+  "anchors_by_view": {
+    "CAM_side_right": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 606.9,
+        "y": 620.1,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.1,
+        "y": 746.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 500.3,
+        "y": 558.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_side_left": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 416.3,
+        "y": 630.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.9,
+        "y": 749.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 523.7,
+        "y": 558.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 498.0,
+        "y": 591.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.6,
+        "y": 751.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 512.1,
+        "y": 562.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 526.8,
+        "y": 661.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.4,
+        "y": 744.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 511.9,
+        "y": 554.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_left": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 453.3,
+        "y": 654.7,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 520.7,
+        "y": 746.2,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 520.2,
+        "y": 555.5,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_front_right": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 591.0,
+        "y": 646.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 508.1,
+        "y": 744.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 503.6,
+        "y": 555.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_left": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 435.8,
+        "y": 604.6,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 515.9,
+        "y": 751.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 520.4,
+        "y": 561.3,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    },
+    "CAM_back_right": {
+      "contact_anchor": {
+        "frame": 41,
+        "anchor": "sole_center",
+        "x": 567.9,
+        "y": 597.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "start_anchor": {
+        "frame": 1,
+        "anchor": "sole_center",
+        "x": 503.2,
+        "y": 749.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 67,
+        "anchor": "root",
+        "x": 503.8,
+        "y": 561.4,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  },
+  "motion_class": "kick",
+  "semantic_role": "volley_shot",
+  "tags": [
+    "aerial",
+    "kick",
+    "volley",
+    "ball_strike"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": true,
+    "supports_ball": true
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  }
+}
