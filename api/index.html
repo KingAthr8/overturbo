@@ -13965,6 +13965,35 @@ async function refreshActionLibraryAudit() {
             }
         }
 
+        // Also hydrate legacy PLAYER OVERRIDE dropdowns (p_striker, p_passer, p_defender, p_gk)
+        // so stale Diaz/Bischof/Flekken defaults never leak into filenames or commentary/GK lookup.
+        const castObj = (pb.cast && typeof pb.cast === 'object') ? pb.cast : {};
+        let ovStriker = pb.shooter_id || '';
+        let ovPasser = pb.passer_id || '';
+        let ovDefender = pb.defender_id || castObj.defender || '';
+        let ovGk = pb.goalkeeper_id || castObj.gk || castObj.goalkeeper || '';
+        if (pb.player_tracks && typeof pb.player_tracks === 'object') {
+            for (const tr of Object.values(pb.player_tracks)) {
+                if (!tr || !tr.player_id) continue;
+                const acts = Array.isArray(tr.actions) ? tr.actions : [];
+                if (!ovStriker && acts.some(a => a && (a.action_type === 'finish' || a.action_type === 'lob_finish'))) {
+                    ovStriker = tr.player_id;
+                }
+                if (!ovPasser && acts.some(a => a && (a.action_type === 'pass' || a.action_type === 'flank' || a.action_type === 'tackle'))) {
+                    ovPasser = tr.player_id;
+                }
+                if (!ovDefender && String(tr.team_role || '').toLowerCase() === 'defense') {
+                    ovDefender = tr.player_id;
+                }
+            }
+        }
+        if (!ovStriker) ovStriker = castObj.striker || castObj.shooter || '';
+        if (!ovPasser) ovPasser = castObj.passer || castObj.kicker || '';
+        if (ovStriker) setSelectEnsureOption('p_striker', ovStriker);
+        if (ovPasser) setSelectEnsureOption('p_passer', ovPasser);
+        if (ovDefender) setSelectEnsureOption('p_defender', ovDefender);
+        if (ovGk) setSelectEnsureOption('p_gk', ovGk);
+
         if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
         if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
         if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();

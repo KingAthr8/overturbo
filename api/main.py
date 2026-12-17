@@ -1654,6 +1654,15 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
         pb_seg2["view_id"] = "front_view"
         if isinstance(pb_seg2.get("camera"), dict):
             pb_seg2["camera"]["view"] = "front_view"
+        # Ensure identical kits & GK across Segment 1 (side_view) and Segment 2 (front_view)
+        for _kit_key in ("home_kit", "away_kit", "home_gk_kit", "away_gk_kit", "gk_kit", "attacking_team", "defending_team"):
+            if _kit_key in playbook_data and playbook_data[_kit_key] is not None:
+                pb_seg1[_kit_key] = playbook_data[_kit_key]
+                pb_seg2[_kit_key] = playbook_data[_kit_key]
+        if isinstance(playbook_data.get("cast"), dict) and playbook_data["cast"].get("gk"):
+            pb_seg1.setdefault("cast", {})["gk"] = playbook_data["cast"]["gk"]
+            pb_seg2.setdefault("cast", {})["gk"] = playbook_data["cast"]["gk"]
+
         pb_seg2["goal_side"] = goal_side
         pb_seg2["is_away_goal"] = (goal_side == "away")
         pb_seg2["out_name"] = f"{base_out_name}_seg2"

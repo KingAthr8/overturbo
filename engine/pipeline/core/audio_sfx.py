@@ -556,36 +556,52 @@ def generate_commentary_script(
             elif any(k in eid or k in role for k in ["gk", "keeper", "torwart"]):
                 gk_id = clean_name
 
-    if playbook_data:
-        cast = playbook_data.get("cast", {})
-        if isinstance(cast, dict):
-            if cast.get("shooter"):
-                shooter_id = _fmt_commentary_player(str(cast["shooter"]))
-            if cast.get("striker"):
-                shooter_id = _fmt_commentary_player(str(cast["striker"]))
-            if cast.get("kicker"):
-                passer_id = _fmt_commentary_player(str(cast["kicker"]))
-            if cast.get("passer"):
-                passer_id = _fmt_commentary_player(str(cast["passer"]))
-            if cast.get("gk"):
-                gk_id = _fmt_commentary_player(str(cast["gk"]))
-
-    # Paket J2: Strenger Solo-/Unassisted-Guard — niemals einen erfundenen Passer einsetzen!
+    # Paket J2 + SSOT: Torschütze & Vorlagengeber strikt aus goal_event / steps ableiten
+    # (niemals stale cast["striker"] / receiver_id über echte goal_event/steps drüberbügeln!).
     def _norm_pid(val: Any) -> str:
         s = str(val or "").strip().lower()
         return s[len("player_"):] if s.startswith("player_") else s
 
-    steps_list = timeline.get("steps") or (playbook_data.get("steps") if isinstance(playbook_data, dict) else []) or []
+    ge_src = timeline.get("goal_event") or (timeline.get("render") or {}).get("goal_event") or {}
+    pb_dict_src = playbook_data if isinstance(playbook_data, dict) else (timeline.get("playbook") if isinstance(timeline.get("playbook"), dict) else {})
+    steps_list = timeline.get("steps") or pb_dict_src.get("steps") or []
+
+    finish_step_actor = None
+    for st in steps_list:
+        if isinstance(st, dict) and str(st.get("step_type", "")).lower() in ("finish", "lob_finish") and st.get("actor"):
+            finish_step_actor = _norm_pid(st.get("actor"))
+
     shooter_raw_pid = _norm_pid(
-        (timeline.get("goal_event") or {}).get("scoring_player")
-        or (timeline.get("goal_event") or {}).get("scorer_id")
-        or ((playbook_data.get("cast") or {}).get("striker") if isinstance(playbook_data, dict) else None)
-        or ((playbook_data.get("cast") or {}).get("shooter") if isinstance(playbook_data, dict) else None)
+        ge_src.get("scoring_player")
+        or ge_src.get("scorer_id")
+        or finish_step_actor
     )
+    if shooter_raw_pid:
+        shooter_id = _fmt_commentary_player(shooter_raw_pid)
+    else:
+        cast = pb_dict_src.get("cast", {}) if isinstance(pb_dict_src, dict) else {}
+        if isinstance(cast, dict):
+            if cast.get("shooter"):
+                shooter_raw_pid = _norm_pid(cast["shooter"])
+                shooter_id = _fmt_commentary_player(str(cast["shooter"]))
+            if cast.get("striker"):
+                shooter_raw_pid = _norm_pid(cast["striker"])
+                shooter_id = _fmt_commentary_player(str(cast["striker"]))
+
+    cast = pb_dict_src.get("cast", {}) if isinstance(pb_dict_src, dict) else {}
+    if isinstance(cast, dict):
+        if not steps_list:
+            if cast.get("kicker"):
+                passer_id = _fmt_commentary_player(str(cast["kicker"]))
+            if cast.get("passer"):
+                passer_id = _fmt_commentary_player(str(cast["passer"]))
+        if cast.get("gk"):
+            gk_id = _fmt_commentary_player(str(cast["gk"]))
+
     has_real_passer = False
     if pb_type in ("open_play", "finesse_shot"):
         if steps_list:
-            # Suche echten Pass-/Flanken-Schritt eines ANDEREN Spielers
+            # Suche echten Pass-/Flanken-/Carry-Schritt eines ANDEREN Angreifers vor dem Abschluss
             real_pass_actor = None
             for st in steps_list:
                 if not isinstance(st, dict):
@@ -593,7 +609,7 @@ def generate_commentary_script(
                 st_type = str(st.get("step_type", "")).lower()
                 st_act = _norm_pid(st.get("actor"))
                 st_role = str(st.get("team_role") or "attack").lower()
-                if st_type in ("pass", "flank", "cross") and st_act and st_act != shooter_raw_pid and st_role != "defense":
+                if st_type in ("pass", "flank", "cross", "carry") and st_act and st_act != shooter_raw_pid and st_role != "defense":
                     real_pass_actor = st_act
                 elif st_type in ("finish", "lob_finish") and st.get("outcome") in ("gk_block", "miss_post", "rebound") and st_act and st_act != shooter_raw_pid:
                     real_pass_actor = st_act

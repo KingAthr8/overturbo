@@ -366,3 +366,39 @@ def test_audio_sfx_commentary_note_and_t_goal_alignment(monkeypatch, tmp_path):
     assert calls[0][1].endswith("_hype")
     # t_goal=4.324, dur=2.88 -> t_start ~ 4.324 - 0.8*2.88 = 2.02s (NOT 0.20s!)
     assert 1.5 <= float(cue["t_start"]) <= 3.80, f"Commentary t_start not aligned to t_goal: {cue['t_start']}"
+
+
+def test_front_view_tracks_converted_to_side_view_keep_kits_duration_and_camera_focus():
+    """Same Mainz vs. Freiburg player_tracks playbook authored in front_view rendered in side_view
+    must keep consistent kits/GK, realistic duration (< 14s), and start camera near ball/tackle."""
+    pb = _build_mainz_freiburg_ui_payload(omit_secondary=False)
+    pb["coordinate_view"] = "front_view"
+    pb["source_view"] = "front_view"
+    pb["view"] = "side_view"
+    pb["view_id"] = "side_view"
+    pb["goal_side"] = "home"
+    pb["cast"]["gk"] = "atubolu"
+    pb["defense_behavior_model"] = "compact_back4"
+
+    tl_side = generate_timeline_from_playbook(pb)
+    dur = float(tl_side.get("duration_sec") or tl_side.get("render", {}).get("duration_sec") or 0.0)
+    assert 5.0 <= dur < 14.0, f"Unexpected side_view duration (idle bloat?): {dur}s"
+
+    # Consistent kits & GK
+    ents = tl_side["entities"]
+    posch = next(e for e in ents if e.get("player_id") == "posch")
+    koenig = next(e for e in ents if e.get("player_id") == "koenigsdoerffer")
+    eggestein = next(e for e in ents if e.get("player_id") == "eggestein")
+    gk = next(e for e in ents if e.get("entity_id") == "player_gk")
+    assert posch["club_id"] == "mainz_05" and posch["kit_id"] == "home"
+    assert koenig["club_id"] == "mainz_05" and koenig["kit_id"] == "home"
+    assert eggestein["club_id"] == "sc_freiburg" and eggestein["kit_id"] == "away"
+    assert gk["player_id"] == "atubolu"
+
+    # Camera starts near ball at t=0 (|cam_x(0) - ball_x(0)| <= 350px)
+    cam = tl_side.get("camera_track") or []
+    assert cam
+    ball = next(p for p in tl_side["props"] if p.get("prop_entity_id") == "ball")
+    b0_x = float(ball["mode_timeline"][0]["anim"]["pos"][0]["x"])
+    cam0_x = float(cam[0]["x"])
+    assert abs(cam0_x - b0_x) <= 350.0, f"side_view camera starts far from ball: cam0_x={cam0_x:.1f}, ball0_x={b0_x:.1f}"

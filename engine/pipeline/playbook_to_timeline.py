@@ -182,6 +182,60 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     if not pre_gs or (pre_gs == "home" and ("away" in str(raw_v).lower() or bool(playbook_data.get("is_away_goal")))):
         pre_gs = "away" if (bool(playbook_data.get("is_away_goal")) or "away" in str(raw_v).lower()) else "home"
     from pipeline.core.pitch import normalize_playbook_positions_for_view
+    # Cross-view pixel coordinate transformation (e.g. front_view -> side_view / Broadcast Replay):
+    # Convert pixel-based player_tracks / steps / ball_spawn through canonical FIFA world meters.
+    raw_src_view = playbook_data.get("coordinate_view") or playbook_data.get("source_view")
+    if raw_src_view:
+        src_view_norm = normalize_view_id(str(raw_src_view))
+        if src_view_norm in ("front_view", "side_view") and pre_resolved_view in ("front_view", "side_view") and src_view_norm != pre_resolved_view:
+            import copy as _copy
+            from config.path_resolver import load_paths_config as _load_pcfg
+            _pcfg = _load_pcfg(_PROJECT_ROOT / "config" / "paths_config.json")
+            _src_bg = resolve_background({"view_id": src_view_norm, "original_view_id": src_view_norm, "goal_side": str(pre_gs)}, _pcfg)
+            _dst_bg = resolve_background({"view_id": pre_resolved_view, "original_view_id": pre_resolved_view, "goal_side": str(pre_gs)}, _pcfg)
+            _src_pitch = Pitch(bg_ctx=_src_bg)
+            _dst_pitch = Pitch(bg_ctx=_dst_bg)
+
+            def _xform_px(pos_obj):
+                if isinstance(pos_obj, dict) and "x" in pos_obj and "y" in pos_obj and "goal_dist_m" not in pos_obj:
+                    sx, sy = float(pos_obj["x"]), float(pos_obj["y"])
+                    lx, ly = _src_pitch.screen_to_logical(sx, sy)
+                    lx = max(-51.0, min(51.0, float(lx)))
+                    ly = max(-33.0, min(33.0, float(ly)))
+                    if src_view_norm == "front_view" and pre_resolved_view == "side_view" and str(pre_gs) == "away" and lx < 0.0:
+                        lx, ly = -lx, -ly
+                    elif src_view_norm == "side_view" and pre_resolved_view == "front_view" and str(pre_gs) == "away" and lx > 0.0:
+                        lx, ly = -lx, -ly
+                    nx, ny = _dst_pitch.logical_to_screen(lx, ly)
+                    out_p = dict(pos_obj)
+                    out_p["x"] = round(float(nx), 2)
+                    out_p["y"] = round(float(ny), 2)
+                    return out_p
+                return pos_obj
+
+            playbook_data = _copy.deepcopy(playbook_data)
+            if isinstance(playbook_data.get("ball_spawn"), dict):
+                playbook_data["ball_spawn"] = _xform_px(playbook_data["ball_spawn"])
+            if isinstance(playbook_data.get("player_tracks"), dict):
+                for _tr in playbook_data["player_tracks"].values():
+                    if not isinstance(_tr, dict):
+                        continue
+                    if "spawn_pos" in _tr:
+                        _tr["spawn_pos"] = _xform_px(_tr["spawn_pos"])
+                    for _act in (_tr.get("actions") or []):
+                        if isinstance(_act, dict) and "target_pos" in _act:
+                            _act["target_pos"] = _xform_px(_act["target_pos"])
+            if isinstance(playbook_data.get("steps"), list):
+                for _st in playbook_data["steps"]:
+                    if not isinstance(_st, dict):
+                        continue
+                    if "start_pos" in _st:
+                        _st["start_pos"] = _xform_px(_st["start_pos"])
+                    if "target_pos" in _st:
+                        _st["target_pos"] = _xform_px(_st["target_pos"])
+            playbook_data["coordinate_view"] = pre_resolved_view
+            playbook_data["source_view"] = pre_resolved_view
+
     playbook_data = normalize_playbook_positions_for_view(playbook_data, pre_resolved_view, str(pre_gs))
 
     model_class = get_playbook_model(playbook_type)

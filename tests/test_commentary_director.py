@@ -730,3 +730,50 @@ def test_audio_sfx_no_placeholder_fallback_when_tts_unavailable(monkeypatch, tmp
     for c in cues:
         assert "commentary_placeholder" not in str(c.get("src", "")), f"Placeholder leaked into audio cues: {c}"
         assert c.get("cue_id") != "commentary_track"
+
+
+def test_audio_sfx_commentary_uses_real_scorer_never_stale_diaz_or_becker(monkeypatch, tmp_path):
+    from pipeline.core import audio_sfx
+
+    captured = []
+
+    def fake_synth(text, voice_id="commentator_de_male", language="de", project_root=None):
+        captured.append(text)
+        p = tmp_path / "ok.wav"
+        p.write_bytes(b"RIFF")
+        return p, 2.5
+
+    monkeypatch.setattr(audio_sfx, "synthesize_commentary_voiceover", fake_synth)
+
+    tl = {
+        "duration_sec": 7.5,
+        "playbook": {
+            "playbook_type": "open_play",
+            "receiver_id": "becker",
+            "cast": {"striker": "diaz", "shooter": "diaz", "passer": "becker", "gk": "atubolu"},
+            "steps": [
+                {"step_type": "pass", "actor": "posch", "secondary_actor": "koenigsdoerffer"},
+                {"step_type": "finish", "actor": "koenigsdoerffer", "outcome": "goal"},
+            ],
+        },
+        "goal_event": {
+            "is_goal": True,
+            "t_shot": 3.0,
+            "t_goal": 3.6,
+            "scoring_player": "koenigsdoerffer",
+            "scorer_id": "player_koenigsdoerffer",
+        },
+        "entities": [],
+        "props": [],
+    }
+    cue = audio_sfx.generate_commentary_script(
+        tl,
+        config={"commentary": {"enabled": True, "templates": {"open_play": {"goal": "{passer} sieht {shooter}... TOR!"}}}},
+        project_root=tmp_path,
+    )
+    assert cue is not None
+    txt_lower = cue["text"].lower()
+    assert "koenigsdoerffer" in txt_lower or "königsdörffer" in txt_lower
+    assert "posch" in txt_lower
+    assert "diaz" not in txt_lower
+    assert "becker" not in txt_lower

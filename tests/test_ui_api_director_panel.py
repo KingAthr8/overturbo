@@ -548,12 +548,16 @@ for (const id of [
   'global_home_team','global_away_team','f_home_kit','f_away_kit','f_home_gk_kit','f_away_gk_kit','f_goal_side','playbookType',
   'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
   'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
-  'f_celebration_closeup','timelineReaderInput','timelineReaderStatus'
+  'f_celebration_closeup','timelineReaderInput','timelineReaderStatus',
+  'p_striker','p_passer','p_defender','p_gk'
 ]) elements[id] = mk();
 elements.global_home_team.value = 'bayern_muenchen';
 elements.global_away_team.value = 'werder_bremen';
 elements.mc_home_team.value = 'FCB';
 elements.mc_away_team.value = 'SVW';
+elements.p_striker.value = 'diaz';
+elements.p_passer.value = 'bischof';
+elements.p_gk.value = 'flekken';
 const window = {{}};
 const document = {{ getElementById: (id) => elements[id] || null }};
 let ballSpawn = null;
@@ -582,6 +586,7 @@ const batchTimeline = {{
     defense_line_offset_m: -2,
     commentary_note: 'Ballverlust von Eggestein',
     commentary_energy: 'hype',
+    cast: {{ striker: 'koenigsdoerffer', passer: 'posch', gk: 'atubolu' }},
     ball_spawn: {{ actor_id: 'eggestein' }},
     player_tracks: {{
       p1: {{ player_id: 'posch', spawn_pos: {{ x: 522, y: 1116 }}, actions: [] }},
@@ -607,6 +612,9 @@ assert.deepStrictEqual(Object.keys(playerTracks).sort(), ['p1', 'p2', 'p3']);
 assert.strictEqual(playerTracks.p1.player_id, 'posch');
 assert.strictEqual(playerTracks.p2.player_id, 'koenigsdoerffer');
 assert.strictEqual(playerTracks.p3.player_id, 'eggestein');
+assert.strictEqual(elements.p_striker.value, 'koenigsdoerffer');
+assert.strictEqual(elements.p_passer.value, 'posch');
+assert.strictEqual(elements.p_gk.value, 'atubolu');
 assert(synced >= 1);
 assert(elements.timelineReaderStatus.textContent.includes('mainz_05 vs. sc_freiburg'));
 """
