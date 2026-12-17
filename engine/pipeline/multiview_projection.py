@@ -215,7 +215,7 @@ def project_timeline_to_view(
     # 1. Project all entities (preserving entity_id, player_id, club_id, kit_id, actions & durations 1:1)
     if not same_physical_view:
         for ent in tl.get("entities", []):
-            is_def_chain = bool(ent.get("is_defense_chain"))
+            is_def_chain = bool(ent.get("is_defense_chain") or ent.get("is_attack_support"))
             eid = str(ent.get("entity_id") or "").lower()
             is_gk = (eid == "player_gk") or (str(ent.get("role") or "").lower() == "gk")
 

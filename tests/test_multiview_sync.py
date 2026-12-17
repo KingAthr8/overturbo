@@ -164,6 +164,7 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
     assert ref_dur > 1.0 and ref_t_goal > 0.0
     assert any(eid == "player_gk" for eid, _, _, _ in ref_roster), "Expected player_gk in roster"
     assert sum(1 for eid, _, _, _ in ref_roster if eid.startswith(("defense_chain_", "defense_corner_"))) >= 6
+    assert sum(1 for eid, _, _, _ in ref_roster if eid.startswith("attack_support_")) >= 3
 
     paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
 
@@ -242,9 +243,9 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
                 ey += float(rts[-1].get("y", 0.0))
         return ex, ey
 
-    f_defs = {e["entity_id"]: e for e in views["front_view"]["entities"] if e.get("is_defense_chain")}
-    s_defs = {e["entity_id"]: e for e in views["side_view"]["entities"] if e.get("is_defense_chain")}
-    assert set(f_defs.keys()) == set(s_defs.keys()) and len(f_defs) >= 6
+    f_defs = {e["entity_id"]: e for e in views["front_view"]["entities"] if (e.get("is_defense_chain") or e.get("is_attack_support"))}
+    s_defs = {e["entity_id"]: e for e in views["side_view"]["entities"] if (e.get("is_defense_chain") or e.get("is_attack_support"))}
+    assert set(f_defs.keys()) == set(s_defs.keys()) and len(f_defs) >= 9
 
     for eid in sorted(f_defs.keys()):
         ef, es = f_defs[eid], s_defs[eid]
@@ -263,6 +264,6 @@ def test_multiview_corner_header_sync_across_front_side_and_goal_review(goal_sid
                 f"{eid} ({phase}, {goal_side}): ly drift front={ly_f:.2f}m vs side={ly_s:.2f}m"
             )
             goal_dist_f = 52.5 + float(lx_f)
-            assert 2.0 <= goal_dist_f <= 16.8, (
-                f"{eid} ({phase}, {goal_side}): defender outside [2.0m, 16.8m] box range (goal_dist={goal_dist_f:.2f}m)"
+            assert 2.0 <= goal_dist_f <= 18.5, (
+                f"{eid} ({phase}, {goal_side}): support/defender outside [2.0m, 18.5m] box range (goal_dist={goal_dist_f:.2f}m)"
             )

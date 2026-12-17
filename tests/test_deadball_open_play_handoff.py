@@ -216,6 +216,15 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     depth_spread_m = max(def_lxs) - min(def_lxs)
     assert depth_spread_m >= 6.0, f"Corner defenders sit on a flat line (spread={depth_spread_m:.2f} m < 6.0 m): {def_lxs}"
 
+    # 5a. Attacking-Support bots on corner_kick: >= 3 unique attacking teammates, 0 duplicates, idle pre-kick & post-goal
+    atk_support_ents = [e for e in ents if e.get("is_attack_support")]
+    assert len(atk_support_ents) >= 3, f"Expected >= 3 attack_support_* entities on corner_kick, got {len(atk_support_ents)}"
+    for a_ent in atk_support_ents:
+        assert str(a_ent["entity_id"]).startswith("attack_support_")
+        assert a_ent["club_id"] == "mainz_05" and a_ent["kit_id"] == "home"
+        assert a_ent["actions"][0]["action_id"] == "idle", f"Attack support must wait idle pre-kick: {a_ent['actions'][0]}"
+        assert a_ent["actions"][-1]["action_id"] == "idle", f"Attack support must stop idle post-goal: {a_ent['actions'][-1]}"
+
     # 5b. Aerial head contact height on corner_kick -> clearance(header): never drops to ground_y
     flight_segs = [
         seg for seg in ball["mode_timeline"]

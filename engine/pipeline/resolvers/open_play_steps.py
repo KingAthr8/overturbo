@@ -5998,6 +5998,68 @@ def execute_play_sequence(
         )
         tl["entities"].extend(_def_chain_entities)
 
+        # Eigenständige Attacking-Support-Bots bei Ecken (3-4 gestaffelte Off-Ball-Angreifer)
+        if _starts_with_corner and _db_atk_c:
+            from pipeline.resolvers.attack_support import build_corner_attack_support_entities
+            _atk_kit = (
+                str(getattr(playbook, "home_kit", "home") or "home")
+                if (_db_home_c and _db_atk_c == _db_home_c)
+                else str(getattr(playbook, "away_kit", "away") or "away")
+            )
+            if not (project_root / "assets" / "actions_stylized" / _db_atk_c / _atk_kit).exists():
+                if (project_root / "assets" / "actions_stylized" / _db_atk_c / "home").exists():
+                    _atk_kit = "home"
+            _atk_club_cfg_path = project_root / "config" / "clubs" / f"{_db_atk_c}.json"
+            _atk_pool: List[str] = []
+            _atk_gk_ids: set[str] = set()
+            if _atk_club_cfg_path.exists():
+                try:
+                    _atk_cfg = load_json(_atk_club_cfg_path)
+                    _asq = _atk_cfg.get("squad") or {}
+                    for _g in (_asq.get("gk") or _asq.get("goalkeeper") or []):
+                        if isinstance(_g, str):
+                            _atk_gk_ids.add(_g.strip().lower())
+                    for _grp in ("attack", "midfield", "defense"):
+                        for _p in (_asq.get(_grp) or []):
+                            if isinstance(_p, str) and _p.strip().lower() not in _atk_gk_ids and _p not in _atk_pool:
+                                _atk_pool.append(_p)
+                    for _p in (_atk_cfg.get("core_15") or []):
+                        if isinstance(_p, str) and _p.strip().lower() not in _atk_gk_ids and _p not in _atk_pool:
+                            _atk_pool.append(_p)
+                except Exception:
+                    pass
+            _used_all_pids = {
+                str(e.get("player_id") or "").strip().lower()
+                for e in tl.get("entities", [])
+                if e.get("player_id")
+            } | _atk_gk_ids
+            _existing_w_pts: List[Tuple[float, float]] = []
+            for _ex_e in tl.get("entities", []):
+                _sp = _ex_e.get("spawn_offset")
+                if isinstance(_sp, dict) and "x" in _sp and "y" in _sp:
+                    try:
+                        _ex_lx, _ex_ly = pitch.screen_to_logical(float(_sp["x"]), float(_sp["y"]))
+                        _existing_w_pts.append((float(_ex_lx), float(_ex_ly)))
+                    except Exception:
+                        pass
+            _atk_support_entities = build_corner_attack_support_entities(
+                pitch=pitch,
+                ball_keyframes=_ball_kfs,
+                duration_sec=total_duration,
+                attacking_club=_db_atk_c,
+                attacking_kit=_atk_kit,
+                used_player_ids=_used_all_pids,
+                candidate_pool=_atk_pool,
+                existing_world_positions=_existing_w_pts,
+                goal_x=_eff_db_goal_x,
+                is_front=ctx.is_front,
+                shot_corridor_world=_shot_corridor_w,
+                t_kick=_t_kick_def,
+                t_goal=_t_goal_def,
+                corner_side=getattr(steps[0], "corner_side", None),
+            )
+            tl["entities"].extend(_atk_support_entities)
+
     # Kamera-Regie (Dynamisches 9:16 Framing)
     is_side_view = ("side" in str(view_id_str).lower())
     timing_cfg = load_open_play_timing(project_root)
