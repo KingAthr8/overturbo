@@ -335,10 +335,38 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         tl["render"]["aspect_ratio"] = pb.aspect_ratio
         
     mc_dict = pb.match_context.model_dump() if (hasattr(pb, "match_context") and pb.match_context) else {}
+    raw_mc_in = playbook_data.get("match_context") if isinstance(playbook_data.get("match_context"), dict) else {}
     if not mc_dict.get("home_team") and getattr(pb, "home_team", ""):
         mc_dict["home_team"] = getattr(pb, "home_team", "")
     if not mc_dict.get("away_team") and getattr(pb, "away_team", ""):
         mc_dict["away_team"] = getattr(pb, "away_team", "")
+
+    # Sync top-level match_minute / time_str into match_context when explicit time_str is absent or still default
+    raw_time_explicit = raw_mc_in.get("time_str")
+    top_min = playbook_data.get("time_str") or playbook_data.get("match_minute")
+    if top_min is not None and str(top_min).strip():
+        cur_t = str(mc_dict.get("time_str") or "").strip()
+        if (not raw_time_explicit) or (cur_t in ("", "45:00", "00:00")):
+            norm_t = str(top_min).strip().replace("'", "")
+            if norm_t and ":" not in norm_t and "+" not in norm_t and norm_t.isdigit():
+                norm_t = f"{int(norm_t):02d}:00"
+            mc_dict["time_str"] = norm_t
+
+    # Sync top-level score ("1:0" / "1 - 0") or home_score / away_score into match_context
+    has_explicit_mc_score = ("home_score" in raw_mc_in) or ("away_score" in raw_mc_in)
+    if not has_explicit_mc_score:
+        top_score_str = playbook_data.get("score")
+        if isinstance(top_score_str, str) and top_score_str.strip():
+            import re as _re_mc
+            _sm = _re_mc.search(r"(\d+)\s*[:\-–]\s*(\d+)", top_score_str.strip())
+            if _sm:
+                mc_dict["home_score"] = int(_sm.group(1))
+                mc_dict["away_score"] = int(_sm.group(2))
+        if playbook_data.get("home_score") is not None:
+            mc_dict["home_score"] = int(playbook_data["home_score"])
+        if playbook_data.get("away_score") is not None:
+            mc_dict["away_score"] = int(playbook_data["away_score"])
+
     if mc_dict:
         tl["render"]["match_context"] = mc_dict
         

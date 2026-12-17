@@ -1474,6 +1474,85 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
 
 # ── 4. PASS STEP ──────────────────────────────────────────────────────────────
 
+def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
+    """Dead-Ball -> Open-Play Handoff: ball rests at corner flag, taker executes true
+    dead-ball `free_kick_r`/`free_kick_l` anchored at the corner flag, then hands off
+    seamlessly to standard open_play steps at t_handoff."""
+    taker = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="passer")
+    corner_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
+    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
+    t0 = round(float(state.current_time), 3)
+    setup_dur = 0.20
+
+    # Ball rests stationary at corner flag during brief pre-kick setup
+    ground_y = round(float(corner_pos[1]), 2)
+    b_sc = get_step_ball_scale(ground_y, ctx)
+    state.mode_timeline.append({
+        "prop_mode_id": "ball_still",
+        "t_start": t0,
+        "t_end": round(t0 + setup_dur, 3),
+        "anim": {
+            "pos": [
+                {"t": 0.0, "x": round(float(corner_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
+                {"t": setup_dur, "x": round(float(corner_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
+            ],
+            "scale": [
+                {"t": 0.0, "s": b_sc},
+                {"t": setup_dur, "s": b_sc},
+            ],
+        },
+    })
+
+    # Keep taker anchored cleanly at the corner flag (no synthetic fast_run drift)
+    corner_view = determine_step_view(
+        step,
+        target_pos[0] - corner_pos[0],
+        target_pos[1] - corner_pos[1],
+        ctx,
+        current_view=state.entity_views.get(taker),
+        default_front="CAM_back",
+    )
+    state.schedule_actor_action(
+        actor=taker,
+        action_id="idle",
+        t_start=t0,
+        dur=setup_dur,
+        start_pos=corner_pos,
+        target_pos=corner_pos,
+        view=corner_view,
+        loop=True,
+    )
+
+    state.current_time = round(t0 + setup_dur, 3)
+    state.ball_pos = corner_pos
+    state.ball_carrier = taker
+    state.entity_positions[taker] = corner_pos
+
+    # True dead-ball corner kick action: free_kick_r (left corner) / free_kick_l (right corner)
+    is_right = (step.corner_side == "right") or (step.corner_side is None and float(corner_pos[0]) >= 1280.0)
+    if step.action_override:
+        fk_action = step.action_override
+    elif getattr(step, "pass_foot", "auto") == "left":
+        fk_action = "free_kick_l"
+    elif getattr(step, "pass_foot", "auto") == "right":
+        fk_action = "free_kick_r"
+    else:
+        fk_action = "free_kick_l" if is_right else "free_kick_r"
+
+    # Hand off kick & aerial flight to standard resolve_pass_step
+    delivery_step = step.model_copy(update={
+        "step_type": "flank",
+        "start_pos": {"x": float(corner_pos[0]), "y": float(corner_pos[1])},
+        "action_override": fk_action,
+        "turn_transition": False,
+        "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
+        "flank_type": step.flank_type or "high_cross",
+        "flight_dur": float(step.flight_dur or 1.05),
+        "apex_height": float(step.apex_height or 190.0),
+    })
+    resolve_pass_step(delivery_step, state, ctx, next_step=next_step)
+
+
 def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Pass / Flanke / Steilpass von Passer zu Receiver mit optionalem Körperdrehungs-Übergang
     (turn_to_run_l/r von Frame 10 bis 35) und SSOT Contact-Anchor Timing.
@@ -1856,8 +1935,32 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     anc_x, anc_y = get_action_contact_screen_offset(
         actual_pass_action, passer_view, p_sc_passer, ctx.project_root / "config" / "actions"
     )
-    kick_ball_pos = (pass_start_pos[0] + anc_x, pass_start_pos[1] + anc_y)
-    start_z = 0.0 if not getattr(step, "is_aerial_kick", False) else max(0.0, -anc_y)
+    incoming_aerial = getattr(state, "incoming_aerial_contact", None)
+    is_aerial_header_kick = (
+        str(actual_pass_action or "").lower() == "header"
+        or bool(getattr(step, "is_aerial_kick", False))
+    )
+    if is_aerial_header_kick:
+        min_head_z = (95.0 if ctx.is_front else 42.0) * max(0.45, p_sc_passer)
+        inc_z = float(incoming_aerial.get("landing_z", 0.0)) if isinstance(incoming_aerial, dict) else 0.0
+        start_z = round(max(min_head_z, inc_z, max(0.0, -float(anc_y))), 2)
+        kick_ground_y = round(float(pass_start_pos[1]), 2)
+        kick_ball_pos = (round(float(pass_start_pos[0]) + float(anc_x), 2), round(kick_ground_y - start_z, 2))
+        if isinstance(incoming_aerial, dict):
+            # Sync defender jump so head meets incoming ball at t_contact with zero ground drop/hover
+            t_inc = float(incoming_aerial.get("t_contact", t_pass_start))
+            t_pass_start = max(0.0, round(t_inc - contact_sec, 3))
+            t_kick = round(t_inc, 3)
+            t_arrive = round(t_kick + flight_dur, 3)
+            t_finish_start = round(t_arrive - finish_contact_sec, 3) if (direct_finish_step or is_aerial_handoff) else t_arrive
+            t_turn_start = round(t_finish_start - dur_turn_180, 3) if is_scissor else t_finish_start
+            inc_xy = incoming_aerial.get("ball_xy")
+            if inc_xy and len(inc_xy) >= 2:
+                kick_ball_pos = (round(float(inc_xy[0]), 2), round(min(float(inc_xy[1]), kick_ground_y - start_z), 2))
+    else:
+        kick_ball_pos = (pass_start_pos[0] + anc_x, pass_start_pos[1] + anc_y)
+        start_z = 0.0
+        kick_ground_y = kick_ball_pos[1]
 
     # SSOT Landing-Target: Ball landet exakt am contact_anchor (z.B. Stirn/Kopf bei Kopfball, Volleyfuß oder Annahmefuß)
     ball_target_x = round(pass_target_pos[0] + rec_contact_anc_x, 2)
@@ -1876,18 +1979,28 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         loop=False,
     )
 
-    # Ball Phase 1: Bis zum Treffpunkt ruhig am Fuß / Exit-Anchor halten (kein Geister-Rutschen beim Ausholen)
+    # Ball Phase 1: Bis zum Treffpunkt ruhig am Fuß / Exit-Anchor halten (kein Geister-Rutschen beim Ausholen).
+    # Bei direktem Luft-/Kopfball-Handoff ist der Ball bereits im Anflug bis t_kick -> kein Windup-Overlay nach t_kick!
     b_sc_start = get_step_ball_scale(pass_start_pos[1], ctx)
-    windup_start_pos = state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos
-    if math.hypot(windup_start_pos[0] - kick_ball_pos[0], windup_start_pos[1] - kick_ball_pos[1]) <= 60.0 * max(0.25, p_sc_passer):
-        kick_ball_pos = windup_start_pos
-    p1_pos = [
-        {"t": t_pass_start, "x": windup_start_pos[0], "y": windup_start_pos[1], "ground_y": windup_start_pos[1]},
-        {"t": t_kick, "x": kick_ball_pos[0], "y": kick_ball_pos[1], "ground_y": kick_ball_pos[1]},
-    ]
-    p1_scale = [{"t": t_pass_start, "s": b_sc_start}, {"t": t_kick, "s": b_sc_start}]
-    p1_rot = [{"t": t_pass_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
-    state.add_ball_segment(t_pass_start, t_kick, p1_pos, p1_scale, p1_rot)
+    if not (is_aerial_header_kick and isinstance(incoming_aerial, dict)):
+        windup_start_pos = state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos
+        if is_aerial_header_kick:
+            windup_y = round(min(float(windup_start_pos[1]), float(kick_ball_pos[1])), 2)
+            p1_pos = [
+                {"t": t_pass_start, "x": round(float(windup_start_pos[0]), 2), "y": windup_y, "ground_y": kick_ground_y},
+                {"t": t_kick, "x": round(float(kick_ball_pos[0]), 2), "y": round(float(kick_ball_pos[1]), 2), "ground_y": kick_ground_y},
+            ]
+        else:
+            if math.hypot(windup_start_pos[0] - kick_ball_pos[0], windup_start_pos[1] - kick_ball_pos[1]) <= 60.0 * max(0.25, p_sc_passer):
+                kick_ball_pos = windup_start_pos
+                kick_ground_y = kick_ball_pos[1]
+            p1_pos = [
+                {"t": t_pass_start, "x": windup_start_pos[0], "y": windup_start_pos[1], "ground_y": windup_start_pos[1]},
+                {"t": t_kick, "x": kick_ball_pos[0], "y": kick_ball_pos[1], "ground_y": kick_ball_pos[1]},
+            ]
+        p1_scale = [{"t": t_pass_start, "s": b_sc_start}, {"t": t_kick, "s": b_sc_start}]
+        p1_rot = [{"t": t_pass_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+        state.add_ball_segment(t_pass_start, t_kick, p1_pos, p1_scale, p1_rot)
 
     # Ball Phase 2: Flugbahn (Parabel oder flacher Rollball) vom Treffpunkt zum Ziel-Anchor
     flight_keys = 16 if (is_flank_step or style == "chip") else 10
@@ -1904,7 +2017,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         p_pos = (1.0 - math.pow(1.0 - p, 1.75)) if is_ground_pass else p
         t_curr = round(t_kick + (p * flight_dur), 4)
         cur_x = kick_ball_pos[0] + p_pos * (ball_target_x - kick_ball_pos[0])
-        ground_y = kick_ball_pos[1] + p_pos * (pass_target_pos[1] - kick_ball_pos[1])
+        ground_y = kick_ground_y + p_pos * (pass_target_pos[1] - kick_ground_y)
         z_arc = (1.0 - p) * start_z + p * landing_z + math.sin(p * math.pi) * apex_height
 
         # Authentischer Rasen-Bounce / Skip-Effekt für flache Pässe
@@ -3821,7 +3934,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 break
 
     # 2. Ermittle den initialen Ballbesitzer (Paket J2.6: Echte Graph-Wurzel über ALLE ball-übergebenden Aktionen!)
-    BALL_TRANSFER_TYPES = ("pass", "flank", "clearance_fail", "aerial_duel", "gk_parry", "gk_parry_step")
+    BALL_TRANSFER_TYPES = ("pass", "flank", "corner_kick", "clearance", "clearance_fail", "aerial_duel", "gk_parry", "gk_parry_step")
     in_degree = {k: 0 for k in track_keys}
     out_degree = {k: 0 for k in track_keys}
     for k in track_keys:
@@ -3832,18 +3945,27 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     continue
                 raw_t = get_val(act, "target_actor")
                 rk = (actor_lookup.get(str(raw_t).lower()) or actor_lookup.get(raw_t)) if raw_t else None
-                if not rk and a_t in ("pass", "flank"):
+                if not rk and a_t in ("pass", "flank", "corner_kick", "clearance"):
                     rk = next((cand for cand in track_keys if cand != k), None)
                 if rk and rk != k and rk in in_degree:
                     in_degree[rk] += 1
                     out_degree[k] += 1
 
     initial_carrier = None
-    # Priorität A: Echte Graph-Wurzel (in_degree == 0 und ausgehende Ball-Übergabe, z. B. p2 -> p3 -> p1!)
+    # Priorität 0: Expliziter Dead-Ball-Starter (corner_kick) gewinnt immer — auch bei 2nd-Ball-Zyklen (A -> D -> A -> B)!
     for k in track_keys:
-        if in_degree[k] == 0 and out_degree[k] > 0:
+        t_acts = actions_map[k]
+        idx = cursors[k]
+        if idx < len(t_acts) and get_val(t_acts[idx], "action_type") == "corner_kick":
             initial_carrier = k
             break
+
+    # Priorität A: Echte Graph-Wurzel (in_degree == 0 und ausgehende Ball-Übergabe, z. B. p2 -> p3 -> p1!)
+    if not initial_carrier:
+        for k in track_keys:
+            if in_degree[k] == 0 and out_degree[k] > 0:
+                initial_carrier = k
+                break
 
     # Priorität B: Kein Transfer-Ziel (in_degree == 0) und startet mit Ball-Aktion (Solo-Angriff)
     if not initial_carrier:
@@ -3930,7 +4052,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             cur_pos[cur_k] = t_pos
             cursors[cur_k] += 1
 
-        elif a_type in ("pass", "flank"):
+        elif a_type in ("pass", "flank", "corner_kick", "clearance"):
             pass_camera = camera_fields(act)
             raw_target = get_val(act, "target_actor")
             rec_k = None
@@ -4020,16 +4142,21 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             elif last_turn_view and rec_view in ("auto", None, ""):
                 rec_view = last_turn_view
 
-            if a_type == "flank":
+            track_team_role = get_val(tracks.get(cur_k), "team_role", None)
+            if a_type in ("flank", "corner_kick"):
                 steps.append(PlayStep(
-                    step_type="flank",
+                    step_type=a_type,
                     **pass_camera,
                     actor=p_actor,
+                    team_role=track_team_role,
                     secondary_actor=rec_actor,
+                    action_override=get_val(act, "action_override", None),
+                    set_piece_type=get_val(act, "set_piece_type", "corner" if a_type == "corner_kick" else None),
+                    corner_side=get_val(act, "corner_side", None),
                     pass_style="cross",
                     pass_foot=get_val(act, "pass_foot", "auto"),
-                    flight_dur=float(get_val(act, "flight_dur", 1.20)),
-                    apex_height=float(get_val(act, "apex_height", 200.0)),
+                    flight_dur=float(get_val(act, "flight_dur", 1.05 if a_type == "corner_kick" else 1.20)),
+                    apex_height=float(get_val(act, "apex_height", 190.0 if a_type == "corner_kick" else 200.0)),
                     flank_type=get_val(act, "flank_type", "high_cross"),
                     view_override=get_val(act, "view_override", "auto"),
                     receiver_view=rec_view,
@@ -4040,14 +4167,17 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 ))
             else:
                 steps.append(PlayStep(
-                    step_type="pass",
+                    step_type=a_type,
                     **pass_camera,
                     actor=p_actor,
+                    team_role=track_team_role,
                     secondary_actor=rec_actor,
-                    pass_style=get_val(act, "pass_style", "through_ball"),
+                    action_override=get_val(act, "action_override", None),
+                    clearance_style=get_val(act, "clearance_style", "header") if a_type == "clearance" else None,
+                    pass_style=get_val(act, "pass_style", "cross" if a_type == "clearance" else "through_ball"),
                     pass_foot=get_val(act, "pass_foot", "auto"),
-                    flight_dur=float(get_val(act, "flight_dur", 0.65)) if get_val(act, "flight_dur") is not None else None,
-                    apex_height=float(get_val(act, "apex_height")) if get_val(act, "apex_height") is not None else None,
+                    flight_dur=float(get_val(act, "flight_dur", 0.85 if a_type == "clearance" else 0.65)) if (get_val(act, "flight_dur") is not None or a_type == "clearance") else None,
+                    apex_height=float(get_val(act, "apex_height", 130.0 if a_type == "clearance" else 0.0)) if (get_val(act, "apex_height") is not None or a_type == "clearance") else None,
                     flank_type=get_val(act, "flank_type"),
                     view_override=get_val(act, "view_override", "auto"),
                     receiver_view=rec_view,
@@ -4576,7 +4706,10 @@ def execute_play_sequence(
         first_step = steps[0]
         if first_step.step_type == "tackle":
             state.ball_pos = resolve_pos_to_screen(first_step.target_pos, pitch, state.ball_pos)
-        elif first_step.step_type in ("carry", "skill", "pass", "flank", "finish"):
+        elif first_step.step_type == "corner_kick":
+            state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
+            state.ball_carrier = resolve_actor_id(first_step.actor, playbook, default_role="passer")
+        elif first_step.step_type in ("carry", "skill", "pass", "flank", "clearance", "finish"):
             state.ball_pos = resolve_pos_to_screen(first_step.start_pos, pitch, state.ball_pos)
 
     # Initial-Views und explizite Spawn-Positionen der Akteure aus den PlayerTracks vorbelegen
@@ -4613,13 +4746,40 @@ def execute_play_sequence(
             resolve_carry_step(step, state, ctx, next_step=next_actor_step)
         elif step.step_type == "skill":
             resolve_skill_step(step, state, ctx)
-        elif step.step_type in ("pass", "flank"):
+        elif step.step_type == "corner_kick":
+            rec_id = resolve_actor_id(step.secondary_actor, playbook, default_role="defender")
+            next_rec_step = next(
+                (s for s in steps[i + 1:] if resolve_actor_id(s.actor or rec_id, playbook, default_role="defender") == rec_id),
+                imm_next,
+            )
+            resolve_corner_kick_step(step, state, ctx, next_step=next_rec_step)
+        elif step.step_type in ("pass", "flank", "clearance"):
             rec_id = resolve_actor_id(step.secondary_actor, playbook, default_role="striker")
             next_rec_step = next(
                 (s for s in steps[i + 1:] if resolve_actor_id(s.actor or rec_id, playbook, default_role="striker") == rec_id),
                 imm_next,
             )
-            resolve_pass_step(step, state, ctx, next_step=next_rec_step)
+            eff_step = step
+            if step.step_type == "clearance" and not step.action_override:
+                c_style = str(getattr(step, "clearance_style", None) or "header").lower()
+                c_start = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
+                c_target = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 900.0))
+                dx_c = float(c_target[0]) - float(c_start[0])
+                p_foot = str(getattr(step, "pass_foot", "auto") or "auto").lower()
+                use_left = (p_foot == "left") or (p_foot not in ("right", "left") and dx_c < 0.0)
+                if c_style == "volley":
+                    mapped_act = "powershot_l" if use_left else "powershot_r"
+                elif c_style == "block":
+                    mapped_act = "jump_block"
+                elif c_style == "foot":
+                    mapped_act = "pass_l" if use_left else "pass_r"
+                else:
+                    mapped_act = "header"
+                c_updates: Dict[str, Any] = {"action_override": mapped_act}
+                if c_style in ("header", "block", "volley") and step.turn_transition in ("auto", None):
+                    c_updates["turn_transition"] = False
+                eff_step = step.model_copy(update=c_updates)
+            resolve_pass_step(eff_step, state, ctx, next_step=next_rec_step)
         elif step.step_type == "turn":
             resolve_turn_step(step, state, ctx, next_step=next_actor_step)
         elif step.step_type == "run":
@@ -5580,8 +5740,32 @@ def execute_play_sequence(
             _sh_sx, _sh_sy = state.entity_spawns[shooter]
             _sh_lx, _sh_ly = pitch.screen_to_logical(float(_sh_sx), float(_sh_sy))
             _shot_corridor_w = ((float(_sh_lx), float(_sh_ly)), (_eff_db_goal_x, 0.0))
+        _starts_with_corner = bool(steps) and (
+            steps[0].step_type == "corner_kick"
+            or getattr(steps[0], "set_piece_type", None) == "corner"
+        )
+        _eff_def_model = "corner_box_defense" if (_starts_with_corner and str(_def_model).strip().lower() != "none") else str(_def_model)
+        _t_kick_def = 0.0
+        if _starts_with_corner:
+            _t_kick_def = 0.95
+            for _pr in tl.get("props", []):
+                if _pr.get("prop_entity_id") == "ball":
+                    _segs = _pr.get("mode_timeline") or []
+                    for _seg in _segs:
+                        _pts = (_seg.get("anim") or {}).get("pos") or []
+                        if len(_pts) >= 2:
+                            _dx0 = abs(float(_pts[-1]["x"]) - float(_pts[0]["x"]))
+                            _dy0 = abs(float(_pts[-1]["y"]) - float(_pts[0]["y"]))
+                            if math.hypot(_dx0, _dy0) > 40.0:
+                                _t_kick_def = round(float(_seg.get("t_start", 0.95)), 3)
+                                break
+        _t_goal_def = (
+            float(finish_result["t_goal"])
+            if (isinstance(finish_result, dict) and finish_result.get("is_goal") and finish_result.get("t_goal"))
+            else None
+        )
         _def_chain_entities = build_defense_behavior_entities(
-            model=str(_def_model),
+            model=_eff_def_model,
             line_offset_m=_def_offset_m,
             pitch=pitch,
             ball_keyframes=_ball_kfs,
@@ -5594,6 +5778,8 @@ def execute_play_sequence(
             is_front=ctx.is_front,
             view_id=view_id_str,
             shot_corridor_world=_shot_corridor_w,
+            t_kick=_t_kick_def,
+            t_goal=_t_goal_def,
         )
         tl["entities"].extend(_def_chain_entities)
 

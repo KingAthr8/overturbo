@@ -1,0 +1,393 @@
+"""End-to-end test for Dead-Ball -> Open-Play Handoff (2nd-ball corner sequence).
+
+Scenario:
+  1. t=0.0: Ball rests stationary at left corner flag with taker A (posch, mainz_05).
+  2. corner_kick flies into the box to defender D (eggestein, sc_freiburg).
+  3. D clears the ball back out to A (posch).
+  4. A flanks into the box to striker B (koenigsdoerffer, mainz_05) -> Goal!
+  5. Strict actor isolation, correct team/kits, visible defense_behavior in front_view, 0 NaNs.
+"""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+for p in (str(ROOT), str(ROOT / "engine")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+
+def _check_no_nans(obj, path="root"):
+    if isinstance(obj, float):
+        assert math.isfinite(obj), f"Non-finite float at {path}: {obj}"
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            _check_no_nans(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for idx, v in enumerate(obj):
+            _check_no_nans(v, f"{path}[{idx}]")
+
+
+def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
+    corner_flag = {"x": 95.0, "y": 718.0}
+    box_def_pos = {"x": 1180.0, "y": 800.0}
+    wing_recycle_pos = {"x": 380.0, "y": 860.0}
+    striker_box_pos = {"x": 1340.0, "y": 790.0}
+
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "full",
+        "defense_behavior_model": "compact_back4",
+        "defense_line_offset_m": 0.0,
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": corner_flag,
+                "actions": [
+                    {
+                        "action_type": "corner_kick",
+                        "set_piece_type": "corner",
+                        "corner_side": "left",
+                        "target_actor": "p2",
+                        "target_pos": box_def_pos,
+                    },
+                    {
+                        "action_type": "flank",
+                        "target_actor": "p3",
+                        "target_pos": striker_box_pos,
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "eggestein",
+                "team_role": "defense",
+                "spawn_pos": box_def_pos,
+                "actions": [
+                    {
+                        "action_type": "clearance",
+                        "clearance_style": "header",
+                        "target_actor": "p1",
+                        "target_pos": wing_recycle_pos,
+                    },
+                ],
+            },
+            "p3": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1420.0, "y": 830.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "volley",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+
+    # 1. Ball starts stationary at t=0.0 at true left corner flag (95, 718)
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    first_seg = ball["mode_timeline"][0]
+    assert first_seg["prop_mode_id"] == "ball_still"
+    assert float(first_seg["t_start"]) == 0.0
+    b0 = first_seg["anim"]["pos"][0]
+    b1 = first_seg["anim"]["pos"][-1]
+    assert math.hypot(float(b0["x"]) - 95.0, float(b0["y"]) - 718.0) < 5.0
+    assert math.hypot(float(b1["x"]) - float(b0["x"]), float(b1["y"]) - float(b0["y"])) < 1.0
+
+    # 2. Strict actor isolation & 0 duplicates
+    ents = tl["entities"]
+    by_pid = {}
+    for e in ents:
+        pid = str(e.get("player_id") or "").lower()
+        by_pid.setdefault(pid, []).append(e)
+    for req_pid in ("posch", "eggestein", "koenigsdoerffer"):
+        assert len(by_pid.get(req_pid, [])) == 1, f"Expected 1 entity for {req_pid}, got {len(by_pid.get(req_pid, []))}"
+
+    posch = by_pid["posch"][0]
+    eggestein = by_pid["eggestein"][0]
+    koenig = by_pid["koenigsdoerffer"][0]
+
+    # 2b. True dead-ball free_kick_r on left corner (anchored at corner flag) & header clearance on defender
+    posch_actions = [a["action_id"] for a in posch["actions"]]
+    egg_actions = [a["action_id"] for a in eggestein["actions"]]
+    assert "free_kick_r" in posch_actions, f"Expected free_kick_r in posch actions, got {posch_actions}"
+    assert posch_actions[0] == "idle", f"Expected posch anchored in idle at corner flag first, got {posch_actions[:3]}"
+    assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
+
+    # 3. Correct team kits (defender D keeps defending team sc_freiburg during clearance!)
+    assert posch["club_id"] == "mainz_05" and posch["kit_id"] == "home"
+    assert koenig["club_id"] == "mainz_05" and koenig["kit_id"] == "home"
+    assert eggestein["club_id"] == "sc_freiburg" and eggestein["kit_id"] == "away"
+
+    # 4. Goal scored by striker B (koenigsdoerffer)
+    assert tl["goal_event"]["is_goal"] is True
+    assert tl["goal_event"]["scoring_player"] == "koenigsdoerffer"
+    assert tl["goal_event"]["scorer_id"] == "player_koenigsdoerffer"
+    assert "raise_arms" in [a["action_id"] for a in koenig["actions"]]
+
+    # 5. defense_behavior auto-switches to corner_box_defense: idle pre-kick, shift in play, idle post-goal
+    chain_ents = [e for e in ents if e.get("is_defense_chain")]
+    assert len(chain_ents) == 4
+    for d in chain_ents:
+        assert d["club_id"] == "sc_freiburg"
+        assert d["defense_behavior_model"] == "corner_box_defense"
+        sx, sy = float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"])
+        assert 100.0 <= sx <= 2460.0 and 720.0 <= sy <= 1150.0, f"{d['player_id']} off grass: {(sx, sy)}"
+        d_acts = d["actions"]
+        assert d_acts[0]["action_id"] == "idle", f"Pre-kick defender must stand idle, got {d_acts[0]['action_id']}"
+        assert d_acts[-1]["action_id"] == "idle", f"Post-goal defender must stop in idle, got {d_acts[-1]['action_id']}"
+
+    # 5b. Aerial head contact height on corner_kick -> clearance(header): never drops to ground_y
+    flight_segs = [
+        seg for seg in ball["mode_timeline"]
+        if len((seg.get("anim") or {}).get("pos") or []) >= 5
+    ]
+    assert len(flight_segs) >= 2, f"Expected corner flight + clearance flight, got {len(flight_segs)}"
+    corner_flight_last = flight_segs[0]["anim"]["pos"][-1]
+    clearance_flight_first = flight_segs[1]["anim"]["pos"][0]
+    assert float(corner_flight_last["y"]) < float(corner_flight_last["ground_y"]) - 25.0, (
+        f"Corner ball landed too low (not head height): {corner_flight_last}"
+    )
+    assert float(clearance_flight_first["y"]) < float(clearance_flight_first["ground_y"]) - 25.0, (
+        f"Header clearance started too low (dropped to ground): {clearance_flight_first}"
+    )
+
+    # 6. Compile full composite job and verify FFmpeg scale expression ('s' key, never KeyError!)
+    from config.path_resolver import load_paths_config
+    from pipeline.timeline_to_composite import generate_composite_job
+    from ffmpeg_expr import piecewise
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp_job = generate_composite_job(tl, paths_cfg)
+    for layer in comp_job.get("layers", []):
+        scale_keys = (layer.get("anim") or {}).get("scale")
+        if scale_keys:
+            expr = piecewise(scale_keys, "s", "t")
+            assert isinstance(expr, str) and expr
+
+
+def test_right_corner_free_kick_l_and_clearance_styles():
+    for style, expected_actions in (
+        ("volley", {"powershot_l", "powershot_r"}),
+        ("block", {"jump_block"}),
+        ("foot", {"pass_l", "pass_r"}),
+    ):
+        payload = {
+            "playbook_type": "open_play",
+            "view": "front_view",
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "mainz_05",
+            "defending_team": "sc_freiburg",
+            "home_kit": "home",
+            "away_kit": "away",
+            "home_gk_kit": "gk_home",
+            "away_gk_kit": "gk_home",
+            "gk_kit": "gk_home",
+            "ambient_crowd": "off",
+            "defense_behavior_model": "none",
+            "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+            "player_tracks": {
+                "p1": {
+                    "player_id": "posch",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 2465.0, "y": 718.0},
+                    "actions": [
+                        {
+                            "action_type": "corner_kick",
+                            "set_piece_type": "corner",
+                            "corner_side": "right",
+                            "target_actor": "p2",
+                            "target_pos": {"x": 1220.0, "y": 800.0},
+                        },
+                        {
+                            "action_type": "flank",
+                            "target_actor": "p3",
+                            "target_pos": {"x": 1340.0, "y": 790.0},
+                        },
+                    ],
+                },
+                "p2": {
+                    "player_id": "eggestein",
+                    "team_role": "defense",
+                    "spawn_pos": {"x": 1220.0, "y": 800.0},
+                    "actions": [
+                        {
+                            "action_type": "clearance",
+                            "clearance_style": style,
+                            "target_actor": "p1",
+                            "target_pos": {"x": 2180.0, "y": 860.0},
+                        },
+                    ],
+                },
+                "p3": {
+                    "player_id": "koenigsdoerffer",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 1400.0, "y": 830.0},
+                    "actions": [
+                        {
+                            "action_type": "finish",
+                            "finish_type": "volley",
+                            "target_pos": {"x": 1280.0, "y": 710.0},
+                            "outcome": "goal",
+                        },
+                    ],
+                },
+            },
+            "steps": [],
+        }
+        tl = generate_timeline_from_playbook(payload)
+        _check_no_nans(tl)
+        posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+        eggestein = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "eggestein")
+        posch_acts = [a["action_id"] for a in posch["actions"]]
+        egg_acts = [a["action_id"] for a in eggestein["actions"]]
+        assert "free_kick_l" in posch_acts, f"Expected free_kick_l on right corner, got {posch_acts}"
+        assert any(a in expected_actions for a in egg_acts), (
+            f"clearance_style={style}: expected one of {expected_actions} in {egg_acts}"
+        )
+
+
+def test_scorebug_away_score_contrast_and_match_context_flip(tmp_path):
+    """Verifies high contrast on light/white away score pill + full match_minute & 1:0 -> 1:1 flip."""
+    from PIL import Image
+    from config.path_resolver import load_paths_config
+    from pipeline.resolvers.ui_resolver import _sample_scorebug_bg_contrast
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    # 1. Direct pixel-luminance contrast check on a white pill vs dark pill
+    white_frame = tmp_path / "sb_white.png"
+    im_w = Image.new("RGBA", (840, 100), (248, 248, 248, 255))
+    im_w.save(white_frame)
+    assert _sample_scorebug_bg_contrast(white_frame, 445, 48, (20, 20, 20, 255)) == "#1A1A1A"
+
+    dark_frame = tmp_path / "sb_dark.png"
+    im_d = Image.new("RGBA", (840, 100), (20, 24, 31, 255))
+    im_d.save(dark_frame)
+    assert _sample_scorebug_bg_contrast(dark_frame, 445, 48, (240, 240, 240, 255)) == "white"
+
+    # 2. End-to-end away goal from 1:0 at minute 67:00 -> flips to 1:1, clock starts at 67
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "sc_freiburg",
+        "defending_team": "mainz_05",
+        "goal_side": "away",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "match_context": {
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "home_score": 1,
+            "away_score": 0,
+            "time_str": "67:00",
+        },
+        "cast": {"striker": "hoeler", "passer": "eggestein", "gk": "zentner"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "hoeler",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1240.0, "y": 860.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "powershot",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+    mc_out = tl["render"]["match_context"]
+    assert mc_out["home_score"] == 1
+    assert mc_out["away_score"] == 0
+    assert mc_out["time_str"] == "67:00"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp_job = generate_composite_job(tl, paths_cfg)
+    ui_elems = comp_job.get("ui_elements", [])
+
+    clocks = [u for u in ui_elems if u.get("sub_type") == "creator_clock"]
+    assert clocks, "Expected creator_clock drawtext"
+    # 67:00 = 4020 seconds in FFmpeg clock drawtext expression
+    assert "4020" in str(clocks[0].get("text", "")), f"Expected minute 67 (4020s) in clock expr, got {clocks[0]}"
+
+    home_scores = [u for u in ui_elems if u.get("sub_type") == "home_score"]
+    away_scores = [u for u in ui_elems if u.get("sub_type") == "away_score"]
+    assert any(str(u.get("text")) == "1" for u in home_scores), f"Expected home_score='1', got {home_scores}"
+    away_texts = [str(u.get("text")) for u in away_scores]
+    assert "0" in away_texts and "1" in away_texts, f"Expected away_score flip 0->1, got {away_scores}"
+    # Verify away_score fontcolor strictly contrasts with the ACTUAL rendered pixel behind away_score (445, 48):
+    # Previously col_a_rgba=(255,255,255) forced dark '#1A1A1A' onto the dark (12,16,21) center score pill (invisible!).
+    sb_overlay = next(u for u in ui_elems if u.get("sub_type") == "creator_scorebug_base")
+    sb_first = Path(str(sb_overlay["src"]).replace("%04d.png", "0001.png"))
+    with Image.open(sb_first) as sb_im:
+        r, g, b, _ = sb_im.convert("RGBA").getpixel((445, 48))
+        bg_lum = 0.299 * r + 0.587 * g + 0.114 * b
+    expected_away_col = "#1A1A1A" if bg_lum > 155.0 else "white"
+    for u in away_scores:
+        assert u.get("fontcolor") == expected_away_col, (
+            f"Expected high-contrast {expected_away_col!r} for bg_lum={bg_lum:.1f} at (445,48), got {u}"
+        )
+
+    # 3. Also verify top-level match_minute + score fallback without match_context
+    payload_top = dict(payload)
+    payload_top.pop("match_context")
+    payload_top["match_minute"] = "73"
+    payload_top["score"] = "2:1"
+    tl_top = generate_timeline_from_playbook(payload_top)
+    mc_top = tl_top["render"]["match_context"]
+    assert mc_top["home_score"] == 2
+    assert mc_top["away_score"] == 1
+    assert mc_top["time_str"] == "73:00"
+
+
+def test_ui_sequencer_exposes_corner_kick_button_and_presets():
+    html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    assert "addTrackAction('corner_kick')" in html
+    assert "addTrackAction('clearance')" in html
+    assert "setCornerFlagSpawn('left')" in html
+    assert "setCornerFlagSpawn('right')" in html
+    assert "openCornerInModularSequencer('left')" in html
+    assert "openCornerInModularSequencer('right')" in html
+    assert "clearance_style" in html
+    assert "{ x: 95, y: 718 }" in html
+    assert "{ x: 2465, y: 718 }" in html
+    assert "_prevMc" in html

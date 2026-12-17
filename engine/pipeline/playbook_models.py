@@ -733,9 +733,13 @@ class StepType(str, Enum):
 class PlayStep(BaseModel):
     step_type: Literal[
         "tackle", "carry", "skill", "pass", "flank", "finish", "turn", "run", "idle",
+        "corner_kick", "clearance",
         "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
         "gk_parry", "gk_parry_step"
     ]
+    set_piece_type: Optional[Literal["corner", "free_kick", "throw_in"]] = None
+    corner_side: Optional[Literal["left", "right"]] = None
+    clearance_style: Optional[Literal["header", "volley", "block", "foot"]] = "header"
     actor: str = ""                         # player_id (z.B. "kane", "musiala", "striker", "passer")
     team_role: Optional[Literal["attack", "defense"]] = None
     secondary_actor: Optional[str] = None  # z.B. Gegenspieler (Tackle) oder Passempfänger (Pass / Flanke)
@@ -792,9 +796,13 @@ class PlayStep(BaseModel):
 class PlayerAction(BaseModel):
     action_type: Literal[
         "run", "carry", "turn", "pass", "flank", "finish", "tackle", "skill", "idle",
+        "corner_kick", "clearance",
         "clearance_fail", "aerial_duel", "self_layoff", "lob_finish",
         "gk_parry", "gk_parry_step"
     ]
+    set_piece_type: Optional[Literal["corner", "free_kick", "throw_in"]] = None
+    corner_side: Optional[Literal["left", "right"]] = None
+    clearance_style: Optional[Literal["header", "volley", "block", "foot"]] = "header"
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"
     camera_focus: Optional[str] = "auto"

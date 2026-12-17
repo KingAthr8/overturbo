@@ -217,9 +217,12 @@ def predict_aerial_contact_target(
     st_type = str(getattr(next_step, "step_type", "") or "").lower()
     bp = str(getattr(next_step, "body_part", None) or "head").lower()
     f_type = str(getattr(next_step, "finish_type", None) or "").lower()
+    c_style = str(getattr(next_step, "clearance_style", None) or "header").lower()
+    act_ov = str(getattr(next_step, "action_override", None) or "").lower()
 
     is_aerial_next = (
         st_type == "aerial_duel"
+        or (st_type == "clearance" and (c_style == "header" or act_ov == "header"))
         or (st_type == "clearance_fail" and bp == "head")
         or (st_type == "self_layoff" and bp == "head")
         or (st_type == "finish" and f_type in ("header", "flying_header"))

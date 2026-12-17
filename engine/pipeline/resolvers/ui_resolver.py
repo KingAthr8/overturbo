@@ -487,10 +487,48 @@ def _resolve_club_scorebug_rgba(cname: str, base_dir: Path) -> tuple[int, int, i
 
 
 def _contrast_text_hex(rgba: tuple[int, int, int, int], light_hex: str = "white", dark_hex: str = "#1A1A1A") -> str:
-    """Wählt bei hellen Hintergründen (Luminanz > 175) automatisch dunkle Schrift."""
+    """Wählt bei hellen Hintergründen (Luminanz > 155) automatisch dunkle Schrift."""
     r, g, b = rgba[0], rgba[1], rgba[2]
     lum = 0.299 * r + 0.587 * g + 0.114 * b
-    return dark_hex if lum > 175.0 else light_hex
+    return dark_hex if lum > 155.0 else light_hex
+
+
+def _sample_scorebug_bg_contrast(
+    sb_frame_path: Path | None,
+    x_px: int,
+    y_px: int,
+    fallback_rgba: tuple[int, int, int, int],
+    *,
+    light_hex: str = "white",
+    dark_hex: str = "#1A1A1A",
+) -> str:
+    """Samples actual rendered scorebug pixel luminance around (x_px, y_px) to guarantee high text contrast."""
+    if sb_frame_path is not None and sb_frame_path.exists():
+        try:
+            from PIL import Image
+            with Image.open(sb_frame_path) as im:
+                rgb_im = im.convert("RGBA")
+                w, h = rgb_im.size
+                cx = max(0, min(w - 1, int(x_px)))
+                cy = max(0, min(h - 1, int(y_px)))
+                r_sum = g_sum = b_sum = 0.0
+                cnt = 0
+                for dy in (-2, 0, 2):
+                    for dx in (-2, 0, 2):
+                        px = max(0, min(w - 1, cx + dx))
+                        py = max(0, min(h - 1, cy + dy))
+                        r, g, b, a = rgb_im.getpixel((px, py))
+                        if a > 20:
+                            r_sum += r
+                            g_sum += g
+                            b_sum += b
+                            cnt += 1
+                if cnt > 0:
+                    lum = 0.299 * (r_sum / cnt) + 0.587 * (g_sum / cnt) + 0.114 * (b_sum / cnt)
+                    return dark_hex if lum > 155.0 else light_hex
+        except Exception:
+            pass
+    return _contrast_text_hex(fallback_rgba, light_hex=light_hex, dark_hex=dark_hex)
 
 
 def _resolve_match_scorebug_colors(
@@ -891,12 +929,11 @@ def build_creator_broadcast_elements(
 
     # 1. Base Scorebug Looping Sequence (nur wenn nicht explizit im Replay ausgeblendet)
     col_h_rgba, col_a_rgba = _resolve_match_scorebug_colors(str(home_team), str(away_team), base_dir)
-    txt_col_home = _contrast_text_hex(col_h_rgba, light_hex="white", dark_hex="#1A1A1A")
-    txt_col_away = _contrast_text_hex(col_a_rgba, light_hex="white", dark_hex="#1A1A1A")
-    txt_col_sep = "#1A1A1A" if (txt_col_home != "white" and txt_col_away != "white") else "#B4BECF"
+    sb_first_frame: Path | None = None
 
     if not hide_scorebug:
         sb_pattern = get_or_create_creator_scorebug_loop(home_team, away_team, assets_root, base_dir, badge_mode=badge_mode)
+        sb_first_frame = sb_pattern.parent / "0001.png"
         ui_elements.append({
             "type": "overlay",
             "sub_type": "creator_scorebug_base",
@@ -907,6 +944,16 @@ def build_creator_broadcast_elements(
             "scale_h": str(sb_h),
             "loop": True,
         })
+
+    txt_col_clock = _sample_scorebug_bg_contrast(sb_first_frame, 85, 48, col_h_rgba, light_hex="white", dark_hex="#1A1A1A")
+    txt_col_home = _sample_scorebug_bg_contrast(sb_first_frame, 395, 48, col_h_rgba, light_hex="white", dark_hex="#1A1A1A")
+    txt_col_away = _sample_scorebug_bg_contrast(sb_first_frame, 445, 48, col_a_rgba, light_hex="white", dark_hex="#1A1A1A")
+    txt_col_sep = _sample_scorebug_bg_contrast(sb_first_frame, 420, 48, col_h_rgba, light_hex="#B4BECF", dark_hex="#1A1A1A")
+
+    def _score_shadow_kwargs(color_hex: str) -> dict[str, str]:
+        if color_hex == "white":
+            return {"shadowcolor": "black@0.35", "shadowx": "1", "shadowy": "1"}
+        return {}
 
     # 2. Dynamic Clock (inkl. Live-API-Formate "53'", "53", "53:00", "90+2'", "45+1'")
     if show_clock:
@@ -920,10 +967,11 @@ def build_creator_broadcast_elements(
             "sub_type": "creator_clock",
             "fontfile": font_path,
             "text": clock_expr,
-            "fontcolor": txt_col_home,
+            "fontcolor": txt_col_clock,
             "fontsize": str(int(26 * s)),
             "x": f"{clk_cx}-(text_w/2)",
             "y": f"{clk_cy}-(text_h/2)",
+            **_score_shadow_kwargs(txt_col_clock),
         })
 
     # 3. Dynamic Scores & Live-Flip
@@ -966,6 +1014,7 @@ def build_creator_broadcast_elements(
                     "fontsize": fsize_score,
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
+                    **_score_shadow_kwargs(txt_col_home),
                 })
                 ui_elements.append({
                     "type": "drawtext",
@@ -977,6 +1026,7 @@ def build_creator_broadcast_elements(
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
                     "enable": f"lt(t, {round(t_goal, 3)})",
+                    **_score_shadow_kwargs(txt_col_away),
                 })
                 ui_elements.append({
                     "type": "drawtext",
@@ -988,6 +1038,7 @@ def build_creator_broadcast_elements(
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
                     "enable": f"gte(t, {round(t_goal, 3)})",
+                    **_score_shadow_kwargs(txt_col_away),
                 })
             else:
                 ui_elements.append({
@@ -1000,6 +1051,7 @@ def build_creator_broadcast_elements(
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
                     "enable": f"lt(t, {round(t_goal, 3)})",
+                    **_score_shadow_kwargs(txt_col_home),
                 })
                 ui_elements.append({
                     "type": "drawtext",
@@ -1011,6 +1063,7 @@ def build_creator_broadcast_elements(
                     "x": f"{score_h_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
                     "enable": f"gte(t, {round(t_goal, 3)})",
+                    **_score_shadow_kwargs(txt_col_home),
                 })
                 ui_elements.append({
                     "type": "drawtext",
@@ -1021,6 +1074,7 @@ def build_creator_broadcast_elements(
                     "fontsize": fsize_score,
                     "x": f"{score_a_cx}-(text_w/2)",
                     "y": f"{score_cy}-(text_h/2)",
+                    **_score_shadow_kwargs(txt_col_away),
                 })
         else:
             ui_elements.append({
@@ -1032,6 +1086,7 @@ def build_creator_broadcast_elements(
                 "fontsize": fsize_score,
                 "x": f"{score_h_cx}-(text_w/2)",
                 "y": f"{score_cy}-(text_h/2)",
+                **_score_shadow_kwargs(txt_col_home),
             })
             ui_elements.append({
                 "type": "drawtext",
@@ -1042,6 +1097,7 @@ def build_creator_broadcast_elements(
                 "fontsize": fsize_score,
                 "x": f"{score_a_cx}-(text_w/2)",
                 "y": f"{score_cy}-(text_h/2)",
+                **_score_shadow_kwargs(txt_col_away),
             })
 
     # 4. Energetic Goal Flash Sequence at t = t_goal (Duration: 1.5s)

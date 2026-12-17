@@ -18,6 +18,7 @@ VALID_DEFENSE_BEHAVIOR_MODELS = (
     "compact_back4",
     "low_block",
     "high_press_recovery",
+    "corner_box_defense",
 )
 
 _FORBIDDEN_AUTONOMOUS_ACTIONS = frozenset({
@@ -93,6 +94,8 @@ def build_defense_behavior_entities(
     is_front: bool = True,
     view_id: str = "front_view",
     shot_corridor_world: tuple[tuple[float, float], tuple[float, float]] | None = None,
+    t_kick: float = 0.0,
+    t_goal: float | None = None,
 ) -> list[dict[str, Any]]:
     """Generate deterministic, non-overlapping defensive chain entities."""
     norm_model = normalize_defense_behavior_model(model, default="compact_back4")
@@ -156,6 +159,15 @@ def build_defense_behavior_entities(
             neighbor_tuck_m = -0.25
             far_av_inward = 0.92
             move_action = "jockey_defend"
+        elif norm_model == "corner_box_defense":
+            base_depth = max(5.2, min(max_vis_depth - 4.0, 7.0 + offset_m * 0.4))
+            lateral_slots = [-5.8, -1.9, 1.9, 5.8]
+            shift_factor = 0.22
+            shift_clamp = 3.2
+            step_out_m = 0.6
+            neighbor_tuck_m = -0.2
+            far_av_inward = 0.90
+            move_action = "jockey_defend"
         else:  # high_press_recovery
             base_depth = max(11.5, min(max_vis_depth - 0.5, 14.5 + offset_m * 0.5))
             lateral_slots = [-7.0, -2.4, 2.4, 7.0]
@@ -182,6 +194,15 @@ def build_defense_behavior_entities(
         step_out_m = 0.9
         neighbor_tuck_m = -0.3
         far_av_inward = 0.92
+        move_action = "jockey_defend"
+    elif norm_model == "corner_box_defense":
+        base_depth = max(7.0, min(14.0, 9.5 + offset_m))
+        lateral_slots = [-8.0, -2.6, 2.6, 8.0]
+        shift_factor = 0.22
+        shift_clamp = 5.0
+        step_out_m = 0.6
+        neighbor_tuck_m = -0.2
+        far_av_inward = 0.90
         move_action = "jockey_defend"
     else:  # high_press_recovery
         base_depth = max(28.0, min(44.0, 37.0 + offset_m))
@@ -244,7 +265,7 @@ def build_defense_behavior_entities(
             elif ball_dist_to_goal < base_depth + 4.0:
                 drop = min(3.5, (base_depth + 4.0 - ball_dist_to_goal) * 0.30)
                 depth = max(6.5 if is_front else 11.0, depth - drop)
-        elif norm_model == "low_block" and is_end_phase:
+        elif norm_model in ("low_block", "corner_box_defense") and is_end_phase:
             depth = max(4.5 if is_front else 9.0, depth - (1.8 if is_front else 2.0))
         elif norm_model == "high_press_recovery" and recovery:
             # Sprint back toward goal, staying behind ball/shooter without overtaking/tackling
@@ -274,6 +295,13 @@ def build_defense_behavior_entities(
             round(max(730.0, min(1140.0, float(sy_val))), 2),
         )
 
+    t_kick_clamped = max(0.0, min(dur - 0.2, float(t_kick or 0.0)))
+    t_goal_clamped = (
+        max(0.2, min(dur, float(t_goal)))
+        if (t_goal is not None and float(t_goal) > 0.0)
+        else None
+    )
+
     for idx, pid in enumerate(chosen_players):
         lx0, ly0 = _slot_world(idx, b0_lx, b0_ly, recovery=False)
         if shot_corridor_world is not None:
@@ -283,11 +311,67 @@ def build_defense_behavior_entities(
                 ly0 = round(max(-31.0, min(31.0, ly0 + nudge_dir * 2.4)), 2)
         sx0, sy0 = _clamp_front_grass(*pitch.logical_to_screen(lx0, ly0))
 
-        if norm_model == "high_press_recovery" and t_breach is not None:
+        if norm_model == "corner_box_defense":
+            # 3-Phase corner box defense:
+            # 1) Pre-kick (0 .. t_kick): stationary zonal/man-marking in idle (no jockey dancing)
+            # 2) Active flight & 2nd ball (t_kick .. t_active_end): controlled shift toward ball/2nd-ball
+            # 3) Post-goal (t_active_end .. dur): stop moving and hold idle during goal celebration
+            t_active_end = (
+                t_goal_clamped
+                if (t_goal_clamped is not None and t_goal_clamped > t_kick_clamped + 0.1)
+                else dur
+            )
+            ball_end_lx, ball_end_ly = _sample_ball_logical(ball_keyframes, pitch, t_active_end)
+            lx_end, ly_end = _slot_world(idx, ball_end_lx, ball_end_ly, recovery=False, is_end_phase=True)
+            sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
+            dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
+            move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+            actions = []
+            if t_kick_clamped > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": round(t_kick_clamped, 3),
+                    "view": default_view,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": round(t_kick_clamped, 3), "x": 0.0, "y": 0.0},
+                    ],
+                })
+            active_dur = round(max(0.2, t_active_end - t_kick_clamped), 3)
+            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
+            actions.append({
+                "action_id": act_id,
+                "duration_sec": active_dur,
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": active_dur, "x": dx_scr, "y": dy_scr},
+                ],
+            })
+            post_dur = round(dur - t_active_end, 3)
+            if t_goal_clamped is not None and post_dur > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": post_dur,
+                    "view": default_view,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": post_dur, "x": 0.0, "y": 0.0},
+                    ],
+                })
+        elif norm_model == "high_press_recovery" and t_breach is not None:
+            t_active_end = (
+                t_goal_clamped
+                if (t_goal_clamped is not None and t_goal_clamped > t_breach + 0.1)
+                else dur
+            )
             lx1, ly1 = _slot_world(idx, be_lx, be_ly, recovery=True)
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx1, ly1))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
-            actions: list[dict[str, Any]] = []
+            actions = []
             if t_breach > 0.05:
                 actions.append({
                     "action_id": "idle",
@@ -296,7 +380,7 @@ def build_defense_behavior_entities(
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_breach, 3), "x": 0.0, "y": 0.0}],
                 })
-            sprint_dur = round(max(0.4, dur - t_breach), 3)
+            sprint_dur = round(max(0.4, t_active_end - t_breach), 3)
             sprint_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
             actions.append({
                 "action_id": "fast_run",
@@ -305,7 +389,21 @@ def build_defense_behavior_entities(
                 "loop_allowed": True,
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": sprint_dur, "x": dx_scr, "y": dy_scr}],
             })
+            post_dur = round(dur - t_active_end, 3)
+            if t_goal_clamped is not None and post_dur > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": post_dur,
+                    "view": default_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+                })
         else:
+            t_active_end = (
+                t_goal_clamped
+                if (t_goal_clamped is not None and t_goal_clamped > 0.25)
+                else dur
+            )
             lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False, is_end_phase=True)
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
@@ -313,11 +411,20 @@ def build_defense_behavior_entities(
             act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
             actions = [{
                 "action_id": act_id,
-                "duration_sec": round(dur, 3),
+                "duration_sec": round(t_active_end, 3),
                 "view": move_view,
                 "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": dx_scr, "y": dy_scr}],
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": dx_scr, "y": dy_scr}],
             }]
+            post_dur = round(dur - t_active_end, 3)
+            if t_goal_clamped is not None and post_dur > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": post_dur,
+                    "view": default_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+                })
 
         # Safety invariant: never emit autonomous tackle actions
         assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
