@@ -1804,25 +1804,42 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             # Default Flanken-Zenith: 200px skaliert mit Passer-Tiefe
             apex_height = round(200.0 * p_sc_passer, 1)
 
-        # Flankenfuß: Welt-Seitenrichtung (linke Außenbahn -> rechts ins Zentrum = chip_l, rechte -> links = chip_r)
-        if getattr(step, "pass_foot", "auto") == "left":
-            pass_action = "chip_l"
-        elif getattr(step, "pass_foot", "auto") == "right":
-            pass_action = "chip_r"
+        # Flankenfuß & Action-Auswahl:
+        # `chip_l`/`chip_r` nur bei explizitem `chip_cross` oder direkter Flanke aus dem Seitenlauf
+        # nahe der Außenbahn (|lateral_m| >= 22 m, nicht nach abgewehrter Ecke / Klärung).
+        # Im Halbfeld / bei 2.-Ball-Flanken wird stattdessen sauberes `pass_l`/`pass_r` verwendet.
+        _sp_raw = getattr(step, "start_pos", None)
+        _tp_raw = getattr(step, "target_pos", None)
+        _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
+        _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
+        if _s_lat is not None and _t_lat is not None:
+            _s_lat, _t_lat = float(_s_lat), float(_t_lat)
         else:
-            _sp_raw = getattr(step, "start_pos", None)
-            _tp_raw = getattr(step, "target_pos", None)
-            _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
-            _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
-            if _s_lat is not None and _t_lat is not None:
-                _s_lat, _t_lat = float(_s_lat), float(_t_lat)
-            else:
-                try:
-                    _, _s_lat = ctx.pitch.screen_to_logical(pass_start_pos[0], pass_start_pos[1])
-                    _, _t_lat = ctx.pitch.screen_to_logical(pass_target_pos[0], pass_target_pos[1])
-                except Exception:
-                    _s_lat, _t_lat = (1.0, 0.0) if dx_p >= 0 else (0.0, 1.0)
-            pass_action = "chip_l" if _s_lat > _t_lat else "chip_r"
+            try:
+                _, _s_lat = ctx.pitch.screen_to_logical(pass_start_pos[0], pass_start_pos[1])
+                _, _t_lat = ctx.pitch.screen_to_logical(pass_target_pos[0], pass_target_pos[1])
+            except Exception:
+                _s_lat, _t_lat = (1.0, 0.0) if dx_p >= 0 else (0.0, 1.0)
+
+        _prev_passer_acts = state.entity_actions.get(passer) or []
+        _prev_passer_aid = str(_prev_passer_acts[-1].get("action_id") or "").lower() if _prev_passer_acts else ""
+        _from_run_or_carry = any(tok in _prev_passer_aid for tok in ("dribble", "fast_run", "sprint", "jog", "run_with_ball"))
+        _was_after_clearance = bool(isinstance(state.last_pass_info, dict) and state.last_pass_info.get("is_clearance"))
+        _explicit_chip = (str(getattr(step, "flank_type", "") or "").lower() == "chip_cross")
+        _use_chip_flank = _explicit_chip or (_from_run_or_carry and (not _was_after_clearance) and abs(float(_s_lat)) >= 22.0)
+
+        _foot_pref = str(getattr(step, "pass_foot", "auto") or "auto").lower()
+        if _foot_pref == "left":
+            _use_left_foot = True
+        elif _foot_pref == "right":
+            _use_left_foot = False
+        else:
+            _use_left_foot = (_s_lat > _t_lat)
+
+        if _use_chip_flank:
+            pass_action = "chip_l" if _use_left_foot else "chip_r"
+        else:
+            pass_action = "pass_l" if _use_left_foot else "pass_r"
 
     elif style == "chip":
         flight_dur = float(step.flight_dur or 0.85)
@@ -2470,6 +2487,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         "t_pass_arrive": round(t_arrive, 3),
         "pass_style": style,
         "is_flank_step": is_flank_step,
+        "is_clearance": (step.step_type == "clearance"),
     }
     state.last_pass_info = pass_info
 

@@ -146,6 +146,13 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     )
     assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) >= 15.0
     assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
+    # 2nd-ball half-space flank after cleared corner must NOT use chip_l/chip_r
+    assert not any(a in ("chip_l", "chip_r") for a in posch_actions), (
+        f"Half-space 2nd-ball flank after corner clearance must not use chip, got {posch_actions}"
+    )
+    assert any(a in ("pass_l", "pass_r") for a in posch_actions), (
+        f"Expected clean pass_l/pass_r for half-space 2nd-ball flank, got {posch_actions}"
+    )
 
     # 2c. Striker (koenigsdoerffer) holds idle during prior steps and approaches monotonically (no >120 deg reversal before header)
     pre_finish_vecs = []
@@ -592,6 +599,67 @@ def test_right_corner_defense_ball_facing_and_header_clearance_8way():
         assert pre_act["view"] in right_facing, (
             f"Defender {d['player_id']} pre-kick view={pre_act['view']!r} not facing right corner flag ({right_facing})"
         )
+
+
+def test_sideline_carry_flank_still_allows_chip():
+    """Verifies a winger carrying directly down the touchline and crossing still uses chip_l/chip_r."""
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 160.0, "y": 890.0},
+                "actions": [
+                    {
+                        "action_type": "carry",
+                        "target_pos": {"x": 145.0, "y": 790.0},
+                    },
+                    {
+                        "action_type": "flank",
+                        "target_actor": "p2",
+                        "target_pos": {"x": 1300.0, "y": 790.0},
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1360.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "body_part": "head",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+    posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+    posch_acts = [a["action_id"] for a in posch["actions"]]
+    assert any(a in ("chip_l", "chip_r") for a in posch_acts), (
+        f"Expected sideline carry -> flank to keep chip_l/chip_r, got {posch_acts}"
+    )
 
 
 def test_ui_sequencer_exposes_corner_kick_button_and_presets():
