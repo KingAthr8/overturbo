@@ -165,7 +165,11 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     assert float(fk_act["duration_sec"]) >= 0.733 + 0.45, (
         f"free_kick_r cut off too early before follow-through: dur={fk_act['duration_sec']}"
     )
-    assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) < 30.0
+    fk_r_end = (fk_act.get("routes") or [{"x": 0.0, "y": 0.0}])[-1]
+    assert math.hypot(
+        (float(posch["spawn_offset"]["x"]) + float(fk_r_end.get("x", 0.0))) - float(b0["x"]),
+        (float(posch["spawn_offset"]["y"]) + float(fk_r_end.get("y", 0.0))) - float(b0["y"]),
+    ) < 30.0
     assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
     # 2nd-ball half-space flank after cleared corner must NOT use chip_l/chip_r
     assert not any(a in ("chip_l", "chip_r") for a in posch_actions), (
@@ -589,9 +593,10 @@ def test_free_kick_runup_distance_and_kick():
     bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
     p_scale = get_player_scale(float(b0["y"]), bg)
     dx_anc, dy_anc = get_action_contact_screen_offset(fk_id, posch["actions"][0]["view"], p_scale, ROOT / "config" / "actions")
+    fk_end_r = (posch["actions"][0].get("routes") or [{"x": 0.0, "y": 0.0}])[-1]
     anchor_err = math.hypot(
-        (float(posch["spawn_offset"]["x"]) + dx_anc) - float(b0["x"]),
-        (float(posch["spawn_offset"]["y"]) + dy_anc) - float(b0["y"]),
+        (float(posch["spawn_offset"]["x"]) + float(fk_end_r.get("x", 0.0)) + dx_anc) - float(b0["x"]),
+        (float(posch["spawn_offset"]["y"]) + float(fk_end_r.get("y", 0.0)) + dy_anc) - float(b0["y"]),
     )
     assert anchor_err < 1.0, f"Free-kick contact_anchor misaligned from ball: err={anchor_err:.2f}px"
 
@@ -1351,8 +1356,9 @@ def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
         bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
         p_scale = get_player_scale(float(b0["y"]), bg)
         dx_anc, dy_anc = get_action_contact_screen_offset(expected_fk, fk_act["view"], p_scale, actions_dir)
-        foot_x = root_x + dx_anc
-        foot_y = root_y + dy_anc
+        fk_end_r = (fk_act.get("routes") or [{"x": 0.0, "y": 0.0}])[-1]
+        foot_x = root_x + float(fk_end_r.get("x", 0.0)) + dx_anc
+        foot_y = root_y + float(fk_end_r.get("y", 0.0)) + dy_anc
         anchor_err = math.hypot(foot_x - float(b0["x"]), foot_y - float(b0["y"]))
         assert anchor_err < 1.0, (
             f"open_play ({side}): contact_anchor ({foot_x:.2f}, {foot_y:.2f}) misaligned from ball ({b0['x']}, {b0['y']}): err={anchor_err:.2f}px"
@@ -1737,9 +1743,10 @@ def test_open_play_direct_free_kick_with_wall_desync_and_goal():
     bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
     p_scale = get_player_scale(float(b0["y"]), bg)
     dx_anc, dy_anc = get_action_contact_screen_offset("free_kick_r", posch["actions"][0]["view"], p_scale, actions_dir)
+    fk_end_r = (posch["actions"][0].get("routes") or [{"x": 0.0, "y": 0.0}])[-1]
     anchor_err = math.hypot(
-        (float(posch["spawn_offset"]["x"]) + dx_anc) - float(b0["x"]),
-        (float(posch["spawn_offset"]["y"]) + dy_anc) - float(b0["y"]),
+        (float(posch["spawn_offset"]["x"]) + float(fk_end_r.get("x", 0.0)) + dx_anc) - float(b0["x"]),
+        (float(posch["spawn_offset"]["y"]) + float(fk_end_r.get("y", 0.0)) + dy_anc) - float(b0["y"]),
     )
     assert anchor_err < 1.0, f"direct_shot contact_anchor misaligned: err={anchor_err:.2f}px"
 
@@ -1838,3 +1845,394 @@ def test_open_play_cross_free_kick_with_optional_two_man_wall():
     assert "header" in [a["action_id"] for a in koenig["actions"]]
     posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
     assert posch["actions"][0]["action_id"] in ("free_kick_r", "free_kick_l")
+
+
+def test_free_kick_front_to_side_distance_wall_clearance_and_broadcast_label():
+    """
+    Regressionstest für die Praxistest-Fixes bei direktem free_kick:
+    1. Ein kurz vor dem Strafraum (~23–24 m) gesetzter front_view-Spot landet im
+       side_view-Render bei ~20–25 m Torentfernung (NICHT bei ~41 m am Mittelkreis).
+    2. Die Ball-Flugbahn überfliegt bei t_wall sauber die springende Mauer (nicht auf
+       Hüft-/Brusthöhe bei 20 px Cap).
+    3. Die Bauchbinde / goal_event.finish_label meldet 'FREISTOSS' statt 'DISTANZSCHUSS'
+       und der 3-Act-Replay erzeugt regulär Act 1+2 und Act 3.
+    """
+    import copy
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    fk_spot_front = {"x": 1060.0, "y": 880.0}  # ~23-24 m vor dem Tor in front_view
+    base_pb = {
+        "playbook_type": "open_play",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_away",
+        "gk_kit": "gk_away",
+        "finish_type": "free_kick",
+        "target": "goal_left_corner",
+        "outcome": "goal",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot_front,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "set_piece_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "curve_px": 45.0,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            }
+        },
+        "steps": [
+            {
+                "step_type": "free_kick",
+                "set_piece_type": "free_kick",
+                "delivery_type": "direct_shot",
+                "actor": "posch",
+                "foot": "right",
+                "wall_count": 4,
+                "wall_jump": True,
+                "curve_px": 45.0,
+                "finish_target": "goal_left_corner",
+                "outcome": "goal",
+                "start_pos": fk_spot_front,
+            }
+        ],
+    }
+
+    # 1. side_view Render aus front_view-Spot
+    pb_side = copy.deepcopy(base_pb)
+    pb_side["view"] = "side_view"
+    pb_side["view_id"] = "side_view"
+    tl_side = generate_timeline_from_playbook(pb_side)
+    _check_no_nans(tl_side)
+
+    ge_side = tl_side.get("goal_event") or {}
+    dist_side = float(ge_side.get("distance_m", 0.0))
+    assert 19.0 <= dist_side <= 26.5, f"Expected side_view free_kick ~20-25m from goal, got {dist_side}m"
+    assert ge_side.get("finish_label") == "FREISTOSS", f"Expected FREISTOSS label, got {ge_side.get('finish_label')}"
+
+    # 2. Ball-Überflug über springende Mauer bei t_wall in side_view & front_view
+    segs_side = tl_side["props"][0]["mode_timeline"]
+    flight_side = next(s for s in segs_side if s.get("prop_mode_id") == "ball_flight")
+    t_shot_s = float(ge_side["t_shot"])
+    t_goal_s = float(ge_side["t_goal"])
+    t_rel_wall_s = max(0.05, (t_goal_s - t_shot_s) * (9.15 / max(10.0, dist_side)))
+    kf_wall_side = min(flight_side["anim"]["pos"], key=lambda k: abs(float(k["t"]) - t_rel_wall_s))
+    lift_side_px = float(kf_wall_side["ground_y"]) - float(kf_wall_side["y"])
+    assert lift_side_px >= 95.0, f"Ball did not clear jumping wall in side_view (lift={lift_side_px:.1f}px)"
+
+    pb_front = copy.deepcopy(base_pb)
+    pb_front["view"] = "front_view"
+    pb_front["view_id"] = "front_view"
+    tl_front = generate_timeline_from_playbook(pb_front)
+    ge_front = tl_front.get("goal_event") or {}
+    assert ge_front.get("finish_label") == "FREISTOSS"
+    segs_front = tl_front["props"][0]["mode_timeline"]
+    flight_front = next(s for s in segs_front if s.get("prop_mode_id") == "ball_flight")
+    t_rel_wall_f = max(0.05, (float(ge_front["t_goal"]) - float(ge_front["t_shot"])) * (9.15 / max(10.0, float(ge_front["distance_m"]))))
+    kf_wall_front = min(flight_front["anim"]["pos"], key=lambda k: abs(float(k["t"]) - t_rel_wall_f))
+    lift_front_px = float(kf_wall_front["ground_y"]) - float(kf_wall_front["y"])
+    assert lift_front_px >= 130.0, f"Ball did not clear jumping wall in front_view (lift={lift_front_px:.1f}px)"
+
+    # 3. 3-Act-Replay erzeugt sowohl Act 1+2 als auch Act 3 (goal_review) mit FREISTOSS
+    pb_3act = copy.deepcopy(base_pb)
+    pb_3act["view"] = "front_to_closeup_to_goal_replay"
+    pb_3act["view_id"] = "front_to_closeup_to_goal_replay"
+    tl_act12, tl_act3, meta = build_deadball_3act_timelines(pb_3act, "test_fk_3act")
+    assert tl_act12.get("goal_event", {}).get("finish_label") == "FREISTOSS"
+    assert tl_act3.get("world", {}).get("view_id") == "goal_review"
+    assert tl_act3.get("entities"), "Act 3 goal_review timeline must contain entities"
+    assert isinstance(meta, dict)
+
+
+def test_deadball_free_kick_and_corner_ssot_runup_route_keyframes():
+    """
+    Bugfix 1: SSOT-Anlauf-Route innerhalb von free_kick_l / free_kick_r
+    (sowohl für free_kick direct_shot & cross als auch corner_kick):
+    1. Frame 1..5 (0.0s .. 0.133s): Schütze steht exakt auf start_pos (dx=0, dy=0).
+    2. Frame 5..contact_frame (0.133s .. 0.733s): lineare Translation zu end_pos.
+    3. Ab contact_frame bis Action-Ende: exakt stationär auf end_pos (0.0 px Nachrutschen),
+       < 1.0 px Contact-Anchor-Alignment am ruhenden Ball.
+    """
+    import json
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.physics.player_physics import get_player_scale
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+
+    actions_dir = ROOT / "config" / "actions"
+    fk_cfg = json.loads((actions_dir / "shoots" / "free_kick_r.json").read_text(encoding="utf-8-sig"))
+    timing = fk_cfg["timing"]
+    assert timing["runup_start_frame"] == 5
+    assert timing["runup_end_frame"] == timing["contact_frame"]
+    assert float(timing["runup_distance_m"]) > 0.5
+    fps = float(timing["fps"])
+    t_runup_start = round((timing["runup_start_frame"] - timing["frame_start"]) / fps, 3)
+    t_contact = round((timing["contact_frame"] - timing["frame_start"]) / fps, 3)
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
+
+    cases = [
+        (
+            "free_kick_direct",
+            {
+                "playbook_type": "open_play", "view": "front_view", "home_team": "mainz_05", "away_team": "sc_freiburg",
+                "ambient_crowd": "off", "defense_behavior_model": "none", "finish_type": "free_kick",
+                "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+                "player_tracks": {"p1": {"player_id": "posch", "team_role": "attack", "spawn_pos": {"x": 1060.0, "y": 880.0}, "actions": [{"action_type": "free_kick", "delivery_type": "direct_shot", "foot": "right", "wall_count": 4, "finish_target": "goal_left_corner", "outcome": "goal"}]}},
+                "steps": [],
+            },
+        ),
+        (
+            "free_kick_cross",
+            {
+                "playbook_type": "open_play", "view": "front_view", "home_team": "mainz_05", "away_team": "sc_freiburg",
+                "ambient_crowd": "off", "defense_behavior_model": "none",
+                "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+                "player_tracks": {
+                    "p1": {"player_id": "posch", "team_role": "attack", "spawn_pos": {"x": 850.0, "y": 900.0}, "actions": [{"action_type": "free_kick", "delivery_type": "cross", "foot": "right", "wall_count": 2, "target_actor": "p2", "target_pos": {"x": 1280.0, "y": 820.0}}]},
+                    "p2": {"player_id": "koenigsdoerffer", "team_role": "attack", "spawn_pos": {"x": 1350.0, "y": 840.0}, "actions": [{"action_type": "finish", "finish_type": "header", "outcome": "goal"}]},
+                },
+                "steps": [],
+            },
+        ),
+        (
+            "corner_kick",
+            {
+                "playbook_type": "open_play", "view": "front_view", "home_team": "mainz_05", "away_team": "sc_freiburg",
+                "ambient_crowd": "off", "defense_behavior_model": "none",
+                "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+                "player_tracks": {
+                    "p1": {"player_id": "posch", "team_role": "attack", "spawn_pos": {"x": 95.0, "y": 718.0}, "actions": [{"action_type": "corner_kick", "corner_side": "left", "target_actor": "p2", "target_pos": {"x": 1260.0, "y": 790.0}}]},
+                    "p2": {"player_id": "koenigsdoerffer", "team_role": "attack", "spawn_pos": {"x": 1340.0, "y": 820.0}, "actions": [{"action_type": "finish", "finish_type": "header", "outcome": "goal"}]},
+                },
+                "steps": [],
+            },
+        ),
+    ]
+
+    for name, pb in cases:
+        tl = generate_timeline_from_playbook(pb)
+        _check_no_nans(tl)
+        posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+        fk_act = next(a for a in posch["actions"] if a.get("action_id") in ("free_kick_r", "free_kick_l"))
+        routes = fk_act["routes"]
+        assert len(routes) == 4, f"{name}: expected 4-keyframe 3-phase runup route, got {routes}"
+        assert routes[0]["t"] == 0.0 and routes[0]["x"] == 0.0 and routes[0]["y"] == 0.0
+        assert abs(float(routes[1]["t"]) - t_runup_start) <= 0.005, f"{name}: runup start mismatch {routes[1]}"
+        assert routes[1]["x"] == 0.0 and routes[1]["y"] == 0.0, f"{name}: must stay at start_pos until frame 5"
+        assert abs(float(routes[2]["t"]) - t_contact) <= 0.005, f"{name}: runup end must match contact_frame {routes[2]}"
+        runup_px = math.hypot(float(routes[2]["x"]), float(routes[2]["y"]))
+        assert runup_px >= 10.0, f"{name}: runup translation too small ({runup_px:.2f}px)"
+        # Stationary after contact_frame (zero follow-through slide)
+        assert routes[3]["x"] == routes[2]["x"] and routes[3]["y"] == routes[2]["y"], f"{name}: post-contact drift {routes}"
+
+        # Contact anchor at end_pos touches stationary ball within < 1.0 px
+        ball = tl["props"][0]
+        b0 = ball["mode_timeline"][0]["anim"]["pos"][0]
+        p_scale = get_player_scale(float(b0["y"]), bg)
+        dx_anc, dy_anc = get_action_contact_screen_offset(fk_act["action_id"], fk_act["view"], p_scale, actions_dir)
+        end_x = float(posch["spawn_offset"]["x"]) + float(routes[2]["x"])
+        end_y = float(posch["spawn_offset"]["y"]) + float(routes[2]["y"])
+        err = math.hypot((end_x + dx_anc) - float(b0["x"]), (end_y + dy_anc) - float(b0["y"]))
+        assert err < 1.0, f"{name}: contact_anchor err={err:.2f}px at contact_frame"
+
+
+def test_free_kick_915m_opponent_clearance_and_attacking_support_bots():
+    """
+    Bugfix 2 & 3:
+    - Kein gegnerischer Feldspieler (inkl. Defense-Bots & Ambient-Actors, außer reguläre Mauer)
+      steht bei free_kick vor t_kick näher als 9.0 m an fk_pos.
+    - Bei 1-Track-direct_shot werden automatisch mindestens 3 angreifende Support-Bots aus dem
+      attacking_team ohne Player-ID-Kollision erzeugt.
+    """
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+
+    fk_spot = {"x": 1060.0, "y": 880.0}
+    pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "view_id": "side_view",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "defense_behavior_model": "compact_back4",
+        "ambient_crowd": "full",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    _check_no_nans(tl)
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg = resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": "away"}, paths_cfg)
+    pitch = Pitch(bg)
+
+    ball0 = tl["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
+    fk_lx, fk_ly = pitch.screen_to_logical(float(ball0["x"]), float(ball0["y"]))
+    t_kick = float(tl["goal_event"]["t_shot"])
+
+    # 1. Hard 9.15m clearance for all non-wall defending outfield players before t_kick
+    checked_def = 0
+    for ent in tl["entities"]:
+        if ent.get("is_wall") or "wall" in str(ent.get("entity_id") or "").lower():
+            continue
+        if str(ent.get("entity_id") or "") == "player_gk" or str(ent.get("role") or "").lower() == "gk":
+            continue
+        if str(ent.get("club_id") or ent.get("club") or "").lower() != "sc_freiburg":
+            continue
+        checked_def += 1
+        sp = ent["spawn_offset"]
+        elx, ely = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+        d_m = math.hypot(elx - fk_lx, ely - fk_ly)
+        assert d_m >= 9.0, f"Defender {ent['entity_id']} spawned too close to fk_pos: {d_m:.2f}m < 9.0m"
+        # Also verify no pre-kick route waypoint violates 9.0m
+        t_acc = 0.0
+        cx, cy = float(sp["x"]), float(sp["y"])
+        for act in ent.get("actions") or []:
+            for r in act.get("routes") or []:
+                if t_acc + float(r.get("t", 0.0)) <= t_kick + 0.005:
+                    rlx, rly = pitch.screen_to_logical(cx + float(r.get("x", 0.0)), cy + float(r.get("y", 0.0)))
+                    rd_m = math.hypot(rlx - fk_lx, rly - fk_ly)
+                    assert rd_m >= 9.0, f"Defender {ent['entity_id']} pressed inside 9.15m before t_kick: {rd_m:.2f}m"
+            if act.get("routes"):
+                cx += float(act["routes"][-1].get("x", 0.0))
+                cy += float(act["routes"][-1].get("y", 0.0))
+            t_acc += float(act.get("duration_sec", 0.0) or 0.0)
+    assert checked_def >= 3, f"Expected defending outfield bots to be checked, got {checked_def}"
+
+    # 2. At least 3 attacking support bots from attacking_team with zero ID collision
+    support_bots = [e for e in tl["entities"] if e.get("is_attack_support")]
+    assert len(support_bots) >= 3, f"Expected >= 3 attacking support bots, got {len(support_bots)}"
+    for sb in support_bots:
+        assert str(sb.get("club_id") or sb.get("club") or "").lower() == "mainz_05"
+    all_pids = [str(e.get("player_id") or "").strip().lower() for e in tl["entities"] if e.get("player_id")]
+    assert len(all_pids) == len(set(all_pids)), f"Duplicate player_ids detected: {all_pids}"
+
+
+def test_free_kick_direct_shot_post_goal_zoom_targets_scorer_not_wall():
+    """
+    Bugfix 4: Nach einem direkten Freistoß-Tor muss der Post-Goal-/Act-2-Zoom verbindlich
+    auf den Torschützen (p1 / player_posch) zentrieren und darf niemals auf der Mauer
+    stehenbleiben oder eine wall_*-Entity als Close-Up-Ziel wählen.
+    """
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from engine.pipeline.core.celebration_closeup import build_celebration_closeup_job_config
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_to_closeup_to_goal_replay",
+        "view_id": "front_to_closeup_to_goal_replay",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl_act12, tl_act3, meta = build_deadball_3act_timelines(pb, "test_fk_zoom")
+    scorer = next(e for e in tl_act12["entities"] if str(e.get("player_id")).lower() == "posch")
+    fk_act = next(a for a in scorer["actions"] if a.get("action_id") in ("free_kick_r", "free_kick_l"))
+    scorer_x = float(scorer["spawn_offset"]["x"]) + float(fk_act["routes"][-1]["x"])
+    wall_xs = [float(e["spawn_offset"]["x"]) for e in tl_act12["entities"] if e.get("is_wall")]
+    assert len(wall_xs) == 4
+
+    cam_track = tl_act12.get("camera_track") or []
+    t_cut = float(meta["act1_t_cut_sec"])
+    celeb_kfs = [k for k in cam_track if k.get("target_id")]
+    assert celeb_kfs, f"Expected celebration camera keyframes with target_id, got {cam_track}"
+    for k in celeb_kfs:
+        assert k["target_id"] == "player_posch", f"Camera target must be scorer, got {k['target_id']}"
+        assert "wall" not in str(k["target_id"]).lower()
+    # Arrival on scorer must happen BEFORE Act-1 celebration wipe cut!
+    first_celeb = celeb_kfs[0]
+    assert float(first_celeb["t"]) <= t_cut, (
+        f"Celebration zoom arrives AFTER Act-1 cut (t_arrive={first_celeb['t']} > t_cut={t_cut}), "
+        f"leaving camera mid-pan over the wall!"
+    )
+    assert abs(float(first_celeb["x"]) - scorer_x) <= 90.0, (
+        f"Celebration zoom x={first_celeb['x']} does not center on scorer_x={scorer_x:.1f} (wall_xs={wall_xs})"
+    )
+
+    # Closeup job config must also target posch (never a wall player)
+    from config.path_resolver import load_paths_config
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    cc_cfg = build_celebration_closeup_job_config(
+        tl_act12, tl_act12.get("render") or {}, paths_cfg, ROOT / "assets", 1080, 1920
+    )
+    if cc_cfg is not None:
+        assert str(cc_cfg.get("scorer_id", "")).lower() == "posch"
+        wall_pids = {str(e.get("player_id", "")).lower() for e in tl_act12["entities"] if e.get("is_wall")}
+        assert str(cc_cfg.get("scorer_id", "")).lower() not in wall_pids

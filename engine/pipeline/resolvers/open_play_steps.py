@@ -742,6 +742,8 @@ class PlayState:
     last_passer_pos: Optional[Tuple[float, float]] = None
     last_passer_actor: Optional[str] = None
     wall_entities: List[Dict[str, Any]] = field(default_factory=list)
+    pending_deadball_runup: Optional[Dict[str, Any]] = None
+    free_kick_deadball_info: Optional[Dict[str, Any]] = None
 
     def schedule_actor_action(
         self,
@@ -1627,6 +1629,371 @@ def _resolve_true_corner_flag_pos(step: PlayStep, raw_start: Tuple[float, float]
         return (round(float(raw_start[0]), 2), round(float(raw_start[1]), 2))
 
 
+def _build_deadball_free_kick_runup_plan(
+    fk_action: str,
+    ball_pos: Tuple[float, float],
+    target_pos: Tuple[float, float],
+    end_pos: Tuple[float, float],
+    ctx: StepContext,
+    clamp_to_pitch: bool = True,
+) -> Dict[str, Any]:
+    """
+    SSOT Run-Up Route within `free_kick_l` / `free_kick_r` (shared by both `free_kick` and `corner_kick`):
+    - Reads `runup_start_frame` (default 5), `runup_end_frame` (default `contact_frame`),
+      `runup_distance_m` (default 1.8 m), `fps`, `frame_start` from `config/actions/shoots/{fk_action}.json`.
+    - Computes `start_pos` backward from `end_pos` opposite to the kick vector `(target_pos - ball_pos)`
+      in world meters via `ctx.pitch.screen_to_logical` / `logical_to_screen`
+      (without pitch clamping for `corner_kick` so run-ups from outside the line work naturally).
+    - Produces exact 3-phase relative route keyframes:
+        1. Frame 1..`runup_start_frame`: stationary at `start_pos` `(0, 0)`
+        2. `runup_start_frame`..`runup_end_frame` (`contact_frame`): linear translation to `end_pos` `(dx, dy)`
+        3. `contact_frame`..action end: locked at `end_pos` `(dx, dy)` (zero follow-through slide)
+    """
+    fps = 30.0
+    frame_start = 1
+    contact_frame = 23
+    runup_start_frame = 5
+    runup_end_frame = 23
+    runup_dist_m = 1.8
+    try:
+        cfg_path = ctx.project_root / "config" / "actions" / "shoots" / f"{fk_action}.json"
+        if cfg_path.exists():
+            data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+            timing = data.get("timing") or {}
+            fps = float(timing.get("fps", 30.0) or 30.0)
+            frame_start = int(timing.get("frame_start", 1) or 1)
+            contact_frame = int(timing.get("contact_frame", 23) or 23)
+            runup_start_frame = int(timing.get("runup_start_frame", 5) or 5)
+            runup_end_frame = int(timing.get("runup_end_frame", contact_frame) or contact_frame)
+            runup_dist_m = float(timing.get("runup_distance_m", 1.8) or 1.8)
+    except Exception:
+        pass
+
+    start_pos = end_pos
+    if runup_dist_m > 0.05 and hasattr(ctx.pitch, "screen_to_logical") and hasattr(ctx.pitch, "logical_to_screen"):
+        try:
+            blx, bly = ctx.pitch.screen_to_logical(float(ball_pos[0]), float(ball_pos[1]))
+            tlx, tly = ctx.pitch.screen_to_logical(float(target_pos[0]), float(target_pos[1]))
+            elx, ely = ctx.pitch.screen_to_logical(float(end_pos[0]), float(end_pos[1]))
+            dlx = float(tlx) - float(blx)
+            dly = float(tly) - float(bly)
+            norm = math.hypot(dlx, dly)
+            if norm < 0.25:
+                gx_ref = -52.5 if ctx.is_front else (52.5 if ctx.is_away_goal else -52.5)
+                dlx = gx_ref - float(blx)
+                dly = 0.0 - float(bly)
+                norm = max(0.25, math.hypot(dlx, dly))
+            ux, uy = dlx / norm, dly / norm
+            slx = float(elx) - ux * runup_dist_m
+            sly = float(ely) - uy * runup_dist_m
+            if clamp_to_pitch:
+                slx = max(-53.5, min(53.5, slx))
+                sly = max(-35.0, min(35.0, sly))
+            sx, sy = ctx.pitch.logical_to_screen(slx, sly)
+            if math.isfinite(sx) and math.isfinite(sy):
+                start_pos = (round(float(sx), 2), round(float(sy), 2))
+        except Exception:
+            start_pos = end_pos
+
+    t_runup_start_rel = round(max(0.0, (runup_start_frame - frame_start) / max(1.0, fps)), 3)
+    t_runup_end_rel = round(max(t_runup_start_rel + 0.033, (runup_end_frame - frame_start) / max(1.0, fps)), 3)
+    dx = round(float(end_pos[0]) - float(start_pos[0]), 2)
+    dy = round(float(end_pos[1]) - float(start_pos[1]), 2)
+
+    def _build_routes(dur: float) -> List[Dict[str, Any]]:
+        d_clamped = round(max(float(dur), t_runup_end_rel), 3)
+        t_rs = min(t_runup_start_rel, d_clamped)
+        t_re = min(t_runup_end_rel, d_clamped)
+        pts = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+        if t_rs > 0.001:
+            pts.append({"t": t_rs, "x": 0.0, "y": 0.0})
+        pts.append({"t": t_re, "x": dx, "y": dy})
+        if d_clamped > t_re + 0.001:
+            pts.append({"t": d_clamped, "x": dx, "y": dy})
+        return pts
+
+    return {
+        "action_id": fk_action,
+        "start_pos": start_pos,
+        "end_pos": (round(float(end_pos[0]), 2), round(float(end_pos[1]), 2)),
+        "dx": dx,
+        "dy": dy,
+        "runup_start_frame": runup_start_frame,
+        "runup_end_frame": runup_end_frame,
+        "runup_distance_m": runup_dist_m,
+        "t_runup_start_rel": t_runup_start_rel,
+        "t_runup_end_rel": t_runup_end_rel,
+        "build_routes": _build_routes,
+    }
+
+
+def enforce_free_kick_915m_clearance(
+    entities: List[Dict[str, Any]],
+    fk_pos: Tuple[float, float],
+    t_kick: float,
+    defending_club: str,
+    pitch: Pitch,
+    min_dist_m: float = 9.15,
+) -> int:
+    """
+    SSOT 9.15m Dead-Ball Exclusion Rule for Free Kicks:
+    Ensures NO non-wall defending outfield player spawns or moves within `min_dist_m` (9.15 m)
+    of `fk_pos` before `t_kick`. Wall entities (`is_wall=True`) remain on their regular 9.15m line.
+    Returns number of entities adjusted.
+    """
+    if not entities or not hasattr(pitch, "screen_to_logical") or not hasattr(pitch, "logical_to_screen"):
+        return 0
+    try:
+        fk_lx, fk_ly = pitch.screen_to_logical(float(fk_pos[0]), float(fk_pos[1]))
+    except Exception:
+        return 0
+    def_c = str(defending_club or "").strip().lower()
+    target_r_m = max(min_dist_m + 0.35, 9.50)
+    adjusted = 0
+
+    for ent in entities:
+        if not isinstance(ent, dict):
+            continue
+        if ent.get("is_wall"):
+            continue
+        eid = str(ent.get("entity_id") or "").lower()
+        if eid == "player_gk" or "wall" in eid or str(ent.get("role") or "").lower() == "gk":
+            continue
+        ent_club = str(ent.get("club_id") or ent.get("club") or "").strip().lower()
+        if def_c and ent_club != def_c:
+            continue
+
+        sp = ent.get("spawn_offset")
+        if not isinstance(sp, dict) or "x" not in sp or "y" not in sp:
+            continue
+        try:
+            elx, ely = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+        except Exception:
+            continue
+
+        dx_m = float(elx) - float(fk_lx)
+        dy_m = float(ely) - float(fk_ly)
+        dist_m = math.hypot(dx_m, dy_m)
+        spawn_moved = False
+        if dist_m < min_dist_m:
+            if dist_m < 0.25:
+                # Push toward nearest goal direction away from kicker
+                ux = -1.0 if fk_lx < 0.0 else 1.0
+                uy = 0.25 if fk_ly >= 0.0 else -0.25
+                n = math.hypot(ux, uy)
+                ux, uy = ux / n, uy / n
+            else:
+                ux, uy = dx_m / dist_m, dy_m / dist_m
+            nlx = max(-50.5, min(50.5, float(fk_lx) + ux * target_r_m))
+            nly = max(-32.5, min(32.5, float(fk_ly) + uy * target_r_m))
+            # If pitch clamp brought it back inside 9.15m, rotate laterally until >= 9.35m
+            if math.hypot(nlx - fk_lx, nly - fk_ly) < min_dist_m + 0.15:
+                lat_sign = -1.0 if fk_ly >= 0.0 else 1.0
+                nly = max(-32.5, min(32.5, float(fk_ly) + lat_sign * target_r_m))
+                if math.hypot(nlx - fk_lx, nly - fk_ly) < min_dist_m + 0.15:
+                    x_sign = -1.0 if fk_lx >= 0.0 else 1.0
+                    nlx = max(-50.5, min(50.5, float(fk_lx) + x_sign * target_r_m))
+            nsx, nsy = pitch.logical_to_screen(nlx, nly)
+            ent["spawn_offset"] = {"x": round(float(nsx), 2), "y": round(float(nsy), 2)}
+            elx, ely = nlx, nly
+            sp = ent["spawn_offset"]
+            spawn_moved = True
+            adjusted += 1
+
+        # Also prevent any pre-kick movement into the 9.15m circle before t_kick
+        t_acc = 0.0
+        cur_sx = float(sp["x"])
+        cur_sy = float(sp["y"])
+        for act in ent.get("actions") or []:
+            dur = float(act.get("duration_sec", 0.0) or 0.0)
+            routes = act.get("routes")
+            if isinstance(routes, list) and routes:
+                if t_acc < t_kick - 0.02:
+                    pre_kick_breach = False
+                    for r in routes:
+                        rt = t_acc + float(r.get("t", 0.0) or 0.0)
+                        if rt <= t_kick + 0.01:
+                            rx = cur_sx + float(r.get("x", 0.0) or 0.0)
+                            ry = cur_sy + float(r.get("y", 0.0) or 0.0)
+                            try:
+                                rlx, rly = pitch.screen_to_logical(rx, ry)
+                                if math.hypot(rlx - fk_lx, rly - fk_ly) < min_dist_m:
+                                    pre_kick_breach = True
+                                    break
+                            except Exception:
+                                pass
+                    if pre_kick_breach:
+                        if t_acc + dur <= t_kick + 0.05:
+                            act["action_id"] = "idle"
+                            act["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": 0.0, "y": 0.0}]
+                        else:
+                            for r in routes:
+                                rt = t_acc + float(r.get("t", 0.0) or 0.0)
+                                if rt <= t_kick + 0.01:
+                                    r["x"] = 0.0
+                                    r["y"] = 0.0
+                        if not spawn_moved:
+                            adjusted += 1
+                last_r = routes[-1]
+                cur_sx += float(last_r.get("x", 0.0) or 0.0)
+                cur_sy += float(last_r.get("y", 0.0) or 0.0)
+            t_acc += dur
+
+    return adjusted
+
+
+def _build_free_kick_attack_support_entities(
+    pitch: Pitch,
+    fk_pos: Tuple[float, float],
+    t_kick: float,
+    t_goal: Optional[float],
+    is_goal: bool,
+    total_duration: float,
+    attacking_club: str,
+    attacking_kit: str,
+    used_player_ids: set,
+    candidate_pool: List[str],
+    existing_entities: List[Dict[str, Any]],
+    goal_x: float,
+    view_id: str,
+    use_eight_way: bool = True,
+    count: int = 3,
+) -> List[Dict[str, Any]]:
+    """
+    Auto-spawns 3-4 attacking support bots for `free_kick` plays (especially 1-track `direct_shot`)
+    without player-ID collisions or overlap with wall/defenders:
+      - 2-3 players on penalty box edge / flanks of the wall (rebound lurkers)
+      - 1 deeper safety/cover player behind the free-kick line
+    Before `t_kick`: calm `idle` facing the ball. From `t_kick`: gentle step-in toward box;
+    celebration (`raise_arms`) on goal.
+    """
+    if count <= 0 or not candidate_pool or not hasattr(pitch, "screen_to_logical"):
+        return []
+    try:
+        fk_lx, fk_ly = pitch.screen_to_logical(float(fk_pos[0]), float(fk_pos[1]))
+    except Exception:
+        return []
+
+    goal_dir = 1.0 if float(goal_x) > 0.0 else -1.0  # direction from pitch center toward target goal
+    fk_gd = abs(float(goal_x) - float(fk_lx))
+
+    # Existing world positions to avoid overlap (minimum 2.8m spacing)
+    occ_pts: List[Tuple[float, float]] = []
+    for e in existing_entities or []:
+        sp = e.get("spawn_offset")
+        if isinstance(sp, dict) and "x" in sp and "y" in sp:
+            try:
+                elx, ely = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+                occ_pts.append((float(elx), float(ely)))
+            except Exception:
+                pass
+
+    # Candidate tactical slots in (goal_dist_m, lateral_m, role_tag)
+    box_gd = max(14.5, min(18.5, fk_gd - 3.5))
+    flank_gd = max(15.5, min(20.0, fk_gd - 2.0))
+    cover_gd = min(42.0, max(30.0, fk_gd + 10.0))
+    lat_sign = -1.0 if fk_ly >= 0.0 else 1.0
+    slot_specs = [
+        (box_gd, lat_sign * 7.5, "lurker_near"),
+        (flank_gd, -lat_sign * 9.5, "lurker_far"),
+        (max(13.5, box_gd - 1.5), lat_sign * 13.5, "lurker_wing"),
+        (cover_gd, -lat_sign * 5.5, "cover_deep"),
+    ]
+    # Keep 3-4 bots: always include at least 2 box lurkers + 1 deeper cover player
+    n_target = max(3, min(4, int(count)))
+    chosen_slots = slot_specs[: max(2, n_target - 1)] + [slot_specs[-1]]
+
+    available = [
+        p for p in candidate_pool
+        if isinstance(p, str) and p.strip() and p.strip().lower() not in used_player_ids
+    ]
+    if not available:
+        return []
+
+    bots: List[Dict[str, Any]] = []
+    dur_total = max(3.5, float(total_duration))
+    for i, (slot_gd, slot_lat, role_tag) in enumerate(chosen_slots):
+        if i >= len(available):
+            break
+        pid = available[i]
+        used_player_ids.add(pid.strip().lower())
+
+        lx = float(goal_x) - goal_dir * float(slot_gd)
+        ly = max(-26.0, min(26.0, float(slot_lat)))
+        # Ensure clean separation from wall, defenders, and taker
+        for _ in range(8):
+            too_close = any(math.hypot(lx - ox, ly - oy) < 2.8 for ox, oy in occ_pts)
+            if not too_close:
+                break
+            ly = max(-28.0, min(28.0, ly + (2.6 if ly >= 0.0 else -2.6)))
+            lx = max(-48.0, min(48.0, lx - goal_dir * 1.2))
+        occ_pts.append((lx, ly))
+
+        sx, sy = pitch.logical_to_screen(lx, ly)
+        # Target after t_kick: subtle step toward penalty box (deeper cover stays calmer)
+        step_m = 1.2 if role_tag == "cover_deep" else 2.8
+        tx_l = max(-49.0, min(49.0, lx + goal_dir * step_m))
+        ty_l = ly * 0.85
+        tsx, tsy = pitch.logical_to_screen(tx_l, ty_l)
+        dx_s = round(float(tsx) - float(sx), 2)
+        dy_s = round(float(tsy) - float(sy), 2)
+
+        idle_view = resolve_actor_view_from_vectors(
+            (sx, sy), fk_pos, camera_view=view_id, fallback_view="CAM_back", use_eight_way=use_eight_way
+        )
+        run_view = resolve_actor_view_from_vectors(
+            (sx, sy), (tsx, tsy), camera_view=view_id, fallback_view=idle_view, use_eight_way=use_eight_way
+        )
+
+        # Deterministic slight reaction stagger after t_kick (0.06s - 0.18s)
+        t_react = round(min(dur_total - 0.5, float(t_kick) + 0.06 + 0.04 * i), 3)
+        actions: List[Dict[str, Any]] = []
+        if t_react > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": t_react,
+                "view": idle_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_react, "x": 0.0, "y": 0.0}],
+            })
+
+        move_dur = round(min(0.85, max(0.35, (float(t_goal) - t_react) if (t_goal and t_goal > t_react + 0.35) else 0.75)), 3)
+        actions.append({
+            "action_id": "jog",
+            "duration_sec": move_dur,
+            "view": run_view,
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": move_dur, "x": dx_s, "y": dy_s}],
+        })
+        t_after = round(t_react + move_dur, 3)
+        rem_dur = round(max(0.25, dur_total - t_after), 3)
+        post_act = "raise_arms" if is_goal else "idle"
+        actions.append({
+            "action_id": post_act,
+            "duration_sec": rem_dur,
+            "view": run_view if is_goal else idle_view,
+            "loop_allowed": not is_goal,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_dur, "x": 0.0, "y": 0.0}],
+        })
+
+        bots.append({
+            "entity_id": f"player_fk_support_{i + 1}",
+            "entity_type": "player",
+            "role": "attack_support",
+            "is_attack_support": True,
+            "player_id": pid,
+            "club_id": attacking_club,
+            "kit_id": attacking_kit,
+            "club": attacking_club,
+            "kit": attacking_kit,
+            "view": idle_view,
+            "spawn_offset": {"x": round(float(sx), 2), "y": round(float(sy), 2)},
+            "actions": actions,
+        })
+
+    return bots
+
+
 def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Dead-Ball -> Open-Play Handoff: hard-snaps stationary ball to the true corner flag,
     spawns taker directly at contact_anchor-aligned `kicker_root_pos` into `free_kick_r`/`free_kick_l`
@@ -1667,12 +2034,21 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
         round(float(corner_pos[1]) - float(anc_y), 2),
     )
 
-    # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
+    # SSOT Run-Up Route (Frame 1..5 at start_pos -> Frame 5..contact_frame to kicker_root_pos -> stationary)
+    runup_plan = _build_deadball_free_kick_runup_plan(
+        fk_action=fk_action,
+        ball_pos=corner_pos,
+        target_pos=target_pos,
+        end_pos=kicker_root_pos,
+        ctx=ctx,
+        clamp_to_pitch=False,
+    )
     if not state.entity_actions.get(taker):
-        state.entity_spawns[taker] = kicker_root_pos
-        state.entity_positions[taker] = kicker_root_pos
+        state.entity_spawns[taker] = runup_plan["start_pos"]
+        state.entity_positions[taker] = runup_plan["start_pos"]
     else:
-        state.entity_positions[taker] = kicker_root_pos
+        state.entity_positions[taker] = runup_plan["start_pos"]
+    state.pending_deadball_runup = runup_plan
 
     state.current_time = t0
     state.ball_pos = corner_pos
@@ -1683,6 +2059,7 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
         "step_type": "flank",
         "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
         "action_override": fk_action,
+        "view_override": kick_view,
         "turn_transition": False,
         "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
         "flank_type": step.flank_type or "high_cross",
@@ -1822,12 +2199,21 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
             round(float(fk_pos[1]) - float(anc_y), 2),
         )
 
-        # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
+        # SSOT Run-Up Route (Frame 1..5 at start_pos -> Frame 5..contact_frame to kicker_root_pos -> stationary)
+        runup_plan = _build_deadball_free_kick_runup_plan(
+            fk_action=fk_action,
+            ball_pos=fk_pos,
+            target_pos=target_pos,
+            end_pos=kicker_root_pos,
+            ctx=ctx,
+            clamp_to_pitch=True,
+        )
         if not state.entity_actions.get(taker):
-            state.entity_spawns[taker] = kicker_root_pos
-            state.entity_positions[taker] = kicker_root_pos
+            state.entity_spawns[taker] = runup_plan["start_pos"]
+            state.entity_positions[taker] = runup_plan["start_pos"]
         else:
-            state.entity_positions[taker] = kicker_root_pos
+            state.entity_positions[taker] = runup_plan["start_pos"]
+        state.pending_deadball_runup = runup_plan
 
         state.current_time = t0
         state.ball_pos = fk_pos
@@ -1849,6 +2235,16 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         flight_res = max(0.25, round(t_goal_res - t_kick_res, 3))
         ball_tgt_xy = (float(res.get("ball_tx", goal_mid_x)), float(res.get("ball_ty", goal_mid_y)))
         _maybe_attach_wall(fk_pos, ball_tgt_xy, t_kick_res, flight_res, "direct_shot", t_goal_res + 4.5)
+        state.free_kick_deadball_info = {
+            "fk_pos": fk_pos,
+            "t_kick": round(t_kick_res, 3),
+            "t_goal": round(t_goal_res, 3) if res.get("is_goal") else None,
+            "delivery_type": "direct_shot",
+            "taker": taker,
+            "target_pos": ball_tgt_xy,
+            "outcome": step.outcome or "goal",
+            "is_goal": bool(res.get("is_goal", False)),
+        }
         return res
 
     # Cross / Pass free-kick path
@@ -1882,12 +2278,21 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         round(float(fk_pos[1]) - float(anc_y), 2),
     )
 
-    # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
+    # SSOT Run-Up Route (Frame 1..5 at start_pos -> Frame 5..contact_frame to kicker_root_pos -> stationary)
+    runup_plan = _build_deadball_free_kick_runup_plan(
+        fk_action=fk_action,
+        ball_pos=fk_pos,
+        target_pos=target_pos,
+        end_pos=kicker_root_pos,
+        ctx=ctx,
+        clamp_to_pitch=True,
+    )
     if not state.entity_actions.get(taker):
-        state.entity_spawns[taker] = kicker_root_pos
-        state.entity_positions[taker] = kicker_root_pos
+        state.entity_spawns[taker] = runup_plan["start_pos"]
+        state.entity_positions[taker] = runup_plan["start_pos"]
     else:
-        state.entity_positions[taker] = kicker_root_pos
+        state.entity_positions[taker] = runup_plan["start_pos"]
+    state.pending_deadball_runup = runup_plan
 
     state.current_time = t0
     state.ball_pos = fk_pos
@@ -1898,6 +2303,7 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         "step_type": "flank",
         "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
         "action_override": fk_action,
+        "view_override": kick_view,
         "turn_transition": False,
         "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
         "flank_type": step.flank_type or "high_cross",
@@ -1907,7 +2313,18 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
     resolve_pass_step(delivery_step, state, ctx, next_step=next_step)
     from pipeline.playbook_helpers import get_action_timing
     c_sec_fk, _ = get_action_timing(fk_action, 0.733, 1.533)
-    _maybe_attach_wall(fk_pos, target_pos, round(t0 + c_sec_fk, 3), eff_flight_dur, "cross", state.current_time + 4.0)
+    t_kick_cross = round(t0 + c_sec_fk, 3)
+    _maybe_attach_wall(fk_pos, target_pos, t_kick_cross, eff_flight_dur, "cross", state.current_time + 4.0)
+    state.free_kick_deadball_info = {
+        "fk_pos": fk_pos,
+        "t_kick": t_kick_cross,
+        "t_goal": None,
+        "delivery_type": "cross",
+        "taker": taker,
+        "target_pos": target_pos,
+        "outcome": step.outcome or "goal",
+        "is_goal": False,
+    }
     return None
 
 
@@ -2365,15 +2782,20 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         pass_dur = round(contact_sec + follow_through, 3)
     else:
         pass_dur = round(contact_sec + (0.50 if is_flank_step else 0.35), 3)
+    _db_runup = None
+    if str(actual_pass_action or "").lower() in ("free_kick_r", "free_kick_l") and state.pending_deadball_runup:
+        _db_runup = state.pending_deadball_runup
+        state.pending_deadball_runup = None
     state.schedule_actor_action(
         actor=passer,
         action_id=actual_pass_action,
         t_start=t_pass_start,
         dur=pass_dur,
-        start_pos=pass_start_pos,
-        target_pos=pass_start_pos,
+        start_pos=_db_runup["start_pos"] if _db_runup else pass_start_pos,
+        target_pos=_db_runup["end_pos"] if _db_runup else pass_start_pos,
         view=passer_view,
         loop=False,
+        routes=_db_runup["build_routes"](pass_dur) if _db_runup else None,
     )
 
     # Ball Phase 1: Bis zum Treffpunkt ruhig halten.
@@ -3253,15 +3675,20 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
     # Schütze führt Schuss-Animation aus (Dauer aus Config, damit Landung vollständig ausgespielt wird)
     shot_act_dur = get_action_duration(f_action, round(contact_sec + 0.77, 3))
+    _fk_runup = None
+    if str(f_action or "").lower() in ("free_kick_r", "free_kick_l") and state.pending_deadball_runup:
+        _fk_runup = state.pending_deadball_runup
+        state.pending_deadball_runup = None
     state.schedule_actor_action(
         actor=shooter,
         action_id=f_action,
         t_start=t_start,
         dur=shot_act_dur,
-        start_pos=shot_pos,
-        target_pos=shot_pos,
+        start_pos=_fk_runup["start_pos"] if _fk_runup else shot_pos,
+        target_pos=_fk_runup["end_pos"] if _fk_runup else shot_pos,
         view=shooter_view,
-        loop=False
+        loop=False,
+        routes=_fk_runup["build_routes"](shot_act_dur) if _fk_runup else None,
     )
 
     pre_scissor_view = None
@@ -3578,13 +4005,18 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
     if is_dead_ball_fk:
         # Direct free kick: elevate arc cleanly over jumping wall + apply curve_px/effet
-        eff_zenith_m = max(eff_zenith_m, 2.35)
+        has_fk_wall = (getattr(step, "wall_count", None) != 0)
+        if has_fk_wall:
+            eff_zenith_m = max(eff_zenith_m, 3.05 if bool(getattr(step, "wall_jump", True)) else 2.85)
+        else:
+            eff_zenith_m = max(eff_zenith_m, 2.35)
         raw_curve_px = getattr(step, "curve_px", None)
         if raw_curve_px is not None:
             fk_lat_curve = round(float(raw_curve_px) * 0.04, 2)
         else:
             fk_lat_curve = 1.6 if str(f_action).lower() == "free_kick_r" else -1.6
     else:
+        has_fk_wall = False
         fk_lat_curve = None
 
     shot_context = {
@@ -3613,7 +4045,8 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "gk_behavior": getattr(step, "gk_behavior", None) or getattr(ctx.playbook, "gk_behavior", None) or ("catch" if step.outcome == "gk_catch" else "stay_on_line"),
         "block_direction": step.block_direction or "ins_feld",
         "zenith_meters": eff_zenith_m,
-        "apex_p": float(_traj_cfg.get("apex_p", 0.5)),
+        "apex_p": 0.42 if (is_dead_ball_fk and has_fk_wall) else float(_traj_cfg.get("apex_p", 0.5)),
+        "is_free_kick_over_wall": bool(is_dead_ball_fk and has_fk_wall),
         "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
         "target": target_str,
         **({"lateral_offset_logical": fk_lat_curve} if fk_lat_curve is not None else {}),
@@ -5990,6 +6423,12 @@ def execute_play_sequence(
                 finish_lbl = "ABGEFÄLSCHT"
             elif is_rebound_seq:
                 finish_lbl = "ABSTAUBER"
+            elif (
+                "free_kick" in f_action
+                or str(getattr(step, "step_type", "")).lower() == "free_kick"
+                or str(getattr(playbook, "finish_type", "")).lower() == "free_kick"
+            ):
+                finish_lbl = "FREISTOSS"
             elif "header" in f_action:
                 finish_lbl = "KOPFBALL"
             elif "scissor" in f_action:
@@ -6359,7 +6798,9 @@ def execute_play_sequence(
         )
         _eff_def_model = "corner_box_defense" if (_starts_with_corner and str(_def_model).strip().lower() != "none") else str(_def_model)
         _t_kick_def = 0.0
-        if _starts_with_corner:
+        if state.free_kick_deadball_info is not None:
+            _t_kick_def = float(state.free_kick_deadball_info.get("t_kick", 0.733))
+        elif _starts_with_corner:
             _t_kick_def = 0.95
             for _pr in tl.get("props", []):
                 if _pr.get("prop_entity_id") == "ball":
@@ -6458,6 +6899,102 @@ def execute_play_sequence(
                 corner_side=getattr(steps[0], "corner_side", None),
             )
             tl["entities"].extend(_atk_support_entities)
+
+    # ── SSOT Free-Kick 9.15m Gegner-Schutz & Attacking-Support-Bots ──────────
+    if state.free_kick_deadball_info is not None:
+        from pipeline.core.common import load_json
+        _fk_info = state.free_kick_deadball_info
+        _fk_pos = _fk_info["fk_pos"]
+        _fk_t_kick = float(_fk_info.get("t_kick", 0.733))
+        _fk_t_goal = _fk_info.get("t_goal")
+        if _fk_t_goal is None and isinstance(finish_result, dict) and finish_result.get("is_goal"):
+            _fk_t_goal = float(finish_result.get("t_goal", 0.0) or 0.0)
+        _fk_is_goal = bool(_fk_info.get("is_goal") or (isinstance(finish_result, dict) and finish_result.get("is_goal")))
+
+        _fk_home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+        _fk_away_c = str(getattr(playbook, "away_team", "") or "").strip().lower()
+        _fk_atk_c = str(getattr(playbook, "attacking_team", "") or _fk_home_c or "").strip().lower()
+        _fk_def_c = str(getattr(playbook, "defending_team", "") or "").strip().lower()
+        if not _fk_def_c or (_fk_atk_c and _fk_def_c == _fk_atk_c):
+            _fk_def_c = _fk_away_c if (_fk_atk_c == _fk_home_c and _fk_away_c) else (_fk_home_c or _fk_away_c)
+
+        # Store metadata so post-ambient passes (open_play_resolver) enforce the same 9.15m rule
+        tl.setdefault("metadata", {})["free_kick_deadball"] = {
+            "fk_pos": [float(_fk_pos[0]), float(_fk_pos[1])],
+            "t_kick": round(_fk_t_kick, 3),
+            "defending_club": _fk_def_c,
+            "attacking_club": _fk_atk_c,
+        }
+
+        # 1. Hard 9.15m clearance for all non-wall defending outfield players before t_kick
+        enforce_free_kick_915m_clearance(
+            tl.get("entities", []),
+            fk_pos=_fk_pos,
+            t_kick=_fk_t_kick,
+            defending_club=_fk_def_c,
+            pitch=pitch,
+        )
+
+        # 2. Auto-spawn 3-4 attacking support bots if fewer than 4 attacking outfield entities exist
+        _existing_atk_outfield = [
+            e for e in tl.get("entities", [])
+            if str(e.get("club_id") or e.get("club") or "").strip().lower() == _fk_atk_c
+            and str(e.get("entity_id") or "") != "player_gk"
+            and str(e.get("role") or "").lower() != "gk"
+            and not e.get("is_wall")
+        ]
+        if _fk_atk_c and len(_existing_atk_outfield) < 4:
+            _need_bots = max(3, 4 - len(_existing_atk_outfield))
+            _fk_atk_kit = (
+                str(getattr(playbook, "home_kit", "home") or "home")
+                if (_fk_home_c and _fk_atk_c == _fk_home_c)
+                else str(getattr(playbook, "away_kit", "away") or "away")
+            )
+            if not (project_root / "assets" / "actions_stylized" / _fk_atk_c / _fk_atk_kit).exists():
+                if (project_root / "assets" / "actions_stylized" / _fk_atk_c / "home").exists():
+                    _fk_atk_kit = "home"
+            _fk_atk_pool: List[str] = []
+            _fk_atk_gks: set[str] = set()
+            _fk_cfg_path = project_root / "config" / "clubs" / f"{_fk_atk_c}.json"
+            if _fk_cfg_path.exists():
+                try:
+                    _fc = load_json(_fk_cfg_path)
+                    _sq = _fc.get("squad") or {}
+                    for _g in (_sq.get("gk") or _sq.get("goalkeeper") or []):
+                        if isinstance(_g, str):
+                            _fk_atk_gks.add(_g.strip().lower())
+                    for _grp in ("attack", "midfield", "defense"):
+                        for _p in (_sq.get(_grp) or []):
+                            if isinstance(_p, str) and _p.strip().lower() not in _fk_atk_gks and _p not in _fk_atk_pool:
+                                _fk_atk_pool.append(_p)
+                    for _p in (_fc.get("core_15") or []):
+                        if isinstance(_p, str) and _p.strip().lower() not in _fk_atk_gks and _p not in _fk_atk_pool:
+                            _fk_atk_pool.append(_p)
+                except Exception:
+                    pass
+            _fk_used_pids = {
+                str(e.get("player_id") or "").strip().lower()
+                for e in tl.get("entities", [])
+                if e.get("player_id")
+            } | _fk_atk_gks
+            _fk_atk_bots = _build_free_kick_attack_support_entities(
+                pitch=pitch,
+                fk_pos=_fk_pos,
+                t_kick=_fk_t_kick,
+                t_goal=_fk_t_goal,
+                is_goal=_fk_is_goal,
+                total_duration=total_duration,
+                attacking_club=_fk_atk_c,
+                attacking_kit=_fk_atk_kit,
+                used_player_ids=_fk_used_pids,
+                candidate_pool=_fk_atk_pool,
+                existing_entities=tl.get("entities", []),
+                goal_x=(-52.5 if ctx.is_front else (52.5 if is_away_goal else -52.5)),
+                view_id=view_id_str,
+                use_eight_way=is_eight_way_active(ctx),
+                count=_need_bots,
+            )
+            tl["entities"].extend(_fk_atk_bots)
 
     # Kamera-Regie (Dynamisches 9:16 Framing)
     is_side_view = ("side" in str(view_id_str).lower())

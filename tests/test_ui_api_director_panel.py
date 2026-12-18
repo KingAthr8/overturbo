@@ -1243,6 +1243,7 @@ def test_ui_modular_free_kick_payload_roundtrip_and_legacy_bridge():
     assert "onclick=\"openFreekickInModularSequencer()\"" in html
     assert "else if (act.action_type === 'free_kick')" in html
     assert "btnOpenFreekickModular" in html
+    assert "🎯 Direkter Freistoß" in html
 
     def _extract_js_fn(src: str, fn_name: str) -> str:
         sig = f"function {fn_name}("
@@ -1566,6 +1567,7 @@ assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionFie
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_jump'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'curve_px'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'finish_target'"));
+assert(!elements.op_sequencer_steps_list.innerHTML.includes('🎯 Zielpunkt:'), 'direct_shot must hide field Zielpunkt button');
 const bridgeDirectPayload = buildPayload();
 
 // 3B. Legacy-Brücke: openFreekickInModularSequencer() im Modus cross
@@ -1588,6 +1590,7 @@ assert.deepStrictEqual(playerTracks.p1.actions[0].target_pos, {{ x: 1210, y: 785
 assert.strictEqual(playerTracks.p2.player_id, 'koenigsdoerffer');
 assert.strictEqual(playerTracks.p2.actions[0].action_type, 'finish');
 assert(elements.op_sequencer_steps_list.innerHTML.includes('Freistoß-Zielpunkt: (1210, 785)'));
+assert(elements.op_sequencer_steps_list.innerHTML.includes('🎯 Zielpunkt: (1210, 785)'));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'target_actor'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_count'"));
 const bridgeCrossPayload = buildPayload();

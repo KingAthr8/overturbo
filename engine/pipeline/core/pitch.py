@@ -633,7 +633,7 @@ def normalize_playbook_positions_for_view(
         # Falls front_view-lokale negative lx-Koordinaten direkt als side_view(away) gerendert werden:
         if is_away_side and not had_explicit_goal_rel:
             fin_st = next(
-                (s for s in steps if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish")),
+                (s for s in steps if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish", "free_kick")),
                 None,
             )
             fin_sp = fin_st.get("start_pos") if isinstance(fin_st, dict) else None
@@ -1042,7 +1042,7 @@ def transform_playbook_between_views(
         _flip_wrong_half_away = False
         if to_v == "side_view" and to_gs == "away":
             _fin_step = next(
-                (s for s in pb["steps"] if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish")),
+                (s for s in pb["steps"] if isinstance(s, dict) and s.get("step_type") in ("finish", "lob_finish", "free_kick")),
                 None,
             )
             if _fin_step and isinstance(_fin_step.get("start_pos"), (list, tuple)) and len(_fin_step["start_pos"]) >= 2:

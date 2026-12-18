@@ -268,13 +268,18 @@ def resolve_shot_physics(
         return float(keys[-1].get(field, default))
 
     # Geschlossene C1-Apex-Begrenzung vorab über die gesamte Kurve (kein p>=0.45-Sprung/Flatterball!)
+    # Ausnahme: Direkter Freistoß über die Mauer darf im Mittelfeld/über der Mauer (p < 0.85)
+    # höher als die Latte (2.44m) fliegen und erst vor der Torlinie (p >= 0.85) unter die Latte abtauchen!
     eff_zenith_m = zenith_meters
+    is_fk_over_wall = bool(shot_context.get("is_free_kick_over_wall", False))
     if is_goal_val and _use_3d_world_flight:
         _g2_meta = getattr(pitch, "goal_2", None) or {}
         _cb_z_m = float(_g2_meta.get("z_max", 2.63))
         _safe_max_z = max(_end_z_m, _cb_z_m - 0.22)
         for _pi in range(21):
             _pp = _pi / 20.0
+            if is_fk_over_wall and _pp < 0.85:
+                continue
             _qq = _pp / (_pp + apex_a * (1.0 - _pp)) if (_pp + apex_a * (1.0 - _pp)) > 0 else 0.0
             _cs = 4.0 * _qq * (1.0 - _qq)
             _z_lin = _start_z_m + (_end_z_m - _start_z_m) * _pp
@@ -329,7 +334,9 @@ def resolve_shot_physics(
                     or str(getattr(playbook, "finish_type", "")).lower() in ("chip", "lob", "panenka")
                     or str(shot_context.get("finish_type", "")).lower() in ("chip", "lob", "panenka")
                 )
-                if is_chip:
+                if is_fk_over_wall:
+                    arc_height_z = min(110.0, max(65.0, float(shot_context.get("zenith_meters", 2.85)) * 28.0)) * curve_shape
+                elif is_chip:
                     arc_height_z = 90.0 * curve_shape
                 else:
                     arc_height_z = min(20.0, max(4.0, float(shot_context.get("zenith_meters", 2.0)) * 8.5)) * curve_shape

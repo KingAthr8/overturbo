@@ -7781,6 +7781,9 @@ function drawMarker(rawX, rawY) {
         }
 
         function openFreekickInModularSequencer() {
+            const prevViewInfo = (typeof getSelectedViewAndSide === 'function')
+                ? getSelectedViewAndSide()
+                : { view_id: 'front_view', goal_side: 'away' };
             const rawDelivery = document.getElementById('f_delivery_type')?.value || 'direct_shot';
             const deliveryType = (rawDelivery === 'cross') ? 'cross' : 'direct_shot';
             const footVal = document.getElementById('f_shooter_foot')?.value || 'auto';
@@ -7793,7 +7796,7 @@ function drawMarker(rawX, rawY) {
             const outcomeVal = document.getElementById('f_outcome')?.value || 'goal';
             const spotPos = {
                 x: (typeof currentClickX === 'number' && Number.isFinite(currentClickX)) ? Math.round(currentClickX) : 1060,
-                y: (typeof currentClickY === 'number' && Number.isFinite(currentClickY)) ? Math.round(currentClickY) : 1010,
+                y: (typeof currentClickY === 'number' && Number.isFinite(currentClickY)) ? Math.round(currentClickY) : 880,
             };
             const crossTarget = (typeof freekickCrossAnchors !== 'undefined' && freekickCrossAnchors && freekickCrossAnchors.target)
                 ? { x: Math.round(freekickCrossAnchors.target.x), y: Math.round(freekickCrossAnchors.target.y) }
@@ -7892,9 +7895,24 @@ function drawMarker(rawX, rawY) {
 
             if (typeof switchOpenPlayMode === 'function') switchOpenPlayMode('sequencer', { suppressDefaultTemplate: true });
             if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
-            if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
-            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
-            if (typeof updateJsonPreview === 'function') updateJsonPreview();
+
+            // Wenn sich durch den Wechsel freekick -> open_play die aktive Canvas-View ändert
+            // (z. B. front_to_closeup_to_goal_replay: front_view -> side_view), Canvas & Koordinaten
+            // sofort sauber von prevViewInfo in die neue View reprojizieren statt raw front_view-Pixel
+            // als side_view-Koordinaten abzuspeichern!
+            const nextViewInfo = (typeof getSelectedViewAndSide === 'function')
+                ? getSelectedViewAndSide()
+                : prevViewInfo;
+            const viewChanged = (nextViewInfo.view_id !== prevViewInfo.view_id || nextViewInfo.goal_side !== prevViewInfo.goal_side);
+            if (viewChanged && typeof onViewChange === 'function') {
+                if (typeof lastActiveViewId !== 'undefined') lastActiveViewId = prevViewInfo.view_id;
+                if (typeof lastActiveGoalSide !== 'undefined') lastActiveGoalSide = prevViewInfo.goal_side;
+                onViewChange();
+            } else {
+                if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+                if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+                if (typeof updateJsonPreview === 'function') updateJsonPreview();
+            }
             const statusEl = document.getElementById('timelineReaderStatus');
             if (statusEl) statusEl.textContent = '🎯 Freistoß (' + (deliveryType === 'cross' ? 'Flanke' : 'Direkt') + ') im Modularen Sequencer geladen — Spot & Marker direkt im Canvas verschieben!';
         }
@@ -10159,7 +10177,8 @@ function drawMarker(rawX, rawY) {
                     `;
                 }
 
-                const targetBtnHtml = (act.action_type !== 'finish' && act.action_type !== 'turn' && act.action_type !== 'pass') ? `
+                const isDirectFkCard = (act.action_type === 'free_kick' && String(act.delivery_type || 'direct_shot').toLowerCase() === 'direct_shot');
+                const targetBtnHtml = (act.action_type !== 'finish' && act.action_type !== 'turn' && act.action_type !== 'pass' && !isDirectFkCard) ? `
                     <button type="button" class="btn btn-secondary" onclick="startSettingTrackAnchor('${activePlayerTrackId}', ${idx}, 'target')"
                         style="flex:1; padding:7px 11px; font-size:11px; font-weight:700; cursor:pointer; background:var(--bg-dark); border:1px solid ${isTargetActive ? '#ffcc00' : 'rgba(255,255,255,0.18)'}; color:${isTargetActive ? '#ffcc00' : 'var(--text-main)'}; border-radius:6px; transition:all 0.15s;">
                         🎯 Zielpunkt: ${targetCoordText}
@@ -10362,7 +10381,8 @@ function drawMarker(rawX, rawY) {
                 (track.actions || []).forEach((act, actIdx) => {
                     const isTargetAnchor = activeSequencerAnchor && activeSequencerAnchor.trackId === tId && activeSequencerAnchor.actionIndex === actIdx && activeSequencerAnchor.pointType === 'target';
 
-                    if (act.action_type === 'finish' && curPos) {
+                    const isDirectFk = (act.action_type === 'free_kick' && String(act.delivery_type || 'direct_shot').toLowerCase() === 'direct_shot');
+                    if ((act.action_type === 'finish' || isDirectFk) && curPos) {
                         const targetKey = act.finish_target || 'goal_left_corner';
                         const targetCoord = (typeof GOAL_ANCHORS !== 'undefined' && GOAL_ANCHORS[targetKey]) ? GOAL_ANCHORS[targetKey] : { x: 1279, y: 572 };
                         const sPos = imgToCanvas(curPos.x, curPos.y, mapping);
@@ -10371,22 +10391,32 @@ function drawMarker(rawX, rawY) {
                         ctx.save();
                         ctx.globalAlpha = alpha;
                         ctx.beginPath();
-                        ctx.strokeStyle = color;
-                        ctx.lineWidth = lineWidth + 0.5;
+                        ctx.strokeStyle = isDirectFk ? '#00e5ff' : color;
+                        ctx.lineWidth = lineWidth + (isDirectFk ? 1.2 : 0.5);
+                        if (isDirectFk) ctx.setLineDash([10, 4, 3, 4]);
                         if (isTrackActive) {
-                            ctx.shadowColor = color;
+                            ctx.shadowColor = isDirectFk ? '#00e5ff' : color;
                             ctx.shadowBlur = 8;
                         }
                         ctx.moveTo(sPos.x, sPos.y);
                         ctx.lineTo(gPos.x, gPos.y);
                         ctx.stroke();
 
-                        drawArrowHead(ctx, sPos.x, sPos.y, gPos.x, gPos.y, color, 14);
+                        drawArrowHead(ctx, sPos.x, sPos.y, gPos.x, gPos.y, isDirectFk ? '#00e5ff' : color, 14);
+
+                        if (isDirectFk) {
+                            const midX = (sPos.x + gPos.x) / 2;
+                            const midY = (sPos.y + gPos.y) / 2;
+                            ctx.font = 'bold 10px sans-serif';
+                            ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+                            ctx.textAlign = 'center';
+                            ctx.fillText('🎯 Direkter Freistoß', midX, midY - 6);
+                        }
 
                         // Goal target badge
                         ctx.beginPath();
                         ctx.arc(gPos.x, gPos.y, 7, 0, 2 * Math.PI);
-                        ctx.fillStyle = act.outcome === 'goal' ? '#00e676' : (act.outcome === 'gk_catch' ? '#29b6f6' : '#ff9800');
+                        ctx.fillStyle = act.outcome === 'goal' ? '#00e676' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '#29b6f6' : '#ff9800');
                         ctx.fill();
                         ctx.lineWidth = 2;
                         ctx.strokeStyle = '#fff';
@@ -10395,7 +10425,7 @@ function drawMarker(rawX, rawY) {
                         ctx.font = 'bold 11px sans-serif';
                         ctx.fillStyle = '#fff';
                         ctx.textAlign = 'center';
-                        const outText = act.outcome === 'goal' ? '🎯 TOR' : (act.outcome === 'gk_catch' ? '🧤 CATCH' : '🧱 BLOCK');
+                        const outText = act.outcome === 'goal' ? '🎯 TOR' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '🧤 PARADE' : (act.outcome === 'miss' ? '❌ VORBEI' : '🧱 BLOCK'));
                         ctx.fillText(outText, gPos.x, gPos.y - 11);
                         ctx.restore();
 
