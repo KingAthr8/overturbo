@@ -199,6 +199,207 @@ def _resolve_view_toward(
     )
 
 
+FACE_BALL_HYSTERESIS_DEG: float = 12.0
+FACE_BALL_MIN_HOLD_SEC: float = 0.35
+
+OCTANT_CENTER_ANGLES_DEG: Dict[str, float] = {
+    "CAM_back": 0.0,
+    "CAM_back_right": 45.0,
+    "CAM_side_right": 90.0,
+    "CAM_front_right": 135.0,
+    "CAM_front": 180.0,
+    "CAM_front_left": -135.0,
+    "CAM_side_left": -90.0,
+    "CAM_back_left": -45.0,
+}
+
+
+def resolve_face_the_ball_view(
+    player_pos: Tuple[float, float],
+    ball_pos: Optional[Tuple[float, float]],
+    *,
+    camera_view: str = "front_view",
+    prev_view: Optional[str] = None,
+    last_switch_t: Optional[float] = None,
+    current_t: Optional[float] = None,
+    facing_override: Optional[str] = None,
+    active_move_vec: Optional[Tuple[float, float]] = None,
+    hysteresis_deg: float = FACE_BALL_HYSTERESIS_DEG,
+    min_hold_sec: float = FACE_BALL_MIN_HOLD_SEC,
+    fallback_view: str = "CAM_front",
+    use_eight_way: bool = True,
+) -> str:
+    """Global SSOT "Face-the-Ball" 8-way camera resolver with anti-flip hysteresis.
+
+    Priority:
+      1. Explicit `facing_override` (not auto/empty) wins immediately.
+      2. Active movement vector (`||active_move_vec|| >= 8 px`) uses run direction.
+      3. Otherwise faces `ball_pos - player_pos`, stabilized by:
+         - Angular deadzone (`±hysteresis_deg` around the 45° sector boundaries),
+         - Minimum hold duration (`min_hold_sec`) between consecutive idle view switches.
+    """
+    if facing_override and str(facing_override).strip().lower() not in ("auto", ""):
+        return str(facing_override).strip()
+
+    if active_move_vec is not None:
+        mv_x, mv_y = float(active_move_vec[0]), float(active_move_vec[1])
+        if math.hypot(mv_x, mv_y) >= 8.0:
+            return resolve_actor_view_from_vectors(
+                (0.0, 0.0),
+                (mv_x, mv_y),
+                camera_view=camera_view,
+                fallback_view=prev_view or fallback_view,
+                use_eight_way=use_eight_way,
+            )
+
+    if ball_pos is None:
+        return prev_view or fallback_view
+
+    dx = float(ball_pos[0]) - float(player_pos[0])
+    dy = float(ball_pos[1]) - float(player_pos[1])
+    if math.hypot(dx, dy) < 8.0:
+        return prev_view or fallback_view
+
+    cam_str = str(camera_view or "front_view").lower()
+    is_front = any(k in cam_str for k in ("front", "home_goal_view", "away_goal_view", "goal_view", "goal_review"))
+    vx = dx
+    vy = dy * 1.35 if is_front else dy
+    theta_abs = math.degrees(math.atan2(vy, vx))
+    theta_rel = theta_abs - (-90.0)
+    theta_norm = ((theta_rel + 180.0) % 360.0) - 180.0
+    if theta_norm == -180.0:
+        theta_norm = 180.0
+
+    if prev_view and prev_view in OCTANT_CENTER_ANGLES_DEG:
+        # 1. Min-hold time guard between consecutive idle view switches
+        if (
+            last_switch_t is not None
+            and current_t is not None
+            and (float(current_t) - float(last_switch_t)) < float(min_hold_sec) - 1e-6
+        ):
+            return prev_view
+
+        # 2. Angular deadzone around sector boundary (±22.5° half-sector + hysteresis_deg)
+        half_sector = 22.5 if use_eight_way else 45.0
+        center_deg = OCTANT_CENTER_ANGLES_DEG[prev_view]
+        delta_deg = abs(((theta_norm - center_deg + 180.0) % 360.0) - 180.0)
+        if delta_deg <= (half_sector + float(hysteresis_deg)):
+            return prev_view
+
+    return resolve_actor_view_from_vectors(
+        player_pos,
+        ball_pos,
+        camera_view=camera_view,
+        fallback_view=prev_view or fallback_view,
+        use_eight_way=use_eight_way,
+    )
+
+
+def _sample_ball_pos_at_time(
+    ball_keyframes: List[Dict[str, Any]],
+    t_query: float,
+) -> Optional[Tuple[float, float]]:
+    if not ball_keyframes:
+        return None
+    if t_query <= float(ball_keyframes[0].get("t", 0.0)):
+        return (float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"]))
+    if t_query >= float(ball_keyframes[-1].get("t", 0.0)):
+        return (float(ball_keyframes[-1]["x"]), float(ball_keyframes[-1]["y"]))
+    for a, b in zip(ball_keyframes, ball_keyframes[1:]):
+        t0 = float(a.get("t", 0.0))
+        t1 = float(b.get("t", 0.0))
+        if t0 <= t_query <= t1:
+            u = (t_query - t0) / max(1e-6, t1 - t0)
+            return (
+                float(a["x"]) + u * (float(b["x"]) - float(a["x"])),
+                float(a["y"]) + u * (float(b["y"]) - float(a["y"])),
+            )
+    return (float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"]))
+
+
+def apply_face_the_ball_to_idle_actions(
+    entities: List[Dict[str, Any]],
+    ball_keyframes: List[Dict[str, Any]],
+    *,
+    camera_view: str = "front_view",
+    hysteresis_deg: float = FACE_BALL_HYSTERESIS_DEG,
+    min_hold_sec: float = FACE_BALL_MIN_HOLD_SEC,
+    use_eight_way: bool = True,
+) -> None:
+    """Applies the global Face-the-Ball SSOT with hysteresis to all stationary waiting `idle`
+    actions of non-GK outfield entities, while respecting explicit overrides and active actions."""
+    if not entities or not ball_keyframes:
+        return
+
+    for ent in entities:
+        if not isinstance(ent, dict) or ent.get("entity_type") != "player":
+            continue
+        eid = str(ent.get("entity_id") or "").lower()
+        if "gk" in eid or str(ent.get("role") or "").lower() == "gk":
+            continue
+        actions = ent.get("actions")
+        if not isinstance(actions, list) or not actions:
+            continue
+
+        sp = ent.get("spawn_offset") or {}
+        cur_x = float(sp.get("x", 0.0))
+        cur_y = float(sp.get("y", 0.0))
+        t_cursor = float(ent.get("t_offset", 0.0))
+        prev_view: Optional[str] = None
+        last_switch_t: Optional[float] = None
+
+        for idx, act in enumerate(actions):
+            if not isinstance(act, dict):
+                continue
+            aid = str(act.get("action_id") or "")
+            dur = float(act.get("duration_sec", 0.0))
+            rts = act.get("routes") or []
+            dx_r = float(rts[-1].get("x", 0.0)) if rts else 0.0
+            dy_r = float(rts[-1].get("y", 0.0)) if rts else 0.0
+
+            explicit_override = act.get("facing_override") or act.get("view_override")
+            has_explicit = bool(explicit_override and str(explicit_override).strip().lower() not in ("auto", ""))
+            is_stationary_idle = (
+                aid == "idle"
+                and math.hypot(dx_r, dy_r) < 8.0
+                and not act.get("freeze")
+                and not has_explicit
+            )
+
+            if is_stationary_idle:
+                t_sample = t_cursor + min(0.25, max(0.0, dur * 0.5))
+                b_pt = _sample_ball_pos_at_time(ball_keyframes, t_sample)
+                if b_pt is not None:
+                    new_view = resolve_face_the_ball_view(
+                        (cur_x, cur_y),
+                        b_pt,
+                        camera_view=camera_view,
+                        prev_view=prev_view,
+                        last_switch_t=last_switch_t,
+                        current_t=t_cursor,
+                        hysteresis_deg=hysteresis_deg,
+                        min_hold_sec=min_hold_sec,
+                        fallback_view=str(act.get("view") or ent.get("view") or "CAM_front"),
+                        use_eight_way=use_eight_way,
+                    )
+                    if prev_view is None or new_view != prev_view:
+                        last_switch_t = t_cursor
+                    prev_view = new_view
+                    act["view"] = new_view
+                    if idx == 0:
+                        ent["view"] = new_view
+            else:
+                cur_act_view = act.get("view")
+                if cur_act_view:
+                    if prev_view is None or cur_act_view != prev_view:
+                        last_switch_t = t_cursor
+                    prev_view = str(cur_act_view)
+
+            cur_x += dx_r
+            cur_y += dy_r
+            t_cursor += dur
+
+
 def resolve_volley_action_id(
     step: Any,
     start_pos: Tuple[float, float],

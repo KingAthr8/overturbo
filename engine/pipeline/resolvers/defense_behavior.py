@@ -25,6 +25,10 @@ _FORBIDDEN_AUTONOMOUS_ACTIONS = frozenset({
     "tackle", "slide_tackle", "clean_tackle", "get_tackled",
 })
 
+DEFENSE_MICRO_MOVE_DEADZONE_PX: float = 28.0
+DEFENSE_REACTION_MIN_SEC: float = 0.08
+DEFENSE_REACTION_MAX_SEC: float = 0.25
+
 
 def normalize_defense_behavior_model(value: Any, default: str = "compact_back4") -> str:
     if value is None:
@@ -234,11 +238,32 @@ def build_corner_defense_entities(
     entities: list[dict[str, Any]] = []
     placed_world: list[tuple[float, float]] = []
 
-    def _ball_facing_view(def_x: float, def_y: float, t_q: float) -> str:
+    from pipeline.resolvers.open_play_primitives import (
+        FACE_BALL_HYSTERESIS_DEG,
+        FACE_BALL_MIN_HOLD_SEC,
+        resolve_face_the_ball_view,
+    )
+
+    def _ball_facing_view(
+        def_x: float,
+        def_y: float,
+        t_q: float,
+        prev_v: str | None = None,
+        last_sw_t: float | None = None,
+    ) -> str:
         b_pt = _sample_ball_screen(ball_keyframes, t_q)
-        if b_pt is None:
-            return default_view
-        return _pick_8way_cam_view(b_pt[0] - def_x, b_pt[1] - def_y, default_view)
+        return resolve_face_the_ball_view(
+            (def_x, def_y),
+            b_pt,
+            camera_view=view_id,
+            prev_view=prev_v,
+            last_switch_t=last_sw_t,
+            current_t=t_q,
+            hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+            min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+            fallback_view=default_view,
+            use_eight_way=True,
+        )
 
     for idx, pid in enumerate(chosen_players):
         role_name, base_d, base_ly, delay_s, d_gain, y_gain, max_shift_m = corner_roles[idx]
@@ -282,13 +307,20 @@ def build_corner_defense_entities(
         pre_dur = round(min(t_active_end - 0.15, t_kick_clamped + delay_s), 3) if t_kick_clamped > 0.05 else 0.0
         pre_view = _ball_facing_view(sx0, sy0, 0.0)
         mid_t = round((max(pre_dur, t_kick_clamped) + t_active_end) * 0.5, 3)
-        act_id = "jockey_defend" if (role_name != "near_post" and math.hypot(dx_scr, dy_scr) >= 8.0) else "idle"
+        act_id = (
+            "jockey_defend"
+            if (role_name != "near_post" and math.hypot(dx_scr, dy_scr) >= DEFENSE_MICRO_MOVE_DEADZONE_PX)
+            else "idle"
+        )
+        if act_id == "idle":
+            dx_scr, dy_scr = 0.0, 0.0
+            sx1, sy1 = sx0, sy0
         move_view = (
             _pick_8way_cam_view(dx_scr, dy_scr, pre_view)
             if act_id != "idle"
-            else _ball_facing_view(sx0, sy0, mid_t)
+            else _ball_facing_view(sx0, sy0, mid_t, prev_v=pre_view, last_sw_t=0.0)
         )
-        post_view = _ball_facing_view(sx1, sy1, t_active_end)
+        post_view = _ball_facing_view(sx1, sy1, t_active_end, prev_v=move_view, last_sw_t=mid_t)
 
         actions: list[dict[str, Any]] = []
         if pre_dur > 0.05:
@@ -582,6 +614,15 @@ def build_defense_behavior_entities(
         else None
     )
 
+    from pipeline.resolvers.open_play_primitives import (
+        FACE_BALL_HYSTERESIS_DEG,
+        FACE_BALL_MIN_HOLD_SEC,
+        resolve_face_the_ball_view,
+    )
+
+    # Precompute initial slots and ball-distance staggered reaction delays (0.08s..0.25s)
+    # so the ball-nearest defender reacts first and far-side defenders follow slightly staggered.
+    slot_init_coords: list[tuple[float, float, float, float, float]] = []
     for idx, pid in enumerate(chosen_players):
         lx0, ly0 = _slot_world(idx, b0_lx, b0_ly, recovery=False)
         if shot_corridor_world is not None:
@@ -590,17 +631,52 @@ def build_defense_behavior_entities(
                 nudge_dir = 1.0 if (ly0 - cy1) >= 0.0 else -1.0
                 ly0 = round(max(-31.0, min(31.0, ly0 + nudge_dir * 2.4)), 2)
         sx0, sy0 = _clamp_front_grass(*pitch.logical_to_screen(lx0, ly0))
+        d_ball_m = math.hypot(lx0 - b0_lx, ly0 - b0_ly)
+        slot_init_coords.append((lx0, ly0, sx0, sy0, d_ball_m))
 
-        def _ball_facing_view(def_x: float, def_y: float, t_q: float) -> str:
+    d_balls = [item[4] for item in slot_init_coords]
+    min_d_ball = min(d_balls) if d_balls else 0.0
+    max_d_ball = max(d_balls) if d_balls else 0.0
+    span_d_ball = max_d_ball - min_d_ball
+
+    for idx, pid in enumerate(chosen_players):
+        lx0, ly0, sx0, sy0, d_ball_m = slot_init_coords[idx]
+        if span_d_ball > 1e-4:
+            dist_frac = (d_ball_m - min_d_ball) / span_d_ball
+        elif len(chosen_players) > 1:
+            dist_frac = float(idx) / float(len(chosen_players) - 1)
+        else:
+            dist_frac = 0.0
+        reaction_delay = round(
+            DEFENSE_REACTION_MIN_SEC + (DEFENSE_REACTION_MAX_SEC - DEFENSE_REACTION_MIN_SEC) * dist_frac,
+            3,
+        )
+
+        def _ball_facing_view(
+            def_x: float,
+            def_y: float,
+            t_q: float,
+            prev_v: str | None = None,
+            last_sw_t: float | None = None,
+        ) -> str:
             b_pt = _sample_ball_screen(ball_keyframes, t_q)
-            if b_pt is None:
-                return default_view
-            return _pick_8way_cam_view(b_pt[0] - def_x, b_pt[1] - def_y, default_view)
+            return resolve_face_the_ball_view(
+                (def_x, def_y),
+                b_pt,
+                camera_view=view_id,
+                prev_view=prev_v,
+                last_switch_t=last_sw_t,
+                current_t=t_q,
+                hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+                min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+                fallback_view=default_view,
+                use_eight_way=True,
+            )
 
         if norm_model == "corner_box_defense":
             # 3-Phase corner box defense:
-            # 1) Pre-kick (0 .. t_kick): stationary zonal/man-marking in idle facing the ball (corner flag)
-            # 2) Active flight & 2nd ball (t_kick .. t_active_end): controlled shift toward ball/2nd-ball
+            # 1) Pre-kick (0 .. t_kick + reaction_delay): stationary zonal/man-marking in idle facing the ball
+            # 2) Active flight & 2nd ball: controlled shift toward ball/2nd-ball (if >= deadzone)
             # 3) Post-goal (t_active_end .. dur): stop moving and hold idle facing ball/goal
             t_active_end = (
                 t_goal_clamped
@@ -612,27 +688,31 @@ def build_defense_behavior_entities(
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
             pre_view = _ball_facing_view(sx0, sy0, 0.0)
-            mid_t = round((t_kick_clamped + t_active_end) * 0.5, 3)
-            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
+            pre_dur = round(min(max(0.0, t_active_end - 0.2), t_kick_clamped + reaction_delay), 3)
+            mid_t = round((pre_dur + t_active_end) * 0.5, 3)
+            act_id = move_action if math.hypot(dx_scr, dy_scr) >= DEFENSE_MICRO_MOVE_DEADZONE_PX else "idle"
+            if act_id == "idle":
+                dx_scr, dy_scr = 0.0, 0.0
+                sx1, sy1 = sx0, sy0
             move_view = (
                 _pick_8way_cam_view(dx_scr, dy_scr, pre_view)
                 if act_id != "idle"
-                else _ball_facing_view(sx0, sy0, mid_t)
+                else _ball_facing_view(sx0, sy0, mid_t, prev_v=pre_view, last_sw_t=0.0)
             )
-            post_view = _ball_facing_view(sx1, sy1, t_active_end)
+            post_view = _ball_facing_view(sx1, sy1, t_active_end, prev_v=move_view, last_sw_t=mid_t)
             actions = []
-            if t_kick_clamped > 0.05:
+            if pre_dur > 0.05:
                 actions.append({
                     "action_id": "idle",
-                    "duration_sec": round(t_kick_clamped, 3),
+                    "duration_sec": pre_dur,
                     "view": pre_view,
                     "loop_allowed": True,
                     "routes": [
                         {"t": 0.0, "x": 0.0, "y": 0.0},
-                        {"t": round(t_kick_clamped, 3), "x": 0.0, "y": 0.0},
+                        {"t": pre_dur, "x": 0.0, "y": 0.0},
                     ],
                 })
-            active_dur = round(max(0.2, t_active_end - t_kick_clamped), 3)
+            active_dur = round(max(0.2, t_active_end - pre_dur), 3)
             actions.append({
                 "action_id": act_id,
                 "duration_sec": active_dur,
@@ -665,18 +745,27 @@ def build_defense_behavior_entities(
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx1, ly1))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
             actions = []
-            if t_breach > 0.05:
+            pre_wait = round(min(max(0.0, t_active_end - 0.4), t_breach + reaction_delay), 3)
+            pre_view = _ball_facing_view(sx0, sy0, 0.0)
+            if pre_wait > 0.05:
                 actions.append({
                     "action_id": "idle",
-                    "duration_sec": round(t_breach, 3),
-                    "view": _ball_facing_view(sx0, sy0, 0.0),
+                    "duration_sec": pre_wait,
+                    "view": pre_view,
                     "loop_allowed": True,
-                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_breach, 3), "x": 0.0, "y": 0.0}],
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": pre_wait, "x": 0.0, "y": 0.0}],
                 })
-            sprint_dur = round(max(0.4, t_active_end - t_breach), 3)
-            sprint_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+            sprint_dur = round(max(0.4, t_active_end - pre_wait), 3)
+            if math.hypot(dx_scr, dy_scr) < DEFENSE_MICRO_MOVE_DEADZONE_PX:
+                dx_scr, dy_scr = 0.0, 0.0
+                sx1, sy1 = sx0, sy0
+                sprint_act = "idle"
+                sprint_view = _ball_facing_view(sx0, sy0, pre_wait, prev_v=pre_view, last_sw_t=0.0)
+            else:
+                sprint_act = "fast_run"
+                sprint_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
             actions.append({
-                "action_id": "fast_run",
+                "action_id": sprint_act,
                 "duration_sec": sprint_dur,
                 "view": sprint_view,
                 "loop_allowed": True,
@@ -687,7 +776,7 @@ def build_defense_behavior_entities(
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": post_dur,
-                    "view": _ball_facing_view(sx1, sy1, t_active_end),
+                    "view": _ball_facing_view(sx1, sy1, t_active_end, prev_v=sprint_view, last_sw_t=pre_wait),
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
                 })
@@ -700,21 +789,50 @@ def build_defense_behavior_entities(
             lx_end, ly_end = _slot_world(idx, be_lx, be_ly, recovery=False, is_end_phase=True)
             sx1, sy1 = _clamp_front_grass(*pitch.logical_to_screen(lx_end, ly_end))
             dx_scr, dy_scr = round(sx1 - sx0, 2), round(sy1 - sy0, 2)
-            move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
-            act_id = move_action if math.hypot(dx_scr, dy_scr) >= 6.0 else "idle"
-            actions = [{
-                "action_id": act_id,
-                "duration_sec": round(t_active_end, 3),
-                "view": move_view if act_id != "idle" else _ball_facing_view(sx0, sy0, 0.0),
-                "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": dx_scr, "y": dy_scr}],
-            }]
+            pre_view = _ball_facing_view(sx0, sy0, 0.0)
+            act_id = move_action if math.hypot(dx_scr, dy_scr) >= DEFENSE_MICRO_MOVE_DEADZONE_PX else "idle"
+            actions = []
+            if act_id == "idle":
+                # Suppress micro-twitch (< 28 px): stay calmly in idle facing the ball
+                dx_scr, dy_scr = 0.0, 0.0
+                sx1, sy1 = sx0, sy0
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": round(t_active_end, 3),
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": 0.0, "y": 0.0}],
+                })
+                last_view_for_post = pre_view
+                last_sw_for_post = 0.0
+            else:
+                move_view = _pick_cam_view(dx_scr, dy_scr, is_front, default_view)
+                if reaction_delay >= 0.05 and t_active_end > reaction_delay + 0.20:
+                    actions.append({
+                        "action_id": "idle",
+                        "duration_sec": reaction_delay,
+                        "view": pre_view,
+                        "loop_allowed": True,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": reaction_delay, "x": 0.0, "y": 0.0}],
+                    })
+                    shift_dur = round(t_active_end - reaction_delay, 3)
+                else:
+                    shift_dur = round(t_active_end, 3)
+                actions.append({
+                    "action_id": act_id,
+                    "duration_sec": shift_dur,
+                    "view": move_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": shift_dur, "x": dx_scr, "y": dy_scr}],
+                })
+                last_view_for_post = move_view
+                last_sw_for_post = reaction_delay
             post_dur = round(dur - t_active_end, 3)
             if t_goal_clamped is not None and post_dur > 0.05:
                 actions.append({
                     "action_id": "idle",
                     "duration_sec": post_dur,
-                    "view": _ball_facing_view(sx1, sy1, t_active_end),
+                    "view": _ball_facing_view(sx1, sy1, t_active_end, prev_v=last_view_for_post, last_sw_t=last_sw_for_post),
                     "loop_allowed": True,
                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
                 })
@@ -732,6 +850,7 @@ def build_defense_behavior_entities(
             "is_ambient": True,
             "is_defense_chain": True,
             "defense_behavior_model": norm_model,
+            "reaction_delay_sec": reaction_delay,
             "spawn_offset": {"x": round(sx0, 2), "y": round(sy0, 2)},
             "actions": actions,
         })

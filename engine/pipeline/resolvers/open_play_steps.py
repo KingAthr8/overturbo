@@ -2427,6 +2427,17 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 break
 
         if dist_rec < 8.0 or chosen_rec_act == "idle":
+            if chosen_rec_view and chosen_rec_view not in ("auto", None, ""):
+                wait_view = chosen_rec_view
+            else:
+                from pipeline.resolvers.open_play_primitives import resolve_face_the_ball_view
+                wait_view = resolve_face_the_ball_view(
+                    rec_start,
+                    pass_start_pos,
+                    camera_view=ctx.view_id_str,
+                    fallback_view=state.entity_views.get(receiver, rec_view),
+                    use_eight_way=is_eight_way_active(ctx),
+                )
             state.schedule_actor_action(
                 actor=receiver,
                 action_id="idle",
@@ -2434,7 +2445,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 dur=total_avail_window,
                 start_pos=rec_start,
                 target_pos=rec_start,
-                view=rec_view,
+                view=wait_view,
                 loop=True
             )
         elif waiting_from_earlier_steps:
@@ -2450,7 +2461,14 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 state.entity_positions[receiver] = eff_start
                 rec_start = eff_start
             if idle_dur > 0.05:
-                idle_view = state.entity_views.get(receiver, rec_view)
+                from pipeline.resolvers.open_play_primitives import resolve_face_the_ball_view
+                idle_view = resolve_face_the_ball_view(
+                    rec_start,
+                    pass_start_pos,
+                    camera_view=ctx.view_id_str,
+                    fallback_view=state.entity_views.get(receiver, rec_view),
+                    use_eight_way=is_eight_way_active(ctx),
+                )
                 state.schedule_actor_action(
                     actor=receiver,
                     action_id="idle",
@@ -6829,6 +6847,29 @@ def execute_play_sequence(
             unique_cam.sort(key=lambda k: k["t"])
             tl["camera_track"] = unique_cam
             tl["compensate_target_depth"] = True
+
+    # Global Face-the-Ball SSOT pass with hysteresis for all stationary waiting idle segments
+    from pipeline.resolvers.open_play_primitives import apply_face_the_ball_to_idle_actions
+    _global_ball_kfs: List[Dict[str, float]] = []
+    for _pr in tl.get("props", []):
+        if _pr.get("prop_entity_id") == "ball":
+            for _seg in (_pr.get("mode_timeline") or []):
+                _t0 = float(_seg.get("t_start", 0.0))
+                for _kp in ((_seg.get("anim") or {}).get("pos") or []):
+                    _global_ball_kfs.append({
+                        "t": round(_t0 + float(_kp.get("t", 0.0)), 4),
+                        "x": float(_kp["x"]),
+                        "y": float(_kp["y"]),
+                    })
+            break
+    if _global_ball_kfs:
+        _global_ball_kfs.sort(key=lambda k: k["t"])
+        apply_face_the_ball_to_idle_actions(
+            tl.get("entities", []),
+            _global_ball_kfs,
+            camera_view=view_id_str,
+            use_eight_way=is_eight_way_active(ctx),
+        )
 
     tl["playbook"] = playbook.model_dump() if hasattr(playbook, "model_dump") else (playbook if isinstance(playbook, dict) else getattr(playbook, "__dict__", {}))
     from pipeline.core.action_hubs import insert_hub_bridges_into_timeline

@@ -1,9 +1,27 @@
 from __future__ import annotations
 
+import zlib
 from pathlib import Path
 from typing import Any
 
 from .common import require
+
+
+DESYNC_LOOP_ACTIONS = frozenset({"idle", "jockey_defend", "gk_idle"})
+
+
+def compute_deterministic_phase_offset(player_id: str, action_id: str, frame_count: int) -> int:
+    """Returns a deterministic start-frame phase offset in [0, frame_count - 1]
+    for looping waiting/jockeying actions so teammates/defenders never breathe
+    or sway in lockstep across the backline."""
+    n = int(frame_count)
+    if n <= 1:
+        return 0
+    aid = str(action_id or "").strip().lower()
+    if aid not in DESYNC_LOOP_ACTIONS:
+        return 0
+    key = f"{str(player_id or '').strip().lower()}:{aid}".encode("utf-8")
+    return int(zlib.crc32(key) % n)
 
 
 def _build_route_pos_keys(
@@ -548,7 +566,11 @@ def build_player_layers(
                             valid_dir = safe_dir / actual_view
                             break
 
+        is_freeze = bool(step.get("freeze", False)) or (step.get("freeze_frame") is not None)
+        has_explicit_start_frame = step.get("start_frame") is not None
+
         frame_files = []
+        stems: list[int] = []
         if valid_dir:
             frame_files = sorted(list(valid_dir.glob("*.webp")) + list(valid_dir.glob("*.png")))
             if frame_files:
@@ -568,6 +590,28 @@ def build_player_layers(
                                 f_start = last_f
                 except ValueError:
                     pass
+
+        # Deterministic phase desync for looping idle / jockey_defend / gk_idle actions
+        # (never applied to frozen actions or actions with an explicit start_frame).
+        phase_offset = 0
+        if (
+            not is_freeze
+            and not has_explicit_start_frame
+            and loop_flag
+            and actual_act_id.lower() in DESYNC_LOOP_ACTIONS
+        ):
+            if stems:
+                first_f_eff = stems[0]
+                frame_count_eff = max(1, stems[-1] - stems[0] + 1)
+            else:
+                timing_cfg = action_cfg.get("timing", {}) if isinstance(action_cfg, dict) else {}
+                first_f_eff = int(timing_cfg.get("frame_start", max(1, f_start)))
+                last_f_cfg = int(timing_cfg.get("frame_end", first_f_eff + 29))
+                frame_count_eff = max(1, last_f_cfg - first_f_eff + 1)
+                if frame_count_eff <= 1:
+                    frame_count_eff = 30
+            phase_offset = compute_deterministic_phase_offset(player_id, actual_act_id, frame_count_eff)
+            f_start = first_f_eff + phase_offset
 
         layer: dict[str, Any] = {
             "name": f"{entity_id}_{action_id}_{idx:02d}",
@@ -589,8 +633,9 @@ def build_player_layers(
                 "initial_pos_y": initial_pos[1],
             },
         }
+        if phase_offset > 0:
+            layer["phase_offset"] = phase_offset
 
-        is_freeze = bool(step.get("freeze", False)) or (step.get("freeze_frame") is not None)
         if is_freeze:
             ff = int(step.get("freeze_frame", step.get("start_frame", 1)))
             if valid_dir and frame_files:

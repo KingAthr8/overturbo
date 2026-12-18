@@ -1387,3 +1387,237 @@ def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
     assert anchor_err_c < 1.0, (
         f"corner_timeline: contact_anchor misaligned from ball ({b0_c['x']}, {b0_c['y']}): err={anchor_err_c:.2f}px"
     )
+
+
+def test_face_the_ball_before_volley_and_hysteresis_anti_flip():
+    """Verifies:
+    1. Waiting striker (Königsdörffer) before an incoming cross/volley faces toward the ball
+       (left side -> CAM_side_left / CAM_back_left / CAM_front_left, never turning away right).
+    2. Central SSOT resolve_face_the_ball_view enforces ±12° angular deadzone around 45° sector
+       boundaries and 0.35 s minimum hold time between consecutive idle view switches."""
+    from pipeline.resolvers.open_play_primitives import (
+        FACE_BALL_HYSTERESIS_DEG,
+        FACE_BALL_MIN_HOLD_SEC,
+        resolve_face_the_ball_view,
+    )
+
+    # 1. End-to-end volley reception: corner from left corner flag -> striker waiting in box -> volley
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 95.0, "y": 718.0},
+                "actions": [
+                    {
+                        "action_type": "corner_kick",
+                        "set_piece_type": "corner",
+                        "corner_side": "left",
+                        "target_actor": "p2",
+                        "target_pos": {"x": 1460.0, "y": 840.0},
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1460.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "volley",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+    koenig = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "koenigsdoerffer")
+    pre_volley_idles = []
+    for a in koenig["actions"]:
+        if str(a.get("action_id", "")).startswith("volley"):
+            break
+        if a.get("action_id") == "idle":
+            pre_volley_idles.append(a)
+    assert pre_volley_idles, f"Expected pre-volley idle for waiting striker, got {[a['action_id'] for a in koenig['actions']]}"
+    for idle_act in pre_volley_idles:
+        assert "left" in str(idle_act["view"]), (
+            f"Striker waiting for left-corner ball turned away: idle view={idle_act['view']}"
+        )
+
+    # 2. Direct SSOT hysteresis unit checks (side_view has 1:1 x/y angle geometry)
+    player_pt = (1000.0, 900.0)
+    # Place ball at exact 0° (straight up -> CAM_back)
+    v0 = resolve_face_the_ball_view(player_pt, (1000.0, 700.0), camera_view="side_view")
+    assert v0 == "CAM_back"
+
+    # Small jitter just across the +22.5° sector boundary (+27°, within 22.5° + 12° = 34.5° deadzone) -> NO flip!
+    rad_27 = math.radians(27.0)
+    ball_jitter = (player_pt[0] + 200.0 * math.sin(rad_27), player_pt[1] - 200.0 * math.cos(rad_27))
+    v_jitter = resolve_face_the_ball_view(
+        player_pt,
+        ball_jitter,
+        camera_view="side_view",
+        prev_view=v0,
+        last_switch_t=0.0,
+        current_t=1.0,
+        hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+        min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+    )
+    assert v_jitter == "CAM_back", f"Expected hysteresis deadzone to hold CAM_back at +27°, got {v_jitter}"
+
+    # Large angle move (+90° -> CAM_side_right) BEFORE min_hold_sec (0.15s < 0.35s) -> blocked by min-hold!
+    v_too_soon = resolve_face_the_ball_view(
+        player_pt,
+        (1200.0, 900.0),
+        camera_view="side_view",
+        prev_view=v0,
+        last_switch_t=0.0,
+        current_t=0.15,
+        hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+        min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+    )
+    assert v_too_soon == "CAM_back", f"Expected min_hold_sec to block switch at dt=0.15s, got {v_too_soon}"
+
+    # Same +90° ball move AFTER min_hold_sec (0.50s >= 0.35s) -> cleanly switches to CAM_side_right!
+    v_switched = resolve_face_the_ball_view(
+        player_pt,
+        (1200.0, 900.0),
+        camera_view="side_view",
+        prev_view=v0,
+        last_switch_t=0.0,
+        current_t=0.50,
+        hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+        min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+    )
+    assert v_switched == "CAM_side_right", f"Expected switch to CAM_side_right after hold, got {v_switched}"
+
+
+def test_back4_deterministic_phase_desync_staggered_reaction_and_deadzone(tmp_path):
+    """Verifies Back-4 defense chain desync, ball-distance staggered reaction delay (0.08..0.25s),
+    and micro-move deadzone (< 28 px -> stationary idle with zero route displacement)."""
+    import json
+    from pipeline.core.pitch import Pitch
+    from pipeline.core.player_segments import build_player_layers
+    from pipeline.resolvers.defense_behavior import (
+        DEFENSE_MICRO_MOVE_DEADZONE_PX,
+        DEFENSE_REACTION_MAX_SEC,
+        DEFENSE_REACTION_MIN_SEC,
+        build_defense_behavior_entities,
+    )
+
+    anchors_cfg = json.loads((ROOT / "config" / "pitch_anchors.json").read_text(encoding="utf-8-sig"))
+    bg_ctx = {
+        "view_id": "front_view",
+        "original_view_id": "front_view",
+        "anchors": anchors_cfg["front_view"]["anchors"],
+        "canvas": anchors_cfg["front_view"]["canvas"],
+        "goal_side": "home",
+    }
+    pitch = Pitch(bg_ctx)
+
+    # 1. Active shift scenario: ball on far right wing -> staggered reaction delays & deterministic phase desync
+    sx0, sy0 = pitch.logical_to_screen(-20.0, 18.0)
+    sx1, sy1 = pitch.logical_to_screen(-30.0, 22.0)
+    defenders = build_defense_behavior_entities(
+        model="compact_back4",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=[{"t": 0.0, "x": sx0, "y": sy0}, {"t": 3.0, "x": sx1, "y": sy1}],
+        duration_sec=3.0,
+        defending_club="vfb_stuttgart",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["mittelstaedt", "chabot", "jeltsch", "vagnoman"],
+        goal_x=-52.5,
+        is_front=True,
+    )
+    assert len(defenders) == 4
+
+    # Ball-nearest defender (right-most, index 3) reacts strictly earlier than ball-farthest (index 0)
+    delays = [float(d["reaction_delay_sec"]) for d in defenders]
+    assert all(DEFENSE_REACTION_MIN_SEC <= rd <= DEFENSE_REACTION_MAX_SEC for rd in delays), f"Delays out of range: {delays}"
+    assert delays[3] < delays[0], f"Expected ball-nearest defender to react earlier than far-side: {delays}"
+
+    # Deterministic compositor start-frame phase offsets across the 4 defenders
+    start_frames_run1 = []
+    start_frames_run2 = []
+    for d in defenders:
+        seq = [
+            {
+                **act,
+                "action_cfg": {"timing": {"fps": 30, "frame_start": 1, "frame_end": 40}},
+            }
+            for act in d["actions"]
+        ]
+        layers1, _ = build_player_layers(
+            entity=d,
+            sequence=seq,
+            initial_pos=(float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"])),
+            anchors={},
+            bg_ctx=bg_ctx,
+            action_out_dir=tmp_path,
+        )
+        layers2, _ = build_player_layers(
+            entity=d,
+            sequence=seq,
+            initial_pos=(float(d["spawn_offset"]["x"]), float(d["spawn_offset"]["y"])),
+            anchors={},
+            bg_ctx=bg_ctx,
+            action_out_dir=tmp_path,
+        )
+        start_frames_run1.append(layers1[0]["start_number"])
+        start_frames_run2.append(layers2[0]["start_number"])
+
+    assert start_frames_run1 == start_frames_run2, "Phase offsets must be deterministic across runs"
+    assert len(set(start_frames_run1)) >= 3, (
+        f"Expected desynchronized start frames across 4 defenders, got {start_frames_run1}"
+    )
+
+    # 2. Micro-movement deadzone: corner_box_defense with near-stationary ball suppresses < 28 px twitch to idle
+    c_sx0, c_sy0 = pitch.logical_to_screen(-44.0, 20.0)
+    c_sx1, c_sy1 = pitch.logical_to_screen(-44.2, 20.2)
+    corner_defs = build_defense_behavior_entities(
+        model="corner_box_defense",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=[{"t": 0.0, "x": c_sx0, "y": c_sy0}, {"t": 2.5, "x": c_sx1, "y": c_sy1}],
+        duration_sec=2.5,
+        defending_club="vfb_stuttgart",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["mittelstaedt", "chabot", "jeltsch", "vagnoman", "karazor", "stiller", "hendriks"],
+        goal_x=-52.5,
+        is_front=True,
+        t_kick=0.733,
+    )
+    assert len(corner_defs) >= 4
+    for d in corner_defs:
+        for act in d["actions"]:
+            rts = act.get("routes") or []
+            disp = math.hypot(float(rts[-1]["x"]), float(rts[-1]["y"])) if rts else 0.0
+            if act["action_id"] == "idle":
+                assert disp == 0.0, f"Idle defender must have 0 displacement, got {disp}"
+            else:
+                assert disp >= DEFENSE_MICRO_MOVE_DEADZONE_PX, (
+                    f"Micro-movement {disp:.2f}px < {DEFENSE_MICRO_MOVE_DEADZONE_PX}px was not suppressed on {d['player_id']}"
+                )
