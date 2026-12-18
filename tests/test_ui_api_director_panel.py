@@ -1032,6 +1032,7 @@ for (const id of [
   'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
   'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
   'f_celebration_closeup','timelineReaderInput','timelineReaderStatus','op_sequencer_status',
+  'op_player_tabs_container','op_active_track_card','op_sequencer_steps_list',
   'p_striker','p_passer','p_defender','p_gk','p_kicker','p_shooter',
   'f_side','f_corner_delivery_type','f_corner_short_action','f_delivery_type','f_outcome','f_target','f_finish_type'
 ]) elements[id] = mk();
@@ -1273,6 +1274,7 @@ def test_ui_modular_free_kick_payload_roundtrip_and_legacy_bridge():
     sync_fn = _extract_js_fn(html, "syncPlayerTracksToSteps")
     build_payload_fn = _extract_js_fn(html, "buildPayload")
     bridge_fn = _extract_js_fn(html, "openFreekickInModularSequencer")
+    render_tracks_ui_fn = _extract_js_fn(html, "renderPlayerTracksUI")
 
     hydrate_start = html.find("const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';")
     hydrate_end = html.find("window.addEventListener('load',", hydrate_start)
@@ -1294,6 +1296,7 @@ for (const id of [
   'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
   'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
   'f_celebration_closeup','timelineReaderInput','timelineReaderStatus','op_sequencer_status',
+  'op_player_tabs_container','op_active_track_card','op_sequencer_steps_list',
   'p_striker','p_passer','p_defender','p_gk','p_kicker','p_shooter','p_attacker',
   'f_side','f_corner_delivery_type','f_corner_short_action','f_delivery_type','f_outcome','f_target','f_finish_type',
   'f_shooter_foot','f_wall_jump','f_wall_count','f_use_eight_way','f_ambient_crowd',
@@ -1379,7 +1382,11 @@ function switchOpenPlayMode(mode, opts = {{}}) {{
   openPlayMode = mode;
   if (mode === 'sequencer' && (!opts || !opts.suppressDefaultTemplate)) loadSequencerTemplate('doppelpass_flank');
 }}
-function renderPlayerTracksUI() {{}}
+function renderBallSpawnControls() {{}}
+function renderSequencerPreflightWarnings() {{}}
+function formatPlayerLabel(id) {{ return String(id || ''); }}
+function buildSequencerPlayerSelectorHTML(id) {{ return `<option value="${{id || ''}}" selected>${{id || ''}}</option>`; }}
+function getReceiverTargetPos() {{ return null; }}
 function drawOpenPlayRoute() {{}}
 function setupInteractiveCanvas() {{}}
 function updateJsonPreview() {{}}
@@ -1387,6 +1394,7 @@ function updateJsonPreview() {{}}
 {sync_fn}
 {build_payload_fn}
 {bridge_fn}
+{render_tracks_ui_fn}
 {hydrate_block}
 
 // 1A. Payload-Erzeugung: direct_shot mit wall_count=4, wall_jump=true, curve_px=45, finish_target & outcome
@@ -1549,6 +1557,12 @@ assert.strictEqual(playerTracks.p1.actions[0].wall_count, 4);
 assert.strictEqual(playerTracks.p1.actions[0].wall_jump, true);
 assert.strictEqual(playerTracks.p1.actions[0].finish_target, 'goal_right_corner');
 assert.strictEqual(playerTracks.p1.actions[0].outcome, 'saved');
+assert(elements.op_sequencer_steps_list.innerHTML.includes('Freistoß-Spot (1480, 995)'));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'delivery_type'"));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_count'"));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_jump'"));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'curve_px'"));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'finish_target'"));
 
 // 3B. Legacy-Brücke: openFreekickInModularSequencer() im Modus cross
 elements.playbookType.value = 'freekick';
@@ -1569,6 +1583,9 @@ assert.strictEqual(playerTracks.p1.actions[0].wall_count, 2);
 assert.deepStrictEqual(playerTracks.p1.actions[0].target_pos, {{ x: 1210, y: 785 }});
 assert.strictEqual(playerTracks.p2.player_id, 'koenigsdoerffer');
 assert.strictEqual(playerTracks.p2.actions[0].action_type, 'finish');
+assert(elements.op_sequencer_steps_list.innerHTML.includes('Freistoß-Zielpunkt: (1210, 785)'));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'target_actor'"));
+assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_count'"));
 """
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:

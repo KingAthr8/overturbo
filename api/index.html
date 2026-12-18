@@ -9873,7 +9873,7 @@ function drawMarker(rawX, rawY) {
                         targetKey = otherKeys[0];
                         act.target_actor = targetKey;
                     }
-                    const cSide = act.corner_side || ((track.spawn_pos && track.spawn_pos.x >= 1280) ? 'right' : 'left');
+                    const cSide = act.corner_side || ((curTrack && curTrack.spawn_pos && curTrack.spawn_pos.x >= 1280) ? 'right' : 'left');
                     specificFields = `
                         <div class="form-row" style="margin-bottom:8px">
                             <div class="form-group">
@@ -9927,8 +9927,8 @@ function drawMarker(rawX, rawY) {
                     const fkCurvePx = Number.isFinite(Number(act.curve_px)) ? Number(act.curve_px) : 0;
                     const fkTarget = act.finish_target || 'goal_left_corner';
                     const fkOutcome = act.outcome || 'goal';
-                    const fkSpawnX = track.spawn_pos && Number.isFinite(track.spawn_pos.x) ? Math.round(track.spawn_pos.x) : 1060;
-                    const fkSpawnY = track.spawn_pos && Number.isFinite(track.spawn_pos.y) ? Math.round(track.spawn_pos.y) : 1010;
+                    const fkSpawnX = curTrack && curTrack.spawn_pos && Number.isFinite(curTrack.spawn_pos.x) ? Math.round(curTrack.spawn_pos.x) : 1060;
+                    const fkSpawnY = curTrack && curTrack.spawn_pos && Number.isFinite(curTrack.spawn_pos.y) ? Math.round(curTrack.spawn_pos.y) : 1010;
                     const isFkSpawnActive = activeSequencerAnchor && activeSequencerAnchor.trackId === activePlayerTrackId && activeSequencerAnchor.pointType === 'spawn';
                     const otherKeys = trackKeys.filter(k => k !== activePlayerTrackId);
                     let targetKey = act.target_actor;
