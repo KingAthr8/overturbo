@@ -420,12 +420,13 @@ def build_deadball_3act_timelines(
 
     tl_act12 = generate_timeline_from_playbook(pb_act12)
     tl_act12.setdefault("render", {})
-    tl_act12["render"]["celebration_closeup"] = True
+    _is_act12_goal = bool((tl_act12.get("goal_event") or {}).get("is_goal", False))
+    tl_act12["render"]["celebration_closeup"] = _is_act12_goal
     tl_act12["render"]["celebration_transition"] = pb_act12["celebration_transition"]
     tl_act12["render"]["celebration_cut_offset_sec"] = cut_offset
     tl_act12["render"]["celebration_closeup_duration_sec"] = closeup_dur
-    tl_act12["render"]["use_animated_lower_third"] = True
-    tl_act12["render"]["keep_scorebug_in_closeup"] = True
+    tl_act12["render"]["use_animated_lower_third"] = _is_act12_goal
+    tl_act12["render"]["keep_scorebug_in_closeup"] = _is_act12_goal
     tl_act12["face_mode"] = eff_face_mode
 
     # ── Akt 3: goal_review Slow-Mo Replay ────────────────────────────────────

@@ -2527,3 +2527,201 @@ def test_free_kick_3act_cross_view_ssot_passive_players_and_box_defense():
                 f"Cross-view drift for {eid} ({e3.get('player_id')}) at t={t_a1:.2f}s: "
                 f"A1=({gd1:.2f},{lat1:.2f}) vs A3=({gd3:.2f},{lat3:.2f}), err={err_m:.2f}m"
             )
+
+
+def test_free_kick_non_goal_outcomes_saved_rebound_miss_and_act3_wall_jump():
+    """
+    End-to-End Regressionstest für Nicht-Tor-Outcomes (`saved`, `rebound`, `miss`) bei
+    direktem free_kick inkl. 3-Act-Pipeline und Act-3 wall_jump-Erhalt:
+    1. `saved`: Ball endet am GK-Kontaktpunkt vor der Torlinie, GK führt Catch-Action aus,
+       kein goal_event, celebration_closeup=False.
+    2. `rebound`: Ball prallt nach t_save klar vom Tor weg zurück in Richtung Strafraum,
+       kein goal_event.
+    3. `miss`: Ball verfehlt das Tor (fliegt vorbei/drüber hinter die Torlinie), kein goal_event.
+    4. Alle 4 Mauer-Entities in tl_act3 behalten ihre aktive wall_jump-Animation (und
+       Pre-Jump-Freeze bleibt auf start_frame=1).
+    """
+    import copy
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    def _make_fk_pb(outcome: str):
+        return {
+            "playbook_type": "open_play",
+            "view": "front_to_closeup_to_goal_replay",
+            "view_id": "front_to_closeup_to_goal_replay",
+            "source_view": "front_view",
+            "coordinate_view": "front_view",
+            "goal_side": "away",
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "mainz_05",
+            "defending_team": "sc_freiburg",
+            "finish_type": "free_kick",
+            "outcome": outcome,
+            "target": "goal_left_corner",
+            "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+            "player_tracks": {
+                "p1": {
+                    "player_id": "posch",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 1060.0, "y": 880.0},
+                    "actions": [
+                        {
+                            "action_type": "free_kick",
+                            "delivery_type": "direct_shot",
+                            "foot": "right",
+                            "wall_count": 4,
+                            "wall_jump": True,
+                            "finish_target": "goal_left_corner",
+                            "outcome": outcome,
+                        }
+                    ],
+                }
+            },
+            "steps": [],
+        }
+
+    # 1. saved
+    tl12_s, tl3_s, _ = build_deadball_3act_timelines(_make_fk_pb("saved"), "test_fk_saved")
+    _check_no_nans(tl12_s)
+    assert not (tl12_s.get("goal_event") or {}).get("is_goal"), "saved must not emit a goal_event"
+    assert tl12_s["render"].get("celebration_closeup") is False
+    gk_s = next(e for e in tl12_s["entities"] if e.get("entity_id") == "player_gk")
+    assert any("catch" in str(a.get("action_id", "")).lower() for a in gk_s["actions"]), (
+        f"Expected GK catch action for outcome='saved', got {[a['action_id'] for a in gk_s['actions']]}"
+    )
+    segs_s = tl12_s["props"][0]["mode_timeline"]
+    flight_s = next(s for s in segs_s if s.get("prop_mode_id") == "ball_flight")
+    # Ball ends at GK contact BEFORE goal line (away goal line x ≈ 2145.5) and is hidden/held thereafter
+    assert float(flight_s["anim"]["pos"][-1]["x"]) < 2145.5
+    assert float(flight_s["t_end"]) < 2.2, f"saved ball should terminate at t_save, got t_end={flight_s['t_end']}"
+
+    # 2. rebound
+    tl12_r, tl3_r, _ = build_deadball_3act_timelines(_make_fk_pb("rebound"), "test_fk_rebound")
+    _check_no_nans(tl12_r)
+    assert not (tl12_r.get("goal_event") or {}).get("is_goal"), "rebound must not emit a goal_event"
+    assert tl12_r["render"].get("celebration_closeup") is False
+    segs_r = tl12_r["props"][0]["mode_timeline"]
+    flight_r = next(s for s in segs_r if s.get("prop_mode_id") == "ball_flight")
+    pos_r = flight_r["anim"]["pos"]
+    max_x_r = max(float(p["x"]) for p in pos_r)
+    end_x_r = float(pos_r[-1]["x"])
+    assert max_x_r < 2145.5, f"rebound ball should hit GK before goal line, got max_x={max_x_r}"
+    assert end_x_r < max_x_r - 60.0, f"rebound ball must bounce back into pitch (max_x={max_x_r:.1f}, end_x={end_x_r:.1f})"
+
+    # 3. miss
+    tl12_m, tl3_m, _ = build_deadball_3act_timelines(_make_fk_pb("miss"), "test_fk_miss")
+    _check_no_nans(tl12_m)
+    assert not (tl12_m.get("goal_event") or {}).get("is_goal"), "miss must not emit a goal_event"
+    assert tl12_m["render"].get("celebration_closeup") is False
+    segs_m = tl12_m["props"][0]["mode_timeline"]
+    flight_m = next(s for s in segs_m if s.get("prop_mode_id") == "ball_flight")
+    # Ball sails past the away goal line out of bounds (neben_tor -> x > 2145.5)
+    assert float(flight_m["anim"]["pos"][-1]["x"]) > 2145.5
+
+    # 4. Act-3 wall_jump preservation across all 4 wall entities
+    walls_a3 = [e for e in tl3_s["entities"] if e.get("is_wall")]
+    assert len(walls_a3) == 4
+    for w in walls_a3:
+        w_acts = w.get("actions") or []
+        assert any(a.get("action_id") == "wall_jump" and not a.get("freeze") for a in w_acts), (
+            f"Act-3 wall entity {w['entity_id']} missing active wall_jump: {w_acts}"
+        )
+        if w_acts and w_acts[0].get("freeze"):
+            assert int(w_acts[0].get("start_frame", 1)) == 1, (
+                f"Pre-jump freeze on Act-3 wall should remain on frame 1, got {w_acts[0]}"
+            )
+
+
+def test_free_kick_shot_corridor_applies_only_to_auto_support_bots_not_user_tracks():
+    """
+    Bugfix 2: Automatisch erzeugte Attacking-Support-Bots halten sich strikt aus dem
+    Schusskorridor (Ball -> Tor, ±2.2 m) und >= 4.0 m von fk_pos fern — während ein
+    explizit direkt neben dem Ball platzierter User-Track `p2` (z. B. kurze Ablage)
+    unverändert an seiner Position bleibt.
+    """
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+
+    fk_spot = {"x": 1060.0, "y": 880.0}
+    layoff_spot = {"x": 1110.0, "y": 875.0}  # Direkt neben dem Ball (expliziter User-Track p2)
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "view_id": "front_view",
+        "goal_side": "away",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "cross",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "target_actor": "p2",
+                        "target_pos": layoff_spot,
+                    }
+                ],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": layoff_spot,
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "power",
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    _check_no_nans(tl)
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    pitch = Pitch(resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "away"}, paths_cfg))
+
+    b0 = tl["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
+    fk_lx, fk_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
+    goal_x = -52.5
+    sdx, sdy = goal_x - fk_lx, 0.0 - fk_ly
+    slen_sq = max(1e-4, sdx * sdx + sdy * sdy)
+
+    # 1. Auto-spawned support bots MUST stay outside ±2.2m shot corridor and >= 4.0m from fk_pos
+    bots = [e for e in tl["entities"] if e.get("is_attack_support")]
+    assert len(bots) >= 2
+    for bot in bots:
+        sp = bot["spawn_offset"]
+        blx, bly = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+        d_fk = math.hypot(blx - fk_lx, bly - fk_ly)
+        assert d_fk >= 3.8, f"Auto support bot {bot['entity_id']} too close to fk_pos: {d_fk:.2f}m"
+        u = ((blx - fk_lx) * sdx + (bly - fk_ly) * sdy) / slen_sq
+        if 0.0 <= u <= 1.0:
+            d_perp = math.hypot(blx - (fk_lx + u * sdx), bly - (fk_ly + u * sdy))
+            assert d_perp >= 2.0, f"Auto support bot {bot['entity_id']} inside shot corridor: d_perp={d_perp:.2f}m"
+
+    # 2. Explicit user track p2 (koenigsdoerffer) next to the ball MUST remain untouched!
+    p2_ent = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "koenigsdoerffer")
+    p2_sp = p2_ent["spawn_offset"]
+    assert math.hypot(float(p2_sp["x"]) - layoff_spot["x"], float(p2_sp["y"]) - layoff_spot["y"]) <= 35.0, (
+        f"Explicit user track p2 was unexpectedly displaced from layoff_spot: {p2_sp}"
+    )

@@ -1376,7 +1376,7 @@ def trim_timeline_for_replay(
             new_act["t_start"] = round(slice_t0 - t_start, 3)
 
             cut_start = slice_t0 - act_t0
-            if cut_start > 0.001:
+            if cut_start > 0.001 and not act.get("freeze"):
                 fps = float(act.get("fps", 30.0))
                 f_min, f_max = _resolve_action_frame_bounds(act)
                 raw_old_start = act.get("start_frame")
@@ -1797,7 +1797,7 @@ def trim_timeline_for_deadball_side_celebration(
             new_act["t_start"] = round(slice_t0 - t_start, 3)
 
             cut_start = slice_t0 - act_t0
-            if cut_start > 0.001:
+            if cut_start > 0.001 and not act.get("freeze"):
                 fps = float(act.get("fps", 30.0))
                 f_min, f_max = _resolve_action_bounds_celeb(act)
                 raw_old_start = act.get("start_frame")

@@ -1890,6 +1890,28 @@ def enforce_free_kick_915m_clearance(
     return adjusted
 
 
+def _normalize_shot_outcome(raw_outcome: Optional[str]) -> str:
+    """SSOT outcome normalizer mapping UI/free-kick/legacy outcomes to canonical finish outcomes:
+    - 'saved' / 'save' / 'save_catch' / 'catch' / 'gk_catch' -> 'gk_catch'
+    - 'rebound' / 'save_parry' / 'parry' / 'block' / 'gk_block' -> 'gk_block'
+    - 'miss' / 'wide' / 'over' / 'miss_wide' -> 'miss_wide'
+    - 'post' / 'crossbar' / 'miss_post' -> 'miss_post'
+    - 'goal' (default) -> 'goal'
+    """
+    val = str(raw_outcome or "goal").strip().lower()
+    if val in ("saved", "save", "save_catch", "catch", "gk_catch"):
+        return "gk_catch"
+    if val in ("rebound", "save_parry", "parry", "block", "gk_block"):
+        return "gk_block"
+    if val in ("miss", "wide", "over", "miss_wide", "missed"):
+        return "miss_wide"
+    if val in ("post", "crossbar", "miss_post") or "post" in val:
+        return "miss_post"
+    if val == "defender_block":
+        return "defender_block"
+    return "goal"
+
+
 def _build_free_kick_attack_support_entities(
     pitch: Pitch,
     fk_pos: Tuple[float, float],
@@ -1958,6 +1980,23 @@ def _build_free_kick_attack_support_entities(
     if not available:
         return []
 
+    # Shot corridor helper (ball -> goal): ONLY applies to auto-spawned support bots,
+    # NEVER to explicit user tracks (p2, p3, ...) so short layoffs next to the ball stay untouched.
+    _shot_dx = float(goal_x) - float(fk_lx)
+    _shot_dy = 0.0 - float(fk_ly)
+    _shot_len_sq = max(1e-4, _shot_dx * _shot_dx + _shot_dy * _shot_dy)
+
+    def _in_shot_corridor(px_l: float, py_l: float) -> bool:
+        if math.hypot(px_l - float(fk_lx), py_l - float(fk_ly)) < 4.0:
+            return True
+        u = ((px_l - float(fk_lx)) * _shot_dx + (py_l - float(fk_ly)) * _shot_dy) / _shot_len_sq
+        if -0.05 <= u <= 1.05:
+            proj_x = float(fk_lx) + u * _shot_dx
+            proj_y = float(fk_ly) + u * _shot_dy
+            if math.hypot(px_l - proj_x, py_l - proj_y) < 2.2:
+                return True
+        return False
+
     bots: List[Dict[str, Any]] = []
     dur_total = max(3.5, float(total_duration))
     for i, (slot_gd, slot_lat, role_tag) in enumerate(chosen_slots):
@@ -1968,13 +2007,15 @@ def _build_free_kick_attack_support_entities(
 
         lx = float(goal_x) - goal_dir * float(slot_gd)
         ly = max(-26.0, min(26.0, float(slot_lat)))
-        # Ensure clean separation from wall, defenders, and taker
-        for _ in range(8):
+        # Ensure clean separation from wall, defenders, taker, and shot corridor (ball -> goal)
+        for _ in range(12):
             too_close = any(math.hypot(lx - ox, ly - oy) < 2.8 for ox, oy in occ_pts)
-            if not too_close:
+            in_corr = _in_shot_corridor(lx, ly)
+            if not too_close and not in_corr:
                 break
-            ly = max(-28.0, min(28.0, ly + (2.6 if ly >= 0.0 else -2.6)))
-            lx = max(-48.0, min(48.0, lx - goal_dir * 1.2))
+            ly = max(-28.0, min(28.0, ly + (2.6 if ly >= float(fk_ly) else -2.6)))
+            if too_close:
+                lx = max(-48.0, min(48.0, lx - goal_dir * 1.2))
         occ_pts.append((lx, ly))
 
         sx, sy = pitch.logical_to_screen(lx, ly)
@@ -2267,6 +2308,7 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         state.ball_pos = fk_pos
         state.ball_carrier = taker
 
+        norm_fk_outcome = _normalize_shot_outcome(step.outcome)
         shot_step = step.model_copy(update={
             "step_type": "finish",
             "actor": taker,
@@ -2275,7 +2317,9 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
             "view_override": kick_view,
             "turn_transition": False,
             "finish_target": step.finish_target or "goal_left_corner",
-            "outcome": step.outcome or "goal",
+            "outcome": norm_fk_outcome,
+            "gk_behavior": "catch" if norm_fk_outcome == "gk_catch" else ("block" if norm_fk_outcome == "gk_block" else "stay_on_line"),
+            "block_direction": step.block_direction or "ins_feld",
         })
         res = resolve_finish_step(shot_step, state, ctx)
         t_kick_res = float(res.get("t_kick", t0 + 0.733))
@@ -3990,7 +4034,14 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             target_str = "goal_left_down"
         elif "right" in target_str.lower() and "down" not in target_str.lower():
             target_str = "goal_right_down"
-    is_goal = (step.outcome == "goal")
+    canon_outcome = _normalize_shot_outcome(step.outcome)
+    is_goal = (canon_outcome == "goal")
+    is_miss_wide = (canon_outcome == "miss_wide")
+    eff_gk_behavior = (
+        "catch" if canon_outcome == "gk_catch"
+        else ("block" if canon_outcome == "gk_block"
+              else (getattr(step, "gk_behavior", None) or getattr(ctx.playbook, "gk_behavior", None) or "stay_on_line"))
+    )
 
     lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
     rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
@@ -4000,12 +4051,28 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         target_lower=target_str.lower(),
         is_away_goal=ctx.is_away_goal,
         goal_targets=ctx.pitch.goal_targets,
-        gk_behavior="catch" if step.outcome == "gk_catch" else "block",
+        gk_behavior=eff_gk_behavior,
         is_goal=is_goal,
         fallback_tx=1280.0,
         fallback_ty=706.5,
         gk_base_x=goal_mid_x,
     )
+    if is_miss_wide:
+        # Send the ball visibly wide of the near post or over the crossbar (never into the net)
+        if ctx.is_front:
+            lp_x = float(lp.get("x", 1090.5))
+            rp_x = float(rp.get("x", 1468.0))
+            if "right" in target_str.lower():
+                bt["ball_tx"] = round(rp_x + 85.0, 2)
+                bt["ball_tx_low"] = bt["ball_tx"]
+            else:
+                bt["ball_tx"] = round(lp_x - 85.0, 2)
+                bt["ball_tx_low"] = bt["ball_tx"]
+            bt["ball_ty"] = round(float(bt["ball_ty"]) - 35.0, 2)
+        else:
+            # side_view: sail clearly over the crossbar and past the goal line
+            bt["ball_ty"] = round(float(bt["ball_ty"]) - 75.0, 2)
+            bt["ball_tx"] = round(float(bt["ball_tx"]) + (45.0 if ctx.is_away_goal else -45.0), 2)
 
     # Dynamische Flugzeit über Ball-Distanz zum Tor (+ optionaler shot_speed_factor aus xG/xGOT)
     dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
@@ -4099,8 +4166,9 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "is_away": ctx.is_away_goal,
         "gk_view": gk_view,
         "total_duration": t_goal + 4.0,
-        "gk_behavior": getattr(step, "gk_behavior", None) or getattr(ctx.playbook, "gk_behavior", None) or ("catch" if step.outcome == "gk_catch" else "stay_on_line"),
-        "block_direction": step.block_direction or "ins_feld",
+        "gk_behavior": eff_gk_behavior,
+        "block_direction": "neben_tor" if is_miss_wide else (step.block_direction or "ins_feld"),
+        "is_miss": is_miss_wide,
         "zenith_meters": eff_zenith_m,
         "apex_p": 0.42 if (is_dead_ball_fk and has_fk_wall) else float(_traj_cfg.get("apex_p", 0.5)),
         "is_free_kick_over_wall": bool(is_dead_ball_fk and has_fk_wall),
@@ -4398,6 +4466,12 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
     # Torwart auflösen (falls nicht bereits durch Deflection aufgelöst oder durch Rebound übernommen)
     gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
+    if hasattr(gk_pb, "model_copy"):
+        gk_pb = gk_pb.model_copy(update={
+            "outcome": canon_outcome,
+            "gk_behavior": eff_gk_behavior,
+            "block_direction": "neben_tor" if is_miss_wide else (step.block_direction or "ins_feld"),
+        })
     if hasattr(gk_pb, "cast") and gk_pb.cast:
         if hasattr(gk_pb.cast, "gk"):
             gk_pb.cast.gk = gk_actor
