@@ -2271,6 +2271,12 @@ window.onerror = function(msg, url, line, col, error) {
 
         function getFreekickForm() {
             return `
+                <!-- 0. 1-KLICK-BRÜCKE IN DEN MODULAREN OPEN-PLAY-SEQUENCER -->
+                <div style="margin-bottom:10px; padding:8px 10px; border-radius:7px; border:1px solid rgba(255,193,7,0.45); background:rgba(255,193,7,0.08); display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span style="font-size:11px; color:#ffe082; font-weight:600;">🎯 Modularer Open-Play-Sequencer (Direkt / Flanke + SSOT-Mauer)</span>
+                    <button type="button" id="btnOpenFreekickModular" onclick="openFreekickInModularSequencer()" style="padding:5px 10px; border-radius:5px; border:1px solid rgba(255,193,7,0.65); background:rgba(255,193,7,0.18); color:#fff8e1; font-size:11px; font-weight:700; cursor:pointer;">🎯 Im Modularen Sequencer öffnen</button>
+                </div>
+
                 <!-- 1. FREISTOSS-SCHÜTZE & AUSFÜHRUNG -->
                 <div class="section-divider">⚽ 1. Freistoß-Schütze & Ausführung</div>
                 <div class="form-row">
@@ -3607,6 +3613,10 @@ window.onerror = function(msg, url, line, col, error) {
                         </button>
                         <button type="button" class="btn-add-step" onclick="setCornerFlagSpawn('right')" title="Aktiven Spieler an die rechte Eckfahne setzen" style="font-size:10px;padding:4px 6px;">
                             <span>🚩 R</span>
+                        </button>
+                        <button type="button" class="btn-add-step" onclick="addTrackAction('free_kick')" title="Freistoß (Direkt aufs Tor oder Flanke inkl. SSOT-Mauer)" style="border-color:rgba(255,193,7,0.55);">
+                            <span class="icon">🎯</span>
+                            <span style="color:#ffd54f; font-weight:700;">Freistoß</span>
                         </button>
                         <button type="button" class="btn-add-step" onclick="addTrackAction('clearance')" title="Defensiv-Klärung aus dem Strafraum (2. Ball)" style="border-color:rgba(255,138,101,0.55);">
                             <span class="icon">🧹</span>
@@ -6809,10 +6819,10 @@ function drawMarker(rawX, rawY) {
                     if (sequencerSteps && sequencerSteps.length > 0) {
                         payload.steps = JSON.parse(JSON.stringify(sequencerSteps));
                     }
-                    const finishStep = sequencerSteps.slice().reverse().find(s => s.step_type === 'finish') || sequencerSteps[sequencerSteps.length - 1];
+                    const finishStep = sequencerSteps.slice().reverse().find(s => s.step_type === 'finish' || (s.step_type === 'free_kick' && s.delivery_type === 'direct_shot')) || sequencerSteps[sequencerSteps.length - 1];
                     if (finishStep) {
-                        payload.finish_type   = finishStep.finish_type || 'finesse';
-                        payload.shooting_foot = finishStep.finish_foot || 'auto';
+                        payload.finish_type   = finishStep.finish_type || (finishStep.step_type === 'free_kick' ? 'free_kick' : 'finesse');
+                        payload.shooting_foot = finishStep.finish_foot || finishStep.foot || 'auto';
                         payload.target        = finishStep.finish_target || 'goal_left_corner';
                         payload.outcome       = finishStep.outcome || 'goal';
                         if (finishStep.gk_behavior) {
@@ -7604,6 +7614,31 @@ function drawMarker(rawX, rawY) {
                     apex_height: 190,
                     target_pos: { x: 1280, y: 800 }
                 };
+            } else if (actionType === 'free_kick') {
+                const otherKey = Object.keys(playerTracks).find(k => k !== activePlayerTrackId) || '';
+                if (!track.spawn_pos || !Number.isFinite(track.spawn_pos.x)) {
+                    track.spawn_pos = { x: 1060, y: 1010 };
+                }
+                if (typeof ballSpawn !== 'undefined') ballSpawn = null;
+                newAction = {
+                    action_type: 'free_kick',
+                    set_piece_type: 'free_kick',
+                    delivery_type: 'direct_shot',
+                    foot: 'auto',
+                    pass_foot: 'auto',
+                    wall_count: null,
+                    wall_jump: true,
+                    curve_px: 0,
+                    finish_target: 'goal_left_corner',
+                    outcome: 'goal',
+                    target_actor: otherKey,
+                    target_sync: 'receiver_run',
+                    pass_style: 'cross',
+                    flank_type: 'high_cross',
+                    flight_dur: 1.05,
+                    apex_height: 175,
+                    target_pos: { x: 1280, y: 800 }
+                };
             } else if (actionType === 'clearance') {
                 const otherKey = Object.keys(playerTracks).find(k => k !== activePlayerTrackId) || '';
                 newAction = {
@@ -7745,6 +7780,125 @@ function drawMarker(rawX, rawY) {
             if (statusEl) statusEl.textContent = '🚩 2.-Ball-Ecke (' + (isRight ? 'rechts' : 'links') + ') im Modularen Sequencer geladen — Marker direkt im Canvas verschieben!';
         }
 
+        function openFreekickInModularSequencer() {
+            const rawDelivery = document.getElementById('f_delivery_type')?.value || 'direct_shot';
+            const deliveryType = (rawDelivery === 'cross') ? 'cross' : 'direct_shot';
+            const footVal = document.getElementById('f_shooter_foot')?.value || 'auto';
+            const wallJumpVal = document.getElementById('f_wall_jump') ? Boolean(document.getElementById('f_wall_jump').checked) : true;
+            const rawWallCountEl = document.getElementById('f_wall_count');
+            const wallCountVal = (rawWallCountEl && rawWallCountEl.value !== '' && rawWallCountEl.value !== 'auto')
+                ? parseInt(rawWallCountEl.value, 10)
+                : null;
+            const finishTargetVal = document.getElementById('f_target')?.value || 'goal_left_corner';
+            const outcomeVal = document.getElementById('f_outcome')?.value || 'goal';
+            const spotPos = {
+                x: (typeof currentClickX === 'number' && Number.isFinite(currentClickX)) ? Math.round(currentClickX) : 1060,
+                y: (typeof currentClickY === 'number' && Number.isFinite(currentClickY)) ? Math.round(currentClickY) : 1010,
+            };
+            const crossTarget = (typeof freekickCrossAnchors !== 'undefined' && freekickCrossAnchors && freekickCrossAnchors.target)
+                ? { x: Math.round(freekickCrossAnchors.target.x), y: Math.round(freekickCrossAnchors.target.y) }
+                : { x: 1280, y: 800 };
+
+            const teamRoles = (typeof getAttackingAndDefendingClubIds === 'function')
+                ? getAttackingAndDefendingClubIds()
+                : { atkId: document.getElementById('global_home_team')?.value || 'mainz_05', defId: document.getElementById('global_away_team')?.value || 'sc_freiburg' };
+            const atkClubObj = (typeof CLUBS !== 'undefined' && CLUBS[teamRoles.atkId]) ? CLUBS[teamRoles.atkId] : {};
+            const atkOutfield = (atkClubObj.players || []).filter(p => p && p.role !== 'gk').map(p => p.id || p.player_id || p);
+
+            const rawShooter = document.getElementById('p_shooter')?.value || document.getElementById('p_passer')?.value || '';
+            const rawStriker = document.getElementById('p_striker')?.value || '';
+            const shooterId = (rawShooter && rawShooter !== 'custom' && (!atkOutfield.length || atkOutfield.includes(rawShooter)))
+                ? rawShooter
+                : (atkOutfield[0] || rawShooter || 'posch');
+            const strikerId = (rawStriker && rawStriker !== 'custom' && rawStriker !== shooterId && (!atkOutfield.length || atkOutfield.includes(rawStriker)))
+                ? rawStriker
+                : (atkOutfield.find(id => id !== shooterId) || rawStriker || 'koenigsdoerffer');
+
+            const pbTypeEl = document.getElementById('playbookType');
+            if (pbTypeEl) pbTypeEl.value = 'open_play';
+            if (typeof activeSequencerAnchor !== 'undefined') activeSequencerAnchor = null;
+            if (typeof ballSpawn !== 'undefined') ballSpawn = null;
+            if (typeof renderForm === 'function') renderForm({ skipViewChange: true, suppressDefaultTemplate: true });
+
+            if (deliveryType === 'cross') {
+                playerTracks = {
+                    p1: {
+                        player_id: shooterId,
+                        team_role: 'attack',
+                        spawn_pos: { x: spotPos.x, y: spotPos.y },
+                        actions: [
+                            {
+                                action_type: 'free_kick',
+                                set_piece_type: 'free_kick',
+                                delivery_type: 'cross',
+                                foot: footVal,
+                                pass_foot: footVal,
+                                wall_count: Number.isFinite(wallCountVal) ? wallCountVal : 2,
+                                wall_jump: wallJumpVal,
+                                curve_px: 0,
+                                target_actor: 'p2',
+                                target_sync: 'receiver_run',
+                                pass_style: 'cross',
+                                flank_type: 'high_cross',
+                                flight_dur: 1.05,
+                                apex_height: 175,
+                                target_pos: { x: crossTarget.x, y: crossTarget.y }
+                            }
+                        ]
+                    },
+                    p2: {
+                        player_id: strikerId,
+                        team_role: 'attack',
+                        spawn_pos: { x: crossTarget.x + 70, y: crossTarget.y + 45 },
+                        actions: [
+                            {
+                                action_type: 'finish',
+                                finish_type: 'header',
+                                finish_foot: 'auto',
+                                finish_target: finishTargetVal,
+                                outcome: outcomeVal,
+                                secondary_actor: 'gk',
+                                target_pos: { x: 1280, y: 710 }
+                            }
+                        ]
+                    }
+                };
+            } else {
+                playerTracks = {
+                    p1: {
+                        player_id: shooterId,
+                        team_role: 'attack',
+                        spawn_pos: { x: spotPos.x, y: spotPos.y },
+                        actions: [
+                            {
+                                action_type: 'free_kick',
+                                set_piece_type: 'free_kick',
+                                delivery_type: 'direct_shot',
+                                foot: footVal,
+                                pass_foot: footVal,
+                                wall_count: Number.isFinite(wallCountVal) ? wallCountVal : null,
+                                wall_jump: wallJumpVal,
+                                curve_px: 0,
+                                finish_target: finishTargetVal,
+                                outcome: outcomeVal,
+                                target_pos: null
+                            }
+                        ]
+                    }
+                };
+            }
+            activePlayerTrackId = 'p1';
+            if (typeof ballSpawn !== 'undefined') ballSpawn = null;
+
+            if (typeof switchOpenPlayMode === 'function') switchOpenPlayMode('sequencer', { suppressDefaultTemplate: true });
+            if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
+            if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+            if (typeof updateJsonPreview === 'function') updateJsonPreview();
+            const statusEl = document.getElementById('timelineReaderStatus');
+            if (statusEl) statusEl.textContent = '🎯 Freistoß (' + (deliveryType === 'cross' ? 'Flanke' : 'Direkt') + ') im Modularen Sequencer geladen — Spot & Marker direkt im Canvas verschieben!';
+        }
+
         function setCornerFlagSpawn(side) {
             const track = playerTracks[activePlayerTrackId];
             if (!track) return;
@@ -7767,7 +7921,7 @@ function drawMarker(rawX, rawY) {
             const actions = rec.actions || [];
             const spawn = rec.spawn_pos || { x: 1200, y: 950 };
             const windows = [];
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'corner_kick', 'free_kick', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
 
             let curStartIdx = 0;
             let curStartPos = spawn;
@@ -7837,7 +7991,7 @@ function drawMarker(rawX, rawY) {
             if (!playerTracks) return 0;
 
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'corner_kick', 'free_kick', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
             const cursors = {};
             const actionsMap = {};
             trackKeys.forEach(k => {
@@ -8437,7 +8591,7 @@ function drawMarker(rawX, rawY) {
                 return;
             }
             const trackKeys = Object.keys(playerTracks);
-            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
+            const withBallTypes = new Set(['carry', 'skill', 'finish', 'pass', 'flank', 'corner_kick', 'free_kick', 'aerial_duel', 'self_layoff', 'clearance_fail', 'lob_finish', 'gk_parry', 'gk_parry_step']);
 
             const curPos = {};
             const actionsMap = {};
@@ -8497,7 +8651,7 @@ function drawMarker(rawX, rawY) {
             });
 
             // 2. Identify initial ball carrier (Paket J2.6: Echte Graph-Wurzel über ALLE ball-übergebenden Aktionen!)
-            const transferTypes = new Set(['pass', 'flank', 'corner_kick', 'clearance', 'clearance_fail', 'aerial_duel', 'gk_parry', 'gk_parry_step']);
+            const transferTypes = new Set(['pass', 'flank', 'corner_kick', 'free_kick', 'clearance', 'clearance_fail', 'aerial_duel', 'gk_parry', 'gk_parry_step']);
             const inDegree = {};
             const outDegree = {};
             trackKeys.forEach(k => { inDegree[k] = 0; outDegree[k] = 0; });
@@ -8507,10 +8661,11 @@ function drawMarker(rawX, rawY) {
                     const actJ = tActs[j];
                     const aTJ = actJ.action_type;
                     if (transferTypes.has(aTJ)) {
+                        if (aTJ === 'free_kick' && String(actJ.delivery_type || 'cross').toLowerCase() === 'direct_shot') continue;
                         if (aTJ === 'aerial_duel' && actJ.self_follow && !actJ.target_actor) continue;
                         const rawT = actJ.target_actor;
                         let rk = rawT ? (actorLookup[String(rawT).toLowerCase()] || actorLookup[rawT]) : null;
-                        if (!rk && (aTJ === 'pass' || aTJ === 'flank' || aTJ === 'corner_kick' || aTJ === 'clearance')) rk = trackKeys.find(cand => cand !== k) || null;
+                        if (!rk && (aTJ === 'pass' || aTJ === 'flank' || aTJ === 'corner_kick' || aTJ === 'free_kick' || aTJ === 'clearance')) rk = trackKeys.find(cand => cand !== k) || null;
                         if (rk && rk !== k && Object.prototype.hasOwnProperty.call(inDegree, rk)) {
                             inDegree[rk]++;
                             outDegree[k]++;
@@ -8523,7 +8678,7 @@ function drawMarker(rawX, rawY) {
             for (const k of trackKeys) {
                 const tActs = actionsMap[k] || [];
                 const idx = cursors[k];
-                if (idx < tActs.length && (tActs[idx].action_type === 'corner_kick' || tActs[idx].action_type === 'tackle')) {
+                if (idx < tActs.length && (tActs[idx].action_type === 'corner_kick' || tActs[idx].action_type === 'free_kick' || tActs[idx].action_type === 'tackle')) {
                     initialCarrier = k;
                     break;
                 }
@@ -8619,7 +8774,33 @@ function drawMarker(rawX, rawY) {
                     });
                     curPos[curK] = tPos;
                     cursors[curK]++;
-                } else if (aType === 'pass' || aType === 'flank' || aType === 'corner_kick' || aType === 'clearance') {
+                } else if (aType === 'free_kick' && String(act.delivery_type || 'cross').toLowerCase() === 'direct_shot') {
+                    const fkFoot = act.foot || act.pass_foot || 'auto';
+                    const rawWc = act.wall_count;
+                    const effWc = (rawWc === null || rawWc === undefined || rawWc === '' || rawWc === 'auto') ? null : Number(rawWc);
+                    steps.push({
+                        step_type: 'free_kick',
+                        set_piece_type: act.set_piece_type || 'free_kick',
+                        delivery_type: 'direct_shot',
+                        camera_focus: act.camera_focus || 'auto',
+                        camera_zoom: act.camera_zoom ?? null,
+                        actor: pActor,
+                        team_role: playerTracks[curK]?.team_role || undefined,
+                        secondary_actor: 'gk',
+                        foot: fkFoot,
+                        pass_foot: fkFoot,
+                        wall_count: Number.isFinite(effWc) ? effWc : null,
+                        wall_jump: act.wall_jump !== false,
+                        curve_px: Number.isFinite(Number(act.curve_px)) ? Number(act.curve_px) : 0,
+                        finish_target: act.finish_target || 'goal_left_corner',
+                        outcome: act.outcome || 'goal',
+                        view_override: act.view_override || 'auto',
+                        start_pos: { x: curPos[curK].x, y: curPos[curK].y },
+                        target_pos: act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : null
+                    });
+                    cursors[curK]++;
+                    break;
+                } else if (aType === 'pass' || aType === 'flank' || aType === 'corner_kick' || aType === 'free_kick' || aType === 'clearance') {
                     let passCameraFocus = act.camera_focus || 'auto';
                     let passCameraZoom = act.camera_zoom ?? null;
                     const rawTarget = act.target_actor;
@@ -8708,19 +8889,27 @@ function drawMarker(rawX, rawY) {
                         recView = lastTurnView;
                     }
 
-                    if (aType === 'flank' || aType === 'corner_kick') {
+                    if (aType === 'flank' || aType === 'corner_kick' || aType === 'free_kick') {
+                        const fkFoot = act.foot || act.pass_foot || 'auto';
+                        const rawWc = act.wall_count;
+                        const effWc = (rawWc === null || rawWc === undefined || rawWc === '' || rawWc === 'auto') ? null : Number(rawWc);
                         steps.push({
                             step_type: aType,
-                            set_piece_type: aType === 'corner_kick' ? (act.set_piece_type || 'corner') : undefined,
+                            set_piece_type: aType === 'corner_kick' ? (act.set_piece_type || 'corner') : (aType === 'free_kick' ? (act.set_piece_type || 'free_kick') : undefined),
                             corner_side: act.corner_side || undefined,
+                            delivery_type: aType === 'free_kick' ? (act.delivery_type || 'cross') : undefined,
+                            wall_count: aType === 'free_kick' ? (Number.isFinite(effWc) ? effWc : null) : undefined,
+                            wall_jump: aType === 'free_kick' ? (act.wall_jump !== false) : undefined,
+                            curve_px: aType === 'free_kick' ? (Number.isFinite(Number(act.curve_px)) ? Number(act.curve_px) : 0) : undefined,
+                            foot: aType === 'free_kick' ? fkFoot : undefined,
                             camera_focus: passCameraFocus, camera_zoom: passCameraZoom,
                             actor: pActor,
                             team_role: playerTracks[curK]?.team_role || undefined,
                             secondary_actor: recActor,
                             pass_style: 'cross',
-                            pass_foot: act.pass_foot || 'auto',
-                            flight_dur: act.flight_dur || (aType === 'corner_kick' ? 1.05 : 1.20),
-                            apex_height: act.apex_height || (aType === 'corner_kick' ? 190 : 200),
+                            pass_foot: fkFoot,
+                            flight_dur: act.flight_dur || (aType === 'corner_kick' || aType === 'free_kick' ? 1.05 : 1.20),
+                            apex_height: act.apex_height || (aType === 'corner_kick' ? 190 : (aType === 'free_kick' ? 175 : 200)),
                             flank_type: act.flank_type || 'high_cross',
                             view_override: act.view_override || 'auto',
                             receiver_view: recView,
@@ -9729,6 +9918,134 @@ function drawMarker(rawX, rawY) {
                                 📍 Ecken-Zielpunkt: ${targetCoordText}
                             </button>
                         </div>
+                    `;
+                } else if (act.action_type === 'free_kick') {
+                    const fkDelivery = String(act.delivery_type || 'direct_shot').toLowerCase();
+                    const fkFoot = act.foot || act.pass_foot || 'auto';
+                    const fkWallCount = (act.wall_count === null || act.wall_count === undefined || act.wall_count === '') ? '' : String(act.wall_count);
+                    const fkWallJump = act.wall_jump !== false;
+                    const fkCurvePx = Number.isFinite(Number(act.curve_px)) ? Number(act.curve_px) : 0;
+                    const fkTarget = act.finish_target || 'goal_left_corner';
+                    const fkOutcome = act.outcome || 'goal';
+                    const fkSpawnX = track.spawn_pos && Number.isFinite(track.spawn_pos.x) ? Math.round(track.spawn_pos.x) : 1060;
+                    const fkSpawnY = track.spawn_pos && Number.isFinite(track.spawn_pos.y) ? Math.round(track.spawn_pos.y) : 1010;
+                    const isFkSpawnActive = activeSequencerAnchor && activeSequencerAnchor.trackId === activePlayerTrackId && activeSequencerAnchor.pointType === 'spawn';
+                    const otherKeys = trackKeys.filter(k => k !== activePlayerTrackId);
+                    let targetKey = act.target_actor;
+                    if (fkDelivery === 'cross' && (!targetKey || (!playerTracks[targetKey] && otherKeys.length > 0))) {
+                        targetKey = otherKeys[0];
+                        act.target_actor = targetKey;
+                    }
+                    const modeSpecificHtml = (fkDelivery === 'direct_shot') ? `
+                        <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group">
+                                <label>🎯 Tor-Zielanker (finish_target)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'finish_target', this.value)">
+                                    <option value="goal_left_corner" ${fkTarget === 'goal_left_corner' ? 'selected' : ''}>↖️ Links Oben (Winkel)</option>
+                                    <option value="goal_right_corner" ${fkTarget === 'goal_right_corner' ? 'selected' : ''}>↗️ Rechts Oben (Winkel)</option>
+                                    <option value="goal_left_down" ${fkTarget === 'goal_left_down' ? 'selected' : ''}>↙️ Links Unten</option>
+                                    <option value="goal_right_down" ${fkTarget === 'goal_right_down' ? 'selected' : ''}>↘️ Rechts Unten</option>
+                                    <option value="goal_top_center" ${fkTarget === 'goal_top_center' ? 'selected' : ''}>⬆️ Mitte Oben</option>
+                                    <option value="goal_middle" ${fkTarget === 'goal_middle' ? 'selected' : ''}>🎯 Mitte</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>🏁 Ausgang (outcome)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'outcome', this.value)">
+                                    <option value="goal" ${fkOutcome === 'goal' ? 'selected' : ''}>⚽ Tor (goal)</option>
+                                    <option value="saved" ${fkOutcome === 'saved' ? 'selected' : ''}>🧤 Parade (saved)</option>
+                                    <option value="rebound" ${fkOutcome === 'rebound' ? 'selected' : ''}>💥 Abpraller (rebound)</option>
+                                    <option value="miss" ${fkOutcome === 'miss' ? 'selected' : ''}>❌ Vorbei (miss)</option>
+                                </select>
+                            </div>
+                        </div>
+                    ` : `
+                        <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group">
+                                <label>Ziel-Spieler im Strafraum</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'target_actor', this.value); snapPassToReceiver('${activePlayerTrackId}', ${idx}, 'run');">
+                                    ${otherKeys.length === 0
+                                        ? '<option value="" disabled selected>⚠️ Bitte Spieler hinzufügen</option>'
+                                        : otherKeys.map(k => {
+                                            const tr = playerTracks[k];
+                                            const pLabel = tr.label || formatPlayerLabel(tr.player_id) || k;
+                                            return '<option value="' + k + '" ' + (targetKey === k ? 'selected' : '') + '>👤 ' + pLabel + '</option>';
+                                        }).join('')}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Bogenhöhe (Zenith)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'apex_height', parseFloat(this.value))">
+                                    <option value="140" ${act.apex_height === 140 ? 'selected' : ''}>📏 140 px (Scharf)</option>
+                                    <option value="175" ${(!act.apex_height || act.apex_height === 175) ? 'selected' : ''}>🚀 175 px (Standard)</option>
+                                    <option value="230" ${act.apex_height === 230 ? 'selected' : ''}>🪂 230 px (Hoch)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>Flugdauer (Sek.)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'flight_dur', parseFloat(this.value))">
+                                    <option value="0.90" ${act.flight_dur === 0.90 ? 'selected' : ''}>⚡ 0.90s</option>
+                                    <option value="1.05" ${(!act.flight_dur || act.flight_dur === 1.05) ? 'selected' : ''}>⏱️ 1.05s (Standard)</option>
+                                    <option value="1.30" ${act.flight_dur === 1.30 ? 'selected' : ''}>🪂 1.30s</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div style="display:flex; gap:6px; align-items:center; margin-bottom:6px;">
+                            <button type="button" class="btn btn-secondary" onclick="startSettingTrackAnchor('${activePlayerTrackId}', ${idx}, 'target')"
+                                style="flex:2; padding:7px 10px; font-size:11px; font-weight:700; cursor:pointer; background:var(--bg-dark); border:1px solid ${isTargetActive ? '#ffd54f' : 'rgba(255,255,255,0.2)'}; color:${isTargetActive ? '#ffd54f' : '#fff'}; border-radius:5px; text-align:left;">
+                                📍 Freistoß-Zielpunkt: ${targetCoordText}
+                            </button>
+                        </div>
+                    `;
+                    specificFields = `
+                        <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                            <button type="button" class="btn btn-secondary" onclick="startSettingTrackAnchor('${activePlayerTrackId}', 0, 'spawn')"
+                                style="flex:1; padding:7px 10px; font-size:11px; font-weight:700; cursor:pointer; background:var(--bg-dark); border:1px solid ${isFkSpawnActive ? '#ffd54f' : 'rgba(255,193,7,0.45)'}; color:${isFkSpawnActive ? '#ffd54f' : '#ffe082'}; border-radius:5px; text-align:left;">
+                                📍 Freistoß-Spot (${fkSpawnX}, ${fkSpawnY}) — frei per Canvas-Klick setzen
+                            </button>
+                        </div>
+                        <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group">
+                                <label>Modus (delivery_type)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'delivery_type', this.value)">
+                                    <option value="direct_shot" ${fkDelivery === 'direct_shot' ? 'selected' : ''}>⚽ Direkt aufs Tor (direct_shot)</option>
+                                    <option value="cross" ${fkDelivery === 'cross' ? 'selected' : ''}>🚀 Flanke / Pass (cross)</option>
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>🦶 Schussfuß (foot)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'foot', this.value); updateTrackActionField('${activePlayerTrackId}', ${idx}, 'pass_foot', this.value);">
+                                    <option value="auto" ${fkFoot === 'auto' ? 'selected' : ''}>🪄 Auto</option>
+                                    <option value="right" ${fkFoot === 'right' ? 'selected' : ''}>🦶 Rechts (free_kick_r)</option>
+                                    <option value="left" ${fkFoot === 'left' ? 'selected' : ''}>🦶 Links (free_kick_l)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group">
+                                <label>🧱 Mauer (wall_count)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'wall_count', this.value === '' ? null : parseInt(this.value, 10))">
+                                    <option value="" ${fkWallCount === '' ? 'selected' : ''}>🪄 Auto</option>
+                                    <option value="0" ${fkWallCount === '0' ? 'selected' : ''}>0 (Keine Mauer)</option>
+                                    <option value="1" ${fkWallCount === '1' ? 'selected' : ''}>1 Spieler</option>
+                                    <option value="2" ${fkWallCount === '2' ? 'selected' : ''}>2 Spieler</option>
+                                    <option value="3" ${fkWallCount === '3' ? 'selected' : ''}>3 Spieler</option>
+                                    <option value="4" ${fkWallCount === '4' ? 'selected' : ''}>4 Spieler</option>
+                                    <option value="5" ${fkWallCount === '5' ? 'selected' : ''}>5 Spieler</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="display:flex; align-items:flex-end; padding-bottom:4px;">
+                                <label style="display:flex; align-items:center; gap:6px; cursor:pointer; font-size:11px;">
+                                    <input type="checkbox" ${fkWallJump ? 'checked' : ''} onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'wall_jump', this.checked)">
+                                    🧱 Mauer springt (wall_jump)
+                                </label>
+                            </div>
+                            <div class="form-group">
+                                <label>🌀 Effet / Kurve (curve_px: ${fkCurvePx > 0 ? '+' + fkCurvePx : fkCurvePx} px)</label>
+                                <input type="range" min="-120" max="120" step="5" value="${fkCurvePx}" onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'curve_px', parseFloat(this.value))">
+                            </div>
+                        </div>
+                        ${modeSpecificHtml}
                     `;
                 } else if (act.action_type === 'clearance') {
                     const otherKeys = trackKeys.filter(k => k !== activePlayerTrackId);
@@ -14648,6 +14965,12 @@ async function refreshActionLibraryAudit() {
             if (st.rebound_pos && typeof st.rebound_pos === 'object') act.rebound_pos = clonePos(st.rebound_pos);
             if (st.corner_side !== undefined) act.corner_side = st.corner_side;
             if (st.set_piece_type !== undefined) act.set_piece_type = st.set_piece_type;
+            if (st.delivery_type !== undefined) act.delivery_type = st.delivery_type;
+            if (st.wall_count !== undefined) act.wall_count = st.wall_count;
+            if (st.wall_jump !== undefined) act.wall_jump = Boolean(st.wall_jump);
+            if (st.curve_px !== undefined) act.curve_px = st.curve_px;
+            if (st.foot !== undefined) act.foot = st.foot;
+            if (st.pass_foot !== undefined) act.pass_foot = st.pass_foot;
             if (st.pass_style !== undefined) act.pass_style = st.pass_style;
             if (st.flank_type !== undefined) act.flank_type = st.flank_type;
             if (st.flight_dur !== undefined) act.flight_dur = st.flight_dur;
@@ -14866,7 +15189,7 @@ async function refreshActionLibraryAudit() {
             for (const tr of Object.values(loadedTracksObj)) {
                 if (!tr || !tr.player_id) continue;
                 const acts = Array.isArray(tr.actions) ? tr.actions : [];
-                if (!ovStriker && acts.some(a => a && (a.action_type === 'finish' || a.action_type === 'lob_finish'))) {
+                if (!ovStriker && acts.some(a => a && (a.action_type === 'finish' || a.action_type === 'lob_finish' || (a.action_type === 'free_kick' && a.delivery_type === 'direct_shot')))) {
                     ovStriker = tr.player_id;
                 }
                 if (!ovPasser && acts.some(a => a && (a.action_type === 'pass' || a.action_type === 'flank' || a.action_type === 'tackle' || a.action_type === 'corner_kick' || a.action_type === 'free_kick'))) {

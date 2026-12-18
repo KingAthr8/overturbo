@@ -1218,3 +1218,364 @@ assert.strictEqual(defaultTemplateInjected, 0);
     finally:
         Path(tmp_js).unlink(missing_ok=True)
     assert res.returncode == 0, f"JS state-reset test failed: {res.stderr}"
+
+
+def test_ui_modular_free_kick_payload_roundtrip_and_legacy_bridge():
+    """
+    Feature (2/2) Regressionstest für free_kick (direct_shot & cross) im modularen
+    open_play-Sequencer:
+    1. Payload- & Step-Erzeugung für direct_shot (wall_count=4, wall_jump=true,
+       curve_px, finish_target, outcome) und cross (Zielspieler, wall_count=2).
+    2. Sauberer Save/Load-Roundtrip via hydrateDirectorFromPlaybook (kein
+       doppelpass_flank-Leak, ballSpawn === null, alle Freistoß-Felder erhalten).
+    3. 1-Klick-Brücke openFreekickInModularSequencer() aus dem Legacy-Formular.
+    """
+    import os
+    import subprocess
+    import tempfile
+
+    base_dir = Path(__file__).resolve().parent.parent
+    html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")
+
+    # 1. HTML-Wiring prüfen
+    assert "onclick=\"addTrackAction('free_kick')\"" in html
+    assert "onclick=\"openFreekickInModularSequencer()\"" in html
+    assert "else if (act.action_type === 'free_kick')" in html
+    assert "btnOpenFreekickModular" in html
+
+    def _extract_js_fn(src: str, fn_name: str) -> str:
+        sig = f"function {fn_name}("
+        start = src.find(sig)
+        assert start != -1, f"JS function {fn_name} not found in api/index.html"
+        paren_start = src.find("(", start)
+        p_depth = 0
+        param_end = paren_start
+        for idx in range(paren_start, len(src)):
+            if src[idx] == "(":
+                p_depth += 1
+            elif src[idx] == ")":
+                p_depth -= 1
+                if p_depth == 0:
+                    param_end = idx
+                    break
+        brace_start = src.find("{", param_end)
+        depth = 0
+        for idx in range(brace_start, len(src)):
+            ch = src[idx]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[start:idx + 1]
+        raise AssertionError(f"Unbalanced braces while extracting {fn_name}")
+
+    sync_fn = _extract_js_fn(html, "syncPlayerTracksToSteps")
+    build_payload_fn = _extract_js_fn(html, "buildPayload")
+    bridge_fn = _extract_js_fn(html, "openFreekickInModularSequencer")
+
+    hydrate_start = html.find("const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';")
+    hydrate_end = html.find("window.addEventListener('load',", hydrate_start)
+    assert hydrate_start != -1 and hydrate_end != -1
+    hydrate_block = html[hydrate_start:hydrate_end]
+
+    node_exe = r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+    assert Path(node_exe).exists(), "VS Code Node runtime missing for JS unit test"
+
+    env = os.environ.copy()
+    env["ELECTRON_RUN_AS_NODE"] = "1"
+
+    js_test = f"""
+const assert = require('assert');
+const elements = {{}};
+const mk = (v = '') => ({{ value: v, checked: false, innerHTML: '', textContent: '', style: {{}}, classList: {{ add(){{}}, remove(){{}}, toggle(){{}} }} }});
+for (const id of [
+  'global_home_team','global_away_team','f_home_kit','f_away_kit','f_home_gk_kit','f_away_gk_kit','f_goal_side','playbookType',
+  'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
+  'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
+  'f_celebration_closeup','timelineReaderInput','timelineReaderStatus','op_sequencer_status',
+  'p_striker','p_passer','p_defender','p_gk','p_kicker','p_shooter','p_attacker',
+  'f_side','f_corner_delivery_type','f_corner_short_action','f_delivery_type','f_outcome','f_target','f_finish_type',
+  'f_shooter_foot','f_wall_jump','f_wall_count','f_use_eight_way','f_ambient_crowd',
+  'f_broadcast_overlay_style','f_creator_brand_tag','f_show_goal_distance',
+  'f_audio_enabled','f_ambient_vol','f_sfx_vol','f_commentary_enabled','f_commentary_vol'
+]) elements[id] = mk();
+
+elements.global_home_team.value = 'mainz_05';
+elements.global_away_team.value = 'sc_freiburg';
+elements.f_home_kit.value = 'home';
+elements.f_away_kit.value = 'away';
+elements.f_home_gk_kit.value = 'gk_home';
+elements.f_away_gk_kit.value = 'gk_away';
+elements.f_goal_side.value = 'home';
+elements.c_view.value = 'front';
+elements.c_aspect.value = '9:16';
+elements.f_use_eight_way.checked = true;
+elements.f_show_goal_distance.checked = true;
+elements.f_audio_enabled.checked = true;
+elements.f_ambient_vol.value = '0.22';
+elements.f_sfx_vol.value = '0.80';
+elements.f_commentary_enabled.checked = true;
+elements.f_commentary_vol.value = '0.85';
+elements.setupCanvas = {{ width: 2560, height: 1440, getContext: () => ({{ clearRect() {{}} }}) }};
+
+const window = {{ proDefenseMode: 'auto', proDefenseDirectives: [], activePlaymakerPreset: null, renderProDefensePanel() {{}} }};
+const document = {{
+  getElementById: (id) => elements[id] || null,
+  querySelectorAll: () => []
+}};
+
+const CLUBS = {{
+  mainz_05: {{
+    players: [
+      {{ id: 'posch', role: 'outfield' }},
+      {{ id: 'koenigsdoerffer', role: 'outfield' }},
+      {{ id: 'zentner', role: 'gk' }}
+    ],
+    roster: {{ freekick_taker: 'posch', penalty_taker: 'koenigsdoerffer', gk: 'zentner', attackers: ['koenigsdoerffer', 'posch'] }}
+  }},
+  sc_freiburg: {{
+    players: [
+      {{ id: 'lienhard', role: 'outfield' }},
+      {{ id: 'atubolu', role: 'gk' }}
+    ],
+    roster: {{ defender: 'lienhard', gk: 'atubolu' }}
+  }}
+}};
+
+function getAttackingAndDefendingClubIds() {{
+  return {{ atkId: elements.global_home_team.value || 'mainz_05', defId: elements.global_away_team.value || 'sc_freiburg' }};
+}}
+function getPlayerValue(id) {{ return elements[id]?.value || ''; }}
+function getActiveFaceMode() {{ return 'auto'; }}
+
+let openPlayMode = 'sequencer';
+let playerTracks = {{}};
+let activePlayerTrackId = null;
+let sequencerSteps = [];
+let activeSequencerAnchor = null;
+let ballSpawn = null;
+let ballSpawnDragPointerId = null;
+let sequencerPreflightWarnings = [];
+let cornerAnchors = {{ target: null, short_anchor: null, presetKey: null, shortPresetKey: null }};
+let cornerAnchorStep = 0;
+let cornerShortAnchorStep = 0;
+let openPlayAnchors = {{ passer: null, start: null, cross: null, spin: null, shot: null, defender: null }};
+let openPlayAnchorStep = 0;
+let currentClickX = 1060;
+let currentClickY = 1010;
+let freekickCrossAnchors = {{ target: null }};
+
+let defaultTemplateInjected = 0;
+let lastRenderFormOpts = null;
+function loadSequencerTemplate(name) {{
+  if (name === 'doppelpass_flank') defaultTemplateInjected++;
+}}
+function renderForm(opts = {{}}) {{
+  lastRenderFormOpts = opts;
+  if (!opts || !opts.suppressDefaultTemplate) loadSequencerTemplate('doppelpass_flank');
+}}
+function switchOpenPlayMode(mode, opts = {{}}) {{
+  openPlayMode = mode;
+  if (mode === 'sequencer' && (!opts || !opts.suppressDefaultTemplate)) loadSequencerTemplate('doppelpass_flank');
+}}
+function renderPlayerTracksUI() {{}}
+function drawOpenPlayRoute() {{}}
+function setupInteractiveCanvas() {{}}
+function updateJsonPreview() {{}}
+
+{sync_fn}
+{build_payload_fn}
+{bridge_fn}
+{hydrate_block}
+
+// 1A. Payload-Erzeugung: direct_shot mit wall_count=4, wall_jump=true, curve_px=45, finish_target & outcome
+elements.playbookType.value = 'open_play';
+openPlayMode = 'sequencer';
+ballSpawn = {{ x: 999, y: 999 }}; // muss wegen Dead-Ball-SSOT unterdrückt werden
+playerTracks = {{
+  p1: {{
+    player_id: 'posch',
+    team_role: 'attack',
+    spawn_pos: {{ x: 1060, y: 1010 }},
+    actions: [
+      {{
+        action_type: 'free_kick',
+        set_piece_type: 'free_kick',
+        delivery_type: 'direct_shot',
+        foot: 'right',
+        pass_foot: 'right',
+        wall_count: 4,
+        wall_jump: true,
+        curve_px: 45,
+        finish_target: 'goal_left_corner',
+        outcome: 'goal'
+      }}
+    ]
+  }}
+}};
+syncPlayerTracksToSteps();
+assert.strictEqual(sequencerSteps.length, 1);
+assert.strictEqual(sequencerSteps[0].step_type, 'free_kick');
+assert.strictEqual(sequencerSteps[0].delivery_type, 'direct_shot');
+assert.strictEqual(sequencerSteps[0].wall_count, 4);
+assert.strictEqual(sequencerSteps[0].wall_jump, true);
+assert.strictEqual(sequencerSteps[0].curve_px, 45);
+assert.strictEqual(sequencerSteps[0].foot, 'right');
+assert.strictEqual(sequencerSteps[0].finish_target, 'goal_left_corner');
+assert.strictEqual(sequencerSteps[0].outcome, 'goal');
+assert.deepStrictEqual(sequencerSteps[0].start_pos, {{ x: 1060, y: 1010 }});
+
+const directPayload = buildPayload();
+assert.strictEqual(directPayload.playbook_type, 'open_play');
+assert.strictEqual(directPayload.ball_spawn, undefined);
+assert.strictEqual(directPayload.finish_type, 'free_kick');
+assert.strictEqual(directPayload.shooting_foot, 'right');
+assert.strictEqual(directPayload.target, 'goal_left_corner');
+assert.strictEqual(directPayload.outcome, 'goal');
+assert.strictEqual(directPayload.steps[0].delivery_type, 'direct_shot');
+assert.strictEqual(directPayload.steps[0].wall_count, 4);
+assert.strictEqual(directPayload.player_tracks.p1.actions[0].curve_px, 45);
+
+// 1B. Payload-Erzeugung: cross mit Zielspieler & wall_count=2
+playerTracks = {{
+  p1: {{
+    player_id: 'posch',
+    team_role: 'attack',
+    spawn_pos: {{ x: 920, y: 980 }},
+    actions: [
+      {{
+        action_type: 'free_kick',
+        set_piece_type: 'free_kick',
+        delivery_type: 'cross',
+        foot: 'right',
+        pass_foot: 'right',
+        wall_count: 2,
+        wall_jump: true,
+        curve_px: -30,
+        target_actor: 'p2',
+        flight_dur: 1.05,
+        apex_height: 175,
+        target_pos: {{ x: 1280, y: 800 }}
+      }}
+    ]
+  }},
+  p2: {{
+    player_id: 'koenigsdoerffer',
+    team_role: 'attack',
+    spawn_pos: {{ x: 1350, y: 845 }},
+    actions: [
+      {{ action_type: 'finish', finish_type: 'header', finish_target: 'goal_right_corner', outcome: 'goal' }}
+    ]
+  }}
+}};
+syncPlayerTracksToSteps();
+assert.strictEqual(sequencerSteps.length, 2);
+assert.strictEqual(sequencerSteps[0].step_type, 'free_kick');
+assert.strictEqual(sequencerSteps[0].delivery_type, 'cross');
+assert.strictEqual(sequencerSteps[0].wall_count, 2);
+assert.strictEqual(sequencerSteps[0].wall_jump, true);
+assert.strictEqual(sequencerSteps[0].curve_px, -30);
+assert.strictEqual(sequencerSteps[0].secondary_actor, 'koenigsdoerffer');
+assert.strictEqual(sequencerSteps[1].step_type, 'finish');
+assert.strictEqual(sequencerSteps[1].actor, 'koenigsdoerffer');
+
+const crossPayload = buildPayload();
+assert.strictEqual(crossPayload.ball_spawn, undefined);
+assert.strictEqual(crossPayload.steps[0].delivery_type, 'cross');
+assert.strictEqual(crossPayload.steps[0].wall_count, 2);
+
+// 2A. Save/Load-Roundtrip via hydrateDirectorFromPlaybook (player_tracks JSON)
+ballSpawn = {{ x: 777, y: 888 }};
+defaultTemplateInjected = 0;
+const hydDirect = hydrateDirectorFromPlaybook(directPayload);
+assert.strictEqual(hydDirect.ok, true);
+assert.strictEqual(defaultTemplateInjected, 0);
+assert.strictEqual(ballSpawn, null);
+assert.deepStrictEqual(playerTracks.p1.actions.map(a => a.action_type), ['free_kick']);
+assert.strictEqual(playerTracks.p1.actions[0].delivery_type, 'direct_shot');
+assert.strictEqual(playerTracks.p1.actions[0].wall_count, 4);
+assert.strictEqual(playerTracks.p1.actions[0].wall_jump, true);
+assert.strictEqual(playerTracks.p1.actions[0].curve_px, 45);
+assert.strictEqual(playerTracks.p1.actions[0].foot, 'right');
+assert.strictEqual(playerTracks.p1.actions[0].finish_target, 'goal_left_corner');
+assert.strictEqual(playerTracks.p1.actions[0].outcome, 'goal');
+
+// 2B. Save/Load-Roundtrip via hydrateDirectorFromPlaybook (steps-only open_play JSON)
+const stepsOnlyCross = JSON.parse(JSON.stringify(crossPayload));
+delete stepsOnlyCross.player_tracks;
+ballSpawn = {{ x: 666, y: 777 }};
+defaultTemplateInjected = 0;
+const hydSteps = hydrateDirectorFromPlaybook(stepsOnlyCross);
+assert.strictEqual(hydSteps.ok, true);
+assert.strictEqual(defaultTemplateInjected, 0);
+assert.strictEqual(ballSpawn, null);
+assert.deepStrictEqual(Object.keys(playerTracks), ['p1', 'p2']);
+assert.strictEqual(playerTracks.p1.actions[0].action_type, 'free_kick');
+assert.strictEqual(playerTracks.p1.actions[0].delivery_type, 'cross');
+assert.strictEqual(playerTracks.p1.actions[0].wall_count, 2);
+assert.strictEqual(playerTracks.p1.actions[0].wall_jump, true);
+assert.strictEqual(playerTracks.p1.actions[0].curve_px, -30);
+assert.strictEqual(playerTracks.p2.actions[0].action_type, 'finish');
+
+// 3A. Legacy-Brücke: openFreekickInModularSequencer() im Modus direct_shot
+elements.playbookType.value = 'freekick';
+elements.f_delivery_type.value = 'direct_shot';
+elements.f_shooter_foot.value = 'left';
+elements.f_wall_jump.checked = true;
+elements.f_wall_count.value = '4';
+elements.f_target.value = 'goal_right_corner';
+elements.f_outcome.value = 'saved';
+elements.p_shooter.value = 'posch';
+elements.p_striker.value = 'koenigsdoerffer';
+currentClickX = 1480;
+currentClickY = 995;
+ballSpawn = {{ x: 500, y: 500 }};
+defaultTemplateInjected = 0;
+
+openFreekickInModularSequencer();
+assert.strictEqual(elements.playbookType.value, 'open_play');
+assert.strictEqual(defaultTemplateInjected, 0);
+assert.strictEqual(lastRenderFormOpts && lastRenderFormOpts.skipViewChange, true);
+assert.strictEqual(lastRenderFormOpts && lastRenderFormOpts.suppressDefaultTemplate, true);
+assert.strictEqual(ballSpawn, null);
+assert.deepStrictEqual(Object.keys(playerTracks), ['p1']);
+assert.strictEqual(playerTracks.p1.player_id, 'posch');
+assert.deepStrictEqual(playerTracks.p1.spawn_pos, {{ x: 1480, y: 995 }});
+assert.strictEqual(playerTracks.p1.actions[0].action_type, 'free_kick');
+assert.strictEqual(playerTracks.p1.actions[0].delivery_type, 'direct_shot');
+assert.strictEqual(playerTracks.p1.actions[0].foot, 'left');
+assert.strictEqual(playerTracks.p1.actions[0].wall_count, 4);
+assert.strictEqual(playerTracks.p1.actions[0].wall_jump, true);
+assert.strictEqual(playerTracks.p1.actions[0].finish_target, 'goal_right_corner');
+assert.strictEqual(playerTracks.p1.actions[0].outcome, 'saved');
+
+// 3B. Legacy-Brücke: openFreekickInModularSequencer() im Modus cross
+elements.playbookType.value = 'freekick';
+elements.f_delivery_type.value = 'cross';
+elements.f_shooter_foot.value = 'right';
+elements.f_wall_count.value = '2';
+freekickCrossAnchors.target = {{ x: 1210, y: 785 }};
+defaultTemplateInjected = 0;
+
+openFreekickInModularSequencer();
+assert.strictEqual(elements.playbookType.value, 'open_play');
+assert.strictEqual(defaultTemplateInjected, 0);
+assert.strictEqual(ballSpawn, null);
+assert.deepStrictEqual(Object.keys(playerTracks), ['p1', 'p2']);
+assert.strictEqual(playerTracks.p1.actions[0].action_type, 'free_kick');
+assert.strictEqual(playerTracks.p1.actions[0].delivery_type, 'cross');
+assert.strictEqual(playerTracks.p1.actions[0].wall_count, 2);
+assert.deepStrictEqual(playerTracks.p1.actions[0].target_pos, {{ x: 1210, y: 785 }});
+assert.strictEqual(playerTracks.p2.player_id, 'koenigsdoerffer');
+assert.strictEqual(playerTracks.p2.actions[0].action_type, 'finish');
+"""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_test)
+        tmp_js = tf.name
+    try:
+        res = subprocess.run([node_exe, tmp_js], capture_output=True, text=True, env=env)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
+    assert res.returncode == 0, f"JS modular free_kick test failed: {res.stderr}"
