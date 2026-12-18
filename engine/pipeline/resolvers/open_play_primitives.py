@@ -199,6 +199,42 @@ def _resolve_view_toward(
     )
 
 
+def compute_aerial_contact_offset(
+    action_id: str,
+    view: str,
+    p_scale: float,
+    ctx: Any,
+) -> Tuple[float, float, float]:
+    """
+    SSOT für erhöhte Luft-Kontaktpunkte (Header, Volley, Scissor Kick).
+    Liest den kalibrierten `contact_anchor` aus `config/actions/...` und sichert eine
+    aktionsspezifische Mindest-Kontakthöhe ab, sodass ankommende Bälle niemals auf
+    `sole_center` (`z = 0`) abfallen.
+
+    Rückgabe: `(anc_x, eff_anc_y, landing_z)` in Bildschirm-Pixeln.
+    """
+    act_l = str(action_id or "").strip().lower()
+    anc_x, anc_y = get_action_contact_screen_offset(
+        action_id, view, p_scale, ctx.project_root / "config" / "actions"
+    )
+    sc_eff = max(0.45, float(p_scale))
+    is_front = bool(getattr(ctx, "is_front", True))
+
+    if "header" in act_l:
+        min_z = (95.0 if is_front else 42.0) * sc_eff
+    elif "volley" in act_l:
+        min_z = (48.0 if is_front else 22.0) * sc_eff
+    elif "scissor" in act_l:
+        min_z = (75.0 if is_front else 34.0) * sc_eff
+    else:
+        min_z = 0.0
+
+    raw_z = max(0.0, -float(anc_y))
+    landing_z = max(min_z, raw_z) if (min_z > 0.0 or raw_z > 0.0) else 0.0
+    eff_anc_y = -landing_z if landing_z > 0.0 else float(anc_y)
+    return round(float(anc_x), 2), round(float(eff_anc_y), 2), round(float(landing_z), 2)
+
+
 def predict_aerial_contact_target(
     next_step: Optional[PlayStep],
     default_ground_pos: Tuple[float, float],
@@ -207,10 +243,11 @@ def predict_aerial_contact_target(
 ) -> Optional[Dict[str, Any]]:
     """
     Paket J1.5 Anchor-Lookahead (SSOT):
-    Prüft, ob `next_step` einen Luft-/Kopfball-Kontakt erwartet (`aerial_duel`,
-    `clearance_fail(head)`, `self_layoff(head)` oder `finish(header)`), und liefert
-    exakte Kopf-Kontaktkoordinaten `(head_x, head_y)`, `landing_z > 0` und `contact_sec`,
-    sodass eingehende Pässe/Flanken/Klärungen NIEMALS auf `z = 0` droppen und danach hochschweben!
+    Prüft, ob `next_step` einen Luft-Kontakt erwartet (`aerial_duel`,
+    `clearance(header|volley)`, `clearance_fail(head)`, `self_layoff(head)`,
+    `finish(header|volley|scissor_kick)`), und liefert exakte Kontaktkoordinaten
+    `(contact_x, contact_y)`, `landing_z > 0` und `contact_sec`, sodass eingehende
+    Pässe/Flanken/Ablagen/Klärungen NIEMALS auf `sole_center` (`z = 0`) droppen!
     """
     if next_step is None or ctx is None:
         return None
@@ -220,36 +257,63 @@ def predict_aerial_contact_target(
     c_style = str(getattr(next_step, "clearance_style", None) or "header").lower()
     act_ov = str(getattr(next_step, "action_override", None) or "").lower()
 
-    is_aerial_next = (
+    is_header_next = (
         st_type == "aerial_duel"
         or (st_type == "clearance" and (c_style == "header" or act_ov == "header"))
         or (st_type == "clearance_fail" and bp == "head")
         or (st_type == "self_layoff" and bp == "head")
         or (st_type == "finish" and f_type in ("header", "flying_header"))
     )
-    if not is_aerial_next:
+    is_volley_next = (
+        (st_type == "finish" and (f_type == "volley" or act_ov in ("volley_l", "volley_r")))
+        or (st_type == "clearance" and (c_style == "volley" or act_ov in ("volley_l", "volley_r")))
+    )
+    is_scissor_next = (
+        st_type == "finish"
+        and (
+            f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick")
+            or act_ov in ("scissor_kick_l", "scissor_kick_r")
+        )
+    )
+    if not (is_header_next or is_volley_next or is_scissor_next):
         return None
 
     ground_pos = _to_screen(getattr(next_step, "start_pos", None), ctx.pitch, default_ground_pos)
     target_pos = _to_screen(getattr(next_step, "target_pos", None), ctx.pitch, ground_pos)
     actor_name = str(getattr(next_step, "actor", "") or fallback_actor)
 
+    if is_header_next:
+        target_action = "header"
+    elif is_volley_next:
+        if act_ov in ("volley_l", "volley_r"):
+            target_action = act_ov
+        else:
+            foot = str(
+                getattr(next_step, "finish_foot", None)
+                or getattr(next_step, "pass_foot", None)
+                or "right"
+            ).lower()
+            target_action = "volley_l" if foot in ("left", "l") else "volley_r"
+    else:
+        if act_ov in ("scissor_kick_l", "scissor_kick_r"):
+            target_action = act_ov
+        else:
+            foot = str(getattr(next_step, "finish_foot", None) or "right").lower()
+            target_action = "scissor_kick_l" if foot in ("left", "l") else "scissor_kick_r"
+
     v_ov = getattr(next_step, "view_override", None)
     if v_ov and v_ov not in ("auto", None, ""):
         view = str(v_ov)
+    elif is_scissor_next:
+        view = "CAM_front" if ctx.is_front else ("CAM_side_left" if ctx.is_away_goal else "CAM_side_right")
     elif math.hypot(target_pos[0] - ground_pos[0], target_pos[1] - ground_pos[1]) > 5.0:
         view = _resolve_view_toward(ground_pos, target_pos, ctx, fallback="CAM_back" if ctx.is_front else "CAM_side_left")
     else:
         view = "CAM_back" if ctx.is_front else ("CAM_side_right" if ctx.is_away_goal else "CAM_side_left")
 
-    contact_sec, _ = load_action_contact_timing(ctx.project_root, actor_name, "header", view)
+    contact_sec, _ = load_action_contact_timing(ctx.project_root, actor_name, target_action, view)
     p_sc = get_player_scale(ground_pos[1], ctx.bg_ctx)
-    anc_x, anc_y = get_action_contact_screen_offset("header", view, p_sc, ctx.project_root / "config" / "actions")
-
-    # Sicherheits-Untergrenze für echte Kopfhöhe (~2.0-2.15m über Rasen, niemals nahe z=0)
-    min_head_z = (95.0 if ctx.is_front else 42.0) * max(0.45, p_sc)
-    landing_z = max(min_head_z, max(0.0, -float(anc_y)))
-    eff_anc_y = -landing_z
+    anc_x, eff_anc_y, landing_z = compute_aerial_contact_offset(target_action, view, p_sc, ctx)
 
     return {
         "ground_pos": ground_pos,
@@ -259,7 +323,7 @@ def predict_aerial_contact_target(
         "landing_z": round(float(landing_z), 2),
         "contact_sec": round(float(contact_sec), 3),
         "view": view,
-        "action_id": "header",
+        "action_id": target_action,
     }
 
 
@@ -1301,11 +1365,23 @@ def resolve_self_layoff_step(
                 start_pos[1],
             )
 
+    next_aerial = predict_aerial_contact_target(next_step, target_pos, ctx, fallback_actor=actor)
+    if next_aerial is not None:
+        ball_end_xy = next_aerial["contact_xy"]
+        end_landing_z = next_aerial["landing_z"]
+        end_ground_y = next_aerial["ground_pos"][1]
+        next_contact_lead = float(next_aerial["contact_sec"])
+    else:
+        ball_end_xy = target_pos
+        end_landing_z = 0.0
+        end_ground_y = target_pos[1]
+        next_contact_lead = 0.0
+
     dist_m = _dist_meters(start_pos, target_pos, ctx)
     t_after_act = round(t_act_start + act_dur, 3)
     min_run_dur = round(max(0.42, dist_m / MAX_FOLLOW_SPEED_MPS), 3)
     target_flight = round(max(0.72, min(1.15, 0.28 + dist_m / 6.0)), 3)
-    flight_dur = round(max(target_flight, (t_after_act + min_run_dur) - t_contact), 3)
+    flight_dur = round(max(target_flight, (t_after_act + min_run_dur + next_contact_lead) - t_contact), 3)
 
     default_arc = (60.0 if body_part == "head" else 28.0) * max(0.6, min(1.15, p_sc))
     arc_h = float(step.arc_height) if step.arc_height is not None else round(default_arc, 1)
@@ -1317,12 +1393,15 @@ def resolve_self_layoff_step(
         flight_dur=flight_dur,
         start_xy=(ball_cx, ball_cy),
         start_ground_y=start_pos[1],
-        target_xy=target_pos,
+        target_xy=ball_end_xy,
         arc_height_px=arc_h,
-        with_bounce=(body_part == "head" or arc_h >= 40.0),
+        with_bounce=(next_aerial is None and (body_part == "head" or arc_h >= 40.0)),
+        end_landing_z=end_landing_z,
+        target_ground_y=end_ground_y,
     )
 
-    run_dur_eff = round(max(min_run_dur, t_ball_end - t_after_act), 3)
+    run_target_end = (t_ball_end - next_contact_lead) if next_aerial is not None else t_ball_end
+    run_dur_eff = round(max(min_run_dur, run_target_end - t_after_act), 3)
     run_view = _resolve_view_toward(start_pos, target_pos, ctx, fallback=view)
     state.schedule_actor_action(
         actor=actor,
@@ -1336,12 +1415,20 @@ def resolve_self_layoff_step(
     )
 
     state.ball_pos = target_pos
-    state.current_time = round(t_after_act + run_dur_eff, 3)
+    state.current_time = round(t_ball_end if next_aerial is not None else (t_after_act + run_dur_eff), 3)
     state.ball_carrier = actor
     state.last_passer_pos = start_pos
     state.last_passer_actor = actor
     state.direct_flank_finish = None
-    state.incoming_aerial_contact = None
+    if next_aerial is not None:
+        state.incoming_aerial_contact = {
+            "t_contact": t_ball_end,
+            "ball_xy": ball_end_xy,
+            "ground_y": end_ground_y,
+            "landing_z": end_landing_z,
+        }
+    else:
+        state.incoming_aerial_contact = None
 
     return {
         "actor": actor,

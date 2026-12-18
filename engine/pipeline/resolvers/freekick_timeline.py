@@ -630,6 +630,9 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             p_scale=striker_scale,
             actions_dir=actions_dir
         )
+        if finish_action in ("volley_l", "volley_r"):
+            min_volley_z = (48.0 if is_front else 22.0) * max(0.45, float(striker_scale))
+            dy_contact = min(float(dy_contact), -min_volley_z)
         # SSOT: Der gesetzte Flanken-Anchor (px_target_x, px_target_y) ist die
         # exakte Ball-Treffposition. Der Ball fliegt exakt zum Anchor!
         header_contact_x = px_target_x

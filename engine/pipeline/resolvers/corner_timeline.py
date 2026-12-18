@@ -623,6 +623,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         p_scale=p_scale,
         actions_dir=actions_dir
     )
+    if finish_action in ("volley_l", "volley_r"):
+        min_volley_z = (48.0 if is_front else 22.0) * max(0.45, float(p_scale))
+        dy_contact = min(float(dy_contact), -min_volley_z)
     # SSOT: Der gesetzte Eckball-/Flanken-Anchor ist die exakte Ball-Treffposition
     header_contact_x = px_target_x
     header_contact_y = px_target_y + dy_contact

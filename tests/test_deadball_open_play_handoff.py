@@ -831,8 +831,8 @@ def test_volley_actions_registered_and_selected():
         assert meta["action_id"] == aid
         assert meta["blender_action"] == aid
         assert meta["timing"]["frame_start"] == 1
-        assert meta["timing"]["frame_end"] == 62
-        assert meta["timing"]["contact_frame"] == 41
+        assert meta["timing"]["frame_end"] == 32
+        assert meta["timing"]["contact_frame"] == 22
         assert meta["hubs"] == {"start_hub": "HUB_IDLE", "end_hub": "HUB_IDLE"}
         assert get_action_hubs(aid) == ("HUB_IDLE", "HUB_IDLE")
         assert len(meta.get("anchors_by_view") or {}) == 8
@@ -971,3 +971,147 @@ def test_volley_sprite_fallback_to_powershot_when_missing(tmp_path):
     assert len(layers_ok) == 1
     assert layers_ok[0]["action_id"] == "volley_l"
     assert "/volley_l/CAM_back/" in layers_ok[0]["png"].replace("\\", "/")
+
+
+def test_volley_incoming_ball_stays_elevated_no_sole_drop():
+    """
+    Prüft über alle Volley-Pfade (Flanke->Volley, Kopfball-Ablage->Volley, Flanke->Clearance-Volley),
+    dass der ankommende Ball am Volley-Kontakt-Frame erhöht (ground_y - y > 5 px, z > 0) eintrifft
+    und nicht vorab auf sole_center (z = 0) abfällt.
+    """
+    def _extract_ball_segments(tl):
+        ball_props = [p for p in (tl.get("props") or []) if "ball" in str(p.get("prop_id", "")).lower()]
+        assert ball_props, "Ball prop missing in timeline"
+        return ball_props[0].get("mode_timeline") or []
+
+    def _find_action_contact_t(tl, player_id, action_ids):
+        ent = next(e for e in tl["entities"] if str(e.get("player_id", "")).lower() == player_id.lower())
+        t_cur = float(ent.get("t_offset", 0.0))
+        for a in ent.get("actions") or []:
+            dur = float(a.get("duration_sec", 0.0))
+            if a.get("action_id") in action_ids:
+                # contact_frame=22 bei 30 fps -> ~0.70s nach Action-Start
+                return t_cur, t_cur + (21.0 / 30.0)
+            t_cur += dur
+        raise AssertionError(f"Action {action_ids} not found for {player_id}")
+
+    base_pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+    }
+
+    # 1. Pfad A: Flanke -> finish(volley) (Matanovic-Pfad)
+    pb_flank_volley = {
+        **base_pb,
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 2000.0, "y": 820.0},
+                "actions": [{"action_type": "flank", "target_actor": "p2", "target_pos": {"x": 1280.0, "y": 840.0}}],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1350.0, "y": 880.0},
+                "actions": [{
+                    "action_type": "finish",
+                    "finish_type": "volley",
+                    "finish_foot": "right",
+                    "target_pos": {"x": 1280.0, "y": 710.0},
+                    "outcome": "goal",
+                }],
+            },
+        },
+        "steps": [],
+    }
+    tl_a = generate_timeline_from_playbook(pb_flank_volley)
+    _check_no_nans(tl_a)
+    _, t_c_a = _find_action_contact_t(tl_a, "koenigsdoerffer", {"volley_r", "volley_l"})
+    segs_a = _extract_ball_segments(tl_a)
+    arr_seg_a = min(segs_a, key=lambda s: abs(float(s.get("t_end", 0.0)) - t_c_a))
+    last_pt_a = arr_seg_a["anim"]["pos"][-1]
+    z_a = float(last_pt_a["ground_y"]) - float(last_pt_a["y"])
+    assert z_a > 5.0, f"Flank->Volley dropped to sole_center: z={z_a} ({last_pt_a})"
+
+    # 2. Pfad B: Flanke -> self_layoff(head) -> finish(volley) (Königsdörffer-Pfad via predict_aerial_contact_target)
+    pb_layoff_volley = {
+        **base_pb,
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "posch",
+                "secondary_actor": "koenigsdoerffer",
+                "start_pos": {"x": 2000.0, "y": 820.0},
+                "target_pos": {"x": 1360.0, "y": 860.0},
+            },
+            {
+                "step_type": "self_layoff",
+                "actor": "koenigsdoerffer",
+                "body_part": "head",
+                "start_pos": {"x": 1360.0, "y": 860.0},
+                "target_pos": {"x": 1280.0, "y": 820.0},
+            },
+            {
+                "step_type": "finish",
+                "actor": "koenigsdoerffer",
+                "finish_type": "volley",
+                "finish_foot": "right",
+                "start_pos": {"x": 1280.0, "y": 820.0},
+                "finish_target": "goal_left_corner",
+                "outcome": "goal",
+            },
+        ],
+    }
+    tl_b = generate_timeline_from_playbook(pb_layoff_volley)
+    _check_no_nans(tl_b)
+    _, t_c_b = _find_action_contact_t(tl_b, "koenigsdoerffer", {"volley_r", "volley_l"})
+    segs_b = _extract_ball_segments(tl_b)
+    arr_seg_b = min(segs_b, key=lambda s: abs(float(s.get("t_end", 0.0)) - t_c_b))
+    last_pt_b = arr_seg_b["anim"]["pos"][-1]
+    z_b = float(last_pt_b["ground_y"]) - float(last_pt_b["y"])
+    assert z_b > 5.0, f"SelfLayoff->Volley dropped to sole_center: z={z_b} ({last_pt_b})"
+
+    # 3. Pfad C: Flanke -> clearance(volley)
+    pb_clearance_volley = {
+        **base_pb,
+        "steps": [
+            {
+                "step_type": "flank",
+                "actor": "posch",
+                "secondary_actor": "koenigsdoerffer",
+                "start_pos": {"x": 2000.0, "y": 820.0},
+                "target_pos": {"x": 1280.0, "y": 840.0},
+            },
+            {
+                "step_type": "clearance",
+                "actor": "koenigsdoerffer",
+                "secondary_actor": "posch",
+                "clearance_style": "volley",
+                "pass_foot": "right",
+                "start_pos": {"x": 1280.0, "y": 840.0},
+                "target_pos": {"x": 1700.0, "y": 950.0},
+            },
+        ],
+    }
+    tl_c = generate_timeline_from_playbook(pb_clearance_volley)
+    _check_no_nans(tl_c)
+    _, t_c_c = _find_action_contact_t(tl_c, "koenigsdoerffer", {"volley_r", "volley_l"})
+    segs_c = _extract_ball_segments(tl_c)
+    arr_seg_c = min(segs_c, key=lambda s: abs(float(s.get("t_end", 0.0)) - t_c_c))
+    last_pt_c = arr_seg_c["anim"]["pos"][-1]
+    z_c = float(last_pt_c["ground_y"]) - float(last_pt_c["y"])
+    assert z_c > 5.0, f"Flank->Clearance(volley) dropped to sole_center: z={z_c} ({last_pt_c})"

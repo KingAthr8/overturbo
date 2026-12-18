@@ -2130,11 +2130,10 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 ctx.project_root, receiver, finish_action, rec_finish_view
             )
             p_sc_rec = get_player_scale(pass_target_pos[1], ctx.bg_ctx)
-            from pipeline.playbook_helpers import get_action_contact_screen_offset
-            rec_contact_anc_x, rec_contact_anc_y = get_action_contact_screen_offset(
-                finish_action, rec_finish_view, p_sc_rec, ctx.project_root / "config" / "actions"
+            from pipeline.resolvers.open_play_primitives import compute_aerial_contact_offset
+            rec_contact_anc_x, rec_contact_anc_y, landing_z = compute_aerial_contact_offset(
+                finish_action, rec_finish_view, p_sc_rec, ctx
             )
-            landing_z = max(0.0, -rec_contact_anc_y)
 
     elif next_step is not None:
         from pipeline.resolvers.open_play_primitives import predict_aerial_contact_target
@@ -2168,6 +2167,8 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             if rec_next_ball is not None:
                 rec_contact_anc_x = round(rec_next_ball[0] - pass_target_pos[0], 2)
                 rec_contact_anc_y = round(rec_next_ball[1] - pass_target_pos[1], 2)
+                if rec_contact_anc_y < -5.0:
+                    landing_z = max(landing_z, round(-rec_contact_anc_y, 2))
 
     is_aerial_handoff = (not direct_finish_step) and (landing_z > 5.0) and (finish_contact_sec > 0.0)
     if direct_finish_step or is_aerial_handoff:
@@ -2200,19 +2201,22 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     t_turn_start = round(t_finish_start - dur_turn_180, 3) if is_scissor else t_finish_start
 
     from pipeline.playbook_helpers import get_action_contact_screen_offset
+    from pipeline.resolvers.open_play_primitives import compute_aerial_contact_offset
     p_sc_passer = get_player_scale(pass_start_pos[1], ctx.bg_ctx)
     anc_x, anc_y = get_action_contact_screen_offset(
         actual_pass_action, passer_view, p_sc_passer, ctx.project_root / "config" / "actions"
     )
     incoming_aerial = getattr(state, "incoming_aerial_contact", None)
+    _pass_act_l = str(actual_pass_action or "").lower()
     is_aerial_header_kick = (
-        str(actual_pass_action or "").lower() == "header"
+        _pass_act_l == "header"
+        or _pass_act_l in ("volley_l", "volley_r")
         or bool(getattr(step, "is_aerial_kick", False))
     )
     if is_aerial_header_kick:
-        min_head_z = (95.0 if ctx.is_front else 42.0) * max(0.45, p_sc_passer)
+        anc_x, _, min_aerial_z = compute_aerial_contact_offset(actual_pass_action, passer_view, p_sc_passer, ctx)
         inc_z = float(incoming_aerial.get("landing_z", 0.0)) if isinstance(incoming_aerial, dict) else 0.0
-        start_z = round(max(min_head_z, inc_z, max(0.0, -float(anc_y))), 2)
+        start_z = round(max(min_aerial_z, inc_z), 2)
         kick_ground_y = round(float(pass_start_pos[1]), 2)
         kick_ball_pos = (round(float(pass_start_pos[0]) + float(anc_x), 2), round(kick_ground_y - start_z, 2))
         if isinstance(incoming_aerial, dict):
@@ -3042,6 +3046,13 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         ctx.project_root, shooter, f_action, shooter_view
     )
 
+    incoming_aerial = getattr(state, "incoming_aerial_contact", None)
+    has_incoming_aerial = bool(
+        (not is_direct_flank)
+        and isinstance(incoming_aerial, dict)
+        and float(incoming_aerial.get("landing_z", 0.0)) > 5.0
+    )
+
     # Sofortiger Rebound-Tap-In ohne 400ms Ball-Klebezeit:
     # Ausholphase beginnt exakt bei (t_rebound - contact_sec), sodass Fußkontakt == t_rebound!
     rebound_info = getattr(state, "rebound_info", None)
@@ -3050,6 +3061,11 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         t_reb_target = float(rebound_direct["t_rebound"])
         t_start = round(max(state.entity_end_times.get(shooter, 0.0), t_reb_target - contact_sec), 3)
         is_zero_stick_rebound = True
+    elif has_incoming_aerial:
+        from pipeline.resolvers.open_play_primitives import _trim_actor_tail_for_midair_contact
+        t_inc_contact = float(incoming_aerial["t_contact"])
+        t_start = _trim_actor_tail_for_midair_contact(state, shooter, t_inc_contact, contact_sec)
+        t_start = round(max(0.0, min(t_start, t_inc_contact - contact_sec)), 3)
     elif getattr(state, "is_rebound_sequence", False) and rebound_info:
         # Nachschuss-Synchronisation (Pfosten-/TW-Abpraller -> tap_in / volley / power / finesse):
         # Zweite Abschluss-Action strikt auf t_rebound ausrichten, damit der Ball sichtbar
@@ -3083,12 +3099,14 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
     # Schuss-Start strikt nach laufenden Vor-Aktionen des Schützen ausrichten,
     # damit t_kick (Fußkontakt) niemals vor dem Beginn von powershot_r/f_action liegt.
-    if not is_direct_flank and not is_zero_stick_rebound:
+    if not is_direct_flank and not is_zero_stick_rebound and not has_incoming_aerial:
         shooter_busy_until = float(state.entity_end_times.get(shooter, 0.0))
         if shooter_busy_until > t_start + 0.005:
             t_start = round(shooter_busy_until, 3)
 
     t_kick = round(t_start + contact_sec, 3)
+    if has_incoming_aerial:
+        t_kick = round(float(incoming_aerial["t_contact"]), 3)
     if is_zero_stick_rebound and rebound_info:
         t_kick = round(max(t_start + contact_sec, float(rebound_info["t_rebound"])), 3)
 
@@ -3163,6 +3181,12 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         # Ball kam bereits per Flanke exakt zum Treffpunkt!
         ball_sx, ball_sy = direct_flank["ball_contact_pos"]
         state.direct_flank_finish = None
+        state.incoming_aerial_contact = None
+    elif has_incoming_aerial:
+        # Ball kam per Luft-Ablage / Kopfball / Abpraller exakt am erhöhten Volley-/Kopfball-Kontaktpunkt an!
+        ball_sx = round(float(incoming_aerial["ball_xy"][0]), 1)
+        ball_sy = round(float(incoming_aerial["ball_xy"][1]), 1)
+        state.incoming_aerial_contact = None
     elif is_zero_stick_rebound:
         # Abpraller trifft exakt bei t_kick == t_rebound ein -> 0.0ms Klebezeit & C0-stetig!
         reb_pos_exact = (
@@ -3203,6 +3227,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         is_aerial_windup = (
             "header" in str(f_action).lower()
             or "scissor" in str(f_action).lower()
+            or "volley" in str(f_action).lower()
         )
         if is_aerial_windup and (windup_dur >= 0.08 or getattr(state, "aerial_cross_start_t", None) is not None):
             raw_cross_t_start = float(getattr(state, "aerial_cross_start_t", None) if getattr(state, "aerial_cross_start_t", None) is not None else t_start)
