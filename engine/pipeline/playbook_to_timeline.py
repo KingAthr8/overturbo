@@ -319,6 +319,17 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
                 if any(action.get("action_id") == "get_tackled" for action in entity.get("actions") or []):
                     _prot_eids.add(str(entity.get("entity_id") or ""))
         enforce_all_players_min_separation(tl.get("entities") or [], pitch, min_dist_m=1.45, protected_eids=_prot_eids)
+        # Re-enforce 9.15m dead-ball clearance after min-separation so no defender is nudged back inside 9.15m
+        _fk_meta_post = (tl.get("metadata") or {}).get("free_kick_deadball")
+        if isinstance(_fk_meta_post, dict) and _fk_meta_post.get("fk_pos"):
+            from pipeline.resolvers.open_play_steps import enforce_free_kick_915m_clearance
+            enforce_free_kick_915m_clearance(
+                tl.get("entities") or [],
+                fk_pos=(float(_fk_meta_post["fk_pos"][0]), float(_fk_meta_post["fk_pos"][1])),
+                t_kick=float(_fk_meta_post.get("t_kick", 0.733)),
+                defending_club=str(_fk_meta_post.get("defending_club") or ""),
+                pitch=pitch,
+            )
         from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
         insert_hub_bridges_into_timeline(tl)
         

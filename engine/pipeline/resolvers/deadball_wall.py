@@ -303,7 +303,17 @@ def build_deadball_wall_entities(
         w_ent["t_wall"] = t_wall
         w_ent["t_jump_start"] = t_jump_start
         if idx < len(geom["wall_world_positions"]):
-            w_ent["world_pos"] = [geom["wall_world_positions"][idx][0], geom["wall_world_positions"][idx][1]]
+            wlx, wly = geom["wall_world_positions"][idx]
+            w_ent["world_pos"] = [wlx, wly]
+            # Project each wall player individually from world meters into active view pixels
+            # for exact perspective spacing along the perpendicular wall line (especially in side_view).
+            if not is_front and hasattr(pitch, "logical_to_screen"):
+                try:
+                    psx, psy = pitch.logical_to_screen(float(wlx), float(wly))
+                    w_ent["spawn_offset"] = {"x": round(float(psx), 2), "y": round(float(psy), 2)}
+                    w_ent["scale_mul"] = round(float(get_player_scale(float(psy), bg_ctx)), 4)
+                except Exception:
+                    pass
         if not is_front:
             wy_val = float(w_ent.get("spawn_offset", {}).get("y", geom["wy0"]))
             w_ent["z_index"] = round((1500.0 if wy_val < 825.0 else 3200.0) + wy_val * 0.1, 2)

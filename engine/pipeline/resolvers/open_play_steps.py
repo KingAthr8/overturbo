@@ -1759,7 +1759,7 @@ def enforce_free_kick_915m_clearance(
         eid = str(ent.get("entity_id") or "").lower()
         if eid == "player_gk" or "wall" in eid or str(ent.get("role") or "").lower() == "gk":
             continue
-        ent_club = str(ent.get("club_id") or ent.get("club") or "").strip().lower()
+        ent_club = str(ent.get("club_id") or ent.get("club") or ent.get("team") or "").strip().lower()
         if def_c and ent_club != def_c:
             continue
 
@@ -2233,15 +2233,24 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         t_kick_res = float(res.get("t_kick", t0 + 0.733))
         t_goal_res = float(res.get("t_goal", t_kick_res + 0.75))
         flight_res = max(0.25, round(t_goal_res - t_kick_res, 3))
-        ball_tgt_xy = (float(res.get("ball_tx", goal_mid_x)), float(res.get("ball_ty", goal_mid_y)))
-        _maybe_attach_wall(fk_pos, ball_tgt_xy, t_kick_res, flight_res, "direct_shot", t_goal_res + 4.5)
+        # Use GROUND-LEVEL goal-line point (z=0) for wall geometry, NEVER elevated crossbar ball_ty!
+        lp_g = gt.get("left_post_goalline") or {}
+        rp_g = gt.get("right_post_goalline") or {}
+        if "x" in lp_g and "y" in lp_g and "x" in rp_g and "y" in rp_g:
+            wall_tgt_x = (float(lp_g["x"]) + float(rp_g["x"])) / 2.0
+            wall_tgt_y = (float(lp_g["y"]) + float(rp_g["y"])) / 2.0
+        else:
+            wall_tgt_x = float(res.get("ball_tx_low", goal_mid_x))
+            wall_tgt_y = float(res.get("ball_ty_low", goal_mid_y))
+        wall_tgt_xy = (round(wall_tgt_x, 2), round(wall_tgt_y, 2))
+        _maybe_attach_wall(fk_pos, wall_tgt_xy, t_kick_res, flight_res, "direct_shot", t_goal_res + 4.5)
         state.free_kick_deadball_info = {
             "fk_pos": fk_pos,
             "t_kick": round(t_kick_res, 3),
             "t_goal": round(t_goal_res, 3) if res.get("is_goal") else None,
             "delivery_type": "direct_shot",
             "taker": taker,
-            "target_pos": ball_tgt_xy,
+            "target_pos": wall_tgt_xy,
             "outcome": step.outcome or "goal",
             "is_goal": bool(res.get("is_goal", False)),
         }

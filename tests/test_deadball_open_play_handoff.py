@@ -2236,3 +2236,154 @@ def test_free_kick_direct_shot_post_goal_zoom_targets_scorer_not_wall():
         assert str(cc_cfg.get("scorer_id", "")).lower() == "posch"
         wall_pids = {str(e.get("player_id", "")).lower() for e in tl_act12["entities"] if e.get("is_wall")}
         assert str(cc_cfg.get("scorer_id", "")).lower() not in wall_pids
+
+
+def test_side_view_3act_free_kick_wall_orthogonal_915m_clearance_and_act1_zoom():
+    """
+    Regressionstest für die 3 side_view 3-Act-Fixes bei direktem free_kick:
+    1. Mauer-Geometrie im side_view: Welt-Vektor (wall_4 - wall_1) ist orthogonal zur
+       Schusslinie Ball -> Tor (|dot| < 0.25), parallel zur 16er-Linie (world dY >> world dX,
+       keine horizontale X-Polonaise) und schaut Richtung Ball/Schütze.
+    2. 9,15-m-Clearance in der finalen side_view Act-1-Timeline (inkl. compact_back4 +
+       ambient_crowd='full' + min-separation): kein Nicht-Mauer-/Nicht-GK-Verteidiger < 9.0 m
+       zu fk_pos für t <= t_kick.
+    3. 3-Act side_view Kamera-Fokus bei act1_t_cut_sec - 0.40s und -0.15s: liegt klar auf
+       dem Torschützen (p1) und deutlich näher an p1 als an der Mauer.
+    """
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_to_closeup_to_goal_replay",
+        "view_id": "front_to_closeup_to_goal_replay",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "defense_behavior_model": "compact_back4",
+        "ambient_crowd": "full",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl_act12, tl_act3, meta = build_deadball_3act_timelines(pb, "test_sv_3act_fk")
+    _check_no_nans(tl_act12)
+    _check_no_nans(tl_act3)
+    assert tl_act12["world"]["view_id"] == "side_view"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg = resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": "away"}, paths_cfg)
+    pitch = Pitch(bg)
+
+    b0 = tl_act12["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
+    fk_lx, fk_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
+    t_kick = float(tl_act12["goal_event"]["t_shot"])
+
+    # 1. Mauer quer zur Schusslinie (nicht X-Polonaise) & Blickrichtung zum Schützen
+    walls = [e for e in tl_act12["entities"] if e.get("is_wall")]
+    assert len(walls) == 4
+    w_first_s = walls[0]["spawn_offset"]
+    w_last_s = walls[-1]["spawn_offset"]
+    w1_lx, w1_ly = pitch.screen_to_logical(float(w_first_s["x"]), float(w_first_s["y"]))
+    w4_lx, w4_ly = pitch.screen_to_logical(float(w_last_s["x"]), float(w_last_s["y"]))
+    shot_vx, shot_vy = 52.5 - fk_lx, 0.0 - fk_ly
+    wall_vx, wall_vy = w4_lx - w1_lx, w4_ly - w1_ly
+    dot_abs = abs(
+        (shot_vx * wall_vx + shot_vy * wall_vy)
+        / max(1e-6, math.hypot(shot_vx, shot_vy) * math.hypot(wall_vx, wall_vy))
+    )
+    assert dot_abs < 0.25, f"Wall is not orthogonal to shot line in side_view: |dot|={dot_abs:.3f}"
+    assert abs(wall_vy) > abs(wall_vx) * 2.5, (
+        f"Wall should span world Y parallel to 16m line, got dx={wall_vx:.2f}m, dy={wall_vy:.2f}m"
+    )
+    screen_dx = abs(float(w_last_s["x"]) - float(w_first_s["x"]))
+    screen_dy = abs(float(w_last_s["y"]) - float(w_first_s["y"]))
+    assert screen_dy >= 12.0 and screen_dx < 30.0, (
+        f"Wall looks like horizontal X-polonaise in side_view: screen dX={screen_dx:.1f}px, dY={screen_dy:.1f}px"
+    )
+    for w in walls:
+        assert w.get("view") == "CAM_side_left", f"Wall player should face kicker left, got {w.get('view')}"
+
+    # 2. 9.15m Clearance in finaler side_view Act-1-Timeline (inkl. Defense-Bots & Ambient)
+    checked_def = 0
+    for ent in tl_act12["entities"]:
+        if ent.get("is_wall") or "wall" in str(ent.get("entity_id") or "").lower():
+            continue
+        if str(ent.get("entity_id") or "") == "player_gk" or str(ent.get("role") or "").lower() == "gk":
+            continue
+        if str(ent.get("club_id") or ent.get("club") or "").lower() != "sc_freiburg":
+            continue
+        checked_def += 1
+        sp = ent["spawn_offset"]
+        elx, ely = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+        assert math.hypot(elx - fk_lx, ely - fk_ly) >= 9.0, (
+            f"side_view Act-1 defender {ent['entity_id']} violates 9.15m clearance at spawn"
+        )
+        t_acc = 0.0
+        cx, cy = float(sp["x"]), float(sp["y"])
+        for act in ent.get("actions") or []:
+            for r in act.get("routes") or []:
+                if t_acc + float(r.get("t", 0.0)) <= t_kick + 0.005:
+                    rlx, rly = pitch.screen_to_logical(cx + float(r.get("x", 0.0)), cy + float(r.get("y", 0.0)))
+                    assert math.hypot(rlx - fk_lx, rly - fk_ly) >= 9.0, (
+                        f"side_view Act-1 defender {ent['entity_id']} moved inside 9.15m before t_kick"
+                    )
+            if act.get("routes"):
+                cx += float(act["routes"][-1].get("x", 0.0))
+                cy += float(act["routes"][-1].get("y", 0.0))
+            t_acc += float(act.get("duration_sec", 0.0) or 0.0)
+    assert checked_def >= 3
+
+    # 3. 3-Act side_view Kamera-Fokus mindestens 0.4s vor dem Cut klar auf Torschützen (p1)
+    scorer = next(e for e in tl_act12["entities"] if str(e.get("player_id")).lower() == "posch")
+    fk_act = next(a for a in scorer["actions"] if a.get("action_id") in ("free_kick_r", "free_kick_l"))
+    scorer_x = float(scorer["spawn_offset"]["x"]) + float(fk_act["routes"][-1]["x"])
+    wall_cx = sum(float(w["spawn_offset"]["x"]) for w in walls) / len(walls)
+    t_cut = float(meta["act1_t_cut_sec"])
+    cam_kfs = sorted(tl_act12.get("camera_track") or [], key=lambda k: float(k["t"]))
+
+    def _eval_cam_x(eval_t: float) -> float:
+        if eval_t <= float(cam_kfs[0]["t"]):
+            return float(cam_kfs[0]["x"])
+        for i in range(len(cam_kfs) - 1):
+            t0_c, t1_c = float(cam_kfs[i]["t"]), float(cam_kfs[i + 1]["t"])
+            if t0_c <= eval_t <= t1_c:
+                p_c = (eval_t - t0_c) / max(1e-6, t1_c - t0_c)
+                return float(cam_kfs[i]["x"]) + (float(cam_kfs[i + 1]["x"]) - float(cam_kfs[i]["x"])) * p_c
+        return float(cam_kfs[-1]["x"])
+
+    for dt_before in (0.40, 0.15):
+        cx_eval = _eval_cam_x(t_cut - dt_before)
+        dist_to_scorer = abs(cx_eval - scorer_x)
+        dist_to_wall = abs(cx_eval - wall_cx)
+        assert dist_to_scorer <= 90.0 and dist_to_scorer < dist_to_wall, (
+            f"At t_cut-{dt_before:.2f}s (t={t_cut - dt_before:.2f}s): cam_x={cx_eval:.1f} not centered on "
+            f"scorer_x={scorer_x:.1f} (wall_cx={wall_cx:.1f})"
+        )
