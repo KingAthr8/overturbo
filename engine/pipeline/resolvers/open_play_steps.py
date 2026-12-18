@@ -2309,6 +2309,14 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         state.ball_carrier = taker
 
         norm_fk_outcome = _normalize_shot_outcome(step.outcome)
+        # Resolve inline rebound target (free point or outfield teammate) without any GK timeline step
+        fk_reb_pos = getattr(step, "rebound_target_pos", None) or getattr(step, "rebound_pos", None)
+        fk_reb_actor = getattr(step, "rebound_target_actor", None)
+        if norm_fk_outcome == "gk_block" and fk_reb_pos is None and fk_reb_actor:
+            _ra_id = resolve_actor_id(fk_reb_actor, ctx.playbook, default_role="striker")
+            _ra_pos = state.entity_positions.get(_ra_id) or state.entity_spawns.get(_ra_id)
+            if _ra_pos is not None:
+                fk_reb_pos = {"x": float(_ra_pos[0]), "y": float(_ra_pos[1])}
         shot_step = step.model_copy(update={
             "step_type": "finish",
             "actor": taker,
@@ -2320,6 +2328,10 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
             "outcome": norm_fk_outcome,
             "gk_behavior": "catch" if norm_fk_outcome == "gk_catch" else ("block" if norm_fk_outcome == "gk_block" else "stay_on_line"),
             "block_direction": step.block_direction or "ins_feld",
+            "rebound_pos": fk_reb_pos,
+            "rebound_target_pos": fk_reb_pos,
+            "rebound_target_actor": fk_reb_actor,
+            "rebound_apex_px": getattr(step, "rebound_apex_px", None),
         })
         res = resolve_finish_step(shot_step, state, ctx)
         t_kick_res = float(res.get("t_kick", t0 + 0.733))
@@ -4169,6 +4181,19 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "gk_behavior": eff_gk_behavior,
         "block_direction": "neben_tor" if is_miss_wide else (step.block_direction or "ins_feld"),
         "is_miss": is_miss_wide,
+        **(
+            {"rebound_anchor": (
+                {"x": float(_rp_scr[0]), "y": float(_rp_scr[1])}
+                for _rp_scr in [resolve_pos_to_screen(getattr(step, "rebound_target_pos", None) or getattr(step, "rebound_pos", None), ctx.pitch, (1280.0, 820.0))]
+            ).__next__()}
+            if (canon_outcome == "gk_block" and (getattr(step, "rebound_target_pos", None) or getattr(step, "rebound_pos", None)))
+            else {}
+        ),
+        **(
+            {"rebound_apex_px": float(getattr(step, "rebound_apex_px"))}
+            if getattr(step, "rebound_apex_px", None) is not None
+            else {}
+        ),
         "zenith_meters": eff_zenith_m,
         "apex_p": 0.42 if (is_dead_ball_fk and has_fk_wall) else float(_traj_cfg.get("apex_p", 0.5)),
         "is_free_kick_over_wall": bool(is_dead_ball_fk and has_fk_wall),
@@ -4512,6 +4537,83 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                                     break
                     break
                 t_cur_gk += float(_ga.get("duration_sec", 0.0))
+        # SSOT GK Catch/Block Timing Alignment on dead-ball direct free kicks:
+        # Ensure GK dive NEVER starts before t_kick + reaction_time while keeping peak contact_frame
+        # synchronized to t_save (t_goal) within ±0.05s by trimming excess pre-jump crouch frames.
+        if gk_entity and is_dead_ball_fk and canon_outcome in ("gk_catch", "gk_block"):
+            _gk_acts = gk_entity.get("actions") or []
+            _t_cur = 0.0
+            for _di, _da in enumerate(_gk_acts):
+                _da_id = str(_da.get("action_id") or "")
+                if any(_da_id.startswith(p) for p in ("gk_jump_catch_", "gk_jump_", "gk_block_")):
+                    _c_frame = 34
+                    _fps_gk = 30.0
+                    try:
+                        from pipeline.core.common import resolve_action_path
+                        _gfile = resolve_action_path(ctx.project_root / "config" / "actions", _da_id)
+                        if _gfile.exists():
+                            _gcfg = json.loads(_gfile.read_text(encoding="utf-8-sig"))
+                            _gt = _gcfg.get("timing") or {}
+                            _c_frame = int(_gt.get("contact_frame", 34) or 34)
+                            _fps_gk = float(_gt.get("fps", 30.0) or 30.0)
+                    except Exception:
+                        pass
+                    _old_sf = int(_da.get("start_frame") or 1)
+                    _contact_rel_sec = max(0.20, (_c_frame - _old_sf) / max(1.0, _fps_gk))
+                    _min_dive_start = round(t_kick + 0.08, 3)
+                    _desired_dive_start = round(t_goal - _contact_rel_sec, 3)
+                    # If natural dive start precedes t_kick + reaction, trim pre-jump windup frames
+                    # (up to frame 16, before takeoff) so dive starts >= t_kick + 0.08 AND peaks at t_goal!
+                    if _desired_dive_start < _min_dive_start:
+                        _trim_sec = min(0.50, _min_dive_start - _desired_dive_start)
+                        _trim_frames = int(round(_trim_sec * _fps_gk))
+                        _new_sf = min(max(1, _c_frame - 8), _old_sf + _trim_frames)
+                        _actual_trim = round((_new_sf - _old_sf) / max(1.0, _fps_gk), 3)
+                        if _actual_trim > 0.005:
+                            _da["start_frame"] = _new_sf
+                            _da["duration_sec"] = round(max(0.40, float(_da.get("duration_sec", 1.5)) - _actual_trim), 3)
+                            _rts = _da.get("routes") or []
+                            if _rts:
+                                _shifted = []
+                                for _r in _rts:
+                                    _nt = round(max(0.0, float(_r.get("t", 0.0)) - _actual_trim), 3)
+                                    if not _shifted or _nt > _shifted[-1]["t"] + 1e-4:
+                                        _shifted.append({"t": _nt, "x": _r.get("x", 0.0), "y": _r.get("y", 0.0)})
+                                if _shifted and _shifted[0]["t"] > 0.0:
+                                    _shifted.insert(0, {"t": 0.0, "x": 0.0, "y": 0.0})
+                                _da["routes"] = _shifted
+                            _contact_rel_sec = round((_c_frame - _new_sf) / max(1.0, _fps_gk), 3)
+                            _desired_dive_start = round(t_goal - _contact_rel_sec, 3)
+                    _delta_start = round(_desired_dive_start - _t_cur, 3)
+                    if _delta_start > 0.03:
+                        # Delay dive start cleanly by extending/inserting gk_idle before dive
+                        if _di > 0 and str(_gk_acts[_di - 1].get("action_id") or "") == "gk_idle":
+                            _prev_d = round(float(_gk_acts[_di - 1].get("duration_sec", 0.0)) + _delta_start, 3)
+                            _gk_acts[_di - 1]["duration_sec"] = _prev_d
+                            _gk_acts[_di - 1]["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _prev_d, "x": 0.0, "y": 0.0}]
+                        else:
+                            _gk_acts.insert(0, {
+                                "action_id": "gk_idle",
+                                "duration_sec": _delta_start,
+                                "start_frame": 0,
+                                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _delta_start, "x": 0.0, "y": 0.0}],
+                            })
+                    elif _delta_start < -0.03 and _di > 0:
+                        # Shorten preceding gk_idle so dive peak hits t_goal on time
+                        _need_cut = abs(_delta_start)
+                        for _pi in range(_di - 1, -1, -1):
+                            if str(_gk_acts[_pi].get("action_id") or "") == "gk_idle":
+                                _pd = float(_gk_acts[_pi].get("duration_sec", 0.0))
+                                _take = min(_need_cut, max(0.0, _pd - 0.04))
+                                if _take > 0.005:
+                                    _nd = round(_pd - _take, 3)
+                                    _gk_acts[_pi]["duration_sec"] = _nd
+                                    _gk_acts[_pi]["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _nd, "x": 0.0, "y": 0.0}]
+                                    _need_cut -= _take
+                                if _need_cut <= 0.01:
+                                    break
+                    break
+                _t_cur += float(_da.get("duration_sec", 0.0) or 0.0)
     if gk_entity:
         gk_cfg = load_player_config(gk_actor, ctx.project_root)
         if "club_id" not in gk_entity or not gk_entity["club_id"]:
@@ -4553,6 +4655,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "t_goal": t_goal,
         "t_finish_end": round(t_start + shot_act_dur, 3),
         "is_goal": is_goal,
+        "outcome": canon_outcome,
         "shooter": shooter,
         "target": target_str,
         "ball_sx": ball_sx,
@@ -5195,6 +5298,9 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 gk_behavior=get_val(act, "gk_behavior", "stay_on_line"),
                 block_direction=get_val(act, "block_direction", "ins_feld"),
                 rebound_pos=get_val(act, "rebound_pos", None),
+                rebound_target_pos=get_val(act, "rebound_target_pos", None),
+                rebound_target_actor=get_val(act, "rebound_target_actor", None),
+                rebound_apex_px=float(get_val(act, "rebound_apex_px")) if get_val(act, "rebound_apex_px") is not None else None,
                 flight_dur=float(get_val(act, "flight_dur")) if get_val(act, "flight_dur") is not None else None,
                 apex_height=float(get_val(act, "apex_height")) if get_val(act, "apex_height") is not None else None,
                 view_override=get_val(act, "view_override", "auto"),
@@ -6946,7 +7052,11 @@ def execute_play_sequence(
                                 break
         _t_goal_def = (
             float(finish_result["t_goal"])
-            if (isinstance(finish_result, dict) and finish_result.get("is_goal") and finish_result.get("t_goal"))
+            if (
+                isinstance(finish_result, dict)
+                and finish_result.get("t_goal")
+                and (finish_result.get("is_goal") or finish_result.get("outcome") == "gk_catch")
+            )
             else None
         )
         _def_chain_entities = build_defense_behavior_entities(
@@ -7680,6 +7790,29 @@ def execute_play_sequence(
             unique_cam.sort(key=lambda k: k["t"])
             tl["camera_track"] = unique_cam
             tl["compensate_target_depth"] = True
+
+    # Post-Catch Idle Cleanup: sobald der Ball sicher beim Keeper liegt (outcome == "gk_catch" / "saved"),
+    # wechseln stationäre Verteidiger sauber in `idle` statt am Platz im `jog`-Loop zu hängen.
+    if isinstance(finish_result, dict) and finish_result.get("outcome") == "gk_catch" and finish_result.get("t_goal"):
+        _t_save_idle = float(finish_result["t_goal"])
+        for _ent_i in tl.get("entities", []):
+            if not isinstance(_ent_i, dict) or _ent_i.get("is_wall"):
+                continue
+            _eid_i = str(_ent_i.get("entity_id") or "").lower()
+            if _eid_i == "player_gk" or "wall" in _eid_i or str(_ent_i.get("role") or "").lower() == "gk":
+                continue
+            _t_c = float(_ent_i.get("t_offset", 0.0) or 0.0)
+            for _a_i in _ent_i.get("actions") or []:
+                _d_i = float(_a_i.get("duration_sec", 0.0) or 0.0)
+                _aid_i = str(_a_i.get("action_id") or "").lower()
+                if _aid_i in ("jog", "fast_run", "run") and (_t_c >= _t_save_idle + 0.05 or _t_c + _d_i > _t_save_idle + 0.25):
+                    _rts_i = _a_i.get("routes") or []
+                    _dx_i = float(_rts_i[-1].get("x", 0.0)) if _rts_i else 0.0
+                    _dy_i = float(_rts_i[-1].get("y", 0.0)) if _rts_i else 0.0
+                    if math.hypot(_dx_i, _dy_i) < 18.0:
+                        _a_i["action_id"] = "idle"
+                        _a_i["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(_d_i, 3), "x": 0.0, "y": 0.0}]
+                _t_c += _d_i
 
     # Global Face-the-Ball SSOT pass with hysteresis for all stationary waiting idle segments
     from pipeline.resolvers.open_play_primitives import apply_face_the_ball_to_idle_actions

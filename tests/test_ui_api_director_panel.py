@@ -1595,7 +1595,7 @@ assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionFie
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_count'"));
 const bridgeCrossPayload = buildPayload();
 
-// 4. Frisch via addTrackAction('free_kick')
+// 4. Frisch via addTrackAction('free_kick') + Inline-Rebound (kein extra GK-Track!)
 elements.playbookType.value = 'open_play';
 openPlayMode = 'sequencer';
 playerTracks = {{
@@ -1605,12 +1605,28 @@ activePlayerTrackId = 'p1';
 addTrackAction('free_kick');
 const addActionDirectPayload = buildPayload();
 
+// 4B. free_kick mit outcome='rebound': inline Rebound-Controls auf der Karte, kein GK-Track!
+playerTracks.p1.actions[0].outcome = 'rebound';
+playerTracks.p1.actions[0].rebound_target_pos = {{ x: 1380, y: 820 }};
+playerTracks.p1.actions[0].rebound_apex_px = 95;
+syncPlayerTracksToSteps();
+renderPlayerTracksUI();
+assert.deepStrictEqual(Object.keys(playerTracks), ['p1']);
+assert(elements.op_sequencer_steps_list.innerHTML.includes('rebound_target_actor'));
+assert(elements.op_sequencer_steps_list.innerHTML.includes('rebound_apex_px'));
+assert(elements.op_sequencer_steps_list.innerHTML.includes('Abprall-Punkt: (1380, 820)'));
+const inlineReboundPayload = buildPayload();
+assert.strictEqual(inlineReboundPayload.steps[0].outcome, 'rebound');
+assert.deepStrictEqual(inlineReboundPayload.steps[0].rebound_target_pos, {{ x: 1380, y: 820 }});
+assert.strictEqual(inlineReboundPayload.steps[0].rebound_apex_px, 95);
+
 console.log(JSON.stringify({{
   directPayload,
   crossPayload,
   bridgeDirectPayload,
   bridgeCrossPayload,
-  addActionDirectPayload
+  addActionDirectPayload,
+  inlineReboundPayload
 }}));
 """
     import tempfile

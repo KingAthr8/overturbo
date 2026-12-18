@@ -2725,3 +2725,156 @@ def test_free_kick_shot_corridor_applies_only_to_auto_support_bots_not_user_trac
     assert math.hypot(float(p2_sp["x"]) - layoff_spot["x"], float(p2_sp["y"]) - layoff_spot["y"]) <= 35.0, (
         f"Explicit user track p2 was unexpectedly displaced from layoff_spot: {p2_sp}"
     )
+
+
+def test_free_kick_saved_gk_catch_timing_and_defender_anti_jitter_idle():
+    """
+    Regressionstest für:
+    1. GK-Catch-Timing bei direct_shot + saved: Dive startet erst nach t_kick
+       und Peak (contact_frame) liegt innerhalb ±0.08 s von t_save.
+    2. Anti-Jitter-Hysterese & Post-Catch-Idle für Verteidiger: Nach t_save
+       flippt kein Verteidiger im 0.05-s-Raster zwischen CAM_side_left/right
+       und kein stationärer Verteidiger hängt im jog-Loop.
+    3. direct_shot + rebound mit inline rebound_target_pos (ohne extra GK-Track):
+       Ball prallt gezielt vom Tor-Kontaktpunkt Richtung rebound_target_pos.
+    """
+    import json
+    from pipeline.resolvers.open_play_primitives import resolve_face_the_ball_view
+
+    # 1. direct_shot + saved (side_view mit compact_back4)
+    pb_saved = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "view_id": "side_view",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "defense_behavior_model": "compact_back4",
+        "finish_type": "free_kick",
+        "outcome": "saved",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "saved",
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl_s = generate_timeline_from_playbook(pb_saved)
+    _check_no_nans(tl_s)
+
+    flight_s = next(s for s in tl_s["props"][0]["mode_timeline"] if s.get("prop_mode_id") == "ball_flight")
+    t_kick = float(flight_s["t_start"])
+    t_save = float(flight_s["t_end"])
+
+    gk = next(e for e in tl_s["entities"] if e.get("entity_id") == "player_gk")
+    t_acc = 0.0
+    dive_found = False
+    for act in gk["actions"]:
+        aid = str(act.get("action_id") or "")
+        if aid.startswith("gk_jump_catch"):
+            dive_found = True
+            cfg = json.loads((ROOT / "config" / "actions" / "gk" / f"{aid}.json").read_text(encoding="utf-8-sig"))
+            c_frame = int((cfg.get("timing") or {}).get("contact_frame", 34))
+            fps_gk = float((cfg.get("timing") or {}).get("fps", 30.0))
+            sf = int(act.get("start_frame") or 1)
+            c_sec = (c_frame - sf) / fps_gk
+            assert t_acc >= t_kick + 0.05, f"GK dive started too early: t_dive={t_acc:.3f} < t_kick={t_kick:.3f}"
+            assert abs((t_acc + c_sec) - t_save) <= 0.08, (
+                f"GK catch peak {(t_acc + c_sec):.3f}s misaligned with t_save={t_save:.3f}s"
+            )
+            break
+        t_acc += float(act.get("duration_sec", 0.0) or 0.0)
+    assert dive_found, "Expected gk_jump_catch_* action for outcome='saved'"
+
+    # Post-save: no stationary defender stuck in jog, and X-deadzone prevents CAM_side_left/right jitter
+    def_ents = [e for e in tl_s["entities"] if str(e.get("entity_id") or "").startswith("defense_")]
+    assert len(def_ents) >= 4
+    for d_ent in def_ents:
+        t_c = float(d_ent.get("t_offset", 0.0) or 0.0)
+        for act in d_ent.get("actions") or []:
+            dur = float(act.get("duration_sec", 0.0) or 0.0)
+            if t_c >= t_save + 0.15:
+                assert str(act.get("action_id") or "").lower() not in ("jog", "fast_run", "run"), (
+                    f"Defender {d_ent['entity_id']} still jogging after t_save: {act}"
+                )
+            t_c += dur
+
+    # Direct X-deadzone check in side_view: ball oscillating ±12px around player_x must not flip CAM_side_left/right
+    v = "CAM_side_right"
+    last_sw = 0.0
+    flips = 0
+    for step_i in range(20):
+        t_now = 1.80 + step_i * 0.05
+        bx = 1900.0 + (12.0 if step_i % 2 == 0 else -12.0)
+        nv = resolve_face_the_ball_view(
+            (1900.0, 860.0), (bx, 760.0),
+            camera_view="side_view", prev_view=v, last_switch_t=last_sw, current_t=t_now,
+        )
+        if nv != v:
+            flips += 1
+            last_sw = t_now
+            v = nv
+    assert flips == 0, f"Defender view flipped {flips} times inside X-deadzone"
+
+    # 2. direct_shot + rebound with inline rebound_target_pos (no extra GK track!)
+    reb_target = {"x": 1380.0, "y": 820.0}
+    pb_reb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "view_id": "front_view",
+        "goal_side": "away",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "finish_type": "free_kick",
+        "outcome": "rebound",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "rebound",
+                        "rebound_target_pos": reb_target,
+                        "rebound_apex_px": 95.0,
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl_r = generate_timeline_from_playbook(pb_reb)
+    _check_no_nans(tl_r)
+    assert not (tl_r.get("goal_event") or {}).get("is_goal")
+    fl_r = next(s for s in tl_r["props"][0]["mode_timeline"] if s.get("prop_mode_id") == "ball_flight")
+    end_pt = fl_r["anim"]["pos"][-1]
+    assert abs(float(end_pt["x"]) - reb_target["x"]) <= 80.0 and abs(float(end_pt["y"]) - reb_target["y"]) <= 80.0, (
+        f"Rebound did not travel toward inline rebound_target_pos {reb_target}: end_pt={end_pt}"
+    )

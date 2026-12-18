@@ -271,6 +271,11 @@ def resolve_face_the_ball_view(
         theta_norm = 180.0
 
     if prev_view and prev_view in OCTANT_CENTER_ANGLES_DEG:
+        # 0. Horizontal X-deadzone in side_view: prevent rapid CAM_side_left <-> CAM_side_right
+        #    flipping when the ball (e.g. held by GK) is nearly aligned on the player's X-axis.
+        if not is_front and abs(dx) < 35.0:
+            return prev_view
+
         # 1. Min-hold time guard between consecutive idle view switches
         if (
             last_switch_t is not None

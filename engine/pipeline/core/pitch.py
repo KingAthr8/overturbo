@@ -1054,7 +1054,7 @@ def transform_playbook_between_views(
         for step in pb["steps"]:
             if not isinstance(step, dict):
                 continue
-            for pos_key in ("start_pos", "target_pos", "pass_target", "spawn_pos", "receiver_start_pos", "pos"):
+            for pos_key in ("start_pos", "target_pos", "pass_target", "spawn_pos", "receiver_start_pos", "pos", "rebound_target_pos", "rebound_pos"):
                 if pos_key in step:
                     p = step[pos_key]
                     if isinstance(p, dict) and "x" in p and "y" in p:

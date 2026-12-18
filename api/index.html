@@ -8517,7 +8517,7 @@ function drawMarker(rawX, rawY) {
             activeSequencerAnchor = { trackId: trackId, actionIndex: actIdx, pointType: pointType };
             const track = playerTracks[trackId];
             const pName = track ? (track.label || trackId) : '';
-            const pointLabel = pointType === 'spawn' ? 'Startposition (Spawn)' : 'Zielpunkt';
+            const pointLabel = pointType === 'spawn' ? 'Startposition (Spawn)' : (pointType === 'rebound' ? 'Abpraller-Zielpunkt' : 'Zielpunkt');
 
             const statusEl = document.getElementById('op_sequencer_status');
             if (statusEl) {
@@ -8796,6 +8796,17 @@ function drawMarker(rawX, rawY) {
                     const fkFoot = act.foot || act.pass_foot || 'auto';
                     const rawWc = act.wall_count;
                     const effWc = (rawWc === null || rawWc === undefined || rawWc === '' || rawWc === 'auto') ? null : Number(rawWc);
+                    const fkOut = act.outcome || 'goal';
+                    const isReb = (fkOut === 'rebound');
+                    const rebActorRaw = isReb ? (act.rebound_target_actor || '') : '';
+                    const rebKey = rebActorRaw ? (actorLookup[String(rebActorRaw).toLowerCase()] || actorLookup[rebActorRaw] || null) : null;
+                    const rebActorId = rebKey ? actorIdMap[rebKey] : (rebActorRaw || null);
+                    const rebPos = isReb
+                        ? (act.rebound_target_pos
+                            ? { x: act.rebound_target_pos.x, y: act.rebound_target_pos.y }
+                            : (rebKey && curPos[rebKey] ? { x: curPos[rebKey].x, y: curPos[rebKey].y } : null))
+                        : null;
+                    const rebApex = isReb && Number.isFinite(Number(act.rebound_apex_px)) ? Number(act.rebound_apex_px) : (isReb ? 95 : null);
                     steps.push({
                         step_type: 'free_kick',
                         set_piece_type: act.set_piece_type || 'free_kick',
@@ -8811,13 +8822,21 @@ function drawMarker(rawX, rawY) {
                         wall_jump: act.wall_jump !== false,
                         curve_px: Number.isFinite(Number(act.curve_px)) ? Number(act.curve_px) : 0,
                         finish_target: act.finish_target || 'goal_left_corner',
-                        outcome: act.outcome || 'goal',
+                        outcome: fkOut,
+                        rebound_target_actor: rebActorId,
+                        rebound_target_pos: rebPos,
+                        rebound_apex_px: rebApex,
                         view_override: act.view_override || 'auto',
                         start_pos: { x: curPos[curK].x, y: curPos[curK].y },
                         target_pos: act.target_pos ? { x: act.target_pos.x, y: act.target_pos.y } : null
                     });
                     cursors[curK]++;
-                    break;
+                    if (isReb && rebKey && rebKey !== curK && cursors[rebKey] < (actionsMap[rebKey] || []).length) {
+                        if (rebPos) curPos[rebKey] = { x: rebPos.x, y: rebPos.y };
+                        currentCarrierKey = rebKey;
+                    } else {
+                        break;
+                    }
                 } else if (aType === 'pass' || aType === 'flank' || aType === 'corner_kick' || aType === 'free_kick' || aType === 'clearance') {
                     let passCameraFocus = act.camera_focus || 'auto';
                     let passCameraZoom = act.camera_zoom ?? null;
@@ -9954,6 +9973,39 @@ function drawMarker(rawX, rawY) {
                         targetKey = otherKeys[0];
                         act.target_actor = targetKey;
                     }
+                    const fkRebActor = act.rebound_target_actor || '';
+                    const fkRebApex = Number.isFinite(Number(act.rebound_apex_px)) ? Number(act.rebound_apex_px) : 95;
+                    const fkRebCoordText = (act.rebound_target_pos && Number.isFinite(act.rebound_target_pos.x))
+                        ? `(${Math.round(act.rebound_target_pos.x)}, ${Math.round(act.rebound_target_pos.y)})`
+                        : 'Auto (Strafraum)';
+                    const isFkRebActive = activeSequencerAnchor && activeSequencerAnchor.trackId === activePlayerTrackId && activeSequencerAnchor.actionIndex === idx && activeSequencerAnchor.pointType === 'rebound';
+                    const reboundInlineHtml = (fkOutcome === 'rebound') ? `
+                        <div class="form-row" style="margin-bottom:8px; padding:6px 8px; background:rgba(255,152,0,0.08); border:1px solid rgba(255,152,0,0.3); border-radius:6px;">
+                            <div class="form-group">
+                                <label>💥 Abpraller-Ziel (rebound_target_actor)</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'rebound_target_actor', this.value)">
+                                    <option value="" ${!fkRebActor ? 'selected' : ''}>📍 Freier Punkt (Canvas-Klick)</option>
+                                    ${otherKeys.map(k => {
+                                        const tr = playerTracks[k];
+                                        const pLabel = tr.label || formatPlayerLabel(tr.player_id) || k;
+                                        return '<option value="' + k + '" ' + (fkRebActor === k ? 'selected' : '') + '>👤 ' + pLabel + ' (Nachschuss)</option>';
+                                    }).join('')}
+                                </select>
+                            </div>
+                            <div class="form-group">
+                                <label>🪂 Abprall-Bogenhöhe (px)</label>
+                                <input type="number" min="20" max="240" step="5" value="${fkRebApex}" onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'rebound_apex_px', parseFloat(this.value) || 95)">
+                            </div>
+                        </div>
+                        ${!fkRebActor ? `
+                        <div style="display:flex; gap:6px; align-items:center; margin-bottom:8px;">
+                            <button type="button" class="btn btn-secondary" onclick="startSettingTrackAnchor('${activePlayerTrackId}', ${idx}, 'rebound')"
+                                style="flex:1; padding:7px 10px; font-size:11px; font-weight:700; cursor:pointer; background:var(--bg-dark); border:1px solid ${isFkRebActive ? '#ff9800' : 'rgba(255,152,0,0.45)'}; color:${isFkRebActive ? '#ff9800' : '#ffcc80'}; border-radius:5px; text-align:left;">
+                                💥 Abprall-Punkt: ${fkRebCoordText} — per Canvas-Klick setzen
+                            </button>
+                        </div>
+                        ` : ''}
+                    ` : '';
                     const modeSpecificHtml = (fkDelivery === 'direct_shot') ? `
                         <div class="form-row" style="margin-bottom:8px">
                             <div class="form-group">
@@ -9977,6 +10029,7 @@ function drawMarker(rawX, rawY) {
                                 </select>
                             </div>
                         </div>
+                        ${reboundInlineHtml}
                     ` : `
                         <div class="form-row" style="margin-bottom:8px">
                             <div class="form-group">
@@ -10425,8 +10478,35 @@ function drawMarker(rawX, rawY) {
                         ctx.font = 'bold 11px sans-serif';
                         ctx.fillStyle = '#fff';
                         ctx.textAlign = 'center';
-                        const outText = act.outcome === 'goal' ? '🎯 TOR' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '🧤 PARADE' : (act.outcome === 'miss' ? '❌ VORBEI' : '🧱 BLOCK'));
+                        const outText = act.outcome === 'goal' ? '🎯 TOR' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '🧤 PARADE' : (act.outcome === 'miss' ? '❌ VORBEI' : '💥 ABPRALLER'));
                         ctx.fillText(outText, gPos.x, gPos.y - 11);
+
+                        // Bei direct_shot + rebound: 2. gestrichelte Abprall-Linie vom Tor-Kontaktpunkt zum Abprall-Ziel!
+                        if (isDirectFk && act.outcome === 'rebound') {
+                            const rebTr = act.rebound_target_actor ? playerTracks[act.rebound_target_actor] : null;
+                            const rebImgPt = (act.rebound_target_pos && Number.isFinite(act.rebound_target_pos.x))
+                                ? act.rebound_target_pos
+                                : (rebTr && rebTr.spawn_pos ? rebTr.spawn_pos : { x: Math.round((curPos.x + targetCoord.x) / 2), y: Math.round((curPos.y + targetCoord.y) / 2) + 40 });
+                            const rPos = imgToCanvas(rebImgPt.x, rebImgPt.y, mapping);
+                            ctx.beginPath();
+                            ctx.setLineDash([7, 5]);
+                            ctx.strokeStyle = '#ff9800';
+                            ctx.lineWidth = lineWidth + 0.8;
+                            ctx.moveTo(gPos.x, gPos.y);
+                            ctx.lineTo(rPos.x, rPos.y);
+                            ctx.stroke();
+                            drawArrowHead(ctx, gPos.x, gPos.y, rPos.x, rPos.y, '#ff9800', 12);
+                            ctx.beginPath();
+                            ctx.arc(rPos.x, rPos.y, 6, 0, 2 * Math.PI);
+                            ctx.fillStyle = '#ff9800';
+                            ctx.fill();
+                            ctx.strokeStyle = '#fff';
+                            ctx.lineWidth = 1.5;
+                            ctx.stroke();
+                            ctx.font = 'bold 10px sans-serif';
+                            ctx.fillStyle = '#ffcc80';
+                            ctx.fillText('💥 Abpraller', (gPos.x + rPos.x) / 2, (gPos.y + rPos.y) / 2 - 7);
+                        }
                         ctx.restore();
 
                     } else if (act.action_type === 'turn' && curPos) {
@@ -10925,6 +11005,8 @@ function drawMarker(rawX, rawY) {
                                 curAct.target_sync = 'free';
                             }
                         }
+                    } else if (pointType === 'rebound' && curAct) {
+                        curAct.rebound_target_pos = { x: imgX, y: imgY };
                     } else if (pointType === 'start' && curAct) {
                         curAct.start_pos = { x: imgX, y: imgY };
                     }
@@ -14993,6 +15075,9 @@ async function refreshActionLibraryAudit() {
             if (st.start_pos && typeof st.start_pos === 'object') act.start_pos = clonePos(st.start_pos);
             if (st.target_pos && typeof st.target_pos === 'object') act.target_pos = clonePos(st.target_pos);
             if (st.rebound_pos && typeof st.rebound_pos === 'object') act.rebound_pos = clonePos(st.rebound_pos);
+            if (st.rebound_target_pos && typeof st.rebound_target_pos === 'object') act.rebound_target_pos = clonePos(st.rebound_target_pos);
+            if (st.rebound_target_actor !== undefined && st.rebound_target_actor !== null) act.rebound_target_actor = st.rebound_target_actor;
+            if (st.rebound_apex_px !== undefined && st.rebound_apex_px !== null) act.rebound_apex_px = st.rebound_apex_px;
             if (st.corner_side !== undefined) act.corner_side = st.corner_side;
             if (st.set_piece_type !== undefined) act.set_piece_type = st.set_piece_type;
             if (st.delivery_type !== undefined) act.delivery_type = st.delivery_type;

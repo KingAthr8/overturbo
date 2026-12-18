@@ -784,6 +784,9 @@ class PlayStep(BaseModel):
     shot_modifier: Optional[str] = None
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     rebound_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    rebound_target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
+    rebound_target_actor: Optional[str] = None
+    rebound_apex_px: Optional[float] = None
     # Paket J1 Primitives:
     body_part: Optional[Literal["head", "foot"]] = "head"
     arc_height: Optional[float] = None
@@ -828,6 +831,9 @@ class PlayerAction(BaseModel):
     target_action_index: Optional[int] = None    # optionaler expliziter Wegpunkt-Index auf dem Empfänger
     shot_modifier: Optional[str] = None
     rebound_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, float]]] = None
+    rebound_target_pos: Optional[Union[Tuple[float, float], List[float], Dict[str, Any]]] = None
+    rebound_target_actor: Optional[str] = None
+    rebound_apex_px: Optional[float] = None
     gk_behavior: Optional[str] = None
     secondary_actor: Optional[str] = None
     victim_behavior: Optional[Literal["ground_freeze", "get_up"]] = "ground_freeze"
