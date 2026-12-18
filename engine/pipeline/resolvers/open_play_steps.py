@@ -1628,8 +1628,8 @@ def _resolve_true_corner_flag_pos(step: PlayStep, raw_start: Tuple[float, float]
 
 def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Dead-Ball -> Open-Play Handoff: hard-snaps stationary ball to the true corner flag,
-    runs taker up from ~2.5 m behind the flag, executes `free_kick_r`/`free_kick_l`,
-    and hands off seamlessly to standard open_play steps at t_handoff."""
+    spawns taker directly at contact_anchor-aligned `kicker_root_pos` into `free_kick_r`/`free_kick_l`
+    (which already contains its own run-up before `contact_frame`), and hands off to open_play."""
     taker = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="passer")
     raw_start = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
     corner_pos = _resolve_true_corner_flag_pos(step, raw_start, ctx)
@@ -1666,56 +1666,16 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
         round(float(corner_pos[1]) - float(anc_y), 2),
     )
 
-    # Place taker ~2.5 m behind the corner flag and compute realistic run-up duration from world distance
-    runup_start = _compute_dead_ball_runup_start(corner_pos, target_pos, 2.5, ctx)
-    runup_dur = _compute_dead_ball_runup_dur(runup_start, corner_pos, ctx.pitch, target_mps=4.5)
-
-    # Ball rests stationary at true corner flag during taker run-up (0.0 px drift)
-    ground_y = round(float(corner_pos[1]), 2)
-    b_sc = get_step_ball_scale(ground_y, ctx)
-    state.mode_timeline.append({
-        "prop_mode_id": "ball_still",
-        "t_start": t0,
-        "t_end": round(t0 + runup_dur, 3),
-        "anim": {
-            "pos": [
-                {"t": 0.0, "x": round(float(corner_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
-                {"t": runup_dur, "x": round(float(corner_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
-            ],
-            "scale": [
-                {"t": 0.0, "s": b_sc},
-                {"t": runup_dur, "s": b_sc},
-            ],
-        },
-    })
-
+    # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
     if not state.entity_actions.get(taker):
-        state.entity_spawns[taker] = runup_start
-        state.entity_positions[taker] = runup_start
+        state.entity_spawns[taker] = kicker_root_pos
+        state.entity_positions[taker] = kicker_root_pos
+    else:
+        state.entity_positions[taker] = kicker_root_pos
 
-    runup_view = determine_step_view(
-        step,
-        kicker_root_pos[0] - runup_start[0],
-        kicker_root_pos[1] - runup_start[1],
-        ctx,
-        current_view=state.entity_views.get(taker),
-        default_front="CAM_back",
-    )
-    state.schedule_actor_action(
-        actor=taker,
-        action_id="fast_run",
-        t_start=t0,
-        dur=runup_dur,
-        start_pos=runup_start,
-        target_pos=kicker_root_pos,
-        view=runup_view,
-        loop=True,
-    )
-
-    state.current_time = round(t0 + runup_dur, 3)
+    state.current_time = t0
     state.ball_pos = corner_pos
     state.ball_carrier = taker
-    state.entity_positions[taker] = kicker_root_pos
 
     # Hand off kick & aerial flight to standard resolve_pass_step
     delivery_step = step.model_copy(update={
@@ -1733,8 +1693,8 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
 
 def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Dead-Ball -> Open-Play Handoff for Free Kicks:
-    Ball rests at free-kick spot, taker spawns ~3.5 m behind the ball along the kick line,
-    runs up (`fast_run`, 0.55 s) to the ball, and strikes `free_kick_r`/`free_kick_l` at `t_kick`."""
+    Ball rests at free-kick spot, taker spawns directly at contact_anchor-aligned `kicker_root_pos`
+    and strikes `free_kick_r`/`free_kick_l` at `t_kick` (no redundant pre-run)."""
     taker = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="passer")
     fk_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
     target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
@@ -1769,56 +1729,16 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         round(float(fk_pos[1]) - float(anc_y), 2),
     )
 
-    # Place taker ~3.5 m behind free-kick spot along reverse kick line & compute realistic run-up duration
-    runup_start = _compute_dead_ball_runup_start(fk_pos, target_pos, 3.5, ctx)
-    runup_dur = _compute_dead_ball_runup_dur(runup_start, fk_pos, ctx.pitch, target_mps=4.5)
-
-    # Ball rests stationary at free-kick spot during taker run-up (0.0 px drift)
-    ground_y = round(float(fk_pos[1]), 2)
-    b_sc = get_step_ball_scale(ground_y, ctx)
-    state.mode_timeline.append({
-        "prop_mode_id": "ball_still",
-        "t_start": t0,
-        "t_end": round(t0 + runup_dur, 3),
-        "anim": {
-            "pos": [
-                {"t": 0.0, "x": round(float(fk_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
-                {"t": runup_dur, "x": round(float(fk_pos[0]), 2), "y": ground_y, "ground_y": ground_y},
-            ],
-            "scale": [
-                {"t": 0.0, "s": b_sc},
-                {"t": runup_dur, "s": b_sc},
-            ],
-        },
-    })
-
+    # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
     if not state.entity_actions.get(taker):
-        state.entity_spawns[taker] = runup_start
-        state.entity_positions[taker] = runup_start
+        state.entity_spawns[taker] = kicker_root_pos
+        state.entity_positions[taker] = kicker_root_pos
+    else:
+        state.entity_positions[taker] = kicker_root_pos
 
-    runup_view = determine_step_view(
-        step,
-        kicker_root_pos[0] - runup_start[0],
-        kicker_root_pos[1] - runup_start[1],
-        ctx,
-        current_view=state.entity_views.get(taker),
-        default_front="CAM_back",
-    )
-    state.schedule_actor_action(
-        actor=taker,
-        action_id="fast_run",
-        t_start=t0,
-        dur=runup_dur,
-        start_pos=runup_start,
-        target_pos=kicker_root_pos,
-        view=runup_view,
-        loop=True,
-    )
-
-    state.current_time = round(t0 + runup_dur, 3)
+    state.current_time = t0
     state.ball_pos = fk_pos
     state.ball_carrier = taker
-    state.entity_positions[taker] = kicker_root_pos
 
     delivery_step = step.model_copy(update={
         "step_type": "flank",

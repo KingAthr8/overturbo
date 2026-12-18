@@ -151,17 +151,21 @@ def test_corner_kick_to_clearance_to_flank_to_goal_handoff():
     eggestein = by_pid["eggestein"][0]
     koenig = by_pid["koenigsdoerffer"][0]
 
-    # 2b. Taker runs up from behind the corner flag (fast_run) -> free_kick_r (with >= 0.45s follow-through after t_kick)
+    # 2b. Taker starts directly in free_kick_r (no redundant jog/fast_run pre-run) with >= 0.45s follow-through after t_kick
     posch_actions = [a["action_id"] for a in posch["actions"]]
     egg_actions = [a["action_id"] for a in eggestein["actions"]]
-    assert posch_actions[0] == "fast_run", f"Expected run-up fast_run behind corner flag, got {posch_actions[:3]}"
+    assert posch_actions[0] == "free_kick_r", f"Expected direct free_kick_r without pre-run, got {posch_actions[:3]}"
     assert "free_kick_r" in posch_actions, f"Expected free_kick_r in posch actions, got {posch_actions}"
+    fk_idx = posch_actions.index("free_kick_r")
+    assert not any(a in ("jog", "fast_run") for a in posch_actions[:fk_idx]), (
+        f"Redundant jog/fast_run scheduled before free_kick_r: {posch_actions[:fk_idx + 1]}"
+    )
     fk_act = next(a for a in posch["actions"] if a["action_id"] == "free_kick_r")
-    # free_kick_r contact_frame = 23 @ 30fps (~0.767s); follow-through after t_kick must be >= 0.45s
-    assert float(fk_act["duration_sec"]) >= 0.767 + 0.45, (
+    # free_kick_r contact_frame = 23 @ 30fps (0.733s from frame_start=1); follow-through after t_kick must be >= 0.45s
+    assert float(fk_act["duration_sec"]) >= 0.733 + 0.45, (
         f"free_kick_r cut off too early before follow-through: dur={fk_act['duration_sec']}"
     )
-    assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) >= 15.0
+    assert math.hypot(float(posch["spawn_offset"]["x"]) - float(b0["x"]), float(posch["spawn_offset"]["y"]) - float(b0["y"])) < 30.0
     assert "header" in egg_actions, f"Expected header clearance for eggestein, got {egg_actions}"
     # 2nd-ball half-space flank after cleared corner must NOT use chip_l/chip_r
     assert not any(a in ("chip_l", "chip_r") for a in posch_actions), (
@@ -571,18 +575,25 @@ def test_free_kick_runup_distance_and_kick():
 
     posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
     p_acts = [a["action_id"] for a in posch["actions"]]
-    assert p_acts[0] == "fast_run", f"Expected free-kick run-up fast_run first, got {p_acts}"
-    assert any(a in ("free_kick_r", "free_kick_l") for a in p_acts), f"Expected free_kick_r/l, got {p_acts}"
+    assert p_acts[0] in ("free_kick_r", "free_kick_l"), (
+        f"Expected free-kick taker to start directly in free_kick_r/l without pre-run, got {p_acts}"
+    )
+    fk_id = p_acts[0]
+    assert not any(a in ("jog", "fast_run") for a in p_acts[:p_acts.index(fk_id)]), (
+        f"Redundant jog/fast_run before {fk_id}: {p_acts}"
+    )
 
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+    from pipeline.physics.player_physics import get_player_scale
     paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
     bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
-    pitch = Pitch(bg_ctx=bg)
-    sp_lx, sp_ly = pitch.screen_to_logical(float(posch["spawn_offset"]["x"]), float(posch["spawn_offset"]["y"]))
-    b_lx, b_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
-    runup_m = math.hypot(float(sp_lx) - float(b_lx), float(sp_ly) - float(b_ly))
-    assert runup_m >= 2.0, f"Expected free-kick run-up >= 2.0 m behind ball, got {runup_m:.2f} m"
-    fk_runup_mps = runup_m / max(0.05, float(posch["actions"][0]["duration_sec"]))
-    assert fk_runup_mps <= 5.5, f"Free-kick run-up too fast: {fk_runup_mps:.2f} m/s > 5.5 m/s"
+    p_scale = get_player_scale(float(b0["y"]), bg)
+    dx_anc, dy_anc = get_action_contact_screen_offset(fk_id, posch["actions"][0]["view"], p_scale, ROOT / "config" / "actions")
+    anchor_err = math.hypot(
+        (float(posch["spawn_offset"]["x"]) + dx_anc) - float(b0["x"]),
+        (float(posch["spawn_offset"]["y"]) + dy_anc) - float(b0["y"]),
+    )
+    assert anchor_err < 1.0, f"Free-kick contact_anchor misaligned from ball: err={anchor_err:.2f}px"
 
     # Hard dead-ball lock on free_kick: 0.0 px drift before t_kick & free_kick_* active across t_kick
     fk_flight = next(seg for seg in ball["mode_timeline"] if len((seg.get("anim") or {}).get("pos") or []) >= 5)
@@ -1306,6 +1317,11 @@ def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
         _check_no_nans(tl)
 
         posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+        posch_act_ids = [a["action_id"] for a in posch["actions"]]
+        fk_idx = posch_act_ids.index(expected_fk)
+        assert not any(a in ("jog", "fast_run") for a in posch_act_ids[:fk_idx]), (
+            f"open_play ({side}): redundant jog/fast_run before {expected_fk}: {posch_act_ids[:fk_idx + 1]}"
+        )
         fk_start, root_x, root_y, fk_act = _entity_pos_at_action_start(posch, expected_fk)
         expected_c_sec = _expected_contact_sec(expected_fk)
 
@@ -1358,8 +1374,12 @@ def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
     _check_no_nans(tl_corner)
 
     kicker = next(e for e in tl_corner["entities"] if e.get("entity_id") == "player_kicker")
-    fk_act_id = kicker["actions"][0]["action_id"]
+    kicker_act_ids = [a["action_id"] for a in kicker["actions"]]
+    fk_act_id = kicker_act_ids[0]
     assert fk_act_id in ("free_kick_r", "free_kick_l")
+    assert not any(a in ("jog", "fast_run") for a in kicker_act_ids[:kicker_act_ids.index(fk_act_id)]), (
+        f"corner_timeline: redundant jog/fast_run before {fk_act_id}: {kicker_act_ids}"
+    )
     fk_start_c, k_root_x, k_root_y, fk_act_c = _entity_pos_at_action_start(kicker, fk_act_id)
     expected_c_sec_c = _expected_contact_sec(fk_act_id)
 
