@@ -2950,6 +2950,50 @@ def test_free_kick_rebound_handoff_to_p2_run_and_finish_goal():
     assert ge.get("is_goal"), f"Expected goal_event.is_goal=True, got {ge}"
     assert "kane" in str(ge.get("scorer_id", "")).lower(), f"Expected scorer_id to be kane, got {ge.get('scorer_id')!r}"
 
+    # 1. Step-1 ball flight + rebound present (no swallowed free kick)
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    b_segs = [s for s in ball["mode_timeline"] if s.get("prop_mode_id") in ("ball_flight", "ball_rebound")]
+    assert len(b_segs) >= 3, f"Expected >=3 ball flight/rebound segments (FK -> rebound -> P2 shot), got {len(b_segs)}"
+    fk_seg = b_segs[0]
+    p2_shot_seg = b_segs[-2] if len(b_segs) >= 4 else b_segs[-1]
+    t_kick_1 = float(fk_seg["t_start"])
+    t_save_1 = float(fk_seg["t_end"])
+    t_shot_2 = float(p2_shot_seg["t_start"])
+    fk_end_y = float(fk_seg["anim"]["pos"][-1]["y"])
+    assert fk_end_y < 760.0, f"Step-1 FK ball did not reach goal area: end_y={fk_end_y}"
+
+    # 2. GK has parade action around t_save_1 (NOT overwritten to gk_idle) and follow-up/freeze
+    gk = next((e for e in tl.get("entities", []) if "gk" in str(e.get("id", "")).lower() or str(e.get("player_id", "")).lower() == "atubolu"), None)
+    assert gk is not None, "player_gk missing from entities"
+    gk_acts = gk.get("actions") or []
+    t_cur = 0.0
+    parade_found = False
+    has_followup = False
+    for a in gk_acts:
+        aid = str(a.get("action_id", ""))
+        dur = float(a.get("duration_sec", 0.0))
+        if any(aid.startswith(p) for p in ("gk_jump_", "gk_block_")) and (t_cur <= t_save_1 + 0.25 and t_cur + dur >= t_save_1 - 0.15):
+            parade_found = True
+        if parade_found and not aid.startswith("gk_idle") and t_cur >= t_save_1 - 0.05:
+            has_followup = True
+        t_cur += dur
+    assert parade_found, f"GK missing Step-1 parade around t_save_1={t_save_1:.3f}: {[(a.get('action_id'), a.get('duration_sec')) for a in gk_acts]}"
+    assert has_followup, f"GK missing post-parade reaction/freeze: {[(a.get('action_id'), a.get('duration_sec')) for a in gk_acts]}"
+
+    # 3. No left-side outlier between t_kick_1 and t_goal_2
+    goal_left_x = 1090.5
+    min_allowed_x = min(1060.0, float(p2_spawn["x"]), float(p2_run_target["x"]), goal_left_x) - 120.0
+    for s in b_segs:
+        for kp in (s.get("anim") or {}).get("pos") or []:
+            assert float(kp["x"]) >= min_allowed_x, (
+                f"Ball outlier to the left: x={kp['x']} < min_allowed_x={min_allowed_x} in seg {s.get('t_start')}->{s.get('t_end')}"
+            )
+
+    # 4. Crisp timing: t_shot_2 - t_kick_1 <= 3.0s
+    assert (t_shot_2 - t_kick_1) <= 3.0, (
+        f"Rebound sequence too slow: t_shot_2 ({t_shot_2:.3f}) - t_kick_1 ({t_kick_1:.3f}) = {t_shot_2 - t_kick_1:.3f}s > 3.0s"
+    )
+
 
 def test_free_kick_saved_catch_handoff_no_double_ball():
     """For free_kick (direct_shot, outcome='saved') in front_view and side_view:

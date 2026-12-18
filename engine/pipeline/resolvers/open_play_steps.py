@@ -2367,6 +2367,56 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
             "outcome": step.outcome or "goal",
             "is_goal": bool(res.get("is_goal", False)),
         }
+        if norm_fk_outcome == "gk_block" and res.get("gk_entity") is not None:
+            t_reb_land = round(t_goal_res + 0.55, 3)
+            reb_tgt_xy = (
+                (float(fk_reb_pos["x"]), float(fk_reb_pos["y"]))
+                if isinstance(fk_reb_pos, dict) and "x" in fk_reb_pos and "y" in fk_reb_pos
+                else (float(goal_mid_x), float(goal_mid_y) + 95.0)
+            )
+            tx_1 = float(res.get("ball_tx", goal_mid_x))
+            ty_1 = float(res.get("ball_ty", goal_mid_y))
+            b_sx, b_sy = float(fk_pos[0]), float(fk_pos[1])
+            reb_apex = float(getattr(step, "rebound_apex_px", None) or 95.0)
+            _fps_fk = max(1.0, float(getattr(ctx, "fps", 30.0) or 30.0))
+            _dt_f = 1.0 / _fps_fk
+            # Segment 1: free-kick flight from fk_pos to GK block contact (tx_1, ty_1)
+            f1_pos, f1_scale, f1_rot = [], [], []
+            n1 = max(2, int(round((t_goal_res - t_kick_res) * _fps_fk)))
+            for _k in range(n1 + 1):
+                _u = _k / n1
+                _t = round(t_kick_res + _u * (t_goal_res - t_kick_res), 4)
+                _x = round(b_sx + _u * (tx_1 - b_sx), 2)
+                _gy = round(b_sy + _u * (ty_1 - b_sy), 2)
+                _y = round(_gy - 4.0 * 110.0 * _u * (1.0 - _u), 2)
+                f1_pos.append({"t": _t, "x": _x, "y": _y, "ground_y": _gy})
+                f1_scale.append({"t": _t, "s": 1.0})
+                f1_rot.append({"t": _t, "r": round(720.0 * _u, 1)})
+            state.add_ball_segment(t_kick_res, t_goal_res, f1_pos, f1_scale, f1_rot)
+            # Segment 2: controlled rebound from GK contact (tx_1, ty_1) to reb_tgt_xy
+            r_pos, r_scale, r_rot = [], [], []
+            n2 = max(2, int(round((t_reb_land - t_goal_res) * _fps_fk)))
+            for _k in range(n2 + 1):
+                _u = _k / n2
+                _t = round(t_goal_res + _u * (t_reb_land - t_goal_res), 4)
+                _x = round(tx_1 + _u * (reb_tgt_xy[0] - tx_1), 2)
+                _gy = round(ty_1 + _u * (reb_tgt_xy[1] - ty_1), 2)
+                _y = round(_gy - 4.0 * reb_apex * _u * (1.0 - _u), 2)
+                r_pos.append({"t": _t, "x": _x, "y": _y, "ground_y": _gy})
+                r_scale.append({"t": _t, "s": 1.0})
+                r_rot.append({"t": _t, "r": round(720.0 + 360.0 * _u, 1)})
+            state.add_ball_segment(t_goal_res, t_reb_land, r_pos, r_scale, r_rot)
+            state.first_gk_entity = res.get("gk_entity")
+            state.is_rebound_sequence = True
+            state.rebound_info = {
+                "t_kick_1": round(t_kick_res, 3),
+                "t_contact": round(t_goal_res, 3),
+                "t_rebound": t_reb_land,
+                "reb_target": reb_tgt_xy,
+            }
+            state.current_time = t_reb_land
+            state.ball_pos = reb_tgt_xy
+            state.ball_carrier = None
         return res
 
     # Cross / Pass free-kick path
