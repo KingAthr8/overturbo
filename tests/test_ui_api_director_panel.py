@@ -620,7 +620,14 @@ assert.strictEqual(elements.p_gk.value, 'atubolu');
 assert(synced >= 1);
 assert(elements.timelineReaderStatus.textContent.includes('mainz_05 vs. sc_freiburg'));
 """
-    res = subprocess.run([node_exe, "-e", js_test], capture_output=True, text=True, env=env)
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_test)
+        tmp_js = tf.name
+    try:
+        res = subprocess.run([node_exe, tmp_js], capture_output=True, text=True, env=env)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
     assert res.returncode == 0, f"JS hydration test failed: {res.stderr}"
     assert 'id="btn_audio_mute"' not in html
 
@@ -998,3 +1005,216 @@ async def test_colab_export_prerender_and_ui_volley_wiring(tmp_path):
     assert "playbook_type: 'prerender'" in html
     assert "Pre-Render Tools sind kein Playbook" not in html
 
+
+def test_timeline_reader_resets_state_and_avoids_stale_open_play_defaults():
+    """Verify loading a corner/deadball Playbook-JSON cleanly resets previous Open-Play state
+    (tracks, actions, ballSpawn, active anchors/overlays, defense mode) and never injects
+    stale doppelpass_flank (carry/pass/run/flank) defaults."""
+    import os
+
+    node_exe = r"C:\Users\7uukkii\AppData\Local\Programs\Microsoft VS Code\Code.exe"
+    env = dict(os.environ, ELECTRON_RUN_AS_NODE="1")
+    html = Path("api/index.html").read_text(encoding="utf-8")
+    start_marker = "    const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';"
+    end_marker = "    window.addEventListener('load',"
+    i0 = html.index(start_marker)
+    i1 = html.index(end_marker, i0)
+    snippet = html[i0:i1]
+
+    js_test = f"""
+const assert = require('assert');
+const elements = {{}};
+function mk(val='') {{
+  return {{ value: val, checked: false, textContent: '', dataset: {{}}, style: {{ display: 'block' }} }};
+}}
+for (const id of [
+  'global_home_team','global_away_team','f_home_kit','f_away_kit','f_home_gk_kit','f_away_gk_kit','f_goal_side','playbookType',
+  'c_view','c_aspect','f_defense_behavior_model','f_defense_line_offset_m',
+  'f_commentary_note','f_commentary_energy','mc_home_team','mc_away_team','mc_time','mc_home_score','mc_away_score',
+  'f_celebration_closeup','timelineReaderInput','timelineReaderStatus','op_sequencer_status',
+  'p_striker','p_passer','p_defender','p_gk','p_kicker','p_shooter',
+  'f_side','f_corner_delivery_type','f_corner_short_action','f_delivery_type','f_outcome','f_target','f_finish_type'
+]) elements[id] = mk();
+
+let canvasCleared = 0;
+elements.setupCanvas = {{
+  width: 2560,
+  height: 1440,
+  getContext: () => ({{ clearRect: () => {{ canvasCleared++; }} }})
+}};
+
+let removedMarkers = 0;
+const tplBtn = {{ classList: {{ removed: false, remove(c) {{ if (c === 'active') this.removed = true; }} }}, style: {{ borderColor: '#fff' }} }};
+const defMarker = {{ remove() {{ removedMarkers++; }} }};
+const window = {{ proDefenseMode: 'pro', proDefenseDirectives: [{{ id: 'def_1' }}], activePlaymakerPreset: 'doppelpass_flank' }};
+const document = {{
+  getElementById: (id) => elements[id] || null,
+  querySelectorAll: (sel) => sel === '.btn-seq-tpl' ? [tplBtn] : (sel === '.pro-def-marker' ? [defMarker] : [])
+}};
+
+let openPlayMode = 'sequencer';
+let playerTracks = {{}};
+let activePlayerTrackId = null;
+let sequencerSteps = [];
+let activeSequencerAnchor = null;
+let ballSpawn = null;
+let ballSpawnDragPointerId = null;
+let sequencerPreflightWarnings = [];
+let cornerAnchors = {{ target: null, short_anchor: null, presetKey: null, shortPresetKey: null }};
+let cornerAnchorStep = 0;
+let cornerShortAnchorStep = 0;
+let openPlayAnchors = {{ passer: null, start: null, cross: null, spin: null, shot: null, defender: null }};
+let openPlayAnchorStep = 0;
+
+let defaultTemplateInjected = 0;
+function loadSequencerTemplate(name) {{
+  if (name === 'doppelpass_flank') defaultTemplateInjected++;
+}}
+function renderForm(opts = {{}}) {{
+  if (!opts || !opts.suppressDefaultTemplate) loadSequencerTemplate('doppelpass_flank');
+}}
+function switchOpenPlayMode(mode, opts = {{}}) {{
+  openPlayMode = mode;
+  if (mode === 'sequencer' && (!opts || !opts.suppressDefaultTemplate)) loadSequencerTemplate('doppelpass_flank');
+}}
+function syncPlayerTracksToSteps() {{
+  sequencerSteps = Object.values(playerTracks).flatMap(tr => (tr.actions || []).map(a => ({{ step_type: a.action_type, actor: tr.player_id }})));
+}}
+function renderPlayerTracksUI() {{}}
+function drawOpenPlayRoute() {{}}
+function setupInteractiveCanvas() {{}}
+function updateJsonPreview() {{}}
+
+function seedDirtyOpenPlayState() {{
+  elements.playbookType.value = 'open_play';
+  playerTracks = {{
+    p1: {{
+      player_id: 'weiser',
+      spawn_pos: {{ x: 700, y: 1100 }},
+      actions: [
+        {{ action_type: 'carry', target_pos: {{ x: 740, y: 940 }} }},
+        {{ action_type: 'pass', target_actor: 'p2', target_pos: {{ x: 1050, y: 900 }} }},
+        {{ action_type: 'run', target_pos: {{ x: 680, y: 730 }} }},
+        {{ action_type: 'flank', target_actor: 'p2', target_pos: {{ x: 1180, y: 760 }} }}
+      ]
+    }},
+    p2: {{
+      player_id: 'ducksch',
+      spawn_pos: {{ x: 1150, y: 1020 }},
+      actions: [
+        {{ action_type: 'run', target_pos: {{ x: 1050, y: 900 }} }},
+        {{ action_type: 'pass', target_actor: 'p1', target_pos: {{ x: 680, y: 730 }} }},
+        {{ action_type: 'run', target_pos: {{ x: 1180, y: 760 }} }},
+        {{ action_type: 'finish', finish_type: 'volley' }}
+      ]
+    }}
+  }};
+  activePlayerTrackId = 'p2';
+  sequencerSteps = [
+    {{ step_type: 'carry' }}, {{ step_type: 'pass' }}, {{ step_type: 'run' }}, {{ step_type: 'flank' }}
+  ];
+  ballSpawn = {{ x: 700, y: 1100 }};
+  ballSpawnDragPointerId = 7;
+  activeSequencerAnchor = {{ trackId: 'p1', actionIndex: 2, pointType: 'target' }};
+  sequencerPreflightWarnings = ['stale warning'];
+  cornerAnchors = {{ target: {{ x: 1111, y: 777 }}, short_anchor: null, presetKey: 'near_post', shortPresetKey: null }};
+  cornerAnchorStep = 1;
+  openPlayAnchors = {{ passer: {{ x: 500, y: 900 }}, start: null, cross: null, spin: null, shot: null, defender: null }};
+  openPlayAnchorStep = 2;
+  window.proDefenseMode = 'pro';
+  window.proDefenseDirectives = [{{ id: 'def_1' }}];
+  window.activePlaymakerPreset = 'doppelpass_flank';
+  elements.op_sequencer_status.style.display = 'block';
+}}
+
+{snippet}
+
+// Case A: open_play Corner-Kick JSON (player_tracks with single corner_kick on p1, no ball_spawn)
+seedDirtyOpenPlayState();
+const resA = hydrateDirectorFromPlaybook({{
+  playbook_type: 'open_play',
+  home_team: 'heidenheim',
+  away_team: 'werder_bremen',
+  player_tracks: {{
+    p1: {{
+      player_id: 'beste',
+      spawn_pos: {{ x: 95, y: 718 }},
+      actions: [{{ action_type: 'corner_kick', corner_side: 'left', target_actor: 'p2', target_pos: {{ x: 1220, y: 790 }} }}]
+    }},
+    p2: {{
+      player_id: 'kleindienst',
+      spawn_pos: {{ x: 1220, y: 810 }},
+      actions: [{{ action_type: 'finish', finish_type: 'header', outcome: 'goal' }}]
+    }}
+  }}
+}});
+assert.strictEqual(resA.ok, true);
+assert.deepStrictEqual(playerTracks.p1.actions.map(a => a.action_type), ['corner_kick']);
+assert.deepStrictEqual(playerTracks.p2.actions.map(a => a.action_type), ['finish']);
+assert.strictEqual(activePlayerTrackId, 'p1');
+assert.strictEqual(ballSpawn, null);
+assert.strictEqual(ballSpawnDragPointerId, null);
+assert.strictEqual(activeSequencerAnchor, null);
+assert.strictEqual(sequencerPreflightWarnings.length, 0);
+assert.strictEqual(cornerAnchors.target, null);
+assert.strictEqual(openPlayAnchors.passer, null);
+assert.strictEqual(window.proDefenseMode, 'auto');
+assert.strictEqual(window.proDefenseDirectives.length, 0);
+assert.strictEqual(window.activePlaymakerPreset, null);
+assert.strictEqual(elements.op_sequencer_status.style.display, 'none');
+assert.strictEqual(tplBtn.classList.removed, true);
+assert(removedMarkers >= 1);
+assert(canvasCleared >= 1);
+assert.strictEqual(defaultTemplateInjected, 0);
+
+// Case B: pure Deadball corner JSON (no player_tracks, no steps)
+seedDirtyOpenPlayState();
+const resB = hydrateDirectorFromPlaybook({{
+  playbook_type: 'corner',
+  home_team: 'werder_bremen',
+  away_team: 'vfb_stuttgart',
+  side: 'left',
+  delivery_type: 'cross',
+  outcome: 'goal',
+  cast: {{ kicker: 'ducksch', striker: 'fullkrug', gk: 'bredlow' }}
+}});
+assert.strictEqual(resB.ok, true);
+assert.strictEqual(elements.playbookType.value, 'corner');
+assert.deepStrictEqual(playerTracks, {{}});
+assert.strictEqual(activePlayerTrackId, null);
+assert.deepStrictEqual(sequencerSteps, []);
+assert.strictEqual(ballSpawn, null);
+assert.strictEqual(activeSequencerAnchor, null);
+assert.strictEqual(elements.p_kicker.value, 'ducksch');
+assert.strictEqual(elements.p_striker.value, 'fullkrug');
+assert.strictEqual(defaultTemplateInjected, 0);
+
+// Case C: steps-only open_play Corner-Kick JSON (no player_tracks)
+seedDirtyOpenPlayState();
+const resC = hydrateDirectorFromPlaybook({{
+  playbook_type: 'open_play',
+  home_team: 'heidenheim',
+  away_team: 'werder_bremen',
+  steps: [
+    {{ step_type: 'corner_kick', actor: 'beste', secondary_actor: 'kleindienst', corner_side: 'left', target_pos: {{ x: 1220, y: 790 }} }},
+    {{ step_type: 'finish', actor: 'kleindienst', finish_type: 'header', outcome: 'goal' }}
+  ]
+}});
+assert.strictEqual(resC.ok, true);
+assert.deepStrictEqual(Object.keys(playerTracks), ['p1', 'p2']);
+assert.strictEqual(playerTracks.p1.player_id, 'beste');
+assert.deepStrictEqual(playerTracks.p1.actions.map(a => a.action_type), ['corner_kick']);
+assert.strictEqual(playerTracks.p2.player_id, 'kleindienst');
+assert.deepStrictEqual(playerTracks.p2.actions.map(a => a.action_type), ['finish']);
+assert.strictEqual(ballSpawn, null);
+assert.strictEqual(defaultTemplateInjected, 0);
+"""
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
+        tf.write(js_test)
+        tmp_js = tf.name
+    try:
+        res = subprocess.run([node_exe, tmp_js], capture_output=True, text=True, env=env)
+    finally:
+        Path(tmp_js).unlink(missing_ok=True)
+    assert res.returncode == 0, f"JS state-reset test failed: {res.stderr}"

@@ -3678,6 +3678,7 @@ window.onerror = function(msg, url, line, col, error) {
 
         function renderForm(options = {}) {
             const skipViewChange = Boolean(options && options.skipViewChange);
+            const suppressDefaultTemplate = Boolean(options && options.suppressDefaultTemplate);
             const type = document.getElementById('playbookType').value;
             const container = document.getElementById('dynamicForm');
             // Preserve user-entered Match Context (score, match minute, commentary) across form rebuilds
@@ -3756,8 +3757,13 @@ window.onerror = function(msg, url, line, col, error) {
             }
             if (type === 'open_play') {
                 if (openPlayMode === 'sequencer') {
-                    if (!sequencerSteps || sequencerSteps.length === 0) {
-                        if (typeof loadSequencerTemplate === 'function') loadSequencerTemplate('doppelpass_flank');
+                    const hasTracks = (typeof playerTracks !== 'undefined' && playerTracks && Object.keys(playerTracks).length > 0);
+                    if ((!sequencerSteps || sequencerSteps.length === 0) && !hasTracks) {
+                        if (!suppressDefaultTemplate && typeof loadSequencerTemplate === 'function') {
+                            loadSequencerTemplate('doppelpass_flank');
+                        } else if (typeof renderPlayerTracksUI === 'function') {
+                            renderPlayerTracksUI();
+                        }
                     } else {
                         if (typeof renderSequencerStepsUI === 'function') renderSequencerStepsUI();
                     }
@@ -7661,7 +7667,8 @@ function drawMarker(rawX, rawY) {
 
             const pbTypeEl = document.getElementById('playbookType');
             if (pbTypeEl) pbTypeEl.value = 'open_play';
-            if (typeof renderForm === 'function') renderForm({ skipViewChange: true });
+            if (typeof activeSequencerAnchor !== 'undefined') activeSequencerAnchor = null;
+            if (typeof renderForm === 'function') renderForm({ skipViewChange: true, suppressDefaultTemplate: true });
 
             playerTracks = {
                 p1: {
@@ -14522,6 +14529,157 @@ async function refreshActionLibraryAudit() {
         return pb;
     }
 
+    function resetEditorStateForPlaybookLoad() {
+        if (typeof playerTracks !== 'undefined') playerTracks = {};
+        if (typeof activePlayerTrackId !== 'undefined') activePlayerTrackId = null;
+        if (typeof sequencerSteps !== 'undefined') sequencerSteps = [];
+        if (typeof activeSequencerAnchor !== 'undefined') activeSequencerAnchor = null;
+        if (typeof sequencerPreflightWarnings !== 'undefined') sequencerPreflightWarnings = [];
+        if (typeof ballSpawn !== 'undefined') ballSpawn = null;
+        if (typeof ballSpawnDragPointerId !== 'undefined') ballSpawnDragPointerId = null;
+
+        if (typeof finesseAnchors !== 'undefined') finesseAnchors = { start: null, checkpoint: null, shot: null, defender: null };
+        if (typeof finesseAnchorStep !== 'undefined') finesseAnchorStep = 0;
+        if (typeof crossAnchors !== 'undefined') crossAnchors = { pass_target: null, cross: null };
+        if (typeof crossAnchorStep !== 'undefined') crossAnchorStep = 0;
+        if (typeof cornerAnchors !== 'undefined') cornerAnchors = { target: null, short_anchor: null, presetKey: null, shortPresetKey: null };
+        if (typeof cornerAnchorStep !== 'undefined') cornerAnchorStep = 0;
+        if (typeof cornerShortAnchorStep !== 'undefined') cornerShortAnchorStep = 0;
+        if (typeof freekickCrossAnchors !== 'undefined') freekickCrossAnchors = { target: null };
+        if (typeof freekickCrossAnchorStep !== 'undefined') freekickCrossAnchorStep = 0;
+        if (typeof openPlayAnchors !== 'undefined') openPlayAnchors = { passer: null, start: null, cross: null, spin: null, shot: null, defender: null };
+        if (typeof openPlayAnchorStep !== 'undefined') openPlayAnchorStep = 0;
+        if (typeof penaltyReboundAnchor !== 'undefined') penaltyReboundAnchor = null;
+        if (typeof penaltyReboundAnchorStep !== 'undefined') penaltyReboundAnchorStep = 0;
+        if (typeof freekickReboundAnchor !== 'undefined') freekickReboundAnchor = null;
+        if (typeof freekickReboundAnchorStep !== 'undefined') freekickReboundAnchorStep = 0;
+        if (typeof cornerReboundAnchor !== 'undefined') cornerReboundAnchor = null;
+        if (typeof cornerReboundAnchorStep !== 'undefined') cornerReboundAnchorStep = 0;
+        if (typeof openPlayReboundAnchor !== 'undefined') openPlayReboundAnchor = null;
+        if (typeof openPlayReboundAnchorStep !== 'undefined') openPlayReboundAnchorStep = 0;
+
+        if (typeof document !== 'undefined' && typeof document.querySelectorAll === 'function') {
+            document.querySelectorAll('.btn-seq-tpl').forEach(btn => {
+                if (btn.classList) btn.classList.remove('active');
+                if (btn.style) {
+                    btn.style.borderColor = '';
+                    btn.style.color = '';
+                    btn.style.fontWeight = '';
+                    btn.style.background = '';
+                }
+            });
+            document.querySelectorAll('.pro-def-marker').forEach(el => {
+                if (typeof el.remove === 'function') el.remove();
+            });
+        }
+        if (typeof document !== 'undefined' && typeof document.getElementById === 'function') {
+            const seqStatusEl = document.getElementById('op_sequencer_status');
+            if (seqStatusEl && seqStatusEl.style) seqStatusEl.style.display = 'none';
+            const setupCanvas = document.getElementById('setupCanvas');
+            if (setupCanvas && typeof setupCanvas.getContext === 'function') {
+                try {
+                    const ctx = setupCanvas.getContext('2d');
+                    if (ctx && typeof ctx.clearRect === 'function') {
+                        ctx.clearRect(0, 0, setupCanvas.width || 0, setupCanvas.height || 0);
+                    }
+                } catch (e) {}
+            }
+        }
+        if (typeof window !== 'undefined') {
+            window.activePlaymakerPreset = null;
+            if ('proDefenseMode' in window) window.proDefenseMode = 'auto';
+            if ('proDefenseDirectives' in window) window.proDefenseDirectives = [];
+            if (typeof window.renderProDefensePanel === 'function') {
+                try { window.renderProDefensePanel(); } catch (e) {}
+            }
+        }
+    }
+
+    function buildPlayerTracksFromPlaybookSteps(steps, pb) {
+        const tracks = {};
+        if (!Array.isArray(steps) || steps.length === 0) return tracks;
+        const actorMap = {};
+        const clonePos = (pos) => (pos && typeof pos === 'object' ? JSON.parse(JSON.stringify(pos)) : null);
+        let tIdx = 0;
+
+        const ensureTrack = (rawActor, startPos, teamRole, stepType, cornerSide) => {
+            const aid = String(rawActor || '').trim();
+            if (!aid || aid === 'gk') return null;
+            if (!actorMap[aid]) {
+                tIdx += 1;
+                const key = `p${tIdx}`;
+                actorMap[aid] = key;
+                let spawn = clonePos(startPos);
+                if (!spawn) {
+                    if (stepType === 'corner_kick') {
+                        spawn = (cornerSide === 'right') ? { x: 2465, y: 718 } : { x: 95, y: 718 };
+                    } else {
+                        spawn = { x: 1180 + (tIdx - 1) * 160, y: 920 };
+                    }
+                }
+                tracks[key] = {
+                    player_id: aid,
+                    label: (typeof formatPlayerLabel === 'function') ? formatPlayerLabel(aid) : aid,
+                    team_role: (teamRole === 'defense') ? 'defense' : 'attack',
+                    spawn_pos: spawn,
+                    actions: [],
+                };
+            }
+            return actorMap[aid];
+        };
+
+        // Pass 1: register all actors so target_actor references can resolve cleanly
+        steps.forEach((st) => {
+            if (!st || typeof st !== 'object') return;
+            const stType = st.step_type || st.action_type || 'carry';
+            ensureTrack(st.actor, st.start_pos, st.team_role, stType, st.corner_side);
+        });
+
+        // Pass 2: append only the exact actions present in steps (no default actions)
+        steps.forEach((st) => {
+            if (!st || typeof st !== 'object') return;
+            const stType = st.step_type || st.action_type || 'carry';
+            const trackKey = ensureTrack(st.actor, st.start_pos, st.team_role, stType, st.corner_side);
+            if (!trackKey || !tracks[trackKey]) return;
+
+            const act = { action_type: stType };
+            if (st.start_pos && typeof st.start_pos === 'object') act.start_pos = clonePos(st.start_pos);
+            if (st.target_pos && typeof st.target_pos === 'object') act.target_pos = clonePos(st.target_pos);
+            if (st.rebound_pos && typeof st.rebound_pos === 'object') act.rebound_pos = clonePos(st.rebound_pos);
+            if (st.corner_side !== undefined) act.corner_side = st.corner_side;
+            if (st.set_piece_type !== undefined) act.set_piece_type = st.set_piece_type;
+            if (st.pass_style !== undefined) act.pass_style = st.pass_style;
+            if (st.flank_type !== undefined) act.flank_type = st.flank_type;
+            if (st.flight_dur !== undefined) act.flight_dur = st.flight_dur;
+            if (st.apex_height !== undefined) act.apex_height = st.apex_height;
+            if (st.target_sync !== undefined) act.target_sync = st.target_sync;
+            if (st.speed !== undefined) act.speed = st.speed;
+            if (st.duration !== undefined) act.duration = st.duration;
+            if (st.action_override !== undefined) act.action_override = st.action_override;
+            if (st.camera_focus !== undefined) act.camera_focus = st.camera_focus;
+            if (st.camera_zoom !== undefined) act.camera_zoom = st.camera_zoom;
+            if (st.clearance_style !== undefined) act.clearance_style = st.clearance_style;
+            if (st.tackle_style !== undefined) act.tackle_style = st.tackle_style;
+            if (st.victim_behavior !== undefined) act.victim_behavior = st.victim_behavior;
+            if (st.finish_type !== undefined) act.finish_type = st.finish_type;
+            if (st.finish_foot !== undefined) act.finish_foot = st.finish_foot;
+            if (st.finish_target !== undefined) act.finish_target = st.finish_target;
+            else if (stType === 'finish' && pb && pb.target) act.finish_target = pb.target;
+            if (st.outcome !== undefined) act.outcome = st.outcome;
+            if (st.secondary_actor !== undefined) {
+                act.secondary_actor = st.secondary_actor;
+                if (stType === 'pass' || stType === 'flank' || stType === 'corner_kick' || stType === 'free_kick' || stType === 'clearance') {
+                    act.target_actor = actorMap[String(st.secondary_actor)] || st.target_actor || '';
+                }
+            } else if (st.target_actor !== undefined) {
+                act.target_actor = actorMap[String(st.target_actor)] || st.target_actor;
+            }
+            tracks[trackKey].actions.push(act);
+        });
+
+        return tracks;
+    }
+
     function hydrateDirectorFromPlaybook(rawData) {
         if (!rawData || typeof rawData !== 'object') {
             return { ok: false, error: 'Kein gültiges JSON-Objekt übergeben.' };
@@ -14533,6 +14691,9 @@ async function refreshActionLibraryAudit() {
             return { ok: false, error: 'Kein gültiges Playbook-Objekt (weder data.playbook noch data.playbook_type) gefunden.' };
         }
         const pb = JSON.parse(JSON.stringify(pbSrc));
+
+        // 1. Cleanly reset all prior editor state before hydrating the newly loaded playbook
+        resetEditorStateForPlaybookLoad();
 
         const setVal = (id, val) => {
             const el = document.getElementById(id);
@@ -14563,31 +14724,45 @@ async function refreshActionLibraryAudit() {
         const atkTeamVal = pb.attacking_team || renderObj.attacking_team || homeTeamVal;
         const defTeamVal = pb.defending_team || renderObj.defending_team || ((atkTeamVal && atkTeamVal === homeTeamVal) ? awayTeamVal : homeTeamVal);
 
-        // Set clubs, match_context team names, and kits BEFORE hydrating playerTracks
+        // 2. Set global clubs, kits, goal side and playbookType BEFORE rebuilding #dynamicForm
         if (homeTeamVal) setSelectEnsureOption('global_home_team', homeTeamVal);
         if (awayTeamVal) setSelectEnsureOption('global_away_team', awayTeamVal);
         if (typeof window !== 'undefined' && atkTeamVal && defTeamVal) {
             window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal };
         }
-        setVal('mc_home_team', mc.home_team || renderMc.home_team || homeTeamVal);
-        setVal('mc_away_team', mc.away_team || renderMc.away_team || awayTeamVal);
         if (pb.home_kit) setVal('f_home_kit', pb.home_kit);
         if (pb.away_kit) setVal('f_away_kit', pb.away_kit);
         if (pb.home_gk_kit) setVal('f_home_gk_kit', pb.home_gk_kit);
         if (pb.away_gk_kit) setVal('f_away_gk_kit', pb.away_gk_kit);
         if (pb.goal_side) setVal('f_goal_side', pb.goal_side);
         if (pb.playbook_type) setVal('playbookType', pb.playbook_type);
+
+        // Rebuild dynamic form for the loaded playbookType without injecting Open-Play defaults
+        if (typeof renderForm === 'function') {
+            renderForm({ skipViewChange: true, suppressDefaultTemplate: true });
+        }
+
+        // 3. Hydrate form inputs inside #dynamicForm
+        setVal('mc_home_team', mc.home_team || renderMc.home_team || homeTeamVal);
+        setVal('mc_away_team', mc.away_team || renderMc.away_team || awayTeamVal);
         if (pb.view || pb.view_id) setVal('c_view', pb.view || pb.view_id);
         if (pb.aspect_ratio) setVal('c_aspect', pb.aspect_ratio);
         if (pb.defense_behavior_model) {
             const defEl = document.getElementById('f_defense_behavior_model');
             if (defEl) {
                 defEl.value = String(pb.defense_behavior_model);
-                defEl.dataset.userEdited = '1';
+                if (defEl.dataset) defEl.dataset.userEdited = '1';
             }
         }
         if (pb.defense_line_offset_m !== undefined && pb.defense_line_offset_m !== null) {
             setVal('f_defense_line_offset_m', pb.defense_line_offset_m);
+        }
+        if (typeof window !== 'undefined' && pb.defense_mode === 'pro' && Array.isArray(pb.defense_directives)) {
+            window.proDefenseMode = 'pro';
+            window.proDefenseDirectives = JSON.parse(JSON.stringify(pb.defense_directives));
+            if (typeof window.renderProDefensePanel === 'function') {
+                try { window.renderProDefensePanel(); } catch (e) {}
+            }
         }
 
         setVal('f_commentary_note', pb.commentary_note || mc.commentary_note || renderMc.commentary_note || '');
@@ -14631,55 +14806,144 @@ async function refreshActionLibraryAudit() {
         if (typeof lastActiveViewId !== 'undefined') lastActiveViewId = tgtView;
         if (typeof lastActiveGoalSide !== 'undefined') lastActiveGoalSide = tgtSide;
 
-        if (pb.ball_spawn && typeof pb.ball_spawn === 'object' && typeof ballSpawn !== 'undefined') {
-            ballSpawn = JSON.parse(JSON.stringify(pb.ball_spawn));
-        }
-        if (pb.player_tracks && typeof pb.player_tracks === 'object' && Object.keys(pb.player_tracks).length > 0 && typeof playerTracks !== 'undefined') {
-            playerTracks = JSON.parse(JSON.stringify(pb.player_tracks));
-            const keys = Object.keys(playerTracks);
-            if (typeof activePlayerTrackId !== 'undefined' && keys.length > 0) {
-                activePlayerTrackId = keys[0];
-            }
-        }
-
-        // Also hydrate legacy PLAYER OVERRIDE dropdowns (p_striker, p_passer, p_defender, p_gk)
-        // so stale Diaz/Bischof/Flekken defaults never leak into filenames or commentary/GK lookup.
+        // 4. Branch cleanly on playbook_type: open_play vs deadball / specialized scenes
+        const pbType = String(pb.playbook_type || 'open_play');
         const castObj = (pb.cast && typeof pb.cast === 'object') ? pb.cast : {};
-        let ovStriker = pb.shooter_id || '';
-        let ovPasser = pb.passer_id || '';
-        let ovDefender = pb.defender_id || castObj.defender || '';
-        let ovGk = pb.goalkeeper_id || castObj.gk || castObj.goalkeeper || '';
-        if (pb.player_tracks && typeof pb.player_tracks === 'object') {
-            for (const tr of Object.values(pb.player_tracks)) {
+
+        if (pbType === 'open_play') {
+            if (typeof playerTracks !== 'undefined') {
+                if (pb.player_tracks && typeof pb.player_tracks === 'object' && Object.keys(pb.player_tracks).length > 0) {
+                    const clonedTracks = JSON.parse(JSON.stringify(pb.player_tracks));
+                    Object.values(clonedTracks).forEach(tr => {
+                        if (tr && typeof tr === 'object' && !Array.isArray(tr.actions)) {
+                            tr.actions = [];
+                        }
+                    });
+                    playerTracks = clonedTracks;
+                } else if (Array.isArray(pb.steps) && pb.steps.length > 0) {
+                    playerTracks = buildPlayerTracksFromPlaybookSteps(pb.steps, pb);
+                } else {
+                    playerTracks = {};
+                }
+                const keys = Object.keys(playerTracks);
+                if (typeof activePlayerTrackId !== 'undefined') {
+                    activePlayerTrackId = keys.length > 0 ? keys[0] : null;
+                }
+            }
+
+            const loadedTracksObj = (typeof playerTracks !== 'undefined' && playerTracks && typeof playerTracks === 'object')
+                ? playerTracks
+                : (pb.player_tracks && typeof pb.player_tracks === 'object' ? pb.player_tracks : {});
+            const hasDeadBallStart = (
+                Object.values(loadedTracksObj).some(t => t && Array.isArray(t.actions) && t.actions[0] && (t.actions[0].action_type === 'corner_kick' || t.actions[0].action_type === 'free_kick'))
+                || (Array.isArray(pb.steps) && pb.steps[0] && (pb.steps[0].step_type === 'corner_kick' || pb.steps[0].step_type === 'free_kick'))
+            );
+
+            if (typeof ballSpawn !== 'undefined') {
+                if (hasDeadBallStart) {
+                    ballSpawn = null;
+                } else if (pb.ball_spawn && typeof pb.ball_spawn === 'object') {
+                    ballSpawn = JSON.parse(JSON.stringify(pb.ball_spawn));
+                } else {
+                    ballSpawn = null;
+                }
+            }
+
+            const hasAnyTracks = Object.keys(loadedTracksObj).length > 0;
+            const targetOpMode = (!hasAnyTracks && pb.passer_setup) ? 'preset' : 'sequencer';
+            if (typeof switchOpenPlayMode === 'function') {
+                switchOpenPlayMode(targetOpMode, { suppressDefaultTemplate: true });
+            } else if (typeof openPlayMode !== 'undefined') {
+                openPlayMode = targetOpMode;
+            }
+
+            // Hydrate legacy PLAYER OVERRIDE dropdowns (p_striker, p_passer, p_defender, p_gk)
+            // so stale Diaz/Bischof/Flekken defaults never leak into filenames or commentary/GK lookup.
+            let ovStriker = pb.shooter_id || '';
+            let ovPasser = pb.passer_id || '';
+            let ovDefender = pb.defender_id || castObj.defender || '';
+            let ovGk = pb.goalkeeper_id || castObj.gk || castObj.goalkeeper || '';
+            for (const tr of Object.values(loadedTracksObj)) {
                 if (!tr || !tr.player_id) continue;
                 const acts = Array.isArray(tr.actions) ? tr.actions : [];
                 if (!ovStriker && acts.some(a => a && (a.action_type === 'finish' || a.action_type === 'lob_finish'))) {
                     ovStriker = tr.player_id;
                 }
-                if (!ovPasser && acts.some(a => a && (a.action_type === 'pass' || a.action_type === 'flank' || a.action_type === 'tackle'))) {
+                if (!ovPasser && acts.some(a => a && (a.action_type === 'pass' || a.action_type === 'flank' || a.action_type === 'tackle' || a.action_type === 'corner_kick' || a.action_type === 'free_kick'))) {
                     ovPasser = tr.player_id;
                 }
                 if (!ovDefender && String(tr.team_role || '').toLowerCase() === 'defense') {
                     ovDefender = tr.player_id;
                 }
             }
-        }
-        if (!ovStriker) ovStriker = castObj.striker || castObj.shooter || '';
-        if (!ovPasser) ovPasser = castObj.passer || castObj.kicker || '';
-        if (ovStriker) setSelectEnsureOption('p_striker', ovStriker);
-        if (ovPasser) setSelectEnsureOption('p_passer', ovPasser);
-        if (ovDefender) setSelectEnsureOption('p_defender', ovDefender);
-        if (ovGk) setSelectEnsureOption('p_gk', ovGk);
+            if (!ovStriker) ovStriker = castObj.striker || castObj.shooter || '';
+            if (!ovPasser) ovPasser = castObj.passer || castObj.kicker || '';
+            if (ovStriker) setSelectEnsureOption('p_striker', ovStriker);
+            if (ovPasser) setSelectEnsureOption('p_passer', ovPasser);
+            if (ovDefender) setSelectEnsureOption('p_defender', ovDefender);
+            if (ovGk) setSelectEnsureOption('p_gk', ovGk);
 
-        if (typeof onViewChange === 'function') {
-            try { onViewChange({ skipReproject: true }); } catch (e) {}
-        }
-        if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
-        if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
-        if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
-        if (typeof updateJsonPreview === 'function') updateJsonPreview();
+            if (typeof onViewChange === 'function') {
+                try { onViewChange({ skipReproject: true }); } catch (e) {}
+            }
+            if (typeof syncPlayerTracksToSteps === 'function') syncPlayerTracksToSteps();
+            if (typeof renderPlayerTracksUI === 'function') renderPlayerTracksUI();
+            if (typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();
+            if (typeof updateJsonPreview === 'function') updateJsonPreview();
+        } else {
+            // Deadball / non-open_play scene (corner, freekick, penalty, cross, finesse_shot, etc.):
+            // Keep playerTracks={}, activePlayerTrackId=null, sequencerSteps=[], ballSpawn=null
+            if (pb.side) setVal('f_side', pb.side);
+            if (pbType === 'corner') {
+                if (pb.delivery_type) setVal('f_corner_delivery_type', pb.delivery_type);
+                if (pb.short_action) setVal('f_corner_short_action', pb.short_action);
+                if (pb.finish_type) setVal('f_finish_type', pb.finish_type);
+            } else if (pb.delivery_type) {
+                setVal('f_delivery_type', pb.delivery_type);
+            }
+            if (pb.outcome) setVal('f_outcome', pb.outcome);
+            if (pb.target) setVal('f_target', pb.target);
 
-        const trackCount = pb.player_tracks ? Object.keys(pb.player_tracks).length : 0;
+            const ovKicker = pb.kicker_id || castObj.kicker || '';
+            const ovShooter = pb.shooter_id || castObj.shooter || '';
+            const ovStriker = pb.striker_id || castObj.striker || ovShooter || '';
+            const ovPasser = pb.passer_id || castObj.passer || ovKicker || '';
+            const ovDefender = pb.defender_id || castObj.defender || '';
+            const ovGk = pb.goalkeeper_id || castObj.gk || castObj.goalkeeper || '';
+            if (ovKicker) setSelectEnsureOption('p_kicker', ovKicker);
+            if (ovShooter) setSelectEnsureOption('p_shooter', ovShooter);
+            if (ovStriker) setSelectEnsureOption('p_striker', ovStriker);
+            if (ovPasser) setSelectEnsureOption('p_passer', ovPasser);
+            if (ovDefender) setSelectEnsureOption('p_defender', ovDefender);
+            if (ovGk) setSelectEnsureOption('p_gk', ovGk);
+
+            if (typeof pb.click_x === 'number' && typeof pb.click_y === 'number') {
+                if (typeof currentClickX !== 'undefined') currentClickX = pb.click_x;
+                if (typeof currentClickY !== 'undefined') currentClickY = pb.click_y;
+            }
+            if (pbType === 'corner' && typeof cornerAnchors !== 'undefined') {
+                const cTarget = (pb.target_pos && typeof pb.target_pos.x === 'number' && typeof pb.target_pos.y === 'number')
+                    ? { x: pb.target_pos.x, y: pb.target_pos.y }
+                    : ((typeof pb.click_x === 'number' && typeof pb.click_y === 'number') ? { x: pb.click_x, y: pb.click_y } : null);
+                if (cTarget) cornerAnchors.target = cTarget;
+            }
+            if (pbType === 'freekick' && typeof freekickCrossAnchors !== 'undefined'
+                && pb.cross_target_pos && typeof pb.cross_target_pos.x === 'number' && typeof pb.cross_target_pos.y === 'number') {
+                freekickCrossAnchors.target = { x: pb.cross_target_pos.x, y: pb.cross_target_pos.y };
+            }
+
+            if (typeof onViewChange === 'function') {
+                try { onViewChange({ skipReproject: true }); } catch (e) {}
+            }
+            if (typeof setupInteractiveCanvas === 'function') {
+                try { setupInteractiveCanvas(pbType); } catch (e) {}
+            }
+            if (typeof updateJsonPreview === 'function') updateJsonPreview();
+        }
+
+        const trackCount = (typeof playerTracks !== 'undefined' && playerTracks && typeof playerTracks === 'object')
+            ? Object.keys(playerTracks).length
+            : (pb.player_tracks ? Object.keys(pb.player_tracks).length : 0);
         const stepCount = Array.isArray(pb.steps) ? pb.steps.length : (typeof sequencerSteps !== 'undefined' ? sequencerSteps.length : 0);
         return {
             ok: true,
