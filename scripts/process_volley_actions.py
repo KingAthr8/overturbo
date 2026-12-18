@@ -8,10 +8,17 @@ from __future__ import annotations
 
 import json
 import math
+from pathlib import Path
 import sys
 
 import bpy
 from mathutils import Euler, Matrix, Quaternion, Vector
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from engine.blender_core.action_factory import project_action_anchors
 
 SOURCE_ACTION_CANDIDATES = ("volley_l_IN_PLACE_remap", "volley_l.IN_PLACE_remap")
 IDLE_ACTION_NAME = "idle"
@@ -19,8 +26,11 @@ REF_KICK_ACTION_NAME = "powershot_l"
 OUT_LEFT_NAME = "volley_l"
 OUT_RIGHT_NAME = "volley_r"
 
-BLEND_IN_FRAMES = 7     # frames 1..7 smooth cosine blend from idle
-BLEND_OUT_FRAMES = 11   # last 11 frames smooth cosine blend back into idle
+SPEED_SCALE = 2.0           # 60fps Rokoko source -> 30fps realtime (2.0x time-scale)
+BLEND_IN_FRAMES = 4         # frames 1..4 smooth cosine blend from idle
+BLEND_OUT_START_FRAME = 24  # start smooth cosine blend back into idle at frame 24
+TARGET_FRAME_END = 32       # trim action to 1..32 (~1.067s at 30fps; 8-frame blend-out 24..32)
+TARGET_CONTACT_FRAME = 15   # verified Matanovic 0015.webp strike contact frame (0.500s at 30fps)
 
 
 def _get_action_fcurves(act):
@@ -171,9 +181,9 @@ def main():
             best_land_z = fl.z
             best_end_src = f
 
-    trim_end = max(trim_start + 30, min(72, best_end_src))
-    total_frames = trim_end - trim_start + 1
-    contact_frame = best_contact_src - trim_start + 1
+    total_frames = TARGET_FRAME_END
+    trim_end = trim_start + int(round((total_frames - 1) * SPEED_SCALE))
+    contact_frame = TARGET_CONTACT_FRAME
 
     # 2. Measure canonical kick forward angle from powershot_l (at follow-through frame 16)
     ref_vec = Vector((0.0, -1.0, 0.0))
@@ -214,7 +224,7 @@ def main():
     has_root_euler = all((root_rot_dp, i) in src_fc_map for i in range(3))
     if has_root_euler:
         for dst_f in range(1, total_frames + 1):
-            sf = trim_start + dst_f - 1
+            sf = float(trim_start) + (dst_f - 1) * SPEED_SCALE
             ex = src_fc_map[(root_rot_dp, 0)].evaluate(sf)
             ey = src_fc_map[(root_rot_dp, 1)].evaluate(sf)
             ez = src_fc_map[(root_rot_dp, 2)].evaluate(sf)
@@ -230,19 +240,20 @@ def main():
         idle_val = float(idle_fc.evaluate(1.0)) if idle_fc is not None else None
         pts: list[tuple[int, float]] = []
         for dst_f in range(1, total_frames + 1):
-            sf = trim_start + dst_f - 1
+            sf = float(trim_start) + (dst_f - 1) * SPEED_SCALE
             if dp == root_rot_dp and dst_f in aligned_root_eulers and idx in (0, 1, 2):
                 val = aligned_root_eulers[dst_f][idx]
             else:
                 val = float(fc.evaluate(sf))
 
             # Smooth cosine blend-in (frames 1..BLEND_IN_FRAMES) from idle
+            # and smooth cosine blend-out (frames BLEND_OUT_START_FRAME..total_frames) back into idle
             if idle_val is not None:
                 if dst_f <= BLEND_IN_FRAMES:
                     w = _cosine_ease((dst_f - 1) / max(1, BLEND_IN_FRAMES - 1))
                     val = idle_val + w * (val - idle_val)
-                elif dst_f >= total_frames - BLEND_OUT_FRAMES + 1:
-                    u = (total_frames - dst_f) / max(1, BLEND_OUT_FRAMES - 1)
+                elif dst_f >= BLEND_OUT_START_FRAME:
+                    u = (total_frames - dst_f) / max(1, total_frames - BLEND_OUT_START_FRAME)
                     w = _cosine_ease(u)
                     val = idle_val + w * (val - idle_val)
             pts.append((dst_f, round(val, 6)))
@@ -263,13 +274,27 @@ def main():
     act_l = _bake_sampled_action(OUT_LEFT_NAME, left_samples, slot_name=slot_name)
     act_r = _bake_sampled_action(OUT_RIGHT_NAME, right_samples, slot_name=slot_name)
 
-    # Verify baked left & right contact foot positions and idle boundary alignment
+    # Pin canonical ball-strike contact frame (verified from rendered 0015.webp sprites)
     _assign_action(rig, act_l)
+    contact_frame = TARGET_CONTACT_FRAME
+
+    # Verify baked left & right contact foot positions and re-project 8-way anchors
     scene.frame_set(contact_frame)
     bpy.context.view_layer.update()
     vl_fl = (rig.matrix_world @ rig.pose.bones["c_foot_fk.l"].head).copy()
     vl_rt = (rig.matrix_world @ rig.pose.bones["c_root_master.x"].head).copy()
     vl_vec = [round(vl_fl.x - vl_rt.x, 3), round(vl_fl.y - vl_rt.y, 3), round(vl_fl.z, 3)]
+    proj_l = project_action_anchors(
+        rig_obj=rig,
+        action_obj=act_l,
+        canvas_w=1024,
+        canvas_h=1080,
+        frame_start=1,
+        frame_end=total_frames,
+        contact_frame=contact_frame,
+        action_id=OUT_LEFT_NAME,
+        motion_class="kick",
+    )
 
     _assign_action(rig, act_r)
     scene.frame_set(contact_frame)
@@ -277,6 +302,31 @@ def main():
     vr_fr = (rig.matrix_world @ rig.pose.bones["c_foot_fk.r"].head).copy()
     vr_rt = (rig.matrix_world @ rig.pose.bones["c_root_master.x"].head).copy()
     vr_vec = [round(vr_fr.x - vr_rt.x, 3), round(vr_fr.y - vr_rt.y, 3), round(vr_fr.z, 3)]
+    proj_r = project_action_anchors(
+        rig_obj=rig,
+        action_obj=act_r,
+        canvas_w=1024,
+        canvas_h=1080,
+        frame_start=1,
+        frame_end=total_frames,
+        contact_frame=contact_frame,
+        action_id=OUT_RIGHT_NAME,
+        motion_class="kick",
+    )
+
+    # Update SSOT action metadata JSONs (timing & freshly projected 8-way anchors)
+    updated_jsons: list[str] = []
+    for aid, proj in ((OUT_LEFT_NAME, proj_l), (OUT_RIGHT_NAME, proj_r)):
+        json_path = PROJECT_ROOT / "config" / "actions" / "shoots" / f"{aid}.json"
+        if json_path.exists():
+            meta = json.loads(json_path.read_text(encoding="utf-8"))
+            timing = meta.setdefault("timing", {})
+            timing["frame_start"] = 1
+            timing["frame_end"] = total_frames
+            timing["contact_frame"] = contact_frame
+            meta["anchors_by_view"] = proj["anchors_by_view"]
+            json_path.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            updated_jsons.append(str(json_path))
 
     # Restore default idle on rig so player.blend stays tidy
     _assign_action(rig, idle_act)
@@ -285,10 +335,14 @@ def main():
 
     summary = {
         "source_action": src_act.name,
+        "speed_scale": SPEED_SCALE,
         "trim_start_src": trim_start,
         "trim_end_src": trim_end,
         "frame_start": 1,
         "frame_end": total_frames,
+        "blend_in_frames": BLEND_IN_FRAMES,
+        "blend_out_start_frame": BLEND_OUT_START_FRAME,
+        "blend_out_span": total_frames - BLEND_OUT_START_FRAME,
         "contact_frame": contact_frame,
         "contact_sec": round(contact_frame / 30.0, 3),
         "duration_sec": round(total_frames / 30.0, 3),
@@ -301,6 +355,7 @@ def main():
         "right_fake_user": bool(act_r.use_fake_user),
         "fcurve_count_left": len(left_samples),
         "fcurve_count_right": len(right_samples),
+        "updated_jsons": updated_jsons,
     }
     print("VOLLEY_PROCESS_SUMMARY:" + json.dumps(summary))
 

@@ -832,10 +832,35 @@ def test_volley_actions_registered_and_selected():
         assert meta["blender_action"] == aid
         assert meta["timing"]["frame_start"] == 1
         assert meta["timing"]["frame_end"] == 32
-        assert meta["timing"]["contact_frame"] == 22
+        assert meta["timing"]["contact_frame"] == 15
         assert meta["hubs"] == {"start_hub": "HUB_IDLE", "end_hub": "HUB_IDLE"}
         assert get_action_hubs(aid) == ("HUB_IDLE", "HUB_IDLE")
-        assert len(meta.get("anchors_by_view") or {}) == 8
+        anc_views = meta.get("anchors_by_view") or {}
+        assert len(anc_views) == 8
+        for cam, vcfg in anc_views.items():
+            assert vcfg["contact_anchor"]["frame"] == 15, f"{aid}/{cam} contact_anchor frame != 15"
+            assert vcfg["contact_anchor"]["y"] < vcfg["start_anchor"]["y"] - 80.0, (
+                f"{aid}/{cam} contact_anchor.y={vcfg['contact_anchor']['y']} not clearly above sole_center={vcfg['start_anchor']['y']}"
+            )
+
+    meta_l = get_action_metadata("volley_l")["anchors_by_view"]
+    meta_r = get_action_metadata("volley_r")["anchors_by_view"]
+    for cam_l, cam_r in (
+        ("CAM_front", "CAM_front"),
+        ("CAM_front_left", "CAM_front_right"),
+        ("CAM_side_left", "CAM_side_right"),
+        ("CAM_back_left", "CAM_back_right"),
+        ("CAM_back", "CAM_back"),
+        ("CAM_back_right", "CAM_back_left"),
+        ("CAM_side_right", "CAM_side_left"),
+        ("CAM_front_right", "CAM_front_left"),
+    ):
+        xl = meta_l[cam_l]["contact_anchor"]["x"]
+        xr = meta_r[cam_r]["contact_anchor"]["x"]
+        yl = meta_l[cam_l]["contact_anchor"]["y"]
+        yr = meta_r[cam_r]["contact_anchor"]["y"]
+        assert abs((xl + xr) - 1023.0) < 5.0, f"X-symmetry mismatch {cam_l}<->{cam_r}: {xl}+{xr}"
+        assert abs(yl - yr) < 2.0, f"Y-symmetry mismatch {cam_l}<->{cam_r}: {yl} vs {yr}"
 
     for foot, expected_action in (("right", "volley_r"), ("left", "volley_l")):
         payload = {
@@ -990,8 +1015,8 @@ def test_volley_incoming_ball_stays_elevated_no_sole_drop():
         for a in ent.get("actions") or []:
             dur = float(a.get("duration_sec", 0.0))
             if a.get("action_id") in action_ids:
-                # contact_frame=22 bei 30 fps -> ~0.70s nach Action-Start
-                return t_cur, t_cur + (21.0 / 30.0)
+                # contact_frame=15 bei 30 fps -> ~0.467s nach Action-Start
+                return t_cur, t_cur + (14.0 / 30.0)
             t_cur += dur
         raise AssertionError(f"Action {action_ids} not found for {player_id}")
 
