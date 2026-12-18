@@ -244,7 +244,13 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     except ValidationError as e:
         print("[PLAYBOOK ERROR] Playbook Validation Error:", flush=True)
         print(e)
-        raise ValueError(f"Playbook JSON entspricht nicht dem Schema für '{playbook_type}'.") from e
+        details = "; ".join(
+            f"{'.'.join(str(p) for p in err.get('loc', ()))}: {err.get('msg', '')} (input={err.get('input')!r})"
+            for err in e.errors()[:5]
+        )
+        raise ValueError(
+            f"Playbook JSON entspricht nicht dem Schema für '{playbook_type}': {details}"
+        ) from e
         
     if isinstance(pb.view, list):
         pb.view = pb.view[0] if pb.view else "side_view"

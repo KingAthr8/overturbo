@@ -1274,6 +1274,7 @@ def test_ui_modular_free_kick_payload_roundtrip_and_legacy_bridge():
     sync_fn = _extract_js_fn(html, "syncPlayerTracksToSteps")
     build_payload_fn = _extract_js_fn(html, "buildPayload")
     bridge_fn = _extract_js_fn(html, "openFreekickInModularSequencer")
+    add_action_fn = _extract_js_fn(html, "addTrackAction")
     render_tracks_ui_fn = _extract_js_fn(html, "renderPlayerTracksUI")
 
     hydrate_start = html.find("const DIRECTOR_STORAGE_KEY = 'overturbo_last_director_state_v1';")
@@ -1387,6 +1388,7 @@ function renderSequencerPreflightWarnings() {{}}
 function formatPlayerLabel(id) {{ return String(id || ''); }}
 function buildSequencerPlayerSelectorHTML(id) {{ return `<option value="${{id || ''}}" selected>${{id || ''}}</option>`; }}
 function getReceiverTargetPos() {{ return null; }}
+function syncPassTargetsToReceivers() {{}}
 function drawOpenPlayRoute() {{}}
 function setupInteractiveCanvas() {{}}
 function updateJsonPreview() {{}}
@@ -1394,6 +1396,7 @@ function updateJsonPreview() {{}}
 {sync_fn}
 {build_payload_fn}
 {bridge_fn}
+{add_action_fn}
 {render_tracks_ui_fn}
 {hydrate_block}
 
@@ -1563,6 +1566,7 @@ assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionFie
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_jump'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'curve_px'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'finish_target'"));
+const bridgeDirectPayload = buildPayload();
 
 // 3B. Legacy-Brücke: openFreekickInModularSequencer() im Modus cross
 elements.playbookType.value = 'freekick';
@@ -1586,6 +1590,25 @@ assert.strictEqual(playerTracks.p2.actions[0].action_type, 'finish');
 assert(elements.op_sequencer_steps_list.innerHTML.includes('Freistoß-Zielpunkt: (1210, 785)'));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'target_actor'"));
 assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionField('p1', 0, 'wall_count'"));
+const bridgeCrossPayload = buildPayload();
+
+// 4. Frisch via addTrackAction('free_kick')
+elements.playbookType.value = 'open_play';
+openPlayMode = 'sequencer';
+playerTracks = {{
+  p1: {{ player_id: 'posch', team_role: 'attack', spawn_pos: {{ x: 1120, y: 1020 }}, actions: [] }}
+}};
+activePlayerTrackId = 'p1';
+addTrackAction('free_kick');
+const addActionDirectPayload = buildPayload();
+
+console.log(JSON.stringify({{
+  directPayload,
+  crossPayload,
+  bridgeDirectPayload,
+  bridgeCrossPayload,
+  addActionDirectPayload
+}}));
 """
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".js", encoding="utf-8", delete=False) as tf:
@@ -1596,3 +1619,20 @@ assert(elements.op_sequencer_steps_list.innerHTML.includes("updateTrackActionFie
     finally:
         Path(tmp_js).unlink(missing_ok=True)
     assert res.returncode == 0, f"JS modular free_kick test failed: {res.stderr}"
+
+    # 5. Echter End-to-End JS -> Pydantic -> Timeline -> 3-Act Contract-Check
+    import copy
+    from engine.pipeline.playbook_models import OpenPlayPlaybook
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    payloads = json.loads(res.stdout)
+    for label, pb_dict in payloads.items():
+        validated = OpenPlayPlaybook.model_validate(pb_dict)
+        assert validated.playbook_type == "open_play", f"{label}: unexpected playbook_type"
+        tl = generate_timeline_from_playbook(copy.deepcopy(pb_dict))
+        assert tl.get("entities"), f"{label}: empty entities from generate_timeline_from_playbook"
+        tl_act12, tl_gr, meta = build_deadball_3act_timelines(copy.deepcopy(pb_dict), f"test_{label}")
+        assert tl_act12.get("entities"), f"{label}: empty act12 entities"
+        assert tl_gr.get("entities"), f"{label}: empty goal_review entities"
+        assert isinstance(meta, dict), f"{label}: missing 3-act metadata"

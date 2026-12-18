@@ -950,14 +950,15 @@ class OpenPlayPlaybook(CommentaryMetadata):
     shot_modifier: Optional[str] = "none"
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
     striker_run: Literal["cut_inside", "run_into_box", "finesse_spin", "header_run", "stand_hold"] = "run_into_box"
-    finish_type: Literal["finesse", "power", "volley", "header", "chip", "lob", "lob_finish", "receive", "flying_header", "scissor_kick", "tap_in"] = "finesse"
+    finish_type: Literal["finesse", "power", "volley", "header", "chip", "lob", "lob_finish", "receive", "flying_header", "scissor_kick", "tap_in", "free_kick"] = "finesse"
     shooting_foot: Literal["auto", "right", "left"] = "auto"
     defender_behavior: Literal["none", "miss", "clean_tackle", "foul", "defender_block"] = "none"
-    outcome: Literal["goal", "gk_catch", "gk_block", "defender_block", "miss_post", "miss_wide"] = "goal"
+    outcome: Literal["goal", "gk_catch", "gk_block", "defender_block", "miss_post", "miss_wide", "saved", "rebound", "miss"] = "goal"
     
     target: Literal[
         "goal_left_corner", "goal_right_corner", "goal_middle",
-        "goal_left_down",   "goal_right_down",   "goal_middle_high"
+        "goal_left_down",   "goal_right_down",   "goal_middle_high",
+        "goal_top_center"
     ] = "goal_left_corner"
     
     # Anchor overrides for UI interactive tool
