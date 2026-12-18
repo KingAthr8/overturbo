@@ -4,6 +4,21 @@
 
 ---
 
+## [2026-12-16 … 2026-12-18] Modulares Deadball-System im `open_play`-Sequencer, 3-Act Cross-View-SSOT & Colab-L4-Watcher
+* **Ausgangslage:** Ecken und Freistöße liefen nur über die Legacy-Resolver (`corner_timeline.py`, `freekick_timeline.py`) bzw. eigene Formulare im Director-Pult. Im 3-Akt-Broadcast (`front_to_closeup_to_goal_replay`) standen passive Spieler in Act 1 und Act 3 an unterschiedlichen Orten, und Nicht-Tor-Ausgänge (`saved`, `rebound`, `miss`) landeten trotzdem im Tor.
+* **Lösung & Implementierung (Commit-Reihe `ec157e4` … `cd3eec5` auf `feat/stylized-appearance`):**
+  1. *Defense & Attack Support*: deterministische Restverteidigung (`engine/pipeline/resolvers/defense_behavior.py`, Modelle `compact_back4`, `low_block`, `high_press_recovery`, `corner_box_defense`), entkoppelte Corner-Support-Bots (`attack_support.py`), Face-the-Ball-Hysterese und Back-4-Phasen-Desync (`open_play_primitives.py`).
+  2. *Virtuelle 9:16-Broadcast-Kamera* (`engine/pipeline/broadcast_camera.py`) mit Step-Fokus und erhaltenem Celebration-Tail; „Simulate Once, Project N Times“ (`engine/pipeline/multiview_projection.py`) für `front_view`, `side_view` und `goal_review`.
+  3. *Volley 32f*: `volley_l` / `volley_r` mit `contact_frame = 15`, 8-Wege-`contact_anchor` und einheitlichem Luft-Kontakt-SSOT.
+  4. *Deadball im Sequencer*: `corner_kick` und `free_kick` (`direct_shot` & `cross`) in `open_play_steps.py` inkl. Legacy-Brücken `openCornerInModularSequencer()` / `openFreekickInModularSequencer()` in `api/index.html`, sauberem State-Reset beim JSON-Load und JS→Pydantic→3-Act-Contract-Test.
+  5. *Freistoß-SSOT*: gemeinsamer Mauer-Helper (`deadball_wall.py`, 9,15 m auf der Bodenlinie Ball → Tor, Spieler quer zur Schusslinie), `contact_frame`-Timing aus `free_kick_{l,r}.json`, eingebettete Anlauf-Route (`runup_start_frame = 5` → `contact_frame = 23`, `runup_distance_m = 1.8`), harter 9,15-m-Schutz vor `t_kick` (auch nach Ambient-Injection und Min-Separation), Attacking-Support-Bots mit Schusskorridor-Guard (nur Auto-Bots), Mauer-Überflug und Bauchbinde `FREISTOSS`.
+  6. *Outcomes & GK*: Outcome-Normalisierung (`_normalize_shot_outcome`: `saved` → `gk_catch`, `rebound` → `gk_block`, `miss` → `miss_wide`), GK-Dive rückwärts über `contact_frame` auf `t_save` ausgerichtet, Abpraller-Steuerung inline auf der `free_kick`-Karte (`rebound_target_pos` / `rebound_target_actor` / `rebound_apex_px`) statt GK-Track, Post-Catch-`idle` und X-Deadzone gegen `CAM_side_*`-Flackern.
+  7. *3-Act Cross-View-SSOT*: `_sync_passive_entities_cross_view` in `goal_review_replay.py` überträgt Verteidiger, Support- und Ambient-Spieler aus Act 1 in Act 3 über torrelative Weltkoordinaten; Act-1-Zoom kommt vor dem Wipe auf dem Torschützen an; `celebration_closeup` nur noch bei echtem Tor.
+  8. *Colab L4 Factory*: `overturbo_factory.ipynb` (Kit-Mode-Mapping `kit` / `kit_id` → `*_plus_gk`, wiederhergestelltes `_kits_for_modes`, AST-Guard-Test `tests/test_colab_watcher_notebook.py`).
+* **Verifikation:** `tests/test_deadball_open_play_handoff.py`, `tests/test_freekick_cross_trajectory_and_gk_grounding.py`, `tests/test_ui_api_director_panel.py`, `tests/test_colab_watcher_notebook.py` grün.
+
+---
+
 ## [2026-11-16] TV-Kamera-Perspektiven-Parität („Weg A“) & Zweites Reales Bundesliga-Tor (Deniz Undav)
 * **Problem & Ausgangslage:**
   - *TV-Perspektive & Angriffsrichtung*: In echten Fernsehübertragungen der Bundesliga (DFL-Führungskamera auf der Haupttribüne) bleibt die Kameraposition das gesamte Spiel über fest verankert. In der 2. Halbzeit tauschen die Mannschaften die Spielhälften. Greift das Auswärtsteam (wie der VfB Stuttgart in Leverkusen) in Halbzeit 2 an, stürmt es von links nach rechts auf das rechte Tor (`away_side`). Die bisherige OverTurbo-Pipeline transformierte generische `side_view`-Aufrufe standardmäßig immer auf das linke Tor (`home_side`), was für 2. Halbzeiten die reale TV-Ausrichtung spiegelte.
@@ -98,6 +113,43 @@
 * **Verifikation:**
   - Beide 9:16 Broadcast-Videos erfolgreich gerendert: `output/live_data_ingest_showcase_916.mp4` (Front) und `output/live_data_ingest_showcase_916_side_view_home.mp4` (Side) mit visueller 16m-Präzision.
   - Dedizierte Testsuiten `tests/test_freeze_frame_realism.py` (7 Tests) und `tests/test_doppelpass_flank_and_view_parity.py` (3 Tests) grün. Gesamtsystem: **236/236 Tests grün**.
+
+---
+
+## [2026-10/11] Konsolidiert aus `handover.md` (ehem. Kap. 3.8–3.13): Action Rigging, Choreographien, Action Library, Audio-SFX, GK-Aktionswahl & Live-Ingest-Details
+> Bei der Entschlackung des Handovers (2026-12-18) verlustfrei hierher übernommen. Testzähler entsprechen dem damaligen Stand.
+
+### Action Rigging, Wall Freeze Architecture & Shot Dynamics (ehem. 3.8)
+* **Auto-Rig Pro Coordinate Alignment**: In `blender/player.blend` ist für `c_root_master.x` Achse 1 (Local Y) die vertikale World-Z-Höhe (+38 cm Apex) und Achse 2 (Local Z) die konstante World-Y-Tiefe (0.000 m Drift). Alle damals 52 Actions per `use_fake_user = True` gegen Garbage Collection gesichert.
+* **Mauer-Freeze-Architektur (Schutzpose)**: In `playbook_helpers.py` friert die Freistoßmauer ab $t = 0$ bis zum Absprung in Frame 1 von `wall_jump` ein und verharrt nach der Landung im Freeze-Frame 40.
+* **Native Single-Frame FFmpeg Integration**: `player_segments.py` und `timeline_to_composite.py` erzeugen für Freeze-Steps `png_single`-Layer, die FFmpeg per `-framerate fps -loop 1 -i <file>` wiederholt.
+* **Freistoß-Timing & engere Flugkurve**: In `ball_and_shots.json` und `freekick_timing.json` wurde `curve_magnitude` von 185 auf 95 px gestrafft, `shooter_idle_pre_sec` von 2.5 s auf 1.0 s verkürzt und die Schussgeschwindigkeit auf 26.5 m/s (~95 km/h, 0.92 s Flug) beschleunigt. Der Mauer-Absprung ist an Fußkontakt und Ballüberquerung gekoppelt.
+
+### Option 2: Indirekter Freistoß, Zweikampf/Grätsche & Lupfer (ehem. 3.9)
+* **C3: Indirekter Freistoß (Layoff)**: `"layoff"`-Block in `freekick_timing.json` (`passer_approach_dur_sec: 0.45`, `ball_roll_dur_sec: 0.40`, `offset_x_px: 55.0`, `offset_y_px: -15.0`, `passer_runout_dur_sec: 0.60`). In `freekick_timeline.py` startet Passer A aus `idle` → `bind_idle_to_run` → Antritt → `pass_r/l` (Trim 8..39, Kontakt Frame 15) bei $t_{\text{layoff}}$ und läuft via `bind_run_to_idle` → `idle` aus. Shooter B startet zeitversetzt (`idle` → `bind_idle_to_run` → `fast_run`) und trifft den rollenden Ball bei $t_{\text{kick}}$. Mauer (`wall_jump`, `freeze_frame: 1`) und GK (`gk_idle`) bleiben bis $t_{\text{kick}}$ eingefroren.
+* **C1: Zweikampf & Grätschen**: Verteidiger nutzt `slide_tackle` (1..54, `HUB_RUN` → `HUB_RUN`, Kontakt Frame 18 / 0.60 s, Aufstehen ab Frame 35..54), Gefoulter `get_tackled` (1..49, `HUB_RUN` → `GROUND_FIELD`). Fall A (Liegenbleiben): Ground-Freeze (`freeze: True, freeze_frame: 49, start_frame: 49`), der Freeze-Guard in `action_hubs.py` verhindert jede Aufsteh-Bridge. Fall B (Weiterspielen): automatisch `bind_ground_to_run` bzw. `bind_ground_to_idle` (1..12).
+* **C2: Lupfer / Chip**: `chip` und `lob` in `ball_and_shots.json` kalibriert (`zenith_meters: 3.9`, `speed_mps: 17.0`, `apex_p: 0.48`, `spin_degrees: 360.0`, `flight_duration: 1.15`). In `gk_resolver.py` spekuliert der GK flach mit `gk_block_short_l/r` (1..60) bzw. `gk_falling` (1..69) und friert in `GROUND_GK` ein.
+* **Tests**: `tests/test_indirect_freekick_layoff.py`, `tests/test_open_play_tackle_and_ground_freeze.py`, `tests/test_chip_shot_physics_and_gk_reaction.py` (damals 104 Tests grün).
+
+### Option 1: Action Library Manifest (B1) & Action Factory (B2) (ehem. 3.10)
+* **B1 (`config/engine/action_library.json`, `engine/pipeline/core/action_library.py`)**: Rollen-Filterung der damals 56 Action-JSONs in Outfield (37) und GK (19) ohne Überlappung (spart 43,1 % bzw. 56,9 % Renderzeit pro Spieler). `get_action_render_trim(act)` liefert exakt `timing.frame_start`..`timing.frame_end`. `assert_action_assets_available()` wirft bei fehlenden Frames `ActionAssetMissingError` (Read-Only-Guard). `audit_player_action_library()` prüft Frames und Metadaten (`face_texture`, `face_mtime`, `hair_type`, Trims).
+* **B2 (`engine/blender_core/action_factory.py`)**: (1) Validierung des ARP-Rigs, Slot 1, `use_fake_user`, $2\pi$-Euler-Korrektur (`detect_and_fix_euler_flips`); (2) 4-Frame-Kosinus-Glättung an den Hubs (`HUB_IDLE`, `HUB_RUN`, `HUB_GK`, `HUB_GK_BALL`); (3) 3D-zu-2D-Auto-Anchor der Bones `sole_center`, `hand_center`, `head_top`, `root` über alle Kameras inkl. automatischer Aktualisierung der Action-JSONs.
+* **Tests**: `tests/test_action_library_and_factory.py` (6 Tests; damals 110 Tests grün).
+
+### Option 3: Event-getriebene Audio- & Sound-FX Engine (ehem. 3.11)
+* **SSOT `config/engine/audio_sfx.json`**: Ambient `crowd_base` (0.45, 0.3 s Fade-in, 0.8 s Fade-out), `goal_roar` (0.85, 50 ms nach Tor, 4.5 s), `miss_sigh` (0.65, 100 ms nach Fehlschuss/Save, 2.5 s); Event-Cues `referee_whistle` (−350 ms vor Anlauf), `kick_power` (0.90), `kick_pass` (0.70), `kick_chip` (0.75), `kick_header` (0.80), `tackle_slide` (0.75), `wall_hit` (0.85), `post_crossbar_hit` (0.95), `gk_glove_catch` (0.80), `gk_deflect` (0.85), `net_ripple` (0.85); Commentary-Ducking (`ambient_attenuation_db: -8.0`, `attack_ms: 150`, `release_ms: 400`).
+* **`engine/pipeline/core/audio_sfx.py`**: synthetischer WAV-Generator (14 Dateien, 16 Bit, 44.1 kHz in `assets/sfx/`), Cue-Extraktor `extract_audio_cues_from_timeline` (millisekundengenaue `timestamp_ms` für alle Playbook-Typen), Filtergraph-Builder `build_ffmpeg_audio_filtergraph` (`adelay`, `volume`, `afade`, `amix`).
+* **Tests**: `tests/test_audio_sfx_engine.py` (5 Tests; damals 115 Tests grün).
+
+### GK-Aktionswahl (lange Ecke vs. Chip-Heuristik) & Audio-Polish (ehem. 3.12)
+* **Root Cause**: `gk_resolver.py` wertete pauschal `zenith_val >= 3.5` als Lupfer, wodurch `dipper`-Freistöße ($zenith = 8.0$ m) und Weitschüsse den GK in `_resolve_chip_goalkeeper` flach einfroren — selbst bei Schüssen in die lange Ecke (316 px entfernt). **Lösung**: `is_chip` nur noch bei echter Trajektorie (`chip`, `lob`) oder `is_chip=True`; Weitschüsse führen `gk_jump_r/l` mit vollem Hechtsprung aus.
+* **Audio-Polish**: 2-Pol-Tiefpass (`TwoPoleLP`) und phasenintegral-basierte Sweeps; `crowd_ambient` (500 Hz Rosa-Rauschen + 110/165 Hz), `referee_whistle` (2450 + 2680 Hz, 28 Hz Triller, 25 ms Attack), `kick_power` (155 → 46 Hz), `net_ripple` (200 Hz Thud + 900 Hz), `crowd_goal_roar` (130/195 Hz + 650 Hz Bandpass). Pegel in `audio_sfx.json` gesenkt (Ambient 0.45 → 0.22, Pfiff 0.45, Schuss 0.65); Fix in `worker_composite_layers.py` (`volume` wurde ignoriert) plus `alimiter=limit=0.92:level=false` im Mix.
+* **Test**: `test_dipper_and_far_corner_freekick_gk_full_dive` in `tests/test_chip_shot_physics_and_gk_reaction.py` (damals 116 Tests grün).
+
+### Ergänzungen zu Option B / Meilenstein 5 (ehem. 3.13–3.14)
+* **Headless Match-Event Ingestion** (`engine/pipeline/core/event_ingest.py`, `api/main.py`): `MatchEventPayload` (Opta 0..100, StatsBomb 120×80, Logical Meters) kompiliert in unter 20 ms das passende Playbook (`OpenPlayPlaybook`, `PenaltyPlaybook`, `FreekickPlaybook`, `CornerPlaybook`) inkl. Tordistanz-/Typ-Label (`16.1M · TOR`, `11.0M · ELFMETER`, `25.9M · FREISTOSS`).
+* **Kollisionsschutz**: No-Spawn Exclusion Corridor hält Pass-, Schuss- und Jubel-Laufwege frei; Stand-Deadzone unter 1,2 m mit 8-Wege-Blick auf den Ball (`resolve_actor_view_from_vectors(..., use_eight_way=True)`), ab 1,2 m Paced Run $t_{\text{run}} = \text{clamp}(d / 5.8, 0.45, t_{\text{window}})$ mit Hub-Bridges.
+* **Kader-Parität**: identische Akteure (`deman`, `lynen`, `friedl`, `zagadou`, `mittelstaedt`, `vagnoman`, `stiller`, `karazor`), Laufzeiten (~0.5 s) und 0.0 px Drift über alle Perspektiven.
 
 ---
 

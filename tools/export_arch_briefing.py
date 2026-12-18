@@ -3,13 +3,16 @@
 """
 tools/export_arch_briefing.py
 =============================
-Read-only diagnostic & architecture snapshot generator for external senior engineering sparring.
-Inspects the live OverTurbo repository, traces deterministic timelines for key edge-case scenarios,
-benchmarks the 2.5D FFmpeg compositor phases, extracts JSON schemas, and writes `docs/ai_tech_briefing.md`.
+Read-only architecture & module snapshot generator. Inspects the live OverTurbo repository
+(module/line inventory, action inventory, deadball & 3-act module map, timeline/composite schemas,
+world-meter vs. pixel coupling) and writes `docs/ai_tech_briefing.md`.
+
+Default run is strictly read-only: no FFmpeg, Blender or video jobs are started.
 
 Usage:
     python tools/export_arch_briefing.py
-    python tools/export_arch_briefing.py --skip-render-bench
+    python tools/export_arch_briefing.py --include-legacy-deepdives   # historical Nov-2026 bug deep-dives
+    python tools/export_arch_briefing.py --with-render-bench          # opt-in: probes encoders & renders a benchmark MP4
 """
 from __future__ import annotations
 
@@ -31,6 +34,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DASH = "\u2014"
 sys.path.insert(0, str(PROJECT_ROOT))
 sys.path.insert(0, str(PROJECT_ROOT / "engine"))
 
@@ -87,14 +91,13 @@ def collect_test_stats() -> Dict[str, Any]:
     tests_dir = PROJECT_ROOT / "tests"
     test_files = sorted(tests_dir.glob("test_*.py")) if tests_dir.exists() else []
     collected = 0
-    skipped_markers = 0
     try:
         r = subprocess.run(
             [sys.executable, "-m", "pytest", "--collect-only", "-q"],
             cwd=str(PROJECT_ROOT),
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=180,
         )
         m = re.search(r"(\d+)\s+tests?\s+collected", r.stdout)
         if m:
@@ -108,35 +111,44 @@ def collect_test_stats() -> Dict[str, Any]:
     return {
         "test_file_count": len(test_files),
         "collected_count": collected,
-        "last_full_run": "295 passed, 1 skipped in 124.32s (pytest 9.1.1, Python 3.11.9)",
     }
 
 
 def collect_git_or_changelog() -> Tuple[str, List[str]]:
-    git_log_file = PROJECT_ROOT / ".git" / "logs" / "HEAD"
-    if git_log_file.is_file():
-        lines = git_log_file.read_text(encoding="utf-8", errors="replace").splitlines()
+    try:
+        out = subprocess.check_output(
+            ["git", "log", "-n", "5", "--date=short", "--pretty=format:%ad %h %s"],
+            cwd=str(PROJECT_ROOT),
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        branch = subprocess.check_output(
+            ["git", "branch", "--show-current"],
+            cwd=str(PROJECT_ROOT),
+            text=True,
+            timeout=10,
+        ).strip()
         commits = []
-        for ln in reversed(lines[-5:]):
-            parts = ln.split("\t")
-            msg = parts[1] if len(parts) > 1 else ln
-            sha = parts[0].split()[1][:8] if len(parts[0].split()) > 1 else ""
-            commits.append(f"`{sha}` — {msg}")
-        return "Git HEAD Log", commits
+        for ln in out.splitlines():
+            parts = ln.split(" ", 2)
+            if len(parts) == 3:
+                commits.append(f"`{parts[1]}` ({parts[0]}) — {parts[2]}")
+        if commits:
+            return f"`git log` (Branch `{branch or 'detached'}`)", commits
+    except Exception:
+        pass
 
-    # Fallback: parse top milestones from docs/changelog.md + active session milestones
-    milestones = [
-        "**[2026-11-18] Meilenstein 6 & Sonderfälle-Aktivierung** — Aktivierung der 3 komplexen Tor-Szenarien (`shot_deflected_goal`, `rebound_gk_fumble`, `rebound_post_tapin`) in `statsbomb_connector.py` / `event_ingest.py` / `open_play_steps.py` + B2B Live-Ticker API (`/api/v1/live-demo/*`) + Ambient-Torlinien-Guard (`295 passed, 1 skipped`).",
-    ]
+    milestones: List[str] = []
     cl_path = PROJECT_ROOT / "docs" / "changelog.md"
     if cl_path.is_file():
         for ln in cl_path.read_text(encoding="utf-8", errors="replace").splitlines():
             if ln.startswith("## ["):
-                title = ln.lstrip("# ").strip()
-                milestones.append(f"**{title}** (`docs/changelog.md`)")
-                if len(milestones) >= 6:
+                milestones.append(f"**{ln.lstrip('# ').strip()}** (`docs/changelog.md`)")
+                if len(milestones) >= 5:
                     break
-    return "Kein `.git`-Verzeichnis im Workspace (Standalone-Snapshot); Historie aus `docs/changelog.md` & Test-Suite", milestones[:5]
+    return "Kein Git verfügbar; Historie aus `docs/changelog.md`", milestones
 
 
 def collect_core_modules() -> List[Dict[str, Any]]:
@@ -166,15 +178,22 @@ def collect_core_modules() -> List[Dict[str, Any]]:
 
 def collect_actions_inventory() -> Tuple[List[Dict[str, Any]], int]:
     actions_dir = PROJECT_ROOT / "config" / "actions"
-    assets_actions = PROJECT_ROOT / "assets" / "actions"
-    all_json = sorted(actions_dir.rglob("*.json")) if actions_dir.exists() else []
+    asset_roots = [
+        PROJECT_ROOT / "assets" / "actions_stylized",
+        PROJECT_ROOT / "assets" / "actions",
+    ]
+    all_json = sorted(
+        p for p in actions_dir.rglob("*.json") if "_archived" not in p.parts
+    ) if actions_dir.exists() else []
 
     focus_categories = {"defense"}
     focus_stems = {
         "jump", "jump_block", "wall_jump", "slide_tackle", "get_tackled",
-        "receive_l", "receive_r", "idle", "fast_run", "disappointed",
+        "receive_l", "receive_r", "idle", "fast_run", "jog", "disappointed",
         "bind_idle_to_run", "bind_run_to_idle", "bind_ground_to_idle", "bind_ground_to_run",
         "turn_to_run_l", "turn_to_run_r", "fast_turn_180",
+        "free_kick_l", "free_kick_r", "volley_l", "volley_r", "header",
+        "gk_jump_l", "gk_jump_r", "gk_jump_catch_l", "gk_jump_catch_r",
     }
 
     rows: List[Dict[str, Any]] = []
@@ -200,8 +219,13 @@ def collect_actions_inventory() -> Tuple[List[Dict[str, Any]], int]:
         abv = cfg.get("anchors_by_view") or {}
         cfg_cams = list(abv.keys()) if isinstance(abv, dict) else []
 
-        # Count rendered players & sample cameras on disk
-        rendered_dirs = list(assets_actions.glob(f"*/*/*/{p.stem}")) if assets_actions.exists() else []
+        # Count rendered players & sample cameras on disk (stylized first, legacy second)
+        rendered_dirs: List[Path] = []
+        for a_root in asset_roots:
+            if a_root.exists():
+                rendered_dirs = list(a_root.glob(f"*/*/*/{p.stem}"))
+                if rendered_dirs:
+                    break
         sample_cams: List[str] = []
         sample_ext = "—"
         for d in rendered_dirs:
@@ -552,7 +576,24 @@ def extract_compact_schema(obj: Any, depth: int = 0, max_depth: int = 4) -> Any:
 # Markdown Report Builder
 # ---------------------------------------------------------------------------
 
-def generate_briefing_markdown(skip_render_bench: bool = False) -> str:
+def _empty_hw_info() -> Dict[str, Any]:
+    return {
+        "os": f"{platform.system()} {platform.release()}",
+        "python": sys.version.splitlines()[0],
+        "cpu_count": os.cpu_count(),
+        "cpu_name": platform.processor(),
+        "gpu_nvidia_smi": "nicht geprüft (nur mit --with-render-bench)",
+        "ffmpeg_version": "nicht geprüft",
+        "nvenc_probe": "nicht geprüft",
+        "mf_probe": "nicht geprüft",
+        "qsv_probe": "nicht geprüft",
+        "amf_probe": "nicht geprüft",
+        "packages": {},
+    }
+
+
+def _generate_legacy_briefing_markdown(skip_render_bench: bool = True, probe_hw: bool = False) -> str:
+    """Historical (Nov-2026) deep-dive report. Only used with --include-legacy-deepdives."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
     test_stats = collect_test_stats()
     vcs_source, milestones = collect_git_or_changelog()
@@ -564,7 +605,7 @@ def generate_briefing_markdown(skip_render_bench: bool = False) -> str:
     tr_reb_post = compile_scenario_trace("rebound_post_tapin.json", "front_view")
     tr_fuehrich = compile_scenario_trace("real_bundesliga_stuttgart_goal.json", "front_view")
 
-    hw_info = probe_hardware_and_packages()
+    hw_info = probe_hardware_and_packages() if probe_hw else _empty_hw_info()
     bench = benchmark_compositor(tr_deflect, skip_render=skip_render_bench)
 
     # Extract entity summaries for Block 2 & 3
@@ -614,7 +655,7 @@ def generate_briefing_markdown(skip_render_bench: bool = False) -> str:
     w("")
     w("### 1.1 Test-Statistik & Letzte 5 Meilensteine")
     w(f"- **Test-Dateien (`tests/test_*.py`):** `{test_stats['test_file_count']}` Module, **`{test_stats['collected_count']}` gesammelte Pytest-Cases**")
-    w(f"- **Verifizierter Gesamtlauf:** `{test_stats['last_full_run']}`")
+    w(f"- **Verifizierter Gesamtlauf:** `{test_stats.get('last_full_run', 'siehe pytest')}`")
     w(f"- **Versionshistorie-Quelle:** {vcs_source}")
     for idx, ms in enumerate(milestones, 1):
         w(f"  {idx}. {ms}")
@@ -826,6 +867,358 @@ def generate_briefing_markdown(skip_render_bench: bool = False) -> str:
     return "\n".join(lines)
 
 
+# ---------------------------------------------------------------------------
+# Current snapshot collectors (read-only, no rendering)
+# ---------------------------------------------------------------------------
+
+def find_def_line(path: Path, name: str) -> Optional[int]:
+    """Returns the line of `def name` / `class name` anywhere in the module (AST)."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="replace"), filename=str(path))
+    except Exception:
+        return None
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name == name:
+            return node.lineno
+    return None
+
+
+def read_module_constants(path: Path, prefix: str = "") -> Dict[str, Any]:
+    """Reads literal top-level assignments (optionally filtered by name prefix) via AST."""
+    out: Dict[str, Any] = {}
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8-sig", errors="replace"), filename=str(path))
+    except Exception:
+        return out
+    for node in tree.body:
+        targets: List[ast.expr] = []
+        value = None
+        if isinstance(node, ast.Assign):
+            targets, value = node.targets, node.value
+        elif isinstance(node, ast.AnnAssign) and node.value is not None:
+            targets, value = [node.target], node.value
+        for t in targets:
+            if isinstance(t, ast.Name) and t.id.startswith(prefix):
+                try:
+                    out[t.id] = ast.literal_eval(value)
+                except Exception:
+                    pass
+    return out
+
+
+def probe_packages_lightweight() -> Dict[str, Optional[str]]:
+    """Package availability without importing heavy modules."""
+    import importlib.metadata as im
+    import importlib.util as iu
+
+    dist_names = {
+        "PIL": "Pillow", "cv2": "opencv-python", "numpy": "numpy", "scipy": "scipy",
+        "pydantic": "pydantic", "fastapi": "fastapi", "torch": "torch", "av": "av",
+    }
+    out: Dict[str, Optional[str]] = {}
+    for mod, dist in dist_names.items():
+        if iu.find_spec(mod) is None:
+            out[mod] = None
+            continue
+        try:
+            out[mod] = im.version(dist)
+        except Exception:
+            out[mod] = "installed"
+    return out
+
+
+DEADBALL_MODULE_MAP: List[Tuple[str, str, str]] = [
+    ("engine/pipeline/resolvers/open_play_steps.py", "resolve_corner_kick_step", "Ecke im Sequencer (Kontakt-Anker, Anlauf, Flanke)"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "resolve_free_kick_step", "Freisto\u00df `direct_shot` / `cross` inkl. Mauer"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "_build_deadball_free_kick_runup_plan", "SSOT-Anlauf-Route (Frame 5 \u2192 `contact_frame`)"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "enforce_free_kick_915m_clearance", "9,15-m-Schutz vor `t_kick`"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "_build_free_kick_attack_support_entities", "Attacking-Support-Bots (Schusskorridor-Guard)"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "_normalize_shot_outcome", "Outcome-Normalisierung (`saved`/`rebound`/`miss`)"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "resolve_finish_step", "Abschluss, GK-Aufl\u00f6sung, Ballphysik"),
+    ("engine/pipeline/resolvers/open_play_steps.py", "execute_play_sequence", "Sequenz-Runner, Defense/Support-Anbindung, Kamera"),
+    ("engine/pipeline/resolvers/deadball_wall.py", "compute_wall_geometry", "Mauer-Geometrie (9,15 m, quer zur Schusslinie)"),
+    ("engine/pipeline/resolvers/deadball_wall.py", "build_deadball_wall_entities", "Mauer-Entities inkl. `wall_jump`"),
+    ("engine/pipeline/resolvers/defense_behavior.py", "build_defense_behavior_entities", "Deterministische Restverteidigung"),
+    ("engine/pipeline/resolvers/attack_support.py", "build_corner_attack_support_entities", "Corner-Support-Bots"),
+    ("engine/pipeline/resolvers/open_play_primitives.py", "resolve_face_the_ball_view", "Face-the-Ball mit Hysterese/X-Deadzone"),
+    ("engine/pipeline/broadcast_camera.py", "build_broadcast_camera", "Virtuelle 9:16-Broadcast-Kamera"),
+    ("engine/pipeline/playbook_helpers.py", "build_celebration_camera_keyframes", "Celebration-Zoom auf Torsch\u00fctzen"),
+    ("engine/pipeline/core/goal_review_replay.py", "build_deadball_3act_timelines", "3-Akt-Broadcast (Act 1+2 / Act 3)"),
+    ("engine/pipeline/core/goal_review_replay.py", "_sync_passive_entities_cross_view", "Cross-View-SSOT passiver Spieler"),
+    ("engine/pipeline/core/goal_review_replay.py", "build_3act_stitch_ffmpeg_cmd", "Stitch-Befehl (`fadewhite`, Slow-Mo)"),
+    ("engine/pipeline/core/celebration_closeup.py", "build_celebration_closeup_job_config", "Act-2-Close-Up-Konfiguration"),
+    ("engine/pipeline/multiview_projection.py", "project_timeline_to_view", "Simulate Once, Project N Times"),
+]
+
+
+def collect_deadball_module_map() -> List[Dict[str, Any]]:
+    rows = []
+    for rel, sym, role in DEADBALL_MODULE_MAP:
+        p = PROJECT_ROOT / rel
+        rows.append({
+            "path": rel,
+            "symbol": sym,
+            "line": find_def_line(p, sym) if p.is_file() else None,
+            "role": role,
+            "module_lines": count_lines(p) if p.is_file() else 0,
+        })
+    return rows
+
+
+def collect_action_timings(action_ids: List[str]) -> List[Dict[str, Any]]:
+    actions_dir = PROJECT_ROOT / "config" / "actions"
+    rows = []
+    for aid in action_ids:
+        hit = next((p for p in actions_dir.rglob(f"{aid}.json") if "_archived" not in p.parts), None)
+        if hit is None:
+            rows.append({"action_id": aid, "path": "\u2014", "timing": {}})
+            continue
+        cfg = json.loads(hit.read_text(encoding="utf-8-sig"))
+        rows.append({
+            "action_id": aid,
+            "path": hit.relative_to(PROJECT_ROOT).as_posix(),
+            "timing": cfg.get("timing") or {},
+        })
+    return rows
+
+
+def _free_kick_trace_playbook() -> Dict[str, Any]:
+    return {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "view_id": "side_view",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "defense_behavior_model": "compact_back4",
+        "ambient_crowd": "off",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "out_name": "arch_briefing_trace_free_kick",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [{
+                    "action_type": "free_kick",
+                    "delivery_type": "direct_shot",
+                    "foot": "right",
+                    "wall_count": 4,
+                    "wall_jump": True,
+                    "finish_target": "goal_left_corner",
+                    "outcome": "goal",
+                }],
+            }
+        },
+        "steps": [],
+    }
+
+
+def compile_free_kick_trace() -> Dict[str, Any]:
+    """Builds timeline + composite for a canonical free kick (no rendering, audio extraction disabled)."""
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+    from config.path_resolver import load_paths_config
+
+    paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
+    buf = io.StringIO()
+    with redirect_stdout(buf):
+        tl = generate_timeline_from_playbook(_free_kick_trace_playbook())
+        tl_for_comp = json.loads(json.dumps(tl))
+        tl_for_comp["audio_settings"] = {"enabled": False}
+        comp = generate_composite_job(tl_for_comp, paths_cfg)
+    return {"timeline": tl, "composite": comp}
+
+
+def _fmt_line(path: str, needle: str) -> str:
+    ln = find_line_number(PROJECT_ROOT / path, needle)
+    return f"`{path}:{ln}`" if ln else f"`{path}` *(nicht gefunden: `{needle}`)*"
+
+
+def generate_briefing_markdown(include_legacy: bool = False, with_render_bench: bool = False) -> str:
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M")
+    test_stats = collect_test_stats()
+    vcs_source, milestones = collect_git_or_changelog()
+    core_modules = collect_core_modules()
+    action_rows, total_action_files = collect_actions_inventory()
+    deadball_rows = collect_deadball_module_map()
+    timing_rows = collect_action_timings(["free_kick_l", "free_kick_r", "volley_l", "volley_r", "wall_jump", "gk_jump_catch_r", "gk_jump_r"])
+    gr_consts = read_module_constants(PROJECT_ROOT / "engine/pipeline/core/goal_review_replay.py", "DEFAULT_")
+    def_consts = read_module_constants(PROJECT_ROOT / "engine/pipeline/resolvers/defense_behavior.py", "VALID_")
+    fk_trace = compile_free_kick_trace()
+    pkgs = probe_packages_lightweight()
+
+    tl_schema = extract_compact_schema(fk_trace["timeline"], max_depth=4)
+    if isinstance(tl_schema, dict) and "playbook" in tl_schema:
+        tl_schema["playbook"] = "dict(Playbook mirror)"
+    comp_schema = extract_compact_schema(fk_trace["composite"], max_depth=4)
+
+    lines: List[str] = []
+    w = lines.append
+
+    w("# OverTurbo \u2014 Technisches Architektur-Briefing & Code-Snapshot")
+    w("")
+    w(f"- **Generiert am:** `{now_str}` via `tools/export_arch_briefing.py` (Read-Only-Code-Extrakt, kein Rendering)")
+    w("- **Architektur-Leitplanke:** 2.5D-Sprite- & Homographie-Engine: vorgerenderte 8-Wege-Blender-Sprites (WebP, Fallback PNG) auf `2560\u00d71440`-Stadion-Plates, Ausspielung als `1440\u00d72560` (9:16) bzw. `2560\u00d71440` (16:9). Views: `front_view`, `side_view` (Home & Away), `goal_review`.")
+    w("- **Lebendes Manifest:** `docs/handover.md` \u00b7 **Vertrag:** `docs/composite_contract_v1.md` \u00b7 **Historie:** `docs/changelog.md`")
+    w("")
+    w("---")
+    w("")
+    w("## 1. SYSTEM- & REPO-INVENTAR")
+    w("")
+    w("### 1.1 Tests & letzte Commits")
+    w(f"- **Test-Dateien (`tests/test_*.py`):** `{test_stats['test_file_count']}` Module, **`{test_stats['collected_count']}` gesammelte Pytest-Cases** (`pytest --collect-only`; Ergebnis eines Laufs bitte immer frisch via `pytest` pr\u00fcfen)")
+    w(f"- **Versionshistorie-Quelle:** {vcs_source}")
+    for idx, ms in enumerate(milestones, 1):
+        w(f"  {idx}. {ms}")
+    w("")
+    w("### 1.2 Kernmodule (`engine/pipeline/`, Compositor, API & CLI)")
+    w("")
+    w("| Modulpfad | Zeilen | Haupt-Einstiegspunkte & Signaturen |")
+    w("|---|---:|---|")
+    total_core_loc = 0
+    for m in core_modules:
+        total_core_loc += m["lines"]
+        ep_str = ", ".join(m["entrypoints"]) if m["entrypoints"] else "*(Hilfs-/Konstantenmodul)*"
+        w(f"| `{m['path']}` | {m['lines']} | {ep_str} |")
+    w(f"| **Gesamt (Kernmodule)** | **{total_core_loc}** | |")
+    w("")
+    largest = sorted(core_modules, key=lambda r: r["lines"], reverse=True)[:5]
+    w("**Gr\u00f6\u00dfte Module:** " + ", ".join(f"`{m['path']}` ({m['lines']})" for m in largest))
+    w("")
+    w(f"### 1.3 Ausgew\u00e4hlte Action-Configs (`config/actions/`, {total_action_files} aktive JSONs ohne `_archived`)")
+    w("")
+    w("| Action-Config | FPS | Frames | `contact_frame` | Hubs (`start \u2192 end`) | Cams (JSON) | Gerenderte Spieler (Assets) |")
+    w("|---|---:|---:|---|---|---:|---|")
+    for a in action_rows:
+        w(
+            f"| `{a['rel_path']}` | {a['fps']} | `{a['frame_start']}..{a['frame_end']}` "
+            f"| {a['contact_frame']} | `{a['hubs']}` | {a['cfg_cams']} "
+            f"| `{a['rendered_players']}` Spieler \u00d7 `{a['rendered_cams']}` |"
+        )
+    w("")
+    w("---")
+    w("")
+    w("## 2. DEADBALL- & 3-ACT-MODULKARTE (live aus dem Code)")
+    w("")
+    w("| Modul | Symbol | Zeile | Modulgr\u00f6\u00dfe | Rolle |")
+    w("|---|---|---:|---:|---|")
+    for r in deadball_rows:
+        ln = r["line"] if r["line"] else "\u2014"
+        w(f"| `{r['path']}` | `{r['symbol']}` | {ln} | {r['module_lines']} | {r['role']} |")
+    w("")
+    w("### 2.1 Timing-SSOT der Schl\u00fcssel-Actions")
+    w("")
+    w("| Action | Datei | `frame_start..frame_end` | `contact_frame` | Anlauf (`runup_*`) |")
+    w("|---|---|---|---|---|")
+    for t in timing_rows:
+        tm = t["timing"]
+        runup = (
+            f"`{tm.get('runup_start_frame')}` \u2192 `{tm.get('runup_end_frame')}`, `{tm.get('runup_distance_m')} m`"
+            if "runup_start_frame" in tm else "\u2014"
+        )
+        w(f"| `{t['action_id']}` | `{t['path']}` | `{tm.get('frame_start', DASH)}..{tm.get('frame_end', DASH)}` | {tm.get('contact_frame', DASH)} | {runup} |")
+    w("")
+    w("### 2.2 Konstanten")
+    for k, v in gr_consts.items():
+        w(f"- `goal_review_replay.{k}` = `{v}`")
+    for k, v in def_consts.items():
+        w(f"- `defense_behavior.{k}` = `{v}`")
+    w("")
+    tl_ents = fk_trace["timeline"].get("entities", [])
+    walls = [e for e in tl_ents if e.get("is_wall")]
+    defs = [e for e in tl_ents if str(e.get("entity_id", "")).startswith("defense_")]
+    bots = [e for e in tl_ents if e.get("is_attack_support")]
+    ge = fk_trace["timeline"].get("goal_event") or {}
+    w("### 2.3 Referenz-Trace: direkter Freisto\u00df (`side_view:away`, `compact_back4`, ohne Ambient)")
+    w(f"- Entities gesamt: `{len(tl_ents)}` (Mauer `{len(walls)}`, Defense-Bots `{len(defs)}`, Attacking-Support-Bots `{len(bots)}`)")
+    w(f"- `goal_event`: `t_shot = {ge.get('t_shot')}`, `t_goal = {ge.get('t_goal')}`, `distance_m = {ge.get('distance_m')}`, `finish_label = {ge.get('finish_label')}`, `scorer_id = {ge.get('scorer_id')}`")
+    w(f"- Composite: `{len(fk_trace['composite'].get('layers', []))}` Layer, `view = {fk_trace['composite'].get('view')}`, `goal_side = {fk_trace['composite'].get('goal_side')}`")
+    w("")
+    w("---")
+    w("")
+    w("## 3. COMPOSITOR-STATUS (`engine/worker_composite_layers.py`)")
+    w("")
+    w("| Indikator | Fundstelle |")
+    w("|---|---|")
+    w(f"| Single-Decode-Schatten (`split=2`) | {_fmt_line('engine/worker_composite_layers.py', 'Single-Decode')} |")
+    w(f"| Kamera-Filter (Crop-before-Scale bei konstantem Zoom, ROI-Pre-Crop bei Rampen) | {_fmt_line('engine/worker_composite_layers.py', 'def _build_camera_filter_node')} |")
+    w(f"| `h264_nvenc`-Auto-Erkennung | {_fmt_line('engine/worker_composite_layers.py', 'h264_nvenc')} |")
+    w(f"| Audio-Mix aus `audio`-Cues | {_fmt_line('engine/worker_composite_layers.py', 'def mix_audio_into_video')} |")
+    w("")
+    installed_pkgs = ", ".join(f"`{k} {v}`" for k, v in pkgs.items() if v)
+    missing_pkgs = ", ".join(f"`{k}`" for k, v in pkgs.items() if not v)
+    w(f"- **Python:** `{sys.version.splitlines()[0]}` auf `{platform.system()} {platform.release()}`")
+    w(f"- **Pakete installiert:** {installed_pkgs or DASH}")
+    w(f"- **Pakete nicht installiert:** {missing_pkgs or DASH}")
+    w("- *Encoder-Probes und Render-Benchmark laufen nur mit `--with-render-bench` (startet FFmpeg).*")
+    w("")
+    w("---")
+    w("")
+    w("## 4. WELT-METER-SCHICHT & 2.5D-PROJEKTION")
+    w("")
+    w("### 4.1 Gek\u00fcrztes Struktur-Schema (Referenz-Trace, Keys & Typen)")
+    w("")
+    w("#### `timeline.json`")
+    w("```json")
+    w(json.dumps(tl_schema, indent=2, ensure_ascii=False))
+    w("```")
+    w("")
+    w("#### `composite.json` (Audio-Extraktion im Trace deaktiviert; Audio-Felder siehe `docs/composite_contract_v1.md`)")
+    w("```json")
+    w(json.dumps(comp_schema, indent=2, ensure_ascii=False))
+    w("```")
+    w("")
+    w("### 4.2 Welt-Meter-Kern (bereits sauber in Metern)")
+    w(f"- Homographie `Pitch.logical_to_screen` / `screen_to_logical`: {_fmt_line('engine/pipeline/core/pitch.py', 'def logical_to_screen')}, {_fmt_line('engine/pipeline/core/pitch.py', 'def screen_to_logical')}")
+    w(f"- 3D-Weltprojektion `project_world_to_screen(lx, ly, z)`: {_fmt_line('engine/pipeline/core/pitch.py', 'def project_world_to_screen')}")
+    w(f"- Torrelative Koordinaten `logical_to_goal_relative` / `goal_relative_to_logical`: {_fmt_line('engine/pipeline/core/pitch.py', 'def logical_to_goal_relative')}, {_fmt_line('engine/pipeline/core/pitch.py', 'def goal_relative_to_logical')}")
+    w(f"- Simulate Once, Project N Times: {_fmt_line('engine/pipeline/multiview_projection.py', 'def project_timeline_to_view')}")
+    w(f"- Cross-View-Sync passiver Spieler (Act 1 \u2192 Act 3): {_fmt_line('engine/pipeline/core/goal_review_replay.py', 'def _sync_passive_entities_cross_view')}")
+    w(f"- 9,15-m-Schutz und Mauer-Geometrie rechnen in Weltmetern: {_fmt_line('engine/pipeline/resolvers/open_play_steps.py', 'def enforce_free_kick_915m_clearance')}, {_fmt_line('engine/pipeline/resolvers/deadball_wall.py', 'def compute_wall_geometry')}")
+    w("")
+    w("### 4.3 Verbliebene Pixel-Kopplungen (Kandidaten f\u00fcr die Welt-Trajektorien-Schicht)")
+    w(f"- `timeline.json` speichert projizierte Screen-Pixel (`spawn_offset`, `routes`, `anim.pos`); View-Wechsel \u00fcber `transform_timeline_between_views`: {_fmt_line('engine/pipeline/core/pitch.py', 'def transform_timeline_between_views')}")
+    w(f"- Fr\u00fche Pixel-Konvertierung je Step (`resolve_pos_to_screen`): {_fmt_line('engine/pipeline/resolvers/open_play_steps.py', 'def resolve_pos_to_screen')}")
+    w(f"- Flugzeit aus Pixel-Distanz (`dist_px / 650.0`): {_fmt_line('engine/pipeline/resolvers/open_play_steps.py', 'dist_px / 650.0')}")
+    w(f"- View-spezifische `pixels_per_meter_z` im Shot-Resolver: {_fmt_line('engine/pipeline/resolvers/shot_resolver.py', 'pixels_per_meter_z')}")
+    w(f"- Ambient-Korridore in Screen-Pixeln (`min_dist_px`): {_fmt_line('engine/pipeline/resolvers/ambient_actors.py', 'min_dist_px')}")
+    w(f"- Painter-Tiefe mit Pixel-Schwellen (`ground_y < 825`, Torbereich `x \u2264 460` / `x \u2265 2090`): {_fmt_line('engine/pipeline/timeline_to_composite.py', 'def calculate_scene_depth')}")
+    w("")
+    w("> **Fazit:** Ziel bleibt eine kanonische Welt-Trajektorien-Schicht `(lx, ly, z_m)` in Metern und Sekunden f\u00fcr alle Resolver sowie eine zentrale Projektionsstufe pro View. Deadball-Mauer, 9,15-m-Schutz und Cross-View-Sync nutzen diese Weltmeter bereits.")
+    w("")
+
+    if include_legacy:
+        legacy_md = _generate_legacy_briefing_markdown(skip_render_bench=not with_render_bench, probe_hw=with_render_bench)
+        m = re.search(r"^## 2\. DEEP-DIVE.*?(?=^## 4\. )", legacy_md, flags=re.S | re.M)
+        w("---")
+        w("")
+        w("## ANHANG: Legacy Deep-Dives (Nov. 2026, historisch \u2014 Zeilenangaben k\u00f6nnen veraltet sein)")
+        w("")
+        w(m.group(0) if m else "*(Legacy-Abschnitte nicht extrahierbar)*")
+        w("")
+    elif with_render_bench:
+        tr = compile_scenario_trace("shot_deflected_goal.json", "front_view")
+        bench = benchmark_compositor(tr, skip_render=False)
+        w("---")
+        w("")
+        w("## ANHANG: Render-Benchmark (`--with-render-bench`)")
+        w("")
+        for k, v in bench.items():
+            w(f"- `{k}`: `{v}`")
+        w("")
+
+    return "\n".join(lines)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Export OverTurbo technical architecture briefing (read-only).")
     parser.add_argument(
@@ -834,9 +1227,19 @@ def main() -> None:
         help="Target markdown path (default: docs/ai_tech_briefing.md)",
     )
     parser.add_argument(
+        "--include-legacy-deepdives",
+        action="store_true",
+        help="Append historical Nov-2026 bug deep-dives (deflection, rebound, celebration clearance, live-data edge cases)",
+    )
+    parser.add_argument(
+        "--with-render-bench",
+        action="store_true",
+        help="Opt-in: probe FFmpeg encoders and render a benchmark MP4 (starts FFmpeg; never part of the default run)",
+    )
+    parser.add_argument(
         "--skip-render-bench",
         action="store_true",
-        help="Skip live FFmpeg decode/encode timing benchmark for instant sub-second execution",
+        help="Deprecated no-op (the default run never renders)",
     )
     args = parser.parse_args()
 
@@ -844,8 +1247,11 @@ def main() -> None:
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
     t0 = time.perf_counter()
-    md_content = generate_briefing_markdown(skip_render_bench=args.skip_render_bench)
-    out_path.write_text(md_content, encoding="utf-8")
+    md_content = generate_briefing_markdown(
+        include_legacy=args.include_legacy_deepdives,
+        with_render_bench=args.with_render_bench,
+    )
+    out_path.write_text(md_content.rstrip("\n") + "\n", encoding="utf-8")
     elapsed = time.perf_counter() - t0
     print(f"[OK] Wrote {out_path} ({len(md_content.splitlines())} lines, {len(md_content)} chars) in {elapsed:.2f}s")
 
