@@ -1636,6 +1636,36 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
     target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     t0 = round(float(state.current_time), 3)
 
+    # True dead-ball corner kick action: free_kick_r (left corner) / free_kick_l (right corner)
+    is_right = (step.corner_side == "right") or (step.corner_side is None and float(corner_pos[0]) >= 1280.0)
+    if step.action_override:
+        fk_action = step.action_override
+    elif getattr(step, "pass_foot", "auto") == "left":
+        fk_action = "free_kick_l"
+    elif getattr(step, "pass_foot", "auto") == "right":
+        fk_action = "free_kick_r"
+    else:
+        fk_action = "free_kick_l" if is_right else "free_kick_r"
+
+    # SSOT Anchor Alignment: position taker root so contact_anchor touches stationary corner ball at contact_frame
+    kick_view = resolve_actor_view_from_vectors(
+        corner_pos,
+        target_pos,
+        camera_view=ctx.view_id_str,
+        fallback_view=state.entity_views.get(taker, "CAM_back"),
+        use_eight_way=is_eight_way_active(ctx),
+    )
+    if step.view_override and step.view_override not in ("auto", None, ""):
+        kick_view = step.view_override
+    p_sc_kick = get_player_scale(corner_pos[1], ctx.bg_ctx)
+    anc_x, anc_y = get_action_contact_screen_offset(
+        fk_action, kick_view, p_sc_kick, ctx.project_root / "config" / "actions"
+    )
+    kicker_root_pos = (
+        round(float(corner_pos[0]) - float(anc_x), 2),
+        round(float(corner_pos[1]) - float(anc_y), 2),
+    )
+
     # Place taker ~2.5 m behind the corner flag and compute realistic run-up duration from world distance
     runup_start = _compute_dead_ball_runup_start(corner_pos, target_pos, 2.5, ctx)
     runup_dur = _compute_dead_ball_runup_dur(runup_start, corner_pos, ctx.pitch, target_mps=4.5)
@@ -1665,8 +1695,8 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
 
     runup_view = determine_step_view(
         step,
-        corner_pos[0] - runup_start[0],
-        corner_pos[1] - runup_start[1],
+        kicker_root_pos[0] - runup_start[0],
+        kicker_root_pos[1] - runup_start[1],
         ctx,
         current_view=state.entity_views.get(taker),
         default_front="CAM_back",
@@ -1677,7 +1707,7 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
         t_start=t0,
         dur=runup_dur,
         start_pos=runup_start,
-        target_pos=corner_pos,
+        target_pos=kicker_root_pos,
         view=runup_view,
         loop=True,
     )
@@ -1685,23 +1715,12 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
     state.current_time = round(t0 + runup_dur, 3)
     state.ball_pos = corner_pos
     state.ball_carrier = taker
-    state.entity_positions[taker] = corner_pos
-
-    # True dead-ball corner kick action: free_kick_r (left corner) / free_kick_l (right corner)
-    is_right = (step.corner_side == "right") or (step.corner_side is None and float(corner_pos[0]) >= 1280.0)
-    if step.action_override:
-        fk_action = step.action_override
-    elif getattr(step, "pass_foot", "auto") == "left":
-        fk_action = "free_kick_l"
-    elif getattr(step, "pass_foot", "auto") == "right":
-        fk_action = "free_kick_r"
-    else:
-        fk_action = "free_kick_l" if is_right else "free_kick_r"
+    state.entity_positions[taker] = kicker_root_pos
 
     # Hand off kick & aerial flight to standard resolve_pass_step
     delivery_step = step.model_copy(update={
         "step_type": "flank",
-        "start_pos": {"x": float(corner_pos[0]), "y": float(corner_pos[1])},
+        "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
         "action_override": fk_action,
         "turn_transition": False,
         "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
@@ -1720,6 +1739,35 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
     fk_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
     target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     t0 = round(float(state.current_time), 3)
+
+    dx_fk = float(target_pos[0]) - float(fk_pos[0])
+    if step.action_override:
+        fk_action = step.action_override
+    elif getattr(step, "pass_foot", "auto") == "left":
+        fk_action = "free_kick_l"
+    elif getattr(step, "pass_foot", "auto") == "right":
+        fk_action = "free_kick_r"
+    else:
+        fk_action = "free_kick_l" if dx_fk < 0.0 else "free_kick_r"
+
+    # SSOT Anchor Alignment: position taker root so contact_anchor touches stationary free-kick ball at contact_frame
+    kick_view = resolve_actor_view_from_vectors(
+        fk_pos,
+        target_pos,
+        camera_view=ctx.view_id_str,
+        fallback_view=state.entity_views.get(taker, "CAM_back"),
+        use_eight_way=is_eight_way_active(ctx),
+    )
+    if step.view_override and step.view_override not in ("auto", None, ""):
+        kick_view = step.view_override
+    p_sc_kick = get_player_scale(fk_pos[1], ctx.bg_ctx)
+    anc_x, anc_y = get_action_contact_screen_offset(
+        fk_action, kick_view, p_sc_kick, ctx.project_root / "config" / "actions"
+    )
+    kicker_root_pos = (
+        round(float(fk_pos[0]) - float(anc_x), 2),
+        round(float(fk_pos[1]) - float(anc_y), 2),
+    )
 
     # Place taker ~3.5 m behind free-kick spot along reverse kick line & compute realistic run-up duration
     runup_start = _compute_dead_ball_runup_start(fk_pos, target_pos, 3.5, ctx)
@@ -1750,8 +1798,8 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
 
     runup_view = determine_step_view(
         step,
-        fk_pos[0] - runup_start[0],
-        fk_pos[1] - runup_start[1],
+        kicker_root_pos[0] - runup_start[0],
+        kicker_root_pos[1] - runup_start[1],
         ctx,
         current_view=state.entity_views.get(taker),
         default_front="CAM_back",
@@ -1762,7 +1810,7 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         t_start=t0,
         dur=runup_dur,
         start_pos=runup_start,
-        target_pos=fk_pos,
+        target_pos=kicker_root_pos,
         view=runup_view,
         loop=True,
     )
@@ -1770,21 +1818,11 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
     state.current_time = round(t0 + runup_dur, 3)
     state.ball_pos = fk_pos
     state.ball_carrier = taker
-    state.entity_positions[taker] = fk_pos
-
-    dx_fk = float(target_pos[0]) - float(fk_pos[0])
-    if step.action_override:
-        fk_action = step.action_override
-    elif getattr(step, "pass_foot", "auto") == "left":
-        fk_action = "free_kick_l"
-    elif getattr(step, "pass_foot", "auto") == "right":
-        fk_action = "free_kick_r"
-    else:
-        fk_action = "free_kick_l" if dx_fk < 0.0 else "free_kick_r"
+    state.entity_positions[taker] = kicker_root_pos
 
     delivery_step = step.model_copy(update={
         "step_type": "flank",
-        "start_pos": {"x": float(fk_pos[0]), "y": float(fk_pos[1])},
+        "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
         "action_override": fk_action,
         "turn_transition": False,
         "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
@@ -2070,6 +2108,9 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     contact_sec, contact_anc = load_action_contact_timing(
         ctx.project_root, passer, actual_pass_action, passer_view
     )
+    if str(actual_pass_action or "").lower() in ("free_kick_r", "free_kick_l"):
+        from pipeline.playbook_helpers import get_action_timing
+        contact_sec, _ = get_action_timing(str(actual_pass_action), contact_sec, 1.533)
     t_kick = round(t_pass_start + contact_sec, 3)
 
     # ── Erkennung von Direktabnahmen / Kopfbällen / Fallrückziehern (Flanke -> Abschluss) ──────────

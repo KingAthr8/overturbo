@@ -1432,6 +1432,23 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     )
 
     kick_dur = get_action_duration(kicker_action, 1.5)
+    is_standing_fk = str(kicker_action or "").lower() in ("free_kick_r", "free_kick_l")
+    if is_standing_fk:
+        # Standing free_kick_r/l performs windup -> contact internally in sprite space:
+        # keep root locked at (s_arr_x, s_arr_y) so contact_anchor hits (kicker_x, kicker_y)
+        # with 0 px offset at exact contact_frame (t_kick).
+        kicker_spawn_x = round(float(kicker_placement["s_arr_x"]), 2)
+        kicker_spawn_y = round(float(kicker_placement["s_arr_y"]), 2)
+        kicker_route_x = 0.0
+        kicker_route_y = 0.0
+        kicker_scale = round(float(kicker_placement["p_scale"]), 4)
+    else:
+        kicker_spawn_x = kicker_placement["s_off_x"]
+        kicker_spawn_y = kicker_placement["s_off_y"]
+        kicker_route_x = kicker_placement["shooter_route_x"]
+        kicker_route_y = kicker_placement["shooter_route_y"]
+        kicker_scale = get_player_scale(kicker_spawn_y, bg_ctx)
+
     kicker_actions = [
         {
             "action_id": kicker_action,
@@ -1440,7 +1457,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "events": [{"event_id": "kick_contact", "frame": kicker_placement["shooter_contact_f"]}],
             "routes": [
                 {"t": 0.0, "x": 0.0, "y": 0.0},
-                {"t": kick_dur, "x": kicker_placement["shooter_route_x"], "y": kicker_placement["shooter_route_y"]}
+                {"t": kick_dur, "x": kicker_route_x, "y": kicker_route_y}
             ]
         },
         {
@@ -1451,7 +1468,6 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         }
     ]
 
-    kicker_scale = get_player_scale(kicker_placement["s_off_y"], bg_ctx)
     tl["entities"].append({
         "entity_id": "player_kicker",
         "entity_type": "player",
@@ -1459,11 +1475,11 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
         "kit_id": getattr(playbook, "home_kit", "home"),
         "view": kicker_view,
-        "spawn_offset": {"x": kicker_placement["s_off_x"], "y": kicker_placement["s_off_y"]},
+        "spawn_offset": {"x": kicker_spawn_x, "y": kicker_spawn_y},
         "scale_mul": kicker_scale,
         "t_offset": 0.0,
         "use_projection_scale": True,
-        "z_index": Z_SHOOTER if is_front else round((1500.0 if float(kicker_placement["s_off_y"]) < min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0]) else 3200.0) + float(kicker_placement["s_off_y"]) * 0.1, 2),
+        "z_index": Z_SHOOTER if is_front else round((1500.0 if float(kicker_spawn_y) < min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0]) else 3200.0) + float(kicker_spawn_y) * 0.1, 2),
         "actions": kicker_actions
     })
 

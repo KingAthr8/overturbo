@@ -1220,3 +1220,170 @@ def test_clearance_volley_auto_foot_matches_actual_cam_and_boot_side():
         # Klar über sole_center (erhöhte Volley-Höhe)
         z_h = float(last_pt["ground_y"]) - float(last_pt["y"])
         assert z_h > 30.0, f"Volley contact too low (view={v_act['view']}): z={z_h} ({last_pt})"
+
+
+def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
+    """Verifies SSOT contact_frame timing from free_kick*.json and exact contact_anchor alignment
+    for BOTH open_play corner_kick (left/right) and dedicated corner_timeline.py."""
+    import json
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+
+    actions_dir = ROOT / "config" / "actions"
+
+    def _expected_contact_sec(fk_action: str) -> float:
+        cfg = json.loads((actions_dir / "shoots" / f"{fk_action}.json").read_text(encoding="utf-8-sig"))
+        t_cfg = cfg["timing"]
+        fps = float(t_cfg["fps"])
+        f_start = float(t_cfg["frame_start"])
+        c_frame = float(t_cfg["contact_frame"])
+        return round((c_frame - f_start) / fps, 3)
+
+    def _entity_pos_at_action_start(ent: dict, target_action_id: str):
+        x = float(ent["spawn_offset"]["x"])
+        y = float(ent["spawn_offset"]["y"])
+        t = float(ent.get("t_offset", 0.0))
+        for a in ent["actions"]:
+            if a["action_id"] == target_action_id:
+                return t, x, y, a
+            rts = a.get("routes") or []
+            if rts:
+                x += float(rts[-1].get("x", 0.0))
+                y += float(rts[-1].get("y", 0.0))
+            t += float(a.get("duration_sec", 0.0))
+        raise AssertionError(f"Action {target_action_id} not found on entity {ent.get('entity_id')}")
+
+    # 1. open_play corner_kick path (left -> free_kick_r, right -> free_kick_l)
+    for side, expected_fk in (("left", "free_kick_r"), ("right", "free_kick_l")):
+        payload = {
+            "playbook_type": "open_play",
+            "view": "front_view",
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "mainz_05",
+            "defending_team": "sc_freiburg",
+            "home_kit": "home",
+            "away_kit": "away",
+            "home_gk_kit": "gk_home",
+            "away_gk_kit": "gk_home",
+            "gk_kit": "gk_home",
+            "ambient_crowd": "off",
+            "defense_behavior_model": "none",
+            "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+            "player_tracks": {
+                "p1": {
+                    "player_id": "posch",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 95.0 if side == "left" else 2465.0, "y": 718.0},
+                    "actions": [
+                        {
+                            "action_type": "corner_kick",
+                            "set_piece_type": "corner",
+                            "corner_side": side,
+                            "target_actor": "p2",
+                            "target_pos": {"x": 1220.0, "y": 800.0},
+                        },
+                    ],
+                },
+                "p2": {
+                    "player_id": "koenigsdoerffer",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 1340.0, "y": 810.0},
+                    "actions": [
+                        {
+                            "action_type": "finish",
+                            "finish_type": "header",
+                            "body_part": "head",
+                            "target_pos": {"x": 1280.0, "y": 710.0},
+                            "outcome": "goal",
+                        },
+                    ],
+                },
+            },
+            "steps": [],
+        }
+        tl = generate_timeline_from_playbook(payload)
+        _check_no_nans(tl)
+
+        posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+        fk_start, root_x, root_y, fk_act = _entity_pos_at_action_start(posch, expected_fk)
+        expected_c_sec = _expected_contact_sec(expected_fk)
+
+        ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+        first_flight = next(
+            seg for seg in ball["mode_timeline"]
+            if len((seg.get("anim") or {}).get("pos") or []) >= 5
+        )
+        ball_launch_sec = float(first_flight["t_start"])
+        assert abs(ball_launch_sec - round(fk_start + expected_c_sec, 3)) <= 1e-3, (
+            f"open_play ({side}): ball_launch_sec={ball_launch_sec} != fk_start({fk_start}) + contact_sec({expected_c_sec})"
+        )
+
+        # Ball must stay 100% stationary at corner spot before ball_launch_sec
+        b0 = ball["mode_timeline"][0]["anim"]["pos"][0]
+        for seg in ball["mode_timeline"]:
+            if float(seg["t_end"]) <= ball_launch_sec + 1e-4:
+                assert seg["prop_mode_id"] == "ball_still"
+                for kf in (seg.get("anim") or {}).get("pos") or []:
+                    assert math.hypot(float(kf["x"]) - float(b0["x"]), float(kf["y"]) - float(b0["y"])) == 0.0
+
+        # Kicker's contact_anchor at contact_frame must touch the stationary ball at corner spot
+        from config.path_resolver import load_paths_config
+        from pipeline.core.background import resolve_background
+        from pipeline.physics.player_physics import get_player_scale
+        paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+        bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
+        p_scale = get_player_scale(float(b0["y"]), bg)
+        dx_anc, dy_anc = get_action_contact_screen_offset(expected_fk, fk_act["view"], p_scale, actions_dir)
+        foot_x = root_x + dx_anc
+        foot_y = root_y + dy_anc
+        anchor_err = math.hypot(foot_x - float(b0["x"]), foot_y - float(b0["y"]))
+        assert anchor_err < 1.0, (
+            f"open_play ({side}): contact_anchor ({foot_x:.2f}, {foot_y:.2f}) misaligned from ball ({b0['x']}, {b0['y']}): err={anchor_err:.2f}px"
+        )
+
+    # 2. Dedicated corner_timeline.py path
+    corner_payload = {
+        "playbook_type": "corner",
+        "view": "front_view",
+        "side": "left",
+        "delivery_type": "cross",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "cast": {"kicker": "posch", "striker": "koenigsdoerffer", "gk": "atubolu"},
+        "outcome": "goal",
+        "target": "goal_left_corner",
+    }
+    tl_corner = generate_timeline_from_playbook(corner_payload)
+    _check_no_nans(tl_corner)
+
+    kicker = next(e for e in tl_corner["entities"] if e.get("entity_id") == "player_kicker")
+    fk_act_id = kicker["actions"][0]["action_id"]
+    assert fk_act_id in ("free_kick_r", "free_kick_l")
+    fk_start_c, k_root_x, k_root_y, fk_act_c = _entity_pos_at_action_start(kicker, fk_act_id)
+    expected_c_sec_c = _expected_contact_sec(fk_act_id)
+
+    ball_c = next(p for p in tl_corner["props"] if p.get("prop_entity_id") == "ball")
+    first_flight_c = next(
+        seg for seg in ball_c["mode_timeline"]
+        if len((seg.get("anim") or {}).get("pos") or []) >= 5
+    )
+    ball_launch_c = float(first_flight_c["t_start"])
+    assert abs(ball_launch_c - round(fk_start_c + expected_c_sec_c, 3)) <= 1e-3, (
+        f"corner_timeline: ball_launch_sec={ball_launch_c} != fk_start({fk_start_c}) + contact_sec({expected_c_sec_c})"
+    )
+
+    b0_c = ball_c["mode_timeline"][0]["anim"]["pos"][0]
+    for seg in ball_c["mode_timeline"]:
+        if float(seg["t_end"]) <= ball_launch_c + 1e-4:
+            for kf in (seg.get("anim") or {}).get("pos") or []:
+                assert math.hypot(float(kf["x"]) - float(b0_c["x"]), float(kf["y"]) - float(b0_c["y"])) == 0.0
+
+    # At contact_frame (t = ball_launch_c), kicker's contact_anchor must touch the corner ball
+    dx_anc_c, dy_anc_c = get_action_contact_screen_offset(
+        fk_act_id, fk_act_c["view"], float(kicker["scale_mul"]), actions_dir
+    )
+    anchor_err_c = math.hypot((k_root_x + dx_anc_c) - float(b0_c["x"]), (k_root_y + dy_anc_c) - float(b0_c["y"]))
+    assert anchor_err_c < 1.0, (
+        f"corner_timeline: contact_anchor misaligned from ball ({b0_c['x']}, {b0_c['y']}): err={anchor_err_c:.2f}px"
+    )
