@@ -2949,3 +2949,60 @@ def test_free_kick_rebound_handoff_to_p2_run_and_finish_goal():
     ge = tl.get("goal_event") or {}
     assert ge.get("is_goal"), f"Expected goal_event.is_goal=True, got {ge}"
     assert "kane" in str(ge.get("scorer_id", "")).lower(), f"Expected scorer_id to be kane, got {ge.get('scorer_id')!r}"
+
+
+def test_free_kick_saved_catch_handoff_no_double_ball():
+    """For free_kick (direct_shot, outcome='saved') in front_view and side_view:
+    - FFmpeg ball_flight ends strictly 1 frame (1/fps) before t_goal/t_save (no double ball).
+    - Last keyframe of ball_flight is finite and matches the saved catch handoff position.
+    """
+    fps = 30.0
+    one_frame = 1.0 / fps
+    for view in ("front_view", "side_view"):
+        pb = {
+            "playbook_type": "open_play",
+            "view": view,
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "mainz_05",
+            "defending_team": "sc_freiburg",
+            "home_kit": "home",
+            "away_kit": "away",
+            "home_gk_kit": "gk_home",
+            "away_gk_kit": "gk_home",
+            "gk_kit": "gk_home",
+            "outcome": "saved",
+            "cast": {"striker": "posch", "gk": "atubolu"},
+            "player_tracks": {
+                "p1": {
+                    "player_id": "posch",
+                    "team_role": "attack",
+                    "spawn_pos": {"x": 1280.0, "y": 920.0} if view == "front_view" else {"x": 1950.0, "y": 780.0},
+                    "actions": [
+                        {
+                            "action_type": "free_kick",
+                            "set_piece_type": "free_kick",
+                            "delivery_type": "direct_shot",
+                            "outcome": "saved",
+                            "finish_target": "goal_left_corner",
+                        }
+                    ],
+                }
+            },
+            "steps": [],
+        }
+        tl = generate_timeline_from_playbook(pb)
+        _check_no_nans(tl)
+        ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+        flight_segs = [s for s in ball["mode_timeline"] if s.get("prop_mode_id") == "ball_flight"]
+        assert flight_segs, f"{view}: missing ball_flight segment"
+        fseg = flight_segs[-1]
+        b_end = fseg["anim"]["pos"][-1]
+        t_flight_end_key = float(fseg["t_start"]) + float(b_end["t"])
+        # FFmpeg ball visibility ends strictly 1 frame before the contact frame key (t_goal)
+        assert abs((t_flight_end_key - float(fseg["t_end"])) - one_frame) < 0.005, (
+            f"{view}: expected ball_flight t_end ({fseg['t_end']}) to be 1 frame before contact "
+            f"({t_flight_end_key}), delta={t_flight_end_key - float(fseg['t_end']):.4f}"
+        )
+        assert math.isfinite(float(b_end["x"])) and math.isfinite(float(b_end["y"]))

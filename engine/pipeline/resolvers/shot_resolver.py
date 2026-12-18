@@ -954,9 +954,9 @@ def resolve_shot_physics(
             or shot_context.get("gk_behavior") == "catch"
         )
         if is_catch:
-            # Standalone Ball fliegt nahtlos bis t_goal und endet exakt am Kontaktframe,
-            # an dem der Ball in den Torwarthänden erscheint (keine Lücke, kein Off-Screen -2000 Sprung)
-            t_catch_end = round(t_goal, 4)
+            # Standalone Ball endet exakt 1 Frame bevor der Blender-Ball im GK-Sprite
+            # am Kontaktframe sichtbar wird (kein Doppelball, kein Leerframe).
+            t_catch_end = round(max(flight_t_start, t_goal - (1.0 / max(1.0, fps))), 4)
             catch_pos = [
                 {"t": round(k["t"] - flight_t_start, 4), "x": k["x"], "y": k["y"], **({"ground_y": k["ground_y"]} if "ground_y" in k else {})}
                 for k in routes_pos
