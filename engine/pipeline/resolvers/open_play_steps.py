@@ -741,6 +741,7 @@ class PlayState:
     last_pass_info: Optional[Dict[str, Any]] = None
     last_passer_pos: Optional[Tuple[float, float]] = None
     last_passer_actor: Optional[str] = None
+    wall_entities: List[Dict[str, Any]] = field(default_factory=list)
 
     def schedule_actor_action(
         self,
@@ -1691,21 +1692,173 @@ def resolve_corner_kick_step(step: PlayStep, state: PlayState, ctx: StepContext,
     resolve_pass_step(delivery_step, state, ctx, next_step=next_step)
 
 
-def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
-    """Dead-Ball -> Open-Play Handoff for Free Kicks:
-    Ball rests at free-kick spot, taker spawns directly at contact_anchor-aligned `kicker_root_pos`
-    and strikes `free_kick_r`/`free_kick_l` at `t_kick` (no redundant pre-run)."""
+def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None) -> Optional[Dict[str, Any]]:
+    """Dead-Ball -> Open-Play Handoff for Free Kicks (`direct_shot` & `cross`):
+    - Spawns taker directly at contact_anchor-aligned `kicker_root_pos` (no redundant pre-run).
+    - Keeps ball stationary (`ball_still`, 0.0 px drift) at `fk_pos` until `t_kick = t0 + contact_sec`
+      (SSOT from `free_kick_{r,l}.json`).
+    - `direct_shot`: executes curved free kick directly at `finish_target` via `resolve_finish_step`
+      (full GK/outcome/3-act compatibility) + distance-aware SSOT wall (`deadball_wall.py`).
+    - `cross`: delegates to `resolve_pass_step` + optional SSOT wall when `wall_count > 0`."""
+    from pipeline.resolvers.deadball_wall import (
+        build_deadball_wall_entities,
+        resolve_default_wall_count,
+    )
+
     taker = resolve_actor_id(step.actor or state.ball_carrier, ctx.playbook, default_role="passer")
     fk_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos)
-    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     t0 = round(float(state.current_time), 3)
+    eff_delivery = str(getattr(step, "delivery_type", None) or "cross").strip().lower()
+    raw_foot = str(getattr(step, "foot", None) or getattr(step, "pass_foot", "auto") or "auto").strip().lower()
 
+    def _collect_wall_exclude_ids() -> set[str]:
+        ex: set[str] = {str(taker).strip().lower()}
+        cast = getattr(ctx.playbook, "cast", None)
+        if cast is not None:
+            for attr in ("striker", "passer", "defender", "gk", "goalkeeper", "shooter", "kicker"):
+                val = getattr(cast, attr, None) if not isinstance(cast, dict) else cast.get(attr)
+                if val:
+                    ex.add(str(val).strip().lower())
+        tracks = getattr(ctx.playbook, "player_tracks", None) or {}
+        if isinstance(tracks, dict):
+            for tk, tr in tracks.items():
+                pid = getattr(tr, "player_id", None) if not isinstance(tr, dict) else tr.get("player_id")
+                if pid:
+                    ex.add(str(pid).strip().lower())
+                elif tk:
+                    ex.add(str(tk).strip().lower())
+        for pid in state.entity_actions.keys():
+            ex.add(str(pid).strip().lower())
+        return ex
+
+    def _resolve_def_club_and_kit() -> Tuple[str, str]:
+        pb = ctx.playbook
+        home_c = str(getattr(pb, "home_team", "") or "").strip().lower()
+        away_c = str(getattr(pb, "away_team", "") or "").strip().lower()
+        atk_c = str(getattr(pb, "attacking_team", "") or home_c or "").strip().lower()
+        def_c = str(getattr(pb, "defending_team", "") or "").strip().lower()
+        if not def_c or (atk_c and def_c == atk_c):
+            def_c = away_c if (atk_c == home_c and away_c) else (home_c or away_c)
+        def_k = (
+            str(getattr(pb, "home_kit", "home") or "home")
+            if (def_c and home_c and def_c == home_c)
+            else str(getattr(pb, "away_kit", "away") or "away")
+        )
+        return def_c, def_k
+
+    def _maybe_attach_wall(
+        ball_xy: Tuple[float, float],
+        tgt_xy: Tuple[float, float],
+        t_kick_w: float,
+        flight_w: float,
+        delivery_lbl: str,
+        total_dur_est: float,
+    ) -> None:
+        try:
+            blx, bly = ctx.pitch.screen_to_logical(float(ball_xy[0]), float(ball_xy[1]))
+            tlx, tly = ctx.pitch.screen_to_logical(float(tgt_xy[0]), float(tgt_xy[1]))
+            dist_m = max(1.0, math.hypot(float(tlx) - float(blx), float(tly) - float(bly)))
+        except Exception:
+            dist_m = 22.0
+        eff_wc = resolve_default_wall_count(delivery_lbl, dist_m, getattr(step, "wall_count", None))
+        if eff_wc <= 0:
+            return
+        def_c, def_k = _resolve_def_club_and_kit()
+        if not def_c:
+            return
+        wall_ents = build_deadball_wall_entities(
+            pitch=ctx.pitch,
+            bg_ctx=ctx.bg_ctx,
+            ball_screen_xy=ball_xy,
+            target_screen_xy=tgt_xy,
+            t_kick=t_kick_w,
+            flight_dur=flight_w,
+            total_duration_sec=max(6.0, total_dur_est),
+            def_club=def_c,
+            def_kit=def_k,
+            num_wall=eff_wc,
+            wall_jump=bool(getattr(step, "wall_jump", True)),
+            exclude_ids=_collect_wall_exclude_ids(),
+            base_dir=ctx.project_root,
+            paths_cfg=ctx.bg_ctx.get("paths_cfg", {}),
+            is_front=ctx.is_front,
+            is_away_goal=ctx.is_away_goal,
+        )
+        if wall_ents:
+            state.wall_entities.extend(wall_ents)
+
+    if eff_delivery == "direct_shot":
+        gt = getattr(ctx.pitch, "goal_targets", None) or {}
+        g_mid = gt.get("goal_middle") or gt.get("mid_low") or {"x": 1280.0, "y": 710.0}
+        goal_mid_x = float(g_mid.get("x", 1280.0))
+        goal_mid_y = float(g_mid.get("y", 710.0))
+        target_pos = (goal_mid_x, goal_mid_y)
+
+        if step.action_override:
+            fk_action = step.action_override
+        elif raw_foot == "left":
+            fk_action = "free_kick_l"
+        elif raw_foot == "right":
+            fk_action = "free_kick_r"
+        else:
+            # Auto foot selection: right foot from left side curling in, left foot from right side
+            fk_action = "free_kick_r" if float(fk_pos[0]) < goal_mid_x else "free_kick_l"
+
+        kick_view = resolve_actor_view_from_vectors(
+            fk_pos,
+            target_pos,
+            camera_view=ctx.view_id_str,
+            fallback_view=state.entity_views.get(taker, "CAM_back"),
+            use_eight_way=is_eight_way_active(ctx),
+        )
+        if step.view_override and step.view_override not in ("auto", None, ""):
+            kick_view = step.view_override
+        p_sc_kick = get_player_scale(fk_pos[1], ctx.bg_ctx)
+        anc_x, anc_y = get_action_contact_screen_offset(
+            fk_action, kick_view, p_sc_kick, ctx.project_root / "config" / "actions"
+        )
+        kicker_root_pos = (
+            round(float(fk_pos[0]) - float(anc_x), 2),
+            round(float(fk_pos[1]) - float(anc_y), 2),
+        )
+
+        # Spawn taker directly at kicker_root_pos (no redundant fast_run/jog before free_kick_r/l)
+        if not state.entity_actions.get(taker):
+            state.entity_spawns[taker] = kicker_root_pos
+            state.entity_positions[taker] = kicker_root_pos
+        else:
+            state.entity_positions[taker] = kicker_root_pos
+
+        state.current_time = t0
+        state.ball_pos = fk_pos
+        state.ball_carrier = taker
+
+        shot_step = step.model_copy(update={
+            "step_type": "finish",
+            "actor": taker,
+            "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
+            "action_override": fk_action,
+            "view_override": kick_view,
+            "turn_transition": False,
+            "finish_target": step.finish_target or "goal_left_corner",
+            "outcome": step.outcome or "goal",
+        })
+        res = resolve_finish_step(shot_step, state, ctx)
+        t_kick_res = float(res.get("t_kick", t0 + 0.733))
+        t_goal_res = float(res.get("t_goal", t_kick_res + 0.75))
+        flight_res = max(0.25, round(t_goal_res - t_kick_res, 3))
+        ball_tgt_xy = (float(res.get("ball_tx", goal_mid_x)), float(res.get("ball_ty", goal_mid_y)))
+        _maybe_attach_wall(fk_pos, ball_tgt_xy, t_kick_res, flight_res, "direct_shot", t_goal_res + 4.5)
+        return res
+
+    # Cross / Pass free-kick path
+    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (1280.0, 800.0))
     dx_fk = float(target_pos[0]) - float(fk_pos[0])
     if step.action_override:
         fk_action = step.action_override
-    elif getattr(step, "pass_foot", "auto") == "left":
+    elif raw_foot == "left":
         fk_action = "free_kick_l"
-    elif getattr(step, "pass_foot", "auto") == "right":
+    elif raw_foot == "right":
         fk_action = "free_kick_r"
     else:
         fk_action = "free_kick_l" if dx_fk < 0.0 else "free_kick_r"
@@ -1740,6 +1893,7 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
     state.ball_pos = fk_pos
     state.ball_carrier = taker
 
+    eff_flight_dur = float(step.flight_dur or 1.05)
     delivery_step = step.model_copy(update={
         "step_type": "flank",
         "start_pos": {"x": float(kicker_root_pos[0]), "y": float(kicker_root_pos[1])},
@@ -1747,10 +1901,14 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         "turn_transition": False,
         "pass_style": step.pass_style if step.pass_style not in (None, "", "flat") else "cross",
         "flank_type": step.flank_type or "high_cross",
-        "flight_dur": float(step.flight_dur or 1.05),
+        "flight_dur": eff_flight_dur,
         "apex_height": float(step.apex_height or 175.0),
     })
     resolve_pass_step(delivery_step, state, ctx, next_step=next_step)
+    from pipeline.playbook_helpers import get_action_timing
+    c_sec_fk, _ = get_action_timing(fk_action, 0.733, 1.533)
+    _maybe_attach_wall(fk_pos, target_pos, round(t0 + c_sec_fk, 3), eff_flight_dur, "cross", state.current_time + 4.0)
+    return None
 
 
 def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
@@ -3024,6 +3182,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     contact_sec, contact_anc = load_action_contact_timing(
         ctx.project_root, shooter, f_action, shooter_view
     )
+    is_dead_ball_fk = str(f_action or "").lower() in ("free_kick_r", "free_kick_l")
+    if is_dead_ball_fk:
+        from pipeline.playbook_helpers import get_action_timing
+        contact_sec, _ = get_action_timing(str(f_action), contact_sec, 1.533)
 
     incoming_aerial = getattr(state, "incoming_aerial_contact", None)
     has_incoming_aerial = bool(
@@ -3175,6 +3337,30 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         )
         ball_sx, ball_sy = round(float(reb_pos_exact[0]), 1), round(float(reb_pos_exact[1]), 1)
         state.rebound_direct_finish = None
+    elif is_dead_ball_fk:
+        # Dead-Ball Direct Free Kick: keep ball 100% motionless (`ball_still`, 0.0 px drift)
+        # at `state.ball_pos` (fk_pos) from `t_start` until exact `t_kick = t_start + contact_sec`
+        locked_fk = state.ball_pos if state.ball_pos is not None else (round(shot_pos[0] + anc_x, 2), round(shot_pos[1] + anc_y, 2))
+        ball_sx = round(float(locked_fk[0]), 2)
+        ball_sy = round(float(locked_fk[1]), 2)
+        lock_dur = round(max(0.0, t_kick - t_start), 3)
+        b_sc_fk = get_step_ball_scale(ball_sy, ctx)
+        if lock_dur > 0.0:
+            state.mode_timeline.append({
+                "prop_mode_id": "ball_still",
+                "t_start": round(t_start, 3),
+                "t_end": round(t_kick, 3),
+                "anim": {
+                    "pos": [
+                        {"t": 0.0, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+                        {"t": lock_dur, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+                    ],
+                    "scale": [
+                        {"t": 0.0, "s": b_sc_fk},
+                        {"t": lock_dur, "s": b_sc_fk},
+                    ],
+                },
+            })
     else:
         ball_sx = round(shot_pos[0] + anc_x, 1)
         ball_sy = round(shot_pos[1] + anc_y, 1)
@@ -3390,6 +3576,17 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     else:
         gk_view = rotate_cam_view("CAM_front", ctx.view_id_str)
 
+    if is_dead_ball_fk:
+        # Direct free kick: elevate arc cleanly over jumping wall + apply curve_px/effet
+        eff_zenith_m = max(eff_zenith_m, 2.35)
+        raw_curve_px = getattr(step, "curve_px", None)
+        if raw_curve_px is not None:
+            fk_lat_curve = round(float(raw_curve_px) * 0.04, 2)
+        else:
+            fk_lat_curve = 1.6 if str(f_action).lower() == "free_kick_r" else -1.6
+    else:
+        fk_lat_curve = None
+
     shot_context = {
         "t_kick": t_kick,
         "flight_duration": flight_dur,
@@ -3419,6 +3616,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         "apex_p": float(_traj_cfg.get("apex_p", 0.5)),
         "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
         "target": target_str,
+        **({"lateral_offset_logical": fk_lat_curve} if fk_lat_curve is not None else {}),
     }
 
     # Paket J1: Lupfer / Spitzeln (`lob_finish` / trajectory="lob") -> steile Bogen-Parabel über den Keeper
@@ -4408,6 +4606,40 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             cur_pos[cur_k] = t_pos
             cursors[cur_k] += 1
 
+        elif a_type == "free_kick" and str(get_val(act, "delivery_type", "") or "").strip().lower() == "direct_shot":
+            pass_camera = camera_fields(act)
+            track_team_role = get_val(tracks.get(cur_k), "team_role", None)
+            fk_foot = get_val(act, "foot", None) or get_val(act, "pass_foot", "auto")
+            raw_wc = get_val(act, "wall_count", None)
+            fk_target_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, (1280.0, 710.0)) if get_val(act, "target_pos") else None
+            steps.append(PlayStep(
+                step_type="free_kick",
+                **pass_camera,
+                actor=p_actor,
+                team_role=track_team_role,
+                secondary_actor=get_val(act, "secondary_actor", "gk"),
+                action_override=get_val(act, "action_override", None),
+                set_piece_type=get_val(act, "set_piece_type", "free_kick"),
+                delivery_type="direct_shot",
+                wall_count=int(raw_wc) if raw_wc is not None else None,
+                wall_jump=bool(get_val(act, "wall_jump", True)),
+                curve_px=float(get_val(act, "curve_px")) if get_val(act, "curve_px") is not None else None,
+                foot=fk_foot if fk_foot in ("auto", "right", "left") else "auto",
+                pass_foot=fk_foot if fk_foot in ("auto", "right", "left") else "auto",
+                finish_target=get_val(act, "finish_target", "goal_left_corner"),
+                outcome=get_val(act, "outcome", "goal"),
+                gk_behavior=get_val(act, "gk_behavior", "stay_on_line"),
+                block_direction=get_val(act, "block_direction", "ins_feld"),
+                rebound_pos=get_val(act, "rebound_pos", None),
+                flight_dur=float(get_val(act, "flight_dur")) if get_val(act, "flight_dur") is not None else None,
+                apex_height=float(get_val(act, "apex_height")) if get_val(act, "apex_height") is not None else None,
+                view_override=get_val(act, "view_override", "auto"),
+                start_pos=cur_pos[cur_k],
+                target_pos=fk_target_pos,
+            ))
+            cursors[cur_k] += 1
+            break
+
         elif a_type in ("pass", "flank", "corner_kick", "free_kick", "clearance"):
             pass_camera = camera_fields(act)
             raw_target = get_val(act, "target_actor")
@@ -4500,6 +4732,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
 
             track_team_role = get_val(tracks.get(cur_k), "team_role", None)
             if a_type in ("flank", "corner_kick", "free_kick"):
+                fk_foot = get_val(act, "foot", None) or get_val(act, "pass_foot", "auto")
+                raw_wc = get_val(act, "wall_count", None)
                 steps.append(PlayStep(
                     step_type=a_type,
                     **pass_camera,
@@ -4509,8 +4743,13 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     action_override=get_val(act, "action_override", None),
                     set_piece_type=get_val(act, "set_piece_type", "corner" if a_type == "corner_kick" else ("free_kick" if a_type == "free_kick" else None)),
                     corner_side=get_val(act, "corner_side", None),
+                    delivery_type=get_val(act, "delivery_type", "cross" if a_type == "free_kick" else None),
+                    wall_count=int(raw_wc) if raw_wc is not None else None,
+                    wall_jump=bool(get_val(act, "wall_jump", True)),
+                    curve_px=float(get_val(act, "curve_px")) if get_val(act, "curve_px") is not None else None,
+                    foot=fk_foot if fk_foot in ("auto", "right", "left") else "auto",
                     pass_style="cross",
-                    pass_foot=get_val(act, "pass_foot", "auto"),
+                    pass_foot=fk_foot if fk_foot in ("auto", "right", "left") else "auto",
                     flight_dur=float(get_val(act, "flight_dur", 1.05 if a_type in ("corner_kick", "free_kick") else 1.20)),
                     apex_height=float(get_val(act, "apex_height", 190.0 if a_type == "corner_kick" else (175.0 if a_type == "free_kick" else 200.0))),
                     flank_type=get_val(act, "flank_type", "high_cross"),
@@ -5119,7 +5358,9 @@ def execute_play_sequence(
                 (s for s in steps[i + 1:] if resolve_actor_id(s.actor or rec_id, playbook, default_role="striker") == rec_id),
                 imm_next,
             )
-            resolve_free_kick_step(step, state, ctx, next_step=next_rec_step)
+            _fk_res = resolve_free_kick_step(step, state, ctx, next_step=next_rec_step)
+            if isinstance(_fk_res, dict):
+                finish_result = _fk_res
         elif step.step_type in ("pass", "flank", "clearance"):
             rec_id = resolve_actor_id(step.secondary_actor, playbook, default_role="striker")
             next_rec_step = next(
@@ -6042,6 +6283,10 @@ def execute_play_sequence(
 
     # ── Weg B: Deterministische Abwehr-Verhaltensmodelle (Restverteidigung) ──
     _explicit_fields = getattr(playbook, "model_fields_set", set()) or set()
+    # Attach SSOT dead-ball wall entities (if any) before defense chain generation so _used_pids excludes them
+    if state.wall_entities:
+        tl["entities"].extend(state.wall_entities)
+
     _def_model = getattr(playbook, "defense_behavior_model", None)
     _def_offset_m = float(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
     _should_run_defense_model = (

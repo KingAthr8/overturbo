@@ -739,6 +739,11 @@ class PlayStep(BaseModel):
     ]
     set_piece_type: Optional[Literal["corner", "free_kick", "throw_in"]] = None
     corner_side: Optional[Literal["left", "right"]] = None
+    delivery_type: Optional[Literal["direct_shot", "cross"]] = None
+    wall_count: Optional[int] = None
+    wall_jump: bool = True
+    curve_px: Optional[float] = None
+    foot: Optional[Literal["auto", "right", "left"]] = None
     clearance_style: Optional[Literal["header", "volley", "block", "foot"]] = "header"
     actor: str = ""                         # player_id (z.B. "kane", "musiala", "striker", "passer")
     team_role: Optional[Literal["attack", "defense"]] = None
@@ -802,6 +807,11 @@ class PlayerAction(BaseModel):
     ]
     set_piece_type: Optional[Literal["corner", "free_kick", "throw_in"]] = None
     corner_side: Optional[Literal["left", "right"]] = None
+    delivery_type: Optional[Literal["direct_shot", "cross"]] = None
+    wall_count: Optional[int] = None
+    wall_jump: bool = True
+    curve_px: Optional[float] = None
+    foot: Optional[Literal["auto", "right", "left"]] = None
     clearance_style: Optional[Literal["header", "volley", "block", "foot"]] = "header"
     action_override: Optional[str] = None
     view_override: Optional[str] = "auto"

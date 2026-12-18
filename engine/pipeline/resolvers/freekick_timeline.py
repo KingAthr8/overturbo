@@ -29,106 +29,10 @@ from pipeline.physics.player_physics import get_player_scale
 from pipeline.core.vector_math import resolve_actor_view_from_vectors
 
 
-def _has_cached_sprite_frames(view_dir: Path) -> bool:
-    if not view_dir.is_dir():
-        return False
-    try:
-        return any(p.is_file() and p.suffix.lower() in (".png", ".webp") for p in view_dir.iterdir())
-    except OSError:
-        return False
-
-
-def _resolve_cached_wall_players(
-    requested_wall: list[str],
-    def_team: str,
-    def_kit: str,
-    wall_view: str,
-    num_wall: int,
-    exclude_ids: set[str],
-    base_dir: Path,
-    paths_cfg: dict[str, Any],
-) -> list[str]:
-    """
-    Waehlt Mauerspieler direkt anhand physisch gecachter `wall_jump/<wall_view>`-Sprites auf Platte,
-    mit `render_tier == 'core_15'` nur als sekundaerem Tie-Breaker.
-    Verhindert On-Demand-Blender-Renders für Bankspieler ohne `wall_jump`-Cache.
-    """
-    if num_wall <= 0:
-        return []
-
-    excluded = {str(x).strip().lower() for x in exclude_ids if x}
-    req_clean = [str(p).strip() for p in (requested_wall or []) if str(p).strip() and str(p).strip().lower() not in excluded]
-    req_order = {pid.lower(): idx for idx, pid in enumerate(req_clean)}
-
-    try:
-        from config.path_resolver import resolve_actions_output_dir
-        primary_root = Path(resolve_actions_output_dir(paths_cfg or {}))
-    except Exception:
-        primary_root = base_dir / "assets" / "actions_stylized"
-
-    candidate_roots: list[Path] = []
-    for cand in (primary_root, base_dir / "assets" / "actions_stylized", base_dir / "assets" / "actions"):
-        if cand not in candidate_roots and (cand / str(def_team)).is_dir():
-            candidate_roots.append(cand)
-
-    tier1_exact: list[str] = []
-    tier2_view_any_kit: list[str] = []
-    tier3_any_wall: list[str] = []
-
-    def _add_unique(bucket: list[str], pid: str) -> None:
-        if pid.lower() in excluded:
-            return
-        if all(x.lower() != pid.lower() for x in bucket):
-            bucket.append(pid)
-
-    team_dir = (candidate_roots[0] / str(def_team)) if candidate_roots else None
-    if team_dir is not None and team_dir.is_dir():
-        kit_dirs = sorted(d for d in team_dir.iterdir() if d.is_dir() and d.name != "preview" and not d.name.startswith("gk"))
-        for kit_dir in kit_dirs:
-            is_exact_kit = (kit_dir.name == def_kit)
-            for player_dir in sorted(d for d in kit_dir.iterdir() if d.is_dir()):
-                pid = player_dir.name
-                wj_dir = player_dir / "wall_jump"
-                if not wj_dir.is_dir():
-                    continue
-                if wall_view and _has_cached_sprite_frames(wj_dir / wall_view):
-                    if is_exact_kit:
-                        _add_unique(tier1_exact, pid)
-                    else:
-                        _add_unique(tier2_view_any_kit, pid)
-                elif any(_has_cached_sprite_frames(sub) for sub in wj_dir.iterdir() if sub.is_dir()):
-                    _add_unique(tier3_any_wall, pid)
-
-    try:
-        from pipeline.core.event_ingest import _is_core15_player
-    except Exception:
-        _is_core15_player = None
-
-    def _sort_key(pid: str) -> tuple[int, int, int, str]:
-        pl = pid.lower()
-        in_req = 0 if pl in req_order else 1
-        req_idx = req_order.get(pl, 9999)
-        is_c15 = 0 if (_is_core15_player and _is_core15_player(def_team, pid, base_dir)) else 1
-        return (in_req, req_idx, is_c15, pl)
-
-    selected: list[str] = []
-    seen: set[str] = set()
-    for bucket in (tier1_exact, tier2_view_any_kit, tier3_any_wall):
-        for pid in sorted(bucket, key=_sort_key):
-            if pid.lower() not in seen:
-                seen.add(pid.lower())
-                selected.append(pid)
-                if len(selected) >= num_wall:
-                    return selected
-
-    for pid in req_clean:
-        if pid.lower() not in seen:
-            seen.add(pid.lower())
-            selected.append(pid)
-            if len(selected) >= num_wall:
-                return selected
-
-    return selected
+from pipeline.resolvers.deadball_wall import (
+    compute_wall_jump_timing,
+    resolve_cached_wall_players as _resolve_cached_wall_players,
+)
 
 def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: str, bg_ctx: dict = None) -> dict:
     bg_ctx = bg_ctx or {}
@@ -1299,10 +1203,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
     D_y = yt - (shot_y0 if is_layoff else y0)
     len_D = math.hypot(D_x, D_y)
     
-    t_wall = t_kick + (9.15 / max(1.0, len_D)) * t_flight
-    # Wall jump reaction: wall_jump peaks around frame 16-17 (y_feet -64px lift);
-    # align takeoff/peak with ball crossing the wall so the 4-man wall visibly jumps in mid-air.
-    t_jump_start = max(0.0, min(round(t_kick - 0.12, 3), round(t_wall - (16.0 / 30.0), 3)))
+    t_wall, t_jump_start = compute_wall_jump_timing(t_kick, t_flight, len_D)
     
     wall_scale = get_player_scale(wy0, bg_ctx)
     def_club = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "")

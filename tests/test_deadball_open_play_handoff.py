@@ -1641,3 +1641,200 @@ def test_back4_deterministic_phase_desync_staggered_reaction_and_deadzone(tmp_pa
                 assert disp >= DEFENSE_MICRO_MOVE_DEADZONE_PX, (
                     f"Micro-movement {disp:.2f}px < {DEFENSE_MICRO_MOVE_DEADZONE_PX}px was not suppressed on {d['player_id']}"
                 )
+
+
+def test_open_play_direct_free_kick_with_wall_desync_and_goal():
+    """Verifies modular open_play direct_shot free_kick from a free (x, y) spot:
+    - No pre-run (jog/fast_run) before free_kick_r/l
+    - ball_launch_sec == free_kick_start_sec + contact_sec (SSOT from free_kick_{r,l}.json)
+    - 0.0 px pre-kick ball drift in ball_still
+    - < 1.0 px contact_anchor alignment on the stationary free-kick ball
+    - 4-man wall with wall_jump timed around t_wall, deterministic 0..2 frame desync, zero ID conflicts
+    - Valid GK + goal segment"""
+    import json
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.physics.player_physics import get_player_scale
+    from pipeline.playbook_helpers import get_action_contact_screen_offset
+
+    actions_dir = ROOT / "config" / "actions"
+    fk_spot = {"x": 1060.0, "y": 1010.0}
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "set_piece_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "curve_px": 40.0,
+                        "foot": "auto",
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+
+    # 1. Taker starts directly in free_kick_r (left of goal center -> right foot), no jog/fast_run pre-run
+    posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+    p_acts = [a["action_id"] for a in posch["actions"]]
+    assert p_acts[0] == "free_kick_r", f"Expected direct free_kick_r from left spot, got {p_acts}"
+    assert not any(a in ("jog", "fast_run") for a in p_acts[:1])
+
+    # 2. SSOT contact_sec timing & 0.0 px pre-kick drift
+    fk_cfg = json.loads((actions_dir / "shoots" / "free_kick_r.json").read_text(encoding="utf-8-sig"))
+    expected_c_sec = round(
+        (float(fk_cfg["timing"]["contact_frame"]) - float(fk_cfg["timing"]["frame_start"]))
+        / float(fk_cfg["timing"]["fps"]),
+        3,
+    )
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    first_flight = next(
+        seg for seg in ball["mode_timeline"]
+        if len((seg.get("anim") or {}).get("pos") or []) >= 5
+    )
+    ball_launch_sec = float(first_flight["t_start"])
+    assert abs(ball_launch_sec - expected_c_sec) <= 1e-3, (
+        f"direct_shot: ball_launch_sec={ball_launch_sec} != expected contact_sec={expected_c_sec}"
+    )
+
+    b0 = ball["mode_timeline"][0]["anim"]["pos"][0]
+    assert math.hypot(float(b0["x"]) - fk_spot["x"], float(b0["y"]) - fk_spot["y"]) < 1.0
+    for seg in ball["mode_timeline"]:
+        if float(seg["t_end"]) <= ball_launch_sec + 1e-4:
+            assert seg["prop_mode_id"] == "ball_still"
+            for kf in (seg.get("anim") or {}).get("pos") or []:
+                assert math.hypot(float(kf["x"]) - float(b0["x"]), float(kf["y"]) - float(b0["y"])) == 0.0
+
+    # 3. < 1.0 px contact_anchor alignment on stationary free-kick ball
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home"}, paths_cfg)
+    p_scale = get_player_scale(float(b0["y"]), bg)
+    dx_anc, dy_anc = get_action_contact_screen_offset("free_kick_r", posch["actions"][0]["view"], p_scale, actions_dir)
+    anchor_err = math.hypot(
+        (float(posch["spawn_offset"]["x"]) + dx_anc) - float(b0["x"]),
+        (float(posch["spawn_offset"]["y"]) + dy_anc) - float(b0["y"]),
+    )
+    assert anchor_err < 1.0, f"direct_shot contact_anchor misaligned: err={anchor_err:.2f}px"
+
+    # 4. 4-man wall with wall_jump timed around t_wall, deterministic desync, zero player-ID conflict
+    wall_ents = [e for e in tl["entities"] if e.get("is_wall")]
+    assert len(wall_ents) == 4, f"Expected 4 wall entities, got {len(wall_ents)}"
+    wall_pids = [str(w["player_id"]).lower() for w in wall_ents]
+    assert len(set(wall_pids)) == 4, f"Duplicate player IDs in wall: {wall_pids}"
+    assert "posch" not in wall_pids and "atubolu" not in wall_pids
+    pre_jump_durs = []
+    for w in wall_ents:
+        w_acts = w["actions"]
+        assert any(a.get("action_id") == "wall_jump" and not a.get("freeze") for a in w_acts), (
+            f"Wall player {w['player_id']} missing active wall_jump: {w_acts}"
+        )
+        assert float(w["t_wall"]) > ball_launch_sec
+        pre_jump_durs.append(round(float(w_acts[0]["duration_sec"]), 3))
+    # Deterministic check across repeated call
+    tl2 = generate_timeline_from_playbook(payload)
+    pre_jump_durs_2 = [
+        round(float(w["actions"][0]["duration_sec"]), 3)
+        for w in tl2["entities"] if w.get("is_wall")
+    ]
+    assert pre_jump_durs == pre_jump_durs_2, "Wall jump desync must be deterministic"
+
+    # 5. GK entity & goal_event present
+    gk_ents = [e for e in tl["entities"] if "gk" in str(e.get("entity_id", "")).lower()]
+    assert len(gk_ents) == 1
+    assert tl.get("goal_event") is not None
+
+
+def test_open_play_cross_free_kick_with_optional_two_man_wall():
+    """Verifies modular open_play cross free_kick with optional 2-man wall and receiver handoff."""
+    fk_spot = {"x": 520.0, "y": 960.0}
+    target_box = {"x": 1300.0, "y": 790.0}
+    payload = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "cast": {"striker": "koenigsdoerffer", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": fk_spot,
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "set_piece_type": "free_kick",
+                        "delivery_type": "cross",
+                        "wall_count": 2,
+                        "wall_jump": True,
+                        "target_actor": "p2",
+                        "target_pos": target_box,
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "koenigsdoerffer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1380.0, "y": 840.0},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "body_part": "head",
+                        "target_pos": {"x": 1280.0, "y": 710.0},
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(payload)
+    _check_no_nans(tl)
+
+    wall_ents = [e for e in tl["entities"] if e.get("is_wall")]
+    assert len(wall_ents) == 2, f"Expected 2-man wall on cross free_kick, got {len(wall_ents)}"
+    wall_pids = {str(w["player_id"]).lower() for w in wall_ents}
+    assert len(wall_pids) == 2
+    assert wall_pids.isdisjoint({"posch", "koenigsdoerffer", "atubolu"})
+
+    koenig = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "koenigsdoerffer")
+    assert "header" in [a["action_id"] for a in koenig["actions"]]
+    posch = next(e for e in tl["entities"] if str(e.get("player_id")).lower() == "posch")
+    assert posch["actions"][0]["action_id"] in ("free_kick_r", "free_kick_l")

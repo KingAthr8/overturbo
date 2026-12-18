@@ -594,10 +594,12 @@ def build_wall_entities(
     # Spieler mit größerem Y (näher zur Kamera / Vordergrund) müssen einen höheren z_index haben
     sorted_indices = sorted(range(num_players), key=lambda idx: y_coords[idx])
     
+    import zlib
     for i, p_id in enumerate(player_ids):
-        # The jump animation needs a bit of warm-up before they lift off.
-        # If t_jump_start is provided, use exact timing, otherwise rely on event.
-        delay = round(random.uniform(0.01, 0.05), 2)
+        # Deterministic anti-robot desync: 0..2 frames (0.000s / 0.033s / 0.067s @ 30fps)
+        # via zlib.crc32(player_id) so wall players leap realistically around the optimal peak.
+        frame_desync = int(zlib.crc32(str(p_id).strip().lower().encode("utf-8")) % 3)
+        delay = round(0.01 + (frame_desync / 30.0), 3)
         
         actions = []
         if t_jump_start is not None:
