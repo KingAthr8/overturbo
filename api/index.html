@@ -8832,10 +8832,14 @@ function drawMarker(rawX, rawY) {
                     });
                     cursors[curK]++;
                     if (isReb && rebKey && rebKey !== curK && cursors[rebKey] < (actionsMap[rebKey] || []).length) {
-                        if (rebPos) curPos[rebKey] = { x: rebPos.x, y: rebPos.y };
                         currentCarrierKey = rebKey;
                     } else {
-                        break;
+                        const remainingKeys = trackKeys.filter(k => cursors[k] < (actionsMap[k] || []).length);
+                        if (remainingKeys.length > 0) {
+                            currentCarrierKey = remainingKeys[0];
+                        } else {
+                            break;
+                        }
                     }
                 } else if (aType === 'pass' || aType === 'flank' || aType === 'corner_kick' || aType === 'free_kick' || aType === 'clearance') {
                     let passCameraFocus = act.camera_focus || 'auto';

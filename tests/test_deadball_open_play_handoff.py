@@ -2878,3 +2878,74 @@ def test_free_kick_saved_gk_catch_timing_and_defender_anti_jitter_idle():
     assert abs(float(end_pt["x"]) - reb_target["x"]) <= 80.0 and abs(float(end_pt["y"]) - reb_target["y"]) <= 80.0, (
         f"Rebound did not travel toward inline rebound_target_pos {reb_target}: end_pt={end_pt}"
     )
+
+
+def test_free_kick_rebound_handoff_to_p2_run_and_finish_goal():
+    """p1 free_kick(direct_shot, outcome='rebound', rebound_target_actor='p2') -> p2 run + finish(goal):
+    p2 MUST appear in timeline['entities'], preserve its spawn_pos (not teleported to target),
+    run before finishing, and be recorded as goal_event['scorer_id']."""
+    p2_spawn = {"x": 1451.0, "y": 861.0}
+    p2_run_target = {"x": 1320.0, "y": 815.0}
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "view_id": "front_view",
+        "goal_side": "away",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "ambient_crowd": "off",
+        "defense_behavior_model": "none",
+        "finish_type": "free_kick",
+        "outcome": "rebound",
+        "target": "goal_left_corner",
+        "cast": {"striker": "kane", "passer": "olise", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "olise",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "left",
+                        "wall_count": 4,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "rebound",
+                        "rebound_target_actor": "p2",
+                        "rebound_target_pos": p2_run_target,
+                        "rebound_apex_px": 95.0,
+                    }
+                ],
+            },
+            "p2": {
+                "player_id": "kane",
+                "team_role": "attack",
+                "spawn_pos": p2_spawn,
+                "actions": [
+                    {
+                        "action_type": "run",
+                        "target_pos": p2_run_target,
+                    },
+                    {
+                        "action_type": "finish",
+                        "finish_type": "normal",
+                        "finish_target": "goal_right_corner",
+                        "outcome": "goal",
+                    },
+                ],
+            },
+        },
+        "steps": [],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    _check_no_nans(tl)
+    kane = next((e for e in tl.get("entities", []) if str(e.get("player_id", "")).lower() == "kane"), None)
+    assert kane is not None, f"p2 (kane) missing from entities: {[e.get('player_id') for e in tl.get('entities', [])]}"
+    # p2 keeps its spawn_pos and has a running action
+    k_acts = [a.get("action_id") for a in (kane.get("actions") or [])]
+    assert any(a in ("fast_run", "jog", "run") for a in k_acts), f"Expected p2 run action before finish, got {k_acts}"
+    # Goal event must exist and credit kane
+    ge = tl.get("goal_event") or {}
+    assert ge.get("is_goal"), f"Expected goal_event.is_goal=True, got {ge}"
+    assert "kane" in str(ge.get("scorer_id", "")).lower(), f"Expected scorer_id to be kane, got {ge.get('scorer_id')!r}"

@@ -2312,11 +2312,20 @@ def resolve_free_kick_step(step: PlayStep, state: PlayState, ctx: StepContext, n
         # Resolve inline rebound target (free point or outfield teammate) without any GK timeline step
         fk_reb_pos = getattr(step, "rebound_target_pos", None) or getattr(step, "rebound_pos", None)
         fk_reb_actor = getattr(step, "rebound_target_actor", None)
-        if norm_fk_outcome == "gk_block" and fk_reb_pos is None and fk_reb_actor:
-            _ra_id = resolve_actor_id(fk_reb_actor, ctx.playbook, default_role="striker")
-            _ra_pos = state.entity_positions.get(_ra_id) or state.entity_spawns.get(_ra_id)
-            if _ra_pos is not None:
-                fk_reb_pos = {"x": float(_ra_pos[0]), "y": float(_ra_pos[1])}
+        if norm_fk_outcome == "gk_block" and fk_reb_pos is None:
+            if next_step is not None:
+                _ns_t = str(getattr(next_step, "step_type", "") or "").lower()
+                if _ns_t == "run" and getattr(next_step, "target_pos", None) is not None:
+                    _ns_xy = resolve_pos_to_screen(next_step.target_pos, ctx.pitch, (1280.0, 820.0))
+                    fk_reb_pos = {"x": float(_ns_xy[0]), "y": float(_ns_xy[1])}
+                elif _ns_t in ("finish", "lob_finish") and getattr(next_step, "start_pos", None) is not None:
+                    _ns_xy = resolve_pos_to_screen(next_step.start_pos, ctx.pitch, (1280.0, 820.0))
+                    fk_reb_pos = {"x": float(_ns_xy[0]), "y": float(_ns_xy[1])}
+            if fk_reb_pos is None and fk_reb_actor:
+                _ra_id = resolve_actor_id(fk_reb_actor, ctx.playbook, default_role="striker")
+                _ra_pos = state.entity_positions.get(_ra_id) or state.entity_spawns.get(_ra_id)
+                if _ra_pos is not None:
+                    fk_reb_pos = {"x": float(_ra_pos[0]), "y": float(_ra_pos[1])}
         shot_step = step.model_copy(update={
             "step_type": "finish",
             "actor": taker,
@@ -5308,6 +5317,16 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 target_pos=fk_target_pos,
             ))
             cursors[cur_k] += 1
+            fk_out = str(get_val(act, "outcome", "goal") or "goal").strip().lower()
+            fk_reb_raw = get_val(act, "rebound_target_actor", None) if fk_out == "rebound" else None
+            fk_reb_k = (actor_lookup.get(str(fk_reb_raw).lower()) or actor_lookup.get(fk_reb_raw)) if fk_reb_raw else None
+            if fk_out == "rebound" and fk_reb_k and fk_reb_k != cur_k and cursors[fk_reb_k] < len(actions_map[fk_reb_k]):
+                current_carrier_key = fk_reb_k
+                continue
+            remaining_keys = [k for k in track_keys if cursors[k] < len(actions_map[k])]
+            if remaining_keys:
+                current_carrier_key = remaining_keys[0]
+                continue
             break
 
         elif a_type in ("pass", "flank", "corner_kick", "free_kick", "clearance"):
