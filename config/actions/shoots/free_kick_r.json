@@ -10,7 +10,10 @@
     "fps": 30,
     "frame_start": 1,
     "frame_end": 46,
-    "contact_frame": 23
+    "contact_frame": 23,
+    "runup_start_frame": 5,
+    "runup_end_frame": 23,
+    "runup_distance_m": 1.8
   },
   "start_offset_3d": [
     0.0,

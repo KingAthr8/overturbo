@@ -922,16 +922,25 @@ def _apply_side_view_celebration_zoom(
         if t_celeb >= duration_sec - 0.1:
             return
 
-    # Find shooter / scorer entity
+    # Find shooter / scorer entity (NEVER select wall_* / is_wall entities!)
+    def _is_wall_ent(ent_obj: dict) -> bool:
+        if ent_obj.get("is_wall"):
+            return True
+        return "wall" in str(ent_obj.get("entity_id") or "").lower()
+
     shooter_id = None
-    if "scorer_id" in goal_event:
+    if goal_event.get("scorer_id") and "wall" not in str(goal_event["scorer_id"]).lower():
         shooter_id = goal_event["scorer_id"]
-    elif "shooter_id" in goal_event:
+    elif goal_event.get("scoring_player"):
+        shooter_id = f"player_{str(goal_event['scoring_player']).strip()}"
+    elif goal_event.get("shooter_id") and "wall" not in str(goal_event["shooter_id"]).lower():
         shooter_id = goal_event["shooter_id"]
 
     entities = timeline.get("entities", [])
     if not shooter_id:
         for ent in entities:
+            if _is_wall_ent(ent):
+                continue
             for act in ent.get("actions", []):
                 if act.get("action_id") in ("raise_arms", "celebrate", "knee_slide", "salute"):
                     shooter_id = ent.get("entity_id")
@@ -941,6 +950,8 @@ def _apply_side_view_celebration_zoom(
 
     if not shooter_id:
         for ent in entities:
+            if _is_wall_ent(ent):
+                continue
             eid = ent.get("entity_id", "")
             if eid in ("striker", "player_striker"):
                 shooter_id = eid
@@ -948,6 +959,8 @@ def _apply_side_view_celebration_zoom(
 
     if not shooter_id:
         for ent in entities:
+            if _is_wall_ent(ent):
+                continue
             eid = ent.get("entity_id", "")
             if eid in ("shooter", "player_shooter"):
                 shooter_id = eid
@@ -958,40 +971,51 @@ def _apply_side_view_celebration_zoom(
 
     if not shooter_id:
         for ent in entities:
+            if _is_wall_ent(ent):
+                continue
             eid = ent.get("entity_id", "")
             if "gk" not in eid.lower():
                 shooter_id = eid
                 break
 
-    pan_dur = 0.90  # Snappy, broadcast-speed camera whip/travel to celebrating player
+    pan_dur = 0.75  # Snappy, broadcast-speed camera whip/travel to celebrating player
     t_arrival = round(min(float(duration_sec), t_celeb + pan_dur), 3)
 
     # Determine shooter position at arrival time and at duration_sec
     layers_by_entity: dict[str, list[dict[str, Any]]] = {}
     entity_id_by_player_id: dict[str, str] = {}
+    wall_eids = {str(e.get("entity_id") or "") for e in entities if _is_wall_ent(e)}
     for L in all_layers:
         ent_id = L.get("entity_id") or L.get("prop_entity_id")
         if ent_id:
             layers_by_entity.setdefault(ent_id, []).append(L)
             pid = str(L.get("player_id") or "").strip().lower()
-            if pid and pid not in entity_id_by_player_id:
+            if pid and ent_id not in wall_eids and "wall" not in str(ent_id).lower() and pid not in entity_id_by_player_id:
                 entity_id_by_player_id[pid] = ent_id
 
     for ent in entities:
+        if _is_wall_ent(ent):
+            continue
         eid = str(ent.get("entity_id") or "").strip()
         pid = str(ent.get("player_id") or "").strip().lower()
         if eid and pid and pid not in entity_id_by_player_id:
             entity_id_by_player_id[pid] = eid
 
-    # Resolve scorer_id (which may be a player_id like 'olise' instead of entity_id 'player_shooter')
-    if shooter_id and shooter_id not in layers_by_entity:
-        mapped_eid = entity_id_by_player_id.get(str(shooter_id).strip().lower())
-        if mapped_eid and mapped_eid in layers_by_entity:
+    # Resolve scorer_id (which may be a player_id like 'olise' or 'player_posch')
+    if shooter_id and (shooter_id not in layers_by_entity or shooter_id in wall_eids):
+        raw_key = str(shooter_id).strip().lower()
+        bare_key = raw_key[len("player_"):] if raw_key.startswith("player_") else raw_key
+        mapped_eid = (
+            entity_id_by_player_id.get(raw_key)
+            or entity_id_by_player_id.get(bare_key)
+            or entity_id_by_player_id.get(str(goal_event.get("scoring_player") or "").strip().lower())
+        )
+        if mapped_eid and mapped_eid in layers_by_entity and mapped_eid not in wall_eids:
             shooter_id = mapped_eid
         else:
-            # Fallback to canonical shooter/striker entity_id present in layers
+            # Fallback to canonical shooter/striker entity_id present in layers (never wall)
             for cand in ("player_shooter", "shooter", "player_striker", "striker"):
-                if cand in layers_by_entity:
+                if cand in layers_by_entity and cand not in wall_eids:
                     shooter_id = cand
                     break
 

@@ -352,12 +352,22 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
     if has_tracks or has_steps:
         from pipeline.resolvers.open_play_steps import (
             avoid_ambient_obstacles_in_celebration,
+            enforce_free_kick_915m_clearance,
             execute_play_sequence,
         )
         seq_tl = execute_play_sequence(playbook, getattr(playbook, "steps", None) or [], pitch, view_id_str, bg_ctx)
         if getattr(playbook, "ambient_crowd", "off") != "off":
             from pipeline.resolvers.ambient_actors import inject_ambient_actors
             inject_ambient_actors(seq_tl, playbook, pitch, bg_ctx)
+            _fk_meta = (seq_tl.get("metadata") or {}).get("free_kick_deadball")
+            if isinstance(_fk_meta, dict) and _fk_meta.get("fk_pos"):
+                enforce_free_kick_915m_clearance(
+                    seq_tl.get("entities", []),
+                    fk_pos=(float(_fk_meta["fk_pos"][0]), float(_fk_meta["fk_pos"][1])),
+                    t_kick=float(_fk_meta.get("t_kick", 0.733)),
+                    defending_club=str(_fk_meta.get("defending_club") or ""),
+                    pitch=pitch,
+                )
         seq_tl = insert_hub_bridges_into_timeline(seq_tl)
         avoid_ambient_obstacles_in_celebration(seq_tl, pitch)
         return seq_tl

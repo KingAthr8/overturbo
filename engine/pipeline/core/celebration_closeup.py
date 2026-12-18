@@ -1251,14 +1251,16 @@ def build_celebration_closeup_job_config(
     else:
         scorer_id = scorer_raw.replace("player_", "") if scorer_raw.startswith("player_") else scorer_raw
 
-    # Resolve kit_id from scorer entity in timeline if available
+    # Resolve kit_id from scorer entity in timeline if available (never match wall entities)
     kit_id = str(render.get("away_kit" if is_away_scorer else "home_kit") or "away")
     for ent in timeline.get("entities", []):
+        if ent.get("is_wall") or "wall" in str(ent.get("entity_id") or "").lower():
+            continue
         if str(ent.get("player_id", "")).lower() == scorer_id.lower() or str(ent.get("entity_id", "")).lower() == f"player_{scorer_id.lower()}":
-            if ent.get("kit_id"):
-                kit_id = str(ent["kit_id"])
-            if ent.get("club_id"):
-                team_for_scorer = str(ent["club_id"])
+            if ent.get("kit_id") or ent.get("kit"):
+                kit_id = str(ent.get("kit_id") or ent.get("kit"))
+            if ent.get("club_id") or ent.get("club"):
+                team_for_scorer = str(ent.get("club_id") or ent.get("club"))
             break
 
     base_dir = assets_root.parent

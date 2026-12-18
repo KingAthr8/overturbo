@@ -445,9 +445,21 @@ def build_celebration_camera_keyframes(
         impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio, canvas_w=canvas_w, canvas_h=canvas_h
     )
 
+    # Guard: never allow wall_* entities as celebration zoom target
+    if not target_entity or "wall" in str(target_entity).lower():
+        _ge_ref = (timeline.get("goal_event") or {}) if isinstance(timeline, dict) else {}
+        _sc_eid = str(_ge_ref.get("scorer_id") or "").strip()
+        _sc_pid = str(_ge_ref.get("scoring_player") or "").strip()
+        if _sc_eid and "wall" not in _sc_eid.lower():
+            target_entity = _sc_eid
+        elif _sc_pid:
+            target_entity = f"player_{_sc_pid}"
+
     t_g = round(float(t_goal), 3)
     t_hold_end = round(min(total_duration - 0.15, t_g + max(0.25, float(impact_hold_sec))), 3)
-    t_arrive = round(min(total_duration - 0.05, t_g + 2.20), 3)
+    # Snappy arrival BEFORE Act-1 celebration wipe cut (t_goal + ~1.65s), so long-range
+    # direct free kicks finish panning onto the scorer instead of stopping mid-pan over the wall!
+    t_arrive = round(min(total_duration - 0.05, t_hold_end + 0.80), 3)
     t_end = round(float(total_duration), 3)
 
     # Schützen-Positionen für exakte geclampte Zielkoordinaten auswerten
