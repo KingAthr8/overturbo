@@ -1140,3 +1140,83 @@ def test_volley_incoming_ball_stays_elevated_no_sole_drop():
     last_pt_c = arr_seg_c["anim"]["pos"][-1]
     z_c = float(last_pt_c["ground_y"]) - float(last_pt_c["y"])
     assert z_c > 5.0, f"Flank->Clearance(volley) dropped to sole_center: z={z_c} ({last_pt_c})"
+
+
+def test_clearance_volley_auto_foot_matches_actual_cam_and_boot_side():
+    """
+    Repro Königsdörffer-Szene (`side_view:away`, Ecke -> `clearance(volley)` mit `pass_foot='auto'`):
+    `dx < 0, dy > 0` -> `volley_l` in `CAM_front` (erhobener linker Schuh liegt RECHTS vom Spieler).
+    Der ankommende Ball muss auf derselben (rechten) Seite und auf Frame 15 erhöht eintreffen,
+    nicht spiegelverkehrt links (wie bei fälschlichem `volley_r`-Lookahead).
+    """
+    for v_ov, expected_views in (("CAM_front", {"CAM_front"}), ("auto", {"CAM_front", "CAM_front_left"})):
+        payload = {
+            "playbook_type": "open_play",
+            "view": "side_view:away",
+            "aspect_ratio": "9:16",
+            "home_team": "mainz_05",
+            "away_team": "sc_freiburg",
+            "attacking_team": "sc_freiburg",
+            "defending_team": "mainz_05",
+            "home_kit": "home",
+            "away_kit": "away",
+            "home_gk_kit": "gk_home",
+            "away_gk_kit": "gk_home",
+            "gk_kit": "gk_home",
+            "ambient_crowd": "off",
+            "defense_behavior_model": "none",
+            "cast": {"striker": "matanovic", "passer": "beste", "defender": "koenigsdoerffer", "gk": "zentner"},
+            "steps": [
+                {
+                    "step_type": "corner_kick",
+                    "actor": "beste",
+                    "secondary_actor": "koenigsdoerffer",
+                    "start_pos": {"x": 2481.3, "y": 1209.2},
+                    "target_pos": {"x": 2131.6, "y": 954.9},
+                },
+                {
+                    "step_type": "clearance",
+                    "actor": "koenigsdoerffer",
+                    "secondary_actor": "matanovic",
+                    "clearance_style": "volley",
+                    "pass_foot": "auto",
+                    "view_override": v_ov,
+                    "start_pos": {"x": 2131.6, "y": 954.9},
+                    "target_pos": {"x": 2036.2, "y": 1147.5},
+                },
+            ],
+        }
+        tl = generate_timeline_from_playbook(payload)
+        _check_no_nans(tl)
+
+        koenig = next(e for e in tl["entities"] if str(e.get("player_id", "")).lower() == "koenigsdoerffer")
+        t_cur = float(koenig.get("t_offset", 0.0))
+        v_act = None
+        t_v_start = 0.0
+        for a in koenig.get("actions") or []:
+            if str(a.get("action_id", "")).startswith("volley"):
+                v_act = a
+                t_v_start = t_cur
+                break
+            t_cur += float(a.get("duration_sec", 0.0))
+
+        assert v_act is not None, "Königsdörffer volley action missing"
+        assert v_act["action_id"] == "volley_l", f"Expected volley_l, got {v_act['action_id']}"
+        assert v_act["view"] in expected_views, f"Expected {expected_views}, got {v_act['view']}"
+
+        ball_props = [p for p in (tl.get("props") or []) if "ball" in str(p.get("prop_id", "")).lower()]
+        segs = ball_props[0]["mode_timeline"]
+        t_expected_contact = t_v_start + (14.0 / 30.0)
+        arr_seg = min(segs, key=lambda s: abs(float(s.get("t_end", 0.0)) - t_expected_contact))
+        t_arrive = float(arr_seg["t_end"])
+        last_pt = arr_seg["anim"]["pos"][-1]
+
+        # Timing exakt auf Frame 15 (t_v_start + 14/30s)
+        assert abs(t_arrive - t_expected_contact) < 0.02, f"Timing mismatch: arrive={t_arrive} vs contact={t_expected_contact}"
+        # In CAM_front / CAM_front_left liegt der erhobene linke Schuh von volley_l RECHTS (+dx > +20 px) vom Spieler (x=2131.6)
+        assert float(last_pt["x"]) > 2131.6 + 20.0, (
+            f"Incoming ball on WRONG side of Königsdörffer (view={v_act['view']}): ball_x={last_pt['x']} vs player_x=2131.6"
+        )
+        # Klar über sole_center (erhöhte Volley-Höhe)
+        z_h = float(last_pt["ground_y"]) - float(last_pt["y"])
+        assert z_h > 30.0, f"Volley contact too low (view={v_act['view']}): z={z_h} ({last_pt})"

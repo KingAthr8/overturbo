@@ -199,6 +199,35 @@ def _resolve_view_toward(
     )
 
 
+def resolve_volley_action_id(
+    step: Any,
+    start_pos: Tuple[float, float],
+    target_pos: Tuple[float, float],
+) -> str:
+    """
+    SSOT für die Wahl zwischen `volley_l` und `volley_r` — identisch genutzt von
+    `predict_aerial_contact_target` (Lookahead) und `open_play_steps.py` (Ausführung),
+    damit ankommender Ball und ausgeführter Schussfuß niemals spiegelverkehrt liegen.
+    """
+    act_ov = str(getattr(step, "action_override", None) or "").strip().lower()
+    if act_ov in ("volley_l", "volley_r"):
+        return act_ov
+
+    st_type = str(getattr(step, "step_type", "") or "").strip().lower()
+    if st_type == "clearance":
+        p_foot = str(getattr(step, "pass_foot", "auto") or "auto").strip().lower()
+        dx_c = float(target_pos[0]) - float(start_pos[0])
+        use_left = (p_foot in ("left", "l")) or (p_foot not in ("right", "r", "left", "l") and dx_c < 0.0)
+        return "volley_l" if use_left else "volley_r"
+
+    f_foot = str(
+        getattr(step, "finish_foot", None)
+        or getattr(step, "pass_foot", None)
+        or "right"
+    ).strip().lower()
+    return "volley_l" if f_foot in ("left", "l") else "volley_r"
+
+
 def compute_aerial_contact_offset(
     action_id: str,
     view: str,
@@ -285,15 +314,7 @@ def predict_aerial_contact_target(
     if is_header_next:
         target_action = "header"
     elif is_volley_next:
-        if act_ov in ("volley_l", "volley_r"):
-            target_action = act_ov
-        else:
-            foot = str(
-                getattr(next_step, "finish_foot", None)
-                or getattr(next_step, "pass_foot", None)
-                or "right"
-            ).lower()
-            target_action = "volley_l" if foot in ("left", "l") else "volley_r"
+        target_action = resolve_volley_action_id(next_step, ground_pos, target_pos)
     else:
         if act_ov in ("scissor_kick_l", "scissor_kick_r"):
             target_action = act_ov

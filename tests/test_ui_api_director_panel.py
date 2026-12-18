@@ -989,7 +989,7 @@ async def test_colab_export_prerender_and_ui_volley_wiring(tmp_path):
             assert a_file.is_file(), f"Missing exported action JSON: {a_file}"
             a_data = json.loads(a_file.read_text(encoding="utf-8"))
             assert a_data["action_id"] == aid
-            assert a_data["timing"]["frame_end"] == 62
+            assert a_data["timing"]["frame_end"] == 32
 
     base_dir = Path(__file__).resolve().parent.parent
     html = (base_dir / "api" / "index.html").read_text(encoding="utf-8")

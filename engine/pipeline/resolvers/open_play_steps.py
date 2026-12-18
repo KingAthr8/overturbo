@@ -5156,7 +5156,8 @@ def execute_play_sequence(
                 p_foot = str(getattr(step, "pass_foot", "auto") or "auto").lower()
                 use_left = (p_foot == "left") or (p_foot not in ("right", "left") and dx_c < 0.0)
                 if c_style == "volley":
-                    mapped_act = "volley_l" if use_left else "volley_r"
+                    from pipeline.resolvers.open_play_primitives import resolve_volley_action_id
+                    mapped_act = resolve_volley_action_id(step, c_start, c_target)
                 elif c_style == "block":
                     mapped_act = "jump_block"
                 elif c_style == "foot":
