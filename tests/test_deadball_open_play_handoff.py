@@ -2387,3 +2387,143 @@ def test_side_view_3act_free_kick_wall_orthogonal_915m_clearance_and_act1_zoom()
             f"At t_cut-{dt_before:.2f}s (t={t_cut - dt_before:.2f}s): cam_x={cx_eval:.1f} not centered on "
             f"scorer_x={scorer_x:.1f} (wall_cx={wall_cx:.1f})"
         )
+
+
+def test_free_kick_3act_cross_view_ssot_passive_players_and_box_defense():
+    """
+    Cross-View-SSOT Regressionstest (Act 1 side_view <-> Act 3 goal_review):
+    1. In Act 1 (side_view): alle Nicht-Mauer-/Nicht-GK-Verteidiger stehen für t <= t_kick
+       real >= 9.15 m von fk_pos entfernt UND auf der Torseite (Strafraum/Mauer-Tiefe,
+       nicht hinter dem Schützen).
+    2. Act 1 <-> Act 3 Positions-Konsistenz: jeder passive Verteidiger / Support-Bot in
+       tl_act3 existiert mit identischer player_id in tl_act12 und seine Weltposition
+       (gd, lat) bei t=0.0 und t=t_kick weicht um < 1.0 m ab.
+    """
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch, logical_to_goal_relative
+    from engine.pipeline.core.goal_review_replay import (
+        _is_passive_cross_view_entity,
+        build_deadball_3act_timelines,
+    )
+
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_to_closeup_to_goal_replay",
+        "view_id": "front_to_closeup_to_goal_replay",
+        "source_view": "front_view",
+        "coordinate_view": "front_view",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "mainz_05",
+        "away_team": "sc_freiburg",
+        "attacking_team": "mainz_05",
+        "defending_team": "sc_freiburg",
+        "defense_behavior_model": "compact_back4",
+        "ambient_crowd": "full",
+        "finish_type": "free_kick",
+        "outcome": "goal",
+        "target": "goal_left_corner",
+        "cast": {"striker": "posch", "passer": "posch", "gk": "atubolu"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "posch",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1060.0, "y": 880.0},
+                "actions": [
+                    {
+                        "action_type": "free_kick",
+                        "delivery_type": "direct_shot",
+                        "foot": "right",
+                        "wall_count": 4,
+                        "wall_jump": True,
+                        "finish_target": "goal_left_corner",
+                        "outcome": "goal",
+                    }
+                ],
+            }
+        },
+        "steps": [],
+    }
+    tl_act12, tl_act3, meta = build_deadball_3act_timelines(pb, "test_cross_view_ssot")
+    _check_no_nans(tl_act12)
+    _check_no_nans(tl_act3)
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    p12 = Pitch(resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": "away"}, paths_cfg))
+    p3 = Pitch(resolve_background({"view_id": "goal_review", "original_view_id": "goal_review", "goal_side": "away"}, paths_cfg))
+
+    def _sample_ent_screen(ent: dict, eval_t: float) -> tuple[float, float]:
+        sp = ent["spawn_offset"]
+        cx, cy = float(sp["x"]), float(sp["y"])
+        t_acc = 0.0
+        for act in ent.get("actions") or []:
+            dur = float(act.get("duration_sec", 0.0) or 0.0)
+            routes = act.get("routes") or []
+            if eval_t <= t_acc + dur + 1e-6 and routes:
+                t_rel = max(0.0, eval_t - t_acc)
+                if t_rel <= float(routes[0].get("t", 0.0)):
+                    return cx + float(routes[0].get("x", 0.0)), cy + float(routes[0].get("y", 0.0))
+                for i in range(len(routes) - 1):
+                    rt0, rt1 = float(routes[i].get("t", 0.0)), float(routes[i + 1].get("t", 0.0))
+                    if rt0 <= t_rel <= rt1 + 1e-6:
+                        frac = (t_rel - rt0) / max(1e-6, rt1 - rt0)
+                        dx = float(routes[i].get("x", 0.0)) + (float(routes[i + 1].get("x", 0.0)) - float(routes[i].get("x", 0.0))) * frac
+                        dy = float(routes[i].get("y", 0.0)) + (float(routes[i + 1].get("y", 0.0)) - float(routes[i].get("y", 0.0))) * frac
+                        return cx + dx, cy + dy
+                return cx + float(routes[-1].get("x", 0.0)), cy + float(routes[-1].get("y", 0.0))
+            if routes:
+                cx += float(routes[-1].get("x", 0.0))
+                cy += float(routes[-1].get("y", 0.0))
+            t_acc += dur
+        return cx, cy
+
+    b12 = tl_act12["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
+    fk_lx, fk_ly = p12.screen_to_logical(float(b12["x"]), float(b12["y"]))
+    fk_gd, _ = logical_to_goal_relative(fk_lx, fk_ly, "side_view", "away")
+    t_kick = float(tl_act12["goal_event"]["t_shot"])
+    t_trim_start = float(meta["act3_trim_start_sec"])
+
+    # 1. Act 1 (side_view): alle Nicht-Mauer-Verteidiger >= 9.15m & torseitig (nicht hinter dem Schützen)
+    def_ents_a1 = [
+        e for e in tl_act12["entities"]
+        if not e.get("is_wall")
+        and str(e.get("entity_id") or "") != "player_gk"
+        and str(e.get("role") or "").lower() != "gk"
+        and str(e.get("club_id") or e.get("club") or "").lower() == "sc_freiburg"
+    ]
+    assert len(def_ents_a1) >= 4
+    for d_ent in def_ents_a1:
+        for sample_t in (0.0, t_kick * 0.5, t_kick):
+            sx, sy = _sample_ent_screen(d_ent, sample_t)
+            lx, ly = p12.screen_to_logical(sx, sy)
+            d_m = math.hypot(lx - fk_lx, ly - fk_ly)
+            gd, _ = logical_to_goal_relative(lx, ly, "side_view", "away")
+            assert d_m >= 9.15 - 0.05, f"{d_ent['entity_id']} at t={sample_t:.2f}s violates 9.15m: {d_m:.2f}m"
+            assert gd <= fk_gd + 1.0, (
+                f"{d_ent['entity_id']} standing behind kicker (gd={gd:.1f}m > fk_gd={fk_gd:.1f}m)"
+            )
+
+    # 2. Act 1 <-> Act 3 Cross-View SSOT Parität (< 1.0m & identische player_ids)
+    a1_by_eid = {e["entity_id"]: e for e in tl_act12["entities"]}
+    passive_a3 = [e for e in tl_act3["entities"] if _is_passive_cross_view_entity(e)]
+    assert len(passive_a3) >= 7, f"Expected >= 7 synced passive players in Act 3, got {len(passive_a3)}"
+    for e3 in passive_a3:
+        eid = e3["entity_id"]
+        assert eid in a1_by_eid, f"Passive entity {eid} in Act 3 missing from Act 1"
+        e1 = a1_by_eid[eid]
+        assert str(e3.get("player_id")).lower() == str(e1.get("player_id")).lower(), (
+            f"player_id mismatch for {eid}: A1={e1.get('player_id')} vs A3={e3.get('player_id')}"
+        )
+        for t_a1, t_a3 in ((t_trim_start, 0.0), (t_kick, max(0.0, t_kick - t_trim_start))):
+            s1x, s1y = _sample_ent_screen(e1, t_a1)
+            s3x, s3y = _sample_ent_screen(e3, t_a3)
+            lx1, ly1 = p12.screen_to_logical(s1x, s1y)
+            lx3, ly3 = p3.screen_to_logical(s3x, s3y)
+            gd1, lat1 = logical_to_goal_relative(lx1, ly1, "side_view", "away")
+            gd3, lat3 = logical_to_goal_relative(lx3, ly3, "goal_review", "away")
+            err_m = math.hypot(gd1 - gd3, lat1 - lat3)
+            assert err_m < 1.0, (
+                f"Cross-view drift for {eid} ({e3.get('player_id')}) at t={t_a1:.2f}s: "
+                f"A1=({gd1:.2f},{lat1:.2f}) vs A3=({gd3:.2f},{lat3:.2f}), err={err_m:.2f}m"
+            )

@@ -1734,11 +1734,14 @@ def enforce_free_kick_915m_clearance(
     defending_club: str,
     pitch: Pitch,
     min_dist_m: float = 9.15,
+    goal_x: Optional[float] = None,
 ) -> int:
     """
-    SSOT 9.15m Dead-Ball Exclusion Rule for Free Kicks:
+    SSOT 9.15m Dead-Ball Exclusion & Box-Defense Rule for Free Kicks:
     Ensures NO non-wall defending outfield player spawns or moves within `min_dist_m` (9.15 m)
-    of `fk_pos` before `t_kick`. Wall entities (`is_wall=True`) remain on their regular 9.15m line.
+    of `fk_pos` before `t_kick`, AND relocates any offending/behind-kicker defenders onto the
+    goal side (penalty-box edge / flanking the wall) rather than pushing them behind the kicker.
+    Wall entities (`is_wall=True`) remain on their regular 9.15m line.
     Returns number of entities adjusted.
     """
     if not entities or not hasattr(pitch, "screen_to_logical") or not hasattr(pitch, "logical_to_screen"):
@@ -1749,7 +1752,36 @@ def enforce_free_kick_915m_clearance(
         return 0
     def_c = str(defending_club or "").strip().lower()
     target_r_m = max(min_dist_m + 0.35, 9.50)
+    eff_gx = float(goal_x) if goal_x is not None else (52.5 if float(fk_lx) >= 0.0 else -52.5)
+    goal_dir = 1.0 if eff_gx > 0.0 else -1.0
+    fk_gd = abs(eff_gx - float(fk_lx))
     adjusted = 0
+
+    # Collect occupied wall world positions so relocated defenders stay cleanly separated (>= 2.2m)
+    occ_pts: List[Tuple[float, float]] = []
+    for e_occ in entities:
+        if not isinstance(e_occ, dict):
+            continue
+        if e_occ.get("is_wall") or str(e_occ.get("entity_id") or "") == "player_gk":
+            sp_o = e_occ.get("spawn_offset")
+            if isinstance(sp_o, dict) and "x" in sp_o and "y" in sp_o:
+                try:
+                    olx, oly = pitch.screen_to_logical(float(sp_o["x"]), float(sp_o["y"]))
+                    occ_pts.append((float(olx), float(oly)))
+                except Exception:
+                    pass
+
+    # Tactical goal-side defensive slots along penalty box (never behind the kicker)
+    box_gd_base = max(7.5, min(15.0, fk_gd - 4.0))
+    lat_slot_candidates = [
+        (box_gd_base, -10.5),
+        (box_gd_base - 1.2, 10.5),
+        (max(6.5, box_gd_base - 2.5), -5.5),
+        (max(6.5, box_gd_base - 2.0), 6.0),
+        (max(7.0, box_gd_base - 0.5), -15.0),
+        (max(7.0, box_gd_base - 0.5), 15.0),
+    ]
+    slot_idx = 0
 
     for ent in entities:
         if not isinstance(ent, dict):
@@ -1774,33 +1806,50 @@ def enforce_free_kick_915m_clearance(
         dx_m = float(elx) - float(fk_lx)
         dy_m = float(ely) - float(fk_ly)
         dist_m = math.hypot(dx_m, dy_m)
+        ent_gd = abs(eff_gx - float(elx))
+        behind_kicker = (ent_gd > fk_gd + 1.0)
         spawn_moved = False
-        if dist_m < min_dist_m:
-            if dist_m < 0.25:
-                # Push toward nearest goal direction away from kicker
-                ux = -1.0 if fk_lx < 0.0 else 1.0
-                uy = 0.25 if fk_ly >= 0.0 else -0.25
-                n = math.hypot(ux, uy)
-                ux, uy = ux / n, uy / n
-            else:
-                ux, uy = dx_m / dist_m, dy_m / dist_m
-            nlx = max(-50.5, min(50.5, float(fk_lx) + ux * target_r_m))
-            nly = max(-32.5, min(32.5, float(fk_ly) + uy * target_r_m))
-            # If pitch clamp brought it back inside 9.15m, rotate laterally until >= 9.35m
-            if math.hypot(nlx - fk_lx, nly - fk_ly) < min_dist_m + 0.15:
-                lat_sign = -1.0 if fk_ly >= 0.0 else 1.0
-                nly = max(-32.5, min(32.5, float(fk_ly) + lat_sign * target_r_m))
-                if math.hypot(nlx - fk_lx, nly - fk_ly) < min_dist_m + 0.15:
-                    x_sign = -1.0 if fk_lx >= 0.0 else 1.0
-                    nlx = max(-50.5, min(50.5, float(fk_lx) + x_sign * target_r_m))
+
+        if dist_m < min_dist_m or behind_kicker:
+            # Place defender goal-side in the penalty-box defense zone, >= 9.35m from fk_pos
+            chosen = None
+            for attempt in range(len(lat_slot_candidates) + 6):
+                cand_gd, cand_lat = lat_slot_candidates[(slot_idx + attempt) % len(lat_slot_candidates)]
+                if attempt >= len(lat_slot_candidates):
+                    cand_lat = cand_lat + (3.0 if cand_lat >= 0.0 else -3.0) * (attempt - len(lat_slot_candidates) + 1)
+                nlx = max(-50.5, min(50.5, eff_gx - goal_dir * cand_gd))
+                nly = max(-30.0, min(30.0, cand_lat))
+                # Ensure >= target_r_m from fk_pos by expanding laterally along box if needed
+                d_cand = math.hypot(nlx - fk_lx, nly - fk_ly)
+                if d_cand < target_r_m:
+                    need_dy = math.sqrt(max(0.0, target_r_m * target_r_m - (nlx - fk_lx) ** 2)) + 0.4
+                    sgn = 1.0 if (cand_lat >= fk_ly) else -1.0
+                    nly = max(-31.0, min(31.0, float(fk_ly) + sgn * need_dy))
+                    if math.hypot(nlx - fk_lx, nly - fk_ly) < target_r_m:
+                        nly = max(-31.0, min(31.0, float(fk_ly) - sgn * need_dy))
+                if math.hypot(nlx - fk_lx, nly - fk_ly) >= min_dist_m + 0.15:
+                    if all(math.hypot(nlx - ox, nly - oy) >= 2.2 for ox, oy in occ_pts):
+                        chosen = (nlx, nly)
+                        break
+            slot_idx += 1
+            if chosen is None:
+                nlx = max(-50.5, min(50.5, eff_gx - goal_dir * max(6.5, box_gd_base)))
+                sgn = -1.0 if fk_ly >= 0.0 else 1.0
+                nly = max(-31.0, min(31.0, float(fk_ly) + sgn * (target_r_m + 1.0)))
+                chosen = (nlx, nly)
+
+            nlx, nly = chosen
+            occ_pts.append((nlx, nly))
             nsx, nsy = pitch.logical_to_screen(nlx, nly)
             ent["spawn_offset"] = {"x": round(float(nsx), 2), "y": round(float(nsy), 2)}
             elx, ely = nlx, nly
             sp = ent["spawn_offset"]
             spawn_moved = True
             adjusted += 1
+        else:
+            occ_pts.append((float(elx), float(ely)))
 
-        # Also prevent any pre-kick movement into the 9.15m circle before t_kick
+        # Also prevent ANY pre-kick movement before t_kick (even when an action spans across t_kick!)
         t_acc = 0.0
         cur_sx = float(sp["x"])
         cur_sy = float(sp["y"])
@@ -1808,33 +1857,32 @@ def enforce_free_kick_915m_clearance(
             dur = float(act.get("duration_sec", 0.0) or 0.0)
             routes = act.get("routes")
             if isinstance(routes, list) and routes:
-                if t_acc < t_kick - 0.02:
-                    pre_kick_breach = False
-                    for r in routes:
-                        rt = t_acc + float(r.get("t", 0.0) or 0.0)
-                        if rt <= t_kick + 0.01:
-                            rx = cur_sx + float(r.get("x", 0.0) or 0.0)
-                            ry = cur_sy + float(r.get("y", 0.0) or 0.0)
-                            try:
-                                rlx, rly = pitch.screen_to_logical(rx, ry)
-                                if math.hypot(rlx - fk_lx, rly - fk_ly) < min_dist_m:
-                                    pre_kick_breach = True
-                                    break
-                            except Exception:
-                                pass
-                    if pre_kick_breach:
-                        if t_acc + dur <= t_kick + 0.05:
+                if t_acc < t_kick - 0.01:
+                    end_dx = float(routes[-1].get("x", 0.0) or 0.0)
+                    end_dy = float(routes[-1].get("y", 0.0) or 0.0)
+                    if t_acc + dur <= t_kick + 0.02:
+                        if math.hypot(end_dx, end_dy) > 0.5:
                             act["action_id"] = "idle"
                             act["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": 0.0, "y": 0.0}]
+                            if not spawn_moved:
+                                adjusted += 1
+                    else:
+                        # Action spans across t_kick: hold stationary at (0, 0) until t_rel_kick,
+                        # then allow post-kick movement to resume cleanly after t_kick!
+                        t_rel_kick = round(max(0.0, t_kick - t_acc), 3)
+                        post_pts = [
+                            dict(r) for r in routes
+                            if float(r.get("t", 0.0) or 0.0) > t_rel_kick + 0.01
+                        ]
+                        new_r = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_rel_kick, "x": 0.0, "y": 0.0}]
+                        if post_pts:
+                            new_r.extend(post_pts)
                         else:
-                            for r in routes:
-                                rt = t_acc + float(r.get("t", 0.0) or 0.0)
-                                if rt <= t_kick + 0.01:
-                                    r["x"] = 0.0
-                                    r["y"] = 0.0
+                            new_r.append({"t": round(dur, 3), "x": round(end_dx, 2), "y": round(end_dy, 2)})
+                        act["routes"] = new_r
                         if not spawn_moved:
                             adjusted += 1
-                last_r = routes[-1]
+                last_r = act["routes"][-1]
                 cur_sx += float(last_r.get("x", 0.0) or 0.0)
                 cur_sy += float(last_r.get("y", 0.0) or 0.0)
             t_acc += dur

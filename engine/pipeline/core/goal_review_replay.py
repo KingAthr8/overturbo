@@ -220,6 +220,129 @@ def build_goal_review_replay_camera_track(
     ]
 
 
+def _is_passive_cross_view_entity(ent: Dict[str, Any]) -> bool:
+    """Identifies passive outfield entities (defense bots, attacking support bots, ambient actors)
+    that must share canonical world coordinates & player_ids between Act 1 and Act 3."""
+    if not isinstance(ent, dict):
+        return False
+    if ent.get("is_wall"):
+        return False
+    eid = str(ent.get("entity_id") or "").lower()
+    if eid == "player_gk" or "wall" in eid or str(ent.get("role") or "").lower() == "gk":
+        return False
+    if ent.get("is_attack_support") or ent.get("is_ambient"):
+        return True
+    return eid.startswith(("defense_", "player_fk_support_", "attack_support_", "ambient_"))
+
+
+def _sync_passive_entities_cross_view(
+    tl_src: Dict[str, Any],
+    tl_dst: Dict[str, Any],
+    src_view_id: str,
+    dst_view_id: str,
+    goal_side: str,
+) -> int:
+    """
+    Canonical Cross-View SSOT sync:
+    Replaces independently-rolled passive outfield entities in `tl_dst` (`goal_review`)
+    with exact world-projected copies of the passive entities from `tl_src` (`side_view`/`front_view`),
+    preserving identical `player_id`s, clubs, kits, actions, and goal-relative world trajectories `(gd, lat)`.
+    """
+    src_ents = tl_src.get("entities") or []
+    dst_ents = tl_dst.get("entities") or []
+    passive_src = [e for e in src_ents if _is_passive_cross_view_entity(e)]
+    if not passive_src:
+        return 0
+
+    from pathlib import Path
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import (
+        Pitch,
+        goal_relative_to_logical,
+        logical_to_goal_relative,
+        transform_cam_between_views,
+    )
+    from pipeline.physics.player_physics import get_player_scale
+
+    project_root = Path(__file__).resolve().parents[3]
+    paths_cfg = load_paths_config(project_root / "config" / "paths_config.json")
+    bg_src = resolve_background({"view_id": src_view_id, "original_view_id": src_view_id, "goal_side": goal_side}, paths_cfg)
+    bg_dst = resolve_background({"view_id": dst_view_id, "original_view_id": dst_view_id, "goal_side": goal_side}, paths_cfg)
+    pitch_src = Pitch(bg_src)
+    pitch_dst = Pitch(bg_dst)
+
+    def _project_pt(sx: float, sy: float) -> Tuple[float, float]:
+        lx, ly = pitch_src.screen_to_logical(float(sx), float(sy))
+        gd, lat = logical_to_goal_relative(float(lx), float(ly), src_view_id, goal_side)
+        dlx, dly = goal_relative_to_logical(gd, lat, dst_view_id, goal_side)
+        dsx, dsy = pitch_dst.logical_to_screen(float(dlx), float(dly))
+        return round(float(dsx), 2), round(float(dsy), 2)
+
+    kept_dst = [e for e in dst_ents if not _is_passive_cross_view_entity(e)]
+    synced_count = 0
+    for src_ent in passive_src:
+        sp = src_ent.get("spawn_offset")
+        if not isinstance(sp, dict) or "x" not in sp or "y" not in sp:
+            continue
+        dst_ent = copy.deepcopy(src_ent)
+        try:
+            src_cur_x = float(sp["x"])
+            src_cur_y = float(sp["y"])
+            dst_spawn_x, dst_spawn_y = _project_pt(src_cur_x, src_cur_y)
+        except Exception:
+            continue
+
+        dst_ent["spawn_offset"] = {"x": dst_spawn_x, "y": dst_spawn_y}
+        dst_ent["scale_mul"] = round(float(get_player_scale(dst_spawn_y, bg_dst)), 4)
+        dst_ent["z_index"] = round(3000.0 + dst_spawn_y * 0.1, 2)
+        if dst_ent.get("view"):
+            try:
+                dst_ent["view"] = transform_cam_between_views(
+                    str(dst_ent["view"]), src_view_id, goal_side, dst_view_id, goal_side
+                )
+            except Exception:
+                pass
+
+        dst_cur_x, dst_cur_y = dst_spawn_x, dst_spawn_y
+        for act in dst_ent.get("actions") or []:
+            if act.get("view"):
+                try:
+                    act["view"] = transform_cam_between_views(
+                        str(act["view"]), src_view_id, goal_side, dst_view_id, goal_side
+                    )
+                except Exception:
+                    pass
+            routes = act.get("routes")
+            if isinstance(routes, list) and routes:
+                new_routes = []
+                act_src_origin_x, act_src_origin_y = src_cur_x, src_cur_y
+                act_dst_origin_x, act_dst_origin_y = dst_cur_x, dst_cur_y
+                for r in routes:
+                    rx_src = act_src_origin_x + float(r.get("x", 0.0) or 0.0)
+                    ry_src = act_src_origin_y + float(r.get("y", 0.0) or 0.0)
+                    try:
+                        rx_dst, ry_dst = _project_pt(rx_src, ry_src)
+                    except Exception:
+                        rx_dst, ry_dst = act_dst_origin_x, act_dst_origin_y
+                    nr = dict(r)
+                    nr["x"] = round(rx_dst - act_dst_origin_x, 2)
+                    nr["y"] = round(ry_dst - act_dst_origin_y, 2)
+                    new_routes.append(nr)
+                act["routes"] = new_routes
+                last_orig = routes[-1]
+                src_cur_x = act_src_origin_x + float(last_orig.get("x", 0.0) or 0.0)
+                src_cur_y = act_src_origin_y + float(last_orig.get("y", 0.0) or 0.0)
+                dst_cur_x = act_dst_origin_x + float(new_routes[-1]["x"])
+                dst_cur_y = act_dst_origin_y + float(new_routes[-1]["y"])
+
+        kept_dst.append(dst_ent)
+        synced_count += 1
+
+    tl_dst["entities"] = kept_dst
+    return synced_count
+
+
 def build_deadball_3act_timelines(
     playbook_data: Dict[str, Any],
     base_out_name: str,
@@ -373,6 +496,17 @@ def build_deadball_3act_timelines(
 
     pb_gr = normalize_playbook_positions_for_view(pb_gr, "goal_review", goal_side)
     tl_gr_full = generate_timeline_from_playbook(pb_gr)
+    # Cross-View-SSOT: Übertrage alle passiven Feldspieler (defense_*, attack_support_*,
+    # player_fk_support_*, ambient_*) 1:1 über kanonische torrelative Weltkoordinaten
+    # aus Act 1 (tl_act12) in Act 3 (tl_gr_full), sodass Spieler-IDs, Rollen und Weltpositionen
+    # zwischen side_view und goal_review exakt übereinstimmen!
+    _sync_passive_entities_cross_view(
+        tl_src=tl_act12,
+        tl_dst=tl_gr_full,
+        src_view_id=act1_view_id,
+        dst_view_id="goal_review",
+        goal_side=goal_side,
+    )
     goal_evt_full = tl_gr_full.get("goal_event") or {}
     t_goal_full = float(goal_evt_full.get("t_goal") or 2.4)
     full_dur = float(tl_gr_full.get("duration_sec") or tl_gr_full.get("render", {}).get("duration_sec") or (t_goal_full + 2.0))
