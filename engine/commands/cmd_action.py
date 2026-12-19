@@ -68,6 +68,35 @@ def _apply_action(rig_obj, action_name: str):
         bpy.context.view_layer.update()
     except Exception:
         pass
+    return act
+
+
+def _validate_action_timing_guard(
+    action_obj: Any,
+    action_name: str,
+    frame_start: int,
+    frame_end: int,
+    fps: float,
+    scene: Any = None,
+) -> None:
+    """Fail-fast guard: verifies exact action frame_range and scene FPS match action timing JSON."""
+    if action_obj is None:
+        raise RuntimeError(f"[GUARD] Action fehlt in Blender: '{action_name}'")
+    fr = getattr(action_obj, "frame_range", None)
+    if fr is not None and len(fr) >= 2:
+        act_start, act_end = float(fr[0]), float(fr[1])
+        if abs(act_start - float(frame_start)) > 0.01 or abs(act_end - float(frame_end)) > 0.01:
+            raise RuntimeError(
+                f"[GUARD] Action frame_range Mismatch fuer '{action_name}': "
+                f"blend=[{act_start:g}, {act_end:g}] != json=[{frame_start}, {frame_end}]"
+            )
+    if scene is not None and hasattr(scene, "render") and hasattr(scene.render, "fps"):
+        scene_fps = float(scene.render.fps) / float(getattr(scene.render, "fps_base", 1.0) or 1.0)
+        if abs(scene_fps - float(fps)) > 0.05:
+            raise RuntimeError(
+                f"[GUARD] Scene FPS Mismatch fuer '{action_name}': "
+                f"scene={scene_fps:g} != json={fps:g}"
+            )
 
 
 def _resolve_action_ids(job_cfg: Dict[str, Any]) -> List[str]:
@@ -769,13 +798,16 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
             _configure_action_balls(action_id=action_id, action_cfg=action_cfg, debug=debug)
 
             rig = _find_rig(rig_name)
-            _apply_action(rig, action_name)
+            applied_act = _apply_action(rig, action_name)
 
             if bpy is not None:
                 scene = bpy.context.scene
-                scene.render.fps = fps
+                scene.render.fps = int(round(float(fps)))
                 scene.frame_start = frame_start
                 scene.frame_end = frame_end
+                _validate_action_timing_guard(
+                    applied_act, action_name, frame_start, frame_end, fps, scene=scene
+                )
 
             render_kwargs: Dict[str, Any] = {
                 "cameras": cameras_to_render,
