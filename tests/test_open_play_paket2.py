@@ -78,6 +78,10 @@ def test_header_cross_parabola_from_ground_and_no_empty_segments():
     cross_seg12 = next(
         s for s in ball12["mode_timeline"]
         if abs(s["anim"]["pos"][-1]["x"] - s["anim"]["pos"][0]["x"]) > 20.0
+        and (
+            s["anim"]["pos"][len(s["anim"]["pos"]) // 2]["ground_y"]
+            - s["anim"]["pos"][len(s["anim"]["pos"]) // 2]["y"]
+        ) > 20.0
     )
     cross_dur12 = float(cross_seg12["t_end"]) - float(cross_seg12["t_start"])
     assert 0.50 <= cross_dur12 <= 0.90, f"Cross flight must be crisp (<= 0.90s), got {cross_dur12:.3f}s"
@@ -617,11 +621,15 @@ def test_multistep_flank_aerial_duel_run_finish_sync_and_front_camera():
         f"Expected karaman fast_run ({t_run_start:.3f}s) to start before t_layoff_arrive ({t_layoff_arrive:.3f}s)"
     )
 
-    # 3. Shot ball strictly leaves at foot contact (never before powershot_r starts)
-    t_finish_start = _find_action_start(entities["player_karaman"], "powershot_r")
-    shot_contact_sec, _ = load_action_contact_timing(ROOT, "karaman", "powershot_r", "CAM_back")
+    # 3. Shot ball strictly leaves at foot contact (volley_* or legacy powershot_*)
+    finish_act = next(
+        a["action_id"] for a in entities["player_karaman"]["actions"]
+        if a["action_id"] in ("volley_r", "volley_l", "powershot_r", "powershot_l")
+    )
+    t_finish_start = _find_action_start(entities["player_karaman"], finish_act)
+    shot_contact_sec, _ = load_action_contact_timing(ROOT, "karaman", finish_act, "CAM_back")
     assert t_shot >= t_finish_start + 0.15, (
-        f"Shot ball t_shot={t_shot:.3f}s left before powershot_r contact (t_finish_start={t_finish_start:.3f}s)"
+        f"Shot ball t_shot={t_shot:.3f}s left before {finish_act} contact (t_finish_start={t_finish_start:.3f}s)"
     )
     assert abs(t_shot - (t_finish_start + shot_contact_sec)) <= 0.02, (
         f"t_shot={t_shot:.3f}s must match t_finish_start+contact_sec={t_finish_start + shot_contact_sec:.3f}s"
@@ -631,8 +639,12 @@ def test_multistep_flank_aerial_duel_run_finish_sync_and_front_camera():
     cam = tl.get("camera_track") or []
     assert len(cam) >= 4
     pre_shot_cam = [c for c in cam if float(c["t"]) < t_shot]
+    cam_xs = [float(c["x"]) for c in pre_shot_cam]
     cam_ys = [float(c["y"]) for c in pre_shot_cam]
-    assert max(cam_ys) > 720.0, f"front_view camera y stayed stuck at 685.0: {cam_ys}"
+    # At zoom=1.000 (wide flank auto-zoom), half_h=720.0 clamps y to 720.0 on a 1440px canvas;
+    # once zoomed in (> 1.000), y tracks vertically away from the center line (never stuck at 685.0/720.0).
+    assert (max(cam_xs) - min(cam_xs)) > 300.0, f"front_view camera x did not track flank: {cam_xs}"
+    assert min(cam_ys) < 720.0, f"front_view camera y never moved off center line: {cam_ys}"
     assert (max(cam_ys) - min(cam_ys)) > 20.0, f"front_view camera y did not track vertically: {cam_ys}"
     init_zoom = float(cam[0]["zoom"])
     assert 1.00 <= init_zoom <= 1.08, f"Very wide flank (>1000px) must open front_view zoom <= 1.08, got {init_zoom}"

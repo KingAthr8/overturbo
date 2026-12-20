@@ -1833,8 +1833,10 @@ def convert_match_event_to_playbook(
             and passer != shooter
         )
     )
+    has_explicit_end_pos = (event.end_x is not None and event.end_y is not None)
     has_distinct_pass_vec = bool(
-        end_lx is not None
+        has_explicit_end_pos
+        and end_lx is not None
         and end_ly is not None
         and math.hypot(float(end_lx) - float(lx), float(end_ly) - float(ly)) >= 2.5
     )
