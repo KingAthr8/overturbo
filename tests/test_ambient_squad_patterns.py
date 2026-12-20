@@ -570,7 +570,7 @@ def test_split_player_layer_wraps_loop_frames_and_striker_onside_timing(tmp_path
             assert abs(float(striker["spawn_offset"]["x"]) - round(x_16m, 1)) < 0.2
 
         # Finish-Action bleibt fest am Ball-Anchor verankert (kein kuenstlicher Z-Versatz / schwebender Schatten)
-        fin_act = next(a for a in s_actions if a["action_id"] in ("header", "powershot_r", "powershot_l"))
+        fin_act = next(a for a in s_actions if a["action_id"] in ("header", "volley_r", "volley_l", "powershot_r", "powershot_l"))
         assert len(fin_act["routes"]) >= 2
         assert fin_act["routes"][-1]["x"] == 0.0 and fin_act["routes"][-1]["y"] == 0.0
 

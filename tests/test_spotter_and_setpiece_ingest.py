@@ -253,7 +253,7 @@ def test_spotter_endpoints_ui_meta_and_dry_run_render():
     assert "vfb_stuttgart" in clubs_by_id
     assert "werder_bremen" in clubs_by_id
     assert any(p["id"] == "undav" for p in clubs_by_id["vfb_stuttgart"]["outfield_players"])
-    assert any(g["id"] == "bredlow" for g in clubs_by_id["vfb_stuttgart"]["goalkeepers"])
+    assert any(g["id"] == "seimen" for g in clubs_by_id["vfb_stuttgart"]["goalkeepers"])
     assert any(p["id"] == "fullkrug" for p in clubs_by_id["werder_bremen"]["outfield_players"])
     assert any(g["id"] == "hein" for g in clubs_by_id["werder_bremen"]["goalkeepers"])
 

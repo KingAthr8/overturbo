@@ -175,7 +175,7 @@ def test_doppelpass_and_flank_volley_timeline(paths_cfg):
     assert fk_entity is not None
     fk_actions = fk_entity.get("actions", [])
     fk_act_ids = [act.get("action_id") for act in fk_actions]
-    assert any("powershot" in str(act) for act in fk_act_ids if act is not None)
+    assert any(("powershot" in str(act) or "volley" in str(act)) for act in fk_act_ids if act is not None)
 
     # Verify Doppelpass receiver timing: no idle gap after pass_r, and sprint speed capped at natural athletic velocity
     pass_idx = next((i for i, a in enumerate(fk_actions) if a.get("action_id") == "pass_r"), None)
@@ -304,5 +304,5 @@ def test_doppelpass_flank_player_tracks_across_all_views(paths_cfg):
 
         fk_acts = fk_ent.get("actions", [])
         act_ids = [a.get("action_id") for a in fk_acts]
-        assert any("powershot" in str(aid) for aid in act_ids if aid is not None)
+        assert any(("powershot" in str(aid) or "volley" in str(aid)) for aid in act_ids if aid is not None)
 

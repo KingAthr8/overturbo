@@ -46,7 +46,7 @@ class TestSpecialGoalScenarios:
             outcome="goal",
             shooter_id="undav",
             passer_id="fuehrich",
-            defender_id="veljkovic",
+            defender_id="lynen",
             goalkeeper_id="hein",
             home_team="vfb_stuttgart",
             away_team="werder_bremen",
@@ -58,7 +58,7 @@ class TestSpecialGoalScenarios:
         assert len(steps) >= 1
         finish_step = steps[-1]
         assert finish_step.get("shot_modifier") == "deflected"
-        assert finish_step.get("secondary_actor") == "veljkovic"  # Defender grätscht
+        assert finish_step.get("secondary_actor") == "lynen"  # Defender grätscht
 
     def test_scenario_c_deflection_physics_continuity_and_audio(self):
         """Validiert C0-Stetigkeit am Abfälschpunkt, Defender-Slide, 'ABGEFÄLSCHT'-Label und wall_hit-Cue."""
@@ -72,7 +72,7 @@ class TestSpecialGoalScenarios:
             target="goal_right_corner",
             outcome="goal",
             shooter_id="undav",
-            defender_id="veljkovic",
+            defender_id="lynen",
             goalkeeper_id="hein",
             home_team="vfb_stuttgart",
             away_team="werder_bremen",
@@ -90,8 +90,8 @@ class TestSpecialGoalScenarios:
         assert t_deflect is not None and t_deflect > 0.0
 
         # 2. Defender Block-Aktion eingeplant (body_block = receive_l/r Standard oder slide_tackle; niemals wall_jump/jump_block)
-        def_ent = next((e for e in tl.get("entities", []) if "veljkovic" in str(e.get("entity_id", "")).lower()), None)
-        assert def_ent is not None, "Abfälschender Verteidiger veljkovic muss in entities existieren"
+        def_ent = next((e for e in tl.get("entities", []) if "lynen" in str(e.get("entity_id", "")).lower()), None)
+        assert def_ent is not None, "Abfälschender Verteidiger lynen muss in entities existieren"
         def_act_ids = [act.get("action_id", "") for act in def_ent.get("actions", [])]
         assert any(a in ("receive_l", "receive_r", "slide_tackle") for a in def_act_ids), f"Verteidiger muss Block-Aktion ausführen, erhielt: {def_act_ids}"
         assert not any(a in ("jump_block", "wall_jump") for a in def_act_ids), "Niemals Mauersprung im offenen Spiel"

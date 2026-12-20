@@ -245,7 +245,7 @@ def test_short_corner_intermediate_anchor_and_kicker_guard():
     assert kicker["player_id"] != srec["player_id"], (
         f"Kicker ({kicker['player_id']}) and short_receiver ({srec['player_id']}) must never be identical!"
     )
-    assert srec["player_id"] in ["deman", "ducksch", "weiser", "agu", "alvero", "friedl"], (
+    assert srec["player_id"] in ["arthur", "deman", "friedl", "pieper", "schmetgens", "weiser"], (
         f"Receiver {srec['player_id']} should be resolved from squad roster"
     )
 
