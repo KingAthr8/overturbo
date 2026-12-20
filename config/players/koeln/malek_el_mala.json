@@ -1,6 +1,6 @@
 {
-  "player_id": "mala",
-  "player_ident": "mala",
+  "player_id": "malek_el_mala",
+  "player_ident": "malek_el_mala",
   "role": "outfield",
   "club_id": "koeln",
   "kit_id": "home",
@@ -9,7 +9,7 @@
   "body_type": "stocky",
   "preferred_foot": "right",
   "strong_foot": "right",
-  "face_texture": "leagues/bundesliga/koeln/assets/heads/mala.png",
+  "face_texture": "assets/heads/koeln/malek_el_mala.png",
   "skin": {
     "tint_hex": "#ECBFA2"
   },

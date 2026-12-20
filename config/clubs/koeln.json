@@ -75,7 +75,7 @@
     "attack": [
       "buelter",
       "said_el_mala",
-      "mala"
+      "malek_el_mala"
     ]
   },
   "roster": {
@@ -88,7 +88,7 @@
       "krauss",
       "lochoshvili",
       "maina",
-      "mala",
+      "malek_el_mala",
       "mensah",
       "montes",
       "moore",
@@ -121,7 +121,7 @@
     ],
     "attackers": [
       "buelter",
-      "mala",
+      "malek_el_mala",
       "said_el_mala"
     ],
     "captain": "schwaebe"

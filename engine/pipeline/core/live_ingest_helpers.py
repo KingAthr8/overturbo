@@ -202,7 +202,7 @@ _TV_SURNAME_OVERRIDES = {
     "kuebler": "KÜBLER",
     "kuehn": "KÜHN",
     "laessig": "LÄSSIG",
-    "mala": "MALEK EL MALA",
+    "malek_el_mala": "MALEK EL MALA",
     "mane": "MANÉ",
     "mittelstaedt": "MITTELSTÄDT",
     "moerstedt": "MÖRSTEDT",
