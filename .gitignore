@@ -1,5 +1,5 @@
 # ==============================================================================
-# OverTurbo — Saubere Cross-Platform .gitignore (GitHub + Google Drive + Colab)
+# OverTurbo â€” Saubere Cross-Platform .gitignore (GitHub + Google Drive + Colab)
 # ==============================================================================
 # Hinweis: Vorlage fuer den Umzug (bestehende .gitignore wurde nicht veraendert).
 # Aktivierung auf Bestaetigung: Copy-Item .gitignore.migration .gitignore -Force
@@ -126,3 +126,6 @@ assets/actions_stylized_archives/
 
 
 tmp/
+_tmp_*/
+_archive/
+_repack_out/
