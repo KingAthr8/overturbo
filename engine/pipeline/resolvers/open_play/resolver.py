@@ -2373,9 +2373,9 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
         scorer_entity_id = f"player_{scoring_pid}"
         target_gx = 52.5 if (not is_front and is_away_goal) else -52.5
         try:
-            shot_lx, shot_ly = pitch.screen_to_logical(striker_shot_sx, striker_shot_sy)
+            shot_lx, shot_ly = pitch.screen_to_logical(striker_sx, striker_sy)
             dist_m = round(math.hypot(target_gx - shot_lx, 0.0 - shot_ly), 1)
-        except Exception:
+        except (AttributeError, KeyError, ValueError, TypeError):
             dist_m = 16.0
         f_type = getattr(playbook, "finish_type", "power")
         if f_type in ("header", "flying_header"):
