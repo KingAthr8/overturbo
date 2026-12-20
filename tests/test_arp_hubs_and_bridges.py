@@ -28,7 +28,7 @@ def test_action_json_trims_and_hubs_present():
         "roll_to_sit_left": (35, 85, "GROUND_GK", "GROUND_SIT"),
         "roll_to_sit_right": (35, 85, "GROUND_GK", "GROUND_SIT"),
         "gk_idle": (1, 40, "HUB_GK", "HUB_GK"),
-        "gk_idle_ball": (1, 30, "HUB_GK_BALL", "HUB_GK_BALL"),
+        "gk_idle_ball": (1, 20, "HUB_GK_BALL", "HUB_GK_BALL"),
         "raise_arms": (1, 90, "HUB_RUN", "HUB_IDLE"),
         "gk_block_short_l": (1, 60, "HUB_GK", "GROUND_GK"),
         "gk_block_short_r": (1, 60, "HUB_GK", "GROUND_GK"),
