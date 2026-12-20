@@ -129,7 +129,11 @@ def build_broadcast_camera(
             t_hold = min(float(k["t"]) for k in post_kfs)
             if t_hold > 0.05:
                 live_end = min(duration, t_hold)
-                celeb_tail = [dict(k) for k in post_kfs if float(k["t"]) > live_end + 1e-4]
+                celeb_tail = [dict(k) for k in post_kfs if float(k["t"]) >= live_end - 1e-4]
+    pinned_live_kfs = [
+        dict(k) for k in existing_cam
+        if k.get("pin_camera") and 0.05 < float(k.get("t", -1.0)) < live_end - 1e-3
+    ]
 
     count = max(1, math.ceil(live_end * 10))
     track: list[dict[str, Any]] = []
@@ -184,15 +188,30 @@ def build_broadcast_camera(
         cy = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, cy))
         track.append({"t": round(t, 3), "x": cx, "y": cy, "zoom": zoom, "ease": "linear"})
         previous_t = t
+    def _clamp_kf(kf: dict[str, Any]) -> None:
+        z = max(1.0, min(10.0, float(kf.get("zoom", 1.0))))
+        kf["zoom"] = round(z, 5)
+        if "x" in kf and "y" in kf:
+            kx, ky = clamp_camera_center_to_canvas(float(kf["x"]), float(kf["y"]), z, "9:16")
+            half_w, half_h = 405.0 / z, 720.0 / z
+            kf["x"] = max(math.ceil(half_w * 100) / 100, min(math.floor((2560 - half_w) * 100) / 100, kx))
+            kf["y"] = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, ky))
+
     simplified = _simplify_track(track)
+    if pinned_live_kfs:
+        kept = [
+            k for k in simplified
+            if not any(abs(float(k["t"]) - float(pk["t"])) < 0.06 for pk in pinned_live_kfs)
+        ]
+        for pk in pinned_live_kfs:
+            _clamp_kf(pk)
+            kept.append(pk)
+        simplified = sorted(kept, key=lambda k: float(k["t"]))
     if celeb_tail:
+        tail_start = float(celeb_tail[0]["t"])
+        if simplified and abs(float(simplified[-1]["t"]) - tail_start) < 0.05:
+            simplified.pop()
         for kf in celeb_tail:
-            z = max(1.0, min(10.0, float(kf.get("zoom", 1.0))))
-            kf["zoom"] = round(z, 5)
-            if "x" in kf and "y" in kf:
-                kx, ky = clamp_camera_center_to_canvas(float(kf["x"]), float(kf["y"]), z, "9:16")
-                half_w, half_h = 405.0 / z, 720.0 / z
-                kf["x"] = max(math.ceil(half_w * 100) / 100, min(math.floor((2560 - half_w) * 100) / 100, kx))
-                kf["y"] = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, ky))
+            _clamp_kf(kf)
         simplified.extend(celeb_tail)
     return simplified
