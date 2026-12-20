@@ -1833,7 +1833,13 @@ def convert_match_event_to_playbook(
             and passer != shooter
         )
     )
-    has_explicit_end_pos = (event.end_x is not None and event.end_y is not None)
+    _fields_set = getattr(event, "model_fields_set", set())
+    has_explicit_end_pos = (
+        event.end_x is not None
+        and event.end_y is not None
+        and "end_x" in _fields_set
+        and "end_y" in _fields_set
+    )
     has_distinct_pass_vec = bool(
         has_explicit_end_pos
         and end_lx is not None
