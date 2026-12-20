@@ -326,6 +326,461 @@ def _dispatch_sequence_steps(
     return finish_result, step_start_times
 
 
+def _resolve_actor_team_roles(
+    playbook: OpenPlayPlaybook,
+    steps: List[PlayStep],
+    tracks_data: Any,
+    state: PlayState,
+    project_root: Path,
+) -> Dict[str, str]:
+    """Resolves attack/defense team roles for all sequence and tackle actors."""
+    celeb_run_vec: Tuple[float, float] = (0.0, 0.0)
+    actor_team_roles = collect_actor_team_roles(playbook, steps)
+    explicit_role_actors = {
+        str(getattr(track, "player_id", "") or key)
+        for key, track in (tracks_data or {}).items()
+    }
+    explicit_role_actors.update(
+        resolve_actor_id(step.actor, playbook)
+        for step in steps if step.actor and step.team_role in ("attack", "defense")
+    )
+    attacking_team = getattr(playbook, "attacking_team", None) or playbook.home_team
+    defending_team = getattr(playbook, "defending_team", None) or playbook.away_team
+    for winner, loser in state.tackle_opponents:
+        if winner not in explicit_role_actors:
+            winner_club = load_player_config(winner, project_root).get("club_id")
+            if winner_club == attacking_team:
+                actor_team_roles[winner] = "attack"
+            elif winner_club == defending_team:
+                actor_team_roles[winner] = "defense"
+        if loser not in actor_team_roles:
+            loser_club = load_player_config(loser, project_root).get("club_id")
+            if loser_club == attacking_team:
+                actor_team_roles[loser] = "attack"
+            elif loser_club == defending_team:
+                actor_team_roles[loser] = "defense"
+            else:
+                actor_team_roles[loser] = "attack" if actor_team_roles.get(winner) == "defense" else "defense"
+    return actor_team_roles
+
+
+def _resolve_actor_entity_role(
+    actor_id: str,
+    shooter: Optional[str],
+    steps: List[PlayStep],
+    playbook: OpenPlayPlaybook,
+    actor_team_roles: Dict[str, str],
+) -> str:
+    """Assigns the entity role label (striker/passer/creator/defender/support)."""
+    # Rollen-Hygiene auf Entity-Ebene: ausschließlich der echte Torschütze trägt role == 'striker',
+    # vorgeschaltete Pass-/Flankengeber erhalten 'passer', Herausforderer 'defender'.
+    if shooter and actor_id == shooter:
+        eff_role = "striker"
+    elif any(
+        getattr(st, "step_type", "") in ("pass", "flank") and resolve_actor_id(st.actor, playbook, "passer") == actor_id
+        for st in steps
+    ):
+        eff_role = "passer"
+    elif any(
+        getattr(st, "step_type", "") == "aerial_duel" and resolve_actor_id(st.actor, playbook, "passer") == actor_id
+        for st in steps
+    ):
+        eff_role = "creator"
+    elif actor_team_roles.get(actor_id) == "defense":
+        eff_role = "defender"
+    else:
+        eff_role = "support"
+    return eff_role
+
+
+def _pad_actor_tail_actions(
+    actor_id: str,
+    actions: List[Dict[str, Any]],
+    spawn_pos: Tuple[float, float],
+    cur_end: float,
+    last_view: str,
+    total_duration: float,
+    celeb_run_vec: Tuple[float, float],
+    *,
+    tl: Dict[str, Any],
+    playbook: OpenPlayPlaybook,
+    state: PlayState,
+    ctx: StepContext,
+    finish_result: Optional[Dict[str, Any]],
+    is_goal: bool,
+    shooter: Optional[str],
+    gk_final_pos: Optional[Tuple[float, float]],
+    actor_team_roles: Dict[str, str],
+) -> Tuple[float, Tuple[float, float]]:
+    """Pads an actor timeline up to total_duration (celebration, disappointed, or idle)."""
+    pitch = ctx.pitch
+    project_root = ctx.project_root
+    view_id_str = ctx.view_id_str
+    bg_ctx = ctx.bg_ctx
+    is_away_goal = ctx.is_away_goal
+    def _seg_point_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        sdx, sdy = x2 - x1, y2 - y1
+        sl2 = sdx * sdx + sdy * sdy
+        if sl2 < 1e-9:
+            return math.hypot(px - x1, py - y1)
+        u = max(0.0, min(1.0, ((px - x1) * sdx + (py - y1) * sdy) / sl2))
+        return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
+
+
+    # Restzeit bis total_duration polstern
+    if cur_end < total_duration - 0.05:
+        pad_dur = round(total_duration - cur_end, 3)
+        cur_p = state.entity_positions.get(actor_id, spawn_pos)
+        if is_goal and actor_id == shooter:
+            # Schütze jubelt nach dem Tor
+            # Home side: Schütze läuft standardmäßig nach links (CAM_side_left, -X)
+            # Away side: Schütze läuft standardmäßig nach rechts (CAM_side_right, +X)
+            is_away = bool(
+                ctx.is_away_goal
+                or getattr(pitch, "is_away", False)
+                or (not ctx.is_front and finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
+            )
+            dy_turn = 0.0
+            dx_turn_mag = 35.0
+            if not ctx.is_front:
+                # In side_view: Lauf nach unten zur Kamera (+Y, CAM_front)
+                celeb_run_view = "CAM_front"
+                celeb_dir = 1.0 if is_away else -1.0
+                run_dx = 0.0
+                run_dy = 75.0  # Realistischer Jubellauf (3.5 m/s); 220.0 war viel zu schnell!
+                if is_away:
+                    turn_action_id = "turn_to_run_r"
+                    turn_view = "CAM_side_right"
+                else:
+                    turn_action_id = "turn_to_run_l"
+                    turn_view = "CAM_side_left"
+                celeb_run_view = compute_relative_turn_view(turn_view, turn_action_id)
+            else:
+                celeb_dir = 1.0 if is_away else -1.0
+                # Paket D.2: Kräftigerer horizontaler Jubellauf (360-440px) für spürbaren TV-Kameraschwenk
+                # Richtung freie Seitenlinie/Eckfahne (mit sauberem 2560px-Canvas-Clamp).
+                # Im goal_review-Replay kompakter auslaufen (+Y weg vom Tor/Keeper), damit kein
+                # Zusammenstoß zwischen Torschütze und Torwart entsteht.
+                is_goal_review_view = "goal_review" in str(ctx.view_id_str).lower()
+                base_run_mag = 160.0 if is_goal_review_view else 260.0
+                run_dx = base_run_mag * celeb_dir
+                run_dy = 95.0 if (is_goal_review_view and cur_p[1] < 860.0) else 0.0
+                if is_goal_review_view and cur_p[1] < 860.0:
+                    dy_turn = 22.0
+
+                # Celebration-Clearance am Torwart vorbei (verhindert Kreuzen des sitzenden Keepers):
+                # Prüft bei Nahdistanz-Toren (cur_y < 860px), ob der Jubellauf
+                # zu nahe am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
+                # und/oder Umschwenken auf die freie Torseite.
+                _clear_y_thresh = 860.0 if is_goal_review_view else 800.0
+                _clear_min_dist = 140.0 if is_goal_review_view else 105.0
+                if gk_final_pos is not None and cur_p[1] < _clear_y_thresh:
+                    gkx, gky = gk_final_pos
+                    gk_on_planned_side = ((gkx - cur_p[0]) * celeb_dir > -45.0)
+                    p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + dy_turn)
+                    p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1] + run_dy)
+                    min_d_def = min(
+                        _seg_point_dist(gkx, gky, cur_p[0], cur_p[1], p_turn_def[0], p_turn_def[1]),
+                        _seg_point_dist(gkx, gky, p_turn_def[0], p_turn_def[1], p_run_def[0], p_run_def[1]),
+                    )
+                    if (abs(cur_p[1] - gky) < 95.0 and gk_on_planned_side) or (min_d_def < _clear_min_dist):
+                        # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
+                        cand_a_dy = 115.0 if cur_p[1] < 765.0 else 95.0
+                        cand_a_turn_dy = 25.0
+                        p_t_a = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + cand_a_turn_dy)
+                        p_r_a = (p_t_a[0] + celeb_dir * base_run_mag, p_t_a[1] + cand_a_dy)
+                        dist_a_run = _seg_point_dist(gkx, gky, p_t_a[0], p_t_a[1], p_r_a[0], p_r_a[1])
+                        dist_a_turn_end = math.hypot(p_t_a[0] - gkx, p_t_a[1] - gky)
+
+                        # Option B: Freie Gegenseite (-celeb_dir) weg vom Keeper + kräftiger Auslauf-Schritt nach vorne
+                        alt_dir = -celeb_dir
+                        cand_b_dy = 120.0
+                        cand_b_turn_dy = 52.0
+                        cand_b_turn_dx = 60.0
+                        p_t_b = (cur_p[0] + alt_dir * cand_b_turn_dx, cur_p[1] + cand_b_turn_dy)
+                        p_r_b = (p_t_b[0] + alt_dir * base_run_mag, p_t_b[1] + cand_b_dy)
+                        dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
+                        dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
+
+                        if min(dist_a_run, dist_a_turn_end) < _clear_min_dist and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
+                            celeb_dir = alt_dir
+                            run_dx = base_run_mag * celeb_dir
+                            run_dy = cand_b_dy
+                            dy_turn = cand_b_turn_dy
+                            dx_turn_mag = cand_b_turn_dx
+                        else:
+                            run_dy = cand_a_dy
+                            dy_turn = cand_a_turn_dy
+                            dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < _clear_min_dist else 35.0
+
+                # Sauberer Canvas-Clamp für den Jubellauf (innerhalb [220 .. 2340] x [650 .. 1240])
+                est_turn_x = cur_p[0] + celeb_dir * dx_turn_mag
+                est_turn_y = cur_p[1] + dy_turn
+                clamped_end_x = max(220.0, min(2340.0, est_turn_x + run_dx))
+                clamped_end_y = max(650.0, min(1240.0, est_turn_y + run_dy))
+                run_dx = round(clamped_end_x - est_turn_x, 1)
+                run_dy = round(clamped_end_y - est_turn_y, 1)
+
+                run_right = (celeb_dir > 0.0)
+                fallback_celeb_view = rotate_cam_view("CAM_side_right" if run_right else "CAM_side_left", ctx.view_id_str)
+                if run_dy > 15.0:
+                    # 8-Wege-Kamera für diagonalen Jubellauf Richtung Kamera (CAM_front_right / CAM_front_left)
+                    run_start_est = (cur_p[0] + celeb_dir * dx_turn_mag, cur_p[1] + dy_turn)
+                    run_end_est = (run_start_est[0] + run_dx, run_start_est[1] + run_dy)
+                    # Verfügbare Kamerawinkel des Akteurs für fast_run prüfen (Graceful Fallback auf 4-Wege)
+                    avail_celeb_views: Optional[List[str]] = None
+                    try:
+                        act_root = Path(ctx.project_root) / "assets" / "actions"
+                        if act_root.is_dir():
+                            found_cams: List[str] = []
+                            for cand_d in act_root.glob(f"*/*/{actor_id}/fast_run"):
+                                if cand_d.is_dir():
+                                    cams_here = [sub.name for sub in cand_d.iterdir() if sub.is_dir() and sub.name.startswith("CAM_")]
+                                    if cams_here:
+                                        found_cams = cams_here
+                                        break
+                            if found_cams:
+                                avail_celeb_views = found_cams
+                    except Exception:
+                        avail_celeb_views = None
+
+                    resolved_diag_view = resolve_actor_view_from_vectors(
+                        run_start_est,
+                        run_end_est,
+                        camera_view=ctx.view_id_str,
+                        fallback_view=fallback_celeb_view,
+                        use_eight_way=is_eight_way_active(ctx),
+                        available_views=avail_celeb_views,
+                    )
+                    # Bei deutlicher Diagonal-Komponente nach vorne (+Y > 15px) sicherstellen,
+                    # dass 45°-Perspektive (CAM_front_right/left) greift, sofern Assets vorhanden sind
+                    if resolved_diag_view in ("CAM_side_right", "CAM_side_left") and is_eight_way_active(ctx):
+                        pref_diag = "CAM_front_right" if run_right else "CAM_front_left"
+                        if avail_celeb_views is None or pref_diag in avail_celeb_views:
+                            resolved_diag_view = pref_diag
+                    celeb_run_view = resolved_diag_view
+                else:
+                    celeb_run_view = fallback_celeb_view
+
+            celeb_run_vec = (float(run_dx), float(run_dy))
+
+            if ctx.is_front:
+                # Ausgangsansicht des Schützen VOR dem Jubel / nach dem Scissor Kick
+                if finish_result and finish_result.get("is_scissor"):
+                    shooter_base_view = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
+                else:
+                    shooter_base_view = state.entity_views.get(actor_id) or rotate_cam_view("CAM_back", ctx.view_id_str)
+
+                # Übergangsdrehung in die Jubellauf-Richtung ermitteln
+                turn_action_id = None
+                turn_view = shooter_base_view
+
+                sb_lower = str(shooter_base_view).lower()
+                rot = (lambda v: rotate_cam_view(v, ctx.view_id_str))
+                if not run_right:
+                    # Ziel ist CAM_side_left (nach links laufen)
+                    if "back" in sb_lower:
+                        turn_action_id = "turn_to_run_l"
+                        turn_view = rot("CAM_back")
+                    elif "side_right" in sb_lower:
+                        turn_action_id = "fast_turn_180"
+                        turn_view = rot("CAM_side_right")
+                    elif "side_left" in sb_lower:
+                        turn_action_id = None
+                        turn_view = celeb_run_view
+                    elif "front" in sb_lower:
+                        turn_action_id = "turn_to_run_r"
+                        turn_view = rot("CAM_front")
+                else:
+                    # Ziel ist CAM_side_right (nach rechts laufen)
+                    if "back" in sb_lower:
+                        turn_action_id = "turn_to_run_r"
+                        turn_view = rot("CAM_back")
+                    elif "side_left" in sb_lower:
+                        turn_action_id = "fast_turn_180"
+                        turn_view = rot("CAM_side_left")
+                    elif "side_right" in sb_lower:
+                        turn_action_id = None
+                        turn_view = celeb_run_view
+                    elif "front" in sb_lower:
+                        turn_action_id = "turn_to_run_l"
+                        turn_view = rot("CAM_front")
+
+            # 135°-Sprung vermeiden: turn_to_run_l/r aus CAM_back dreht um 90° auf CAM_side_left/right.
+            # Falls celeb_run_view 3+ Oktanten (135°+) von turn_view entfernt wäre, glatt auf CAM_side_* ausrichten.
+            if ctx.is_front and turn_action_id in ("turn_to_run_l", "turn_to_run_r"):
+                if get_octant_distance(turn_view, celeb_run_view) >= 3:
+                    celeb_run_view = rotate_cam_view(
+                        "CAM_side_right" if run_right else "CAM_side_left",
+                        ctx.view_id_str,
+                    )
+
+            dur_turn = 0.0
+            dx_turn = 0.0
+            eff_dy_turn = 0.0
+            if turn_action_id and pad_dur > 0.4:
+                raw_turn_dur = get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 0.85)
+                dur_turn = round(min(0.85, raw_turn_dur), 3)
+                dx_turn = round(celeb_dir * dx_turn_mag, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
+                eff_dy_turn = round(dy_turn, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
+                # Drehung auf der Stelle: maximal 12 px Pivot-Schritt, davon 80 % erst im letzten Drittel
+                turn_step_len = math.hypot(dx_turn, eff_dy_turn)
+                max_turn_step_px = 12.0
+                if turn_step_len > max_turn_step_px:
+                    t_sc = max_turn_step_px / turn_step_len
+                    dx_turn = round(dx_turn * t_sc, 1)
+                    eff_dy_turn = round(eff_dy_turn * t_sc, 1)
+                actions.append({
+                    "action_id": turn_action_id,
+                    "duration_sec": dur_turn,
+                    "view": turn_view,
+                    "loop_allowed": False,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": round(dur_turn * 0.67, 3), "x": round(dx_turn * 0.20, 1), "y": round(eff_dy_turn * 0.20, 1)},
+                        {"t": dur_turn, "x": dx_turn, "y": eff_dy_turn}
+                    ]
+                })
+
+            # Natürliches Jubellauf-Tempo (<= 6.5 m/s) + Hindernis-Abstoßung um stehende Spieler:
+            run_origin_x = float(cur_p[0]) + dx_turn
+            run_origin_y = float(cur_p[1]) + eff_dy_turn
+            eff_run_dx = float(run_dx)
+            eff_run_dy = float(run_dy)
+
+            celeb_obstacles: List[Tuple[float, float]] = []
+            for other_aid, other_pos in state.entity_positions.items():
+                if other_aid != actor_id and other_pos is not None:
+                    celeb_obstacles.append((float(other_pos[0]), float(other_pos[1])))
+            if gk_final_pos is not None:
+                celeb_obstacles.append((float(gk_final_pos[0]), float(gk_final_pos[1])))
+            shared_amb = getattr(playbook, "shared_ambient_world_plan", None) or []
+            if shared_amb and hasattr(ctx.pitch, "logical_to_screen"):
+                for amb_entry in shared_amb:
+                    try:
+                        alx = float(amb_entry.get("end_lx", amb_entry.get("lx", 0.0)))
+                        aly = float(amb_entry.get("end_ly", amb_entry.get("ly", 0.0)))
+                        asx, asy = ctx.pitch.logical_to_screen(alx, aly)
+                        celeb_obstacles.append((float(asx), float(asy)))
+                    except Exception:
+                        pass
+            if celeb_obstacles:
+                eff_run_dx, eff_run_dy = deflect_celebration_run_around_obstacles(
+                    run_origin=(run_origin_x, run_origin_y),
+                    run_vec=(eff_run_dx, eff_run_dy),
+                    obstacles=celeb_obstacles,
+                    pitch=ctx.pitch,
+                    min_clear_m=1.35,
+                )
+
+            try:
+                lx0_c, ly0_c = ctx.pitch.screen_to_logical(run_origin_x, run_origin_y)
+                lx1_c, ly1_c = ctx.pitch.screen_to_logical(run_origin_x + eff_run_dx, run_origin_y + eff_run_dy)
+                celeb_dist_m = math.hypot(lx1_c - lx0_c, ly1_c - ly0_c)
+            except Exception:
+                p_sc_c = max(0.5, get_player_scale(run_origin_y, ctx.bg_ctx))
+                celeb_dist_m = math.hypot(eff_run_dx, eff_run_dy) / (52.0 * p_sc_c)
+
+            max_celeb_speed_mps = 6.5
+            run_dur = round(max(1.80, min(2.60, celeb_dist_m / 5.2 if celeb_dist_m > 0.5 else 2.0)), 3)
+            if celeb_dist_m > 0.01 and (celeb_dist_m / run_dur) > max_celeb_speed_mps:
+                speed_scale = (max_celeb_speed_mps * run_dur) / celeb_dist_m
+                eff_run_dx = round(eff_run_dx * speed_scale, 1)
+                eff_run_dy = round(eff_run_dy * speed_scale, 1)
+            else:
+                eff_run_dx = round(eff_run_dx, 1)
+                eff_run_dy = round(eff_run_dy, 1)
+
+            celeb_run_vec = (eff_run_dx, eff_run_dy)
+            if ctx.is_front and eff_run_dy > 15.0:
+                celeb_run_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
+            actions.append({
+                "action_id": "fast_run",
+                "duration_sec": run_dur,
+                "view": celeb_run_view,
+                "loop_allowed": True,
+                "routes": build_ease_in_routes(eff_run_dx, eff_run_dy, run_dur, power=1.55),
+            })
+
+            min_raise_reserve = 1.65
+            rem_pad = max(min_raise_reserve, round(total_duration - (cur_end + dur_turn + run_dur), 3))
+            if ctx.is_front:
+                raise_view = "CAM_front_right" if eff_run_dx > 10.0 else ("CAM_front_left" if eff_run_dx < -10.0 else "CAM_front")
+            else:
+                raise_view = celeb_run_view
+            actions.append({
+                "action_id": "raise_arms",
+                "duration_sec": rem_pad,
+                "view": raise_view,
+                "loop_allowed": False,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": rem_pad, "x": 0.0, "y": 0.0}
+                ]
+            })
+
+            shooter_post_end = round(cur_end + dur_turn + run_dur + rem_pad, 2)
+            if shooter_post_end > total_duration + 0.01:
+                total_duration = shooter_post_end
+                tl["duration_sec"] = total_duration
+                tl["render"]["duration_sec"] = total_duration
+                # Bereits angelegte Schiedsrichter-Entities auf die echte Enddauer verlängern
+                for ref_ent in tl.get("entities", []):
+                    if ref_ent.get("entity_type") == "referee" and ref_ent.get("actions"):
+                        ref_end = sum(float(a.get("duration_sec", 0.0)) for a in ref_ent["actions"])
+                        ref_extra = round(total_duration - ref_end, 3)
+                        if ref_extra > 0.01:
+                            last_ra = ref_ent["actions"][-1]
+                            new_rd = round(float(last_ra.get("duration_sec", 0.0)) + ref_extra, 3)
+                            last_ra["duration_sec"] = new_rd
+                            if last_ra.get("routes"):
+                                last_ra["routes"][-1]["t"] = new_rd
+        elif actions and actions[-1].get("action_id") == "get_tackled":
+            v_behavior = state.victim_behaviors.get(actor_id, "ground_freeze")
+            if v_behavior == "get_up":
+                # Fall B: Steht auf & spielt weiter -> Idle anfügen.
+                # action_hubs.py fügt automatisch bind_ground_to_idle dazwischen ein!
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": pad_dur,
+                    "view": last_view,
+                    "loop_allowed": True,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": pad_dur, "x": 0.0, "y": 0.0}
+                    ]
+                })
+            else:
+                # Fall A: Spieler scheidet nach dem Tackling aus / bleibt am Boden liegen -> Ground Freeze
+                actions.append({
+                    "action_id": "get_tackled",
+                    "duration_sec": pad_dur,
+                    "view": last_view,
+                    "freeze": True,
+                    "freeze_frame": 49,
+                    "start_frame": 49,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": pad_dur, "x": 0.0, "y": 0.0}
+                    ]
+                })
+        else:
+            view_to_idle = last_view
+            if finish_result and finish_result.get("is_scissor") and actor_id == shooter:
+                view_to_idle = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": pad_dur,
+                "view": view_to_idle,
+                "loop_allowed": True,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": pad_dur, "x": 0.0, "y": 0.0}
+                ]
+            })
+    return total_duration, celeb_run_vec
+
+
 def _assemble_actor_timelines(
     tl: Dict[str, Any],
     playbook: OpenPlayPlaybook,
@@ -358,44 +813,12 @@ def _assemble_actor_timelines(
                 gy_f += float(gr[-1].get("y", 0.0))
         gk_final_pos = (gx_f, gy_f)
 
-    def _seg_point_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
-        sdx, sdy = x2 - x1, y2 - y1
-        sl2 = sdx * sdx + sdy * sdy
-        if sl2 < 1e-9:
-            return math.hypot(px - x1, py - y1)
-        u = max(0.0, min(1.0, ((px - x1) * sdx + (py - y1) * sdy) / sl2))
-        return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
 
     # Spieler-Entities erzeugen und verbleibende Restzeit auffüllen (Jubel bei Tor / Idle).
     # Torschütze zuerst verarbeiten, damit total_duration aus dem realen Ende der Post-Goal-Aktionen
     # (turn + natürlicher Jubellauf <= 6.5 m/s + raise_arms) statt aus einem starren 5s-Korsett folgt.
     celeb_run_vec: Tuple[float, float] = (0.0, 0.0)
-    actor_team_roles = collect_actor_team_roles(playbook, steps)
-    explicit_role_actors = {
-        str(getattr(track, "player_id", "") or key)
-        for key, track in (tracks_data or {}).items()
-    }
-    explicit_role_actors.update(
-        resolve_actor_id(step.actor, playbook)
-        for step in steps if step.actor and step.team_role in ("attack", "defense")
-    )
-    attacking_team = getattr(playbook, "attacking_team", None) or playbook.home_team
-    defending_team = getattr(playbook, "defending_team", None) or playbook.away_team
-    for winner, loser in state.tackle_opponents:
-        if winner not in explicit_role_actors:
-            winner_club = load_player_config(winner, project_root).get("club_id")
-            if winner_club == attacking_team:
-                actor_team_roles[winner] = "attack"
-            elif winner_club == defending_team:
-                actor_team_roles[winner] = "defense"
-        if loser not in actor_team_roles:
-            loser_club = load_player_config(loser, project_root).get("club_id")
-            if loser_club == attacking_team:
-                actor_team_roles[loser] = "attack"
-            elif loser_club == defending_team:
-                actor_team_roles[loser] = "defense"
-            else:
-                actor_team_roles[loser] = "attack" if actor_team_roles.get(winner) == "defense" else "defense"
+    actor_team_roles = _resolve_actor_team_roles(playbook, steps, tracks_data, state, project_root)
     ordered_actor_items = list(state.entity_actions.items())
     if is_goal and shooter and shooter in state.entity_actions:
         ordered_actor_items.sort(key=lambda kv: 0 if kv[0] == shooter else 1)
@@ -405,357 +828,11 @@ def _assemble_actor_timelines(
         cur_end = state.entity_end_times.get(actor_id, total_duration)
         last_view = actions[-1]["view"] if actions else state.entity_views.get(actor_id, "CAM_back" if ctx.is_front else "CAM_front")
 
-        # Restzeit bis total_duration polstern
-        if cur_end < total_duration - 0.05:
-            pad_dur = round(total_duration - cur_end, 3)
-            cur_p = state.entity_positions.get(actor_id, spawn_pos)
-            if is_goal and actor_id == shooter:
-                # Schütze jubelt nach dem Tor
-                # Home side: Schütze läuft standardmäßig nach links (CAM_side_left, -X)
-                # Away side: Schütze läuft standardmäßig nach rechts (CAM_side_right, +X)
-                is_away = bool(
-                    ctx.is_away_goal
-                    or getattr(pitch, "is_away", False)
-                    or (not ctx.is_front and finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
-                )
-                dy_turn = 0.0
-                dx_turn_mag = 35.0
-                if not ctx.is_front:
-                    # In side_view: Lauf nach unten zur Kamera (+Y, CAM_front)
-                    celeb_run_view = "CAM_front"
-                    celeb_dir = 1.0 if is_away else -1.0
-                    run_dx = 0.0
-                    run_dy = 75.0  # Realistischer Jubellauf (3.5 m/s); 220.0 war viel zu schnell!
-                    if is_away:
-                        turn_action_id = "turn_to_run_r"
-                        turn_view = "CAM_side_right"
-                    else:
-                        turn_action_id = "turn_to_run_l"
-                        turn_view = "CAM_side_left"
-                    celeb_run_view = compute_relative_turn_view(turn_view, turn_action_id)
-                else:
-                    celeb_dir = 1.0 if is_away else -1.0
-                    # Paket D.2: Kräftigerer horizontaler Jubellauf (360-440px) für spürbaren TV-Kameraschwenk
-                    # Richtung freie Seitenlinie/Eckfahne (mit sauberem 2560px-Canvas-Clamp).
-                    # Im goal_review-Replay kompakter auslaufen (+Y weg vom Tor/Keeper), damit kein
-                    # Zusammenstoß zwischen Torschütze und Torwart entsteht.
-                    is_goal_review_view = "goal_review" in str(ctx.view_id_str).lower()
-                    base_run_mag = 160.0 if is_goal_review_view else 260.0
-                    run_dx = base_run_mag * celeb_dir
-                    run_dy = 95.0 if (is_goal_review_view and cur_p[1] < 860.0) else 0.0
-                    if is_goal_review_view and cur_p[1] < 860.0:
-                        dy_turn = 22.0
-
-                    # Celebration-Clearance am Torwart vorbei (verhindert Kreuzen des sitzenden Keepers):
-                    # Prüft bei Nahdistanz-Toren (cur_y < 860px), ob der Jubellauf
-                    # zu nahe am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
-                    # und/oder Umschwenken auf die freie Torseite.
-                    _clear_y_thresh = 860.0 if is_goal_review_view else 800.0
-                    _clear_min_dist = 140.0 if is_goal_review_view else 105.0
-                    if gk_final_pos is not None and cur_p[1] < _clear_y_thresh:
-                        gkx, gky = gk_final_pos
-                        gk_on_planned_side = ((gkx - cur_p[0]) * celeb_dir > -45.0)
-                        p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + dy_turn)
-                        p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1] + run_dy)
-                        min_d_def = min(
-                            _seg_point_dist(gkx, gky, cur_p[0], cur_p[1], p_turn_def[0], p_turn_def[1]),
-                            _seg_point_dist(gkx, gky, p_turn_def[0], p_turn_def[1], p_run_def[0], p_run_def[1]),
-                        )
-                        if (abs(cur_p[1] - gky) < 95.0 and gk_on_planned_side) or (min_d_def < _clear_min_dist):
-                            # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
-                            cand_a_dy = 115.0 if cur_p[1] < 765.0 else 95.0
-                            cand_a_turn_dy = 25.0
-                            p_t_a = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + cand_a_turn_dy)
-                            p_r_a = (p_t_a[0] + celeb_dir * base_run_mag, p_t_a[1] + cand_a_dy)
-                            dist_a_run = _seg_point_dist(gkx, gky, p_t_a[0], p_t_a[1], p_r_a[0], p_r_a[1])
-                            dist_a_turn_end = math.hypot(p_t_a[0] - gkx, p_t_a[1] - gky)
-
-                            # Option B: Freie Gegenseite (-celeb_dir) weg vom Keeper + kräftiger Auslauf-Schritt nach vorne
-                            alt_dir = -celeb_dir
-                            cand_b_dy = 120.0
-                            cand_b_turn_dy = 52.0
-                            cand_b_turn_dx = 60.0
-                            p_t_b = (cur_p[0] + alt_dir * cand_b_turn_dx, cur_p[1] + cand_b_turn_dy)
-                            p_r_b = (p_t_b[0] + alt_dir * base_run_mag, p_t_b[1] + cand_b_dy)
-                            dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
-                            dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
-
-                            if min(dist_a_run, dist_a_turn_end) < _clear_min_dist and min(dist_b_run, dist_b_turn_end) > min(dist_a_run, dist_a_turn_end):
-                                celeb_dir = alt_dir
-                                run_dx = base_run_mag * celeb_dir
-                                run_dy = cand_b_dy
-                                dy_turn = cand_b_turn_dy
-                                dx_turn_mag = cand_b_turn_dx
-                            else:
-                                run_dy = cand_a_dy
-                                dy_turn = cand_a_turn_dy
-                                dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < _clear_min_dist else 35.0
-
-                    # Sauberer Canvas-Clamp für den Jubellauf (innerhalb [220 .. 2340] x [650 .. 1240])
-                    est_turn_x = cur_p[0] + celeb_dir * dx_turn_mag
-                    est_turn_y = cur_p[1] + dy_turn
-                    clamped_end_x = max(220.0, min(2340.0, est_turn_x + run_dx))
-                    clamped_end_y = max(650.0, min(1240.0, est_turn_y + run_dy))
-                    run_dx = round(clamped_end_x - est_turn_x, 1)
-                    run_dy = round(clamped_end_y - est_turn_y, 1)
-
-                    run_right = (celeb_dir > 0.0)
-                    fallback_celeb_view = rotate_cam_view("CAM_side_right" if run_right else "CAM_side_left", ctx.view_id_str)
-                    if run_dy > 15.0:
-                        # 8-Wege-Kamera für diagonalen Jubellauf Richtung Kamera (CAM_front_right / CAM_front_left)
-                        run_start_est = (cur_p[0] + celeb_dir * dx_turn_mag, cur_p[1] + dy_turn)
-                        run_end_est = (run_start_est[0] + run_dx, run_start_est[1] + run_dy)
-                        # Verfügbare Kamerawinkel des Akteurs für fast_run prüfen (Graceful Fallback auf 4-Wege)
-                        avail_celeb_views: Optional[List[str]] = None
-                        try:
-                            act_root = Path(ctx.project_root) / "assets" / "actions"
-                            if act_root.is_dir():
-                                found_cams: List[str] = []
-                                for cand_d in act_root.glob(f"*/*/{actor_id}/fast_run"):
-                                    if cand_d.is_dir():
-                                        cams_here = [sub.name for sub in cand_d.iterdir() if sub.is_dir() and sub.name.startswith("CAM_")]
-                                        if cams_here:
-                                            found_cams = cams_here
-                                            break
-                                if found_cams:
-                                    avail_celeb_views = found_cams
-                        except Exception:
-                            avail_celeb_views = None
-
-                        resolved_diag_view = resolve_actor_view_from_vectors(
-                            run_start_est,
-                            run_end_est,
-                            camera_view=ctx.view_id_str,
-                            fallback_view=fallback_celeb_view,
-                            use_eight_way=is_eight_way_active(ctx),
-                            available_views=avail_celeb_views,
-                        )
-                        # Bei deutlicher Diagonal-Komponente nach vorne (+Y > 15px) sicherstellen,
-                        # dass 45°-Perspektive (CAM_front_right/left) greift, sofern Assets vorhanden sind
-                        if resolved_diag_view in ("CAM_side_right", "CAM_side_left") and is_eight_way_active(ctx):
-                            pref_diag = "CAM_front_right" if run_right else "CAM_front_left"
-                            if avail_celeb_views is None or pref_diag in avail_celeb_views:
-                                resolved_diag_view = pref_diag
-                        celeb_run_view = resolved_diag_view
-                    else:
-                        celeb_run_view = fallback_celeb_view
-
-                celeb_run_vec = (float(run_dx), float(run_dy))
-
-                if ctx.is_front:
-                    # Ausgangsansicht des Schützen VOR dem Jubel / nach dem Scissor Kick
-                    if finish_result and finish_result.get("is_scissor"):
-                        shooter_base_view = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
-                    else:
-                        shooter_base_view = state.entity_views.get(actor_id) or rotate_cam_view("CAM_back", ctx.view_id_str)
-
-                    # Übergangsdrehung in die Jubellauf-Richtung ermitteln
-                    turn_action_id = None
-                    turn_view = shooter_base_view
-
-                    sb_lower = str(shooter_base_view).lower()
-                    rot = (lambda v: rotate_cam_view(v, ctx.view_id_str))
-                    if not run_right:
-                        # Ziel ist CAM_side_left (nach links laufen)
-                        if "back" in sb_lower:
-                            turn_action_id = "turn_to_run_l"
-                            turn_view = rot("CAM_back")
-                        elif "side_right" in sb_lower:
-                            turn_action_id = "fast_turn_180"
-                            turn_view = rot("CAM_side_right")
-                        elif "side_left" in sb_lower:
-                            turn_action_id = None
-                            turn_view = celeb_run_view
-                        elif "front" in sb_lower:
-                            turn_action_id = "turn_to_run_r"
-                            turn_view = rot("CAM_front")
-                    else:
-                        # Ziel ist CAM_side_right (nach rechts laufen)
-                        if "back" in sb_lower:
-                            turn_action_id = "turn_to_run_r"
-                            turn_view = rot("CAM_back")
-                        elif "side_left" in sb_lower:
-                            turn_action_id = "fast_turn_180"
-                            turn_view = rot("CAM_side_left")
-                        elif "side_right" in sb_lower:
-                            turn_action_id = None
-                            turn_view = celeb_run_view
-                        elif "front" in sb_lower:
-                            turn_action_id = "turn_to_run_l"
-                            turn_view = rot("CAM_front")
-
-                # 135°-Sprung vermeiden: turn_to_run_l/r aus CAM_back dreht um 90° auf CAM_side_left/right.
-                # Falls celeb_run_view 3+ Oktanten (135°+) von turn_view entfernt wäre, glatt auf CAM_side_* ausrichten.
-                if ctx.is_front and turn_action_id in ("turn_to_run_l", "turn_to_run_r"):
-                    if get_octant_distance(turn_view, celeb_run_view) >= 3:
-                        celeb_run_view = rotate_cam_view(
-                            "CAM_side_right" if run_right else "CAM_side_left",
-                            ctx.view_id_str,
-                        )
-
-                dur_turn = 0.0
-                dx_turn = 0.0
-                eff_dy_turn = 0.0
-                if turn_action_id and pad_dur > 0.4:
-                    raw_turn_dur = get_action_duration(turn_action_id, 0.7 if "180" in turn_action_id else 0.85)
-                    dur_turn = round(min(0.85, raw_turn_dur), 3)
-                    dx_turn = round(celeb_dir * dx_turn_mag, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
-                    eff_dy_turn = round(dy_turn, 1) if ("turn_to_run" in turn_action_id and ctx.is_front) else 0.0
-                    # Drehung auf der Stelle: maximal 12 px Pivot-Schritt, davon 80 % erst im letzten Drittel
-                    turn_step_len = math.hypot(dx_turn, eff_dy_turn)
-                    max_turn_step_px = 12.0
-                    if turn_step_len > max_turn_step_px:
-                        t_sc = max_turn_step_px / turn_step_len
-                        dx_turn = round(dx_turn * t_sc, 1)
-                        eff_dy_turn = round(eff_dy_turn * t_sc, 1)
-                    actions.append({
-                        "action_id": turn_action_id,
-                        "duration_sec": dur_turn,
-                        "view": turn_view,
-                        "loop_allowed": False,
-                        "routes": [
-                            {"t": 0.0, "x": 0.0, "y": 0.0},
-                            {"t": round(dur_turn * 0.67, 3), "x": round(dx_turn * 0.20, 1), "y": round(eff_dy_turn * 0.20, 1)},
-                            {"t": dur_turn, "x": dx_turn, "y": eff_dy_turn}
-                        ]
-                    })
-
-                # Natürliches Jubellauf-Tempo (<= 6.5 m/s) + Hindernis-Abstoßung um stehende Spieler:
-                run_origin_x = float(cur_p[0]) + dx_turn
-                run_origin_y = float(cur_p[1]) + eff_dy_turn
-                eff_run_dx = float(run_dx)
-                eff_run_dy = float(run_dy)
-
-                celeb_obstacles: List[Tuple[float, float]] = []
-                for other_aid, other_pos in state.entity_positions.items():
-                    if other_aid != actor_id and other_pos is not None:
-                        celeb_obstacles.append((float(other_pos[0]), float(other_pos[1])))
-                if gk_final_pos is not None:
-                    celeb_obstacles.append((float(gk_final_pos[0]), float(gk_final_pos[1])))
-                shared_amb = getattr(playbook, "shared_ambient_world_plan", None) or []
-                if shared_amb and hasattr(ctx.pitch, "logical_to_screen"):
-                    for amb_entry in shared_amb:
-                        try:
-                            alx = float(amb_entry.get("end_lx", amb_entry.get("lx", 0.0)))
-                            aly = float(amb_entry.get("end_ly", amb_entry.get("ly", 0.0)))
-                            asx, asy = ctx.pitch.logical_to_screen(alx, aly)
-                            celeb_obstacles.append((float(asx), float(asy)))
-                        except Exception:
-                            pass
-                if celeb_obstacles:
-                    eff_run_dx, eff_run_dy = deflect_celebration_run_around_obstacles(
-                        run_origin=(run_origin_x, run_origin_y),
-                        run_vec=(eff_run_dx, eff_run_dy),
-                        obstacles=celeb_obstacles,
-                        pitch=ctx.pitch,
-                        min_clear_m=1.35,
-                    )
-
-                try:
-                    lx0_c, ly0_c = ctx.pitch.screen_to_logical(run_origin_x, run_origin_y)
-                    lx1_c, ly1_c = ctx.pitch.screen_to_logical(run_origin_x + eff_run_dx, run_origin_y + eff_run_dy)
-                    celeb_dist_m = math.hypot(lx1_c - lx0_c, ly1_c - ly0_c)
-                except Exception:
-                    p_sc_c = max(0.5, get_player_scale(run_origin_y, ctx.bg_ctx))
-                    celeb_dist_m = math.hypot(eff_run_dx, eff_run_dy) / (52.0 * p_sc_c)
-
-                max_celeb_speed_mps = 6.5
-                run_dur = round(max(1.80, min(2.60, celeb_dist_m / 5.2 if celeb_dist_m > 0.5 else 2.0)), 3)
-                if celeb_dist_m > 0.01 and (celeb_dist_m / run_dur) > max_celeb_speed_mps:
-                    speed_scale = (max_celeb_speed_mps * run_dur) / celeb_dist_m
-                    eff_run_dx = round(eff_run_dx * speed_scale, 1)
-                    eff_run_dy = round(eff_run_dy * speed_scale, 1)
-                else:
-                    eff_run_dx = round(eff_run_dx, 1)
-                    eff_run_dy = round(eff_run_dy, 1)
-
-                celeb_run_vec = (eff_run_dx, eff_run_dy)
-                if ctx.is_front and eff_run_dy > 15.0:
-                    celeb_run_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
-                actions.append({
-                    "action_id": "fast_run",
-                    "duration_sec": run_dur,
-                    "view": celeb_run_view,
-                    "loop_allowed": True,
-                    "routes": build_ease_in_routes(eff_run_dx, eff_run_dy, run_dur, power=1.55),
-                })
-
-                min_raise_reserve = 1.65
-                rem_pad = max(min_raise_reserve, round(total_duration - (cur_end + dur_turn + run_dur), 3))
-                if ctx.is_front:
-                    raise_view = "CAM_front_right" if eff_run_dx > 10.0 else ("CAM_front_left" if eff_run_dx < -10.0 else "CAM_front")
-                else:
-                    raise_view = celeb_run_view
-                actions.append({
-                    "action_id": "raise_arms",
-                    "duration_sec": rem_pad,
-                    "view": raise_view,
-                    "loop_allowed": False,
-                    "routes": [
-                        {"t": 0.0, "x": 0.0, "y": 0.0},
-                        {"t": rem_pad, "x": 0.0, "y": 0.0}
-                    ]
-                })
-
-                shooter_post_end = round(cur_end + dur_turn + run_dur + rem_pad, 2)
-                if shooter_post_end > total_duration + 0.01:
-                    total_duration = shooter_post_end
-                    tl["duration_sec"] = total_duration
-                    tl["render"]["duration_sec"] = total_duration
-                    # Bereits angelegte Schiedsrichter-Entities auf die echte Enddauer verlängern
-                    for ref_ent in tl.get("entities", []):
-                        if ref_ent.get("entity_type") == "referee" and ref_ent.get("actions"):
-                            ref_end = sum(float(a.get("duration_sec", 0.0)) for a in ref_ent["actions"])
-                            ref_extra = round(total_duration - ref_end, 3)
-                            if ref_extra > 0.01:
-                                last_ra = ref_ent["actions"][-1]
-                                new_rd = round(float(last_ra.get("duration_sec", 0.0)) + ref_extra, 3)
-                                last_ra["duration_sec"] = new_rd
-                                if last_ra.get("routes"):
-                                    last_ra["routes"][-1]["t"] = new_rd
-            elif actions and actions[-1].get("action_id") == "get_tackled":
-                v_behavior = state.victim_behaviors.get(actor_id, "ground_freeze")
-                if v_behavior == "get_up":
-                    # Fall B: Steht auf & spielt weiter -> Idle anfügen.
-                    # action_hubs.py fügt automatisch bind_ground_to_idle dazwischen ein!
-                    actions.append({
-                        "action_id": "idle",
-                        "duration_sec": pad_dur,
-                        "view": last_view,
-                        "loop_allowed": True,
-                        "routes": [
-                            {"t": 0.0, "x": 0.0, "y": 0.0},
-                            {"t": pad_dur, "x": 0.0, "y": 0.0}
-                        ]
-                    })
-                else:
-                    # Fall A: Spieler scheidet nach dem Tackling aus / bleibt am Boden liegen -> Ground Freeze
-                    actions.append({
-                        "action_id": "get_tackled",
-                        "duration_sec": pad_dur,
-                        "view": last_view,
-                        "freeze": True,
-                        "freeze_frame": 49,
-                        "start_frame": 49,
-                        "routes": [
-                            {"t": 0.0, "x": 0.0, "y": 0.0},
-                            {"t": pad_dur, "x": 0.0, "y": 0.0}
-                        ]
-                    })
-            else:
-                view_to_idle = last_view
-                if finish_result and finish_result.get("is_scissor") and actor_id == shooter:
-                    view_to_idle = finish_result.get("pre_scissor_view") or rotate_cam_view("CAM_back", ctx.view_id_str)
-                actions.append({
-                    "action_id": "idle",
-                    "duration_sec": pad_dur,
-                    "view": view_to_idle,
-                    "loop_allowed": True,
-                    "routes": [
-                        {"t": 0.0, "x": 0.0, "y": 0.0},
-                        {"t": pad_dur, "x": 0.0, "y": 0.0}
-                    ]
-                })
+        total_duration, celeb_run_vec = _pad_actor_tail_actions(
+            actor_id, actions, spawn_pos, cur_end, last_view, total_duration, celeb_run_vec,
+            tl=tl, playbook=playbook, state=state, ctx=ctx, finish_result=finish_result,
+            is_goal=is_goal, shooter=shooter, gk_final_pos=gk_final_pos, actor_team_roles=actor_team_roles,
+        )
 
         eff_club, eff_kit, p_cfg = resolve_primitive_actor_club_and_kit(
             actor_id=actor_id,
@@ -774,24 +851,7 @@ def _assemble_actor_timelines(
             gt = getattr(ctx.pitch, "goal_targets", {})
             far_post_y = min([float(v["y"]) for k, v in gt.items() if "post_goalline" in k] or [825.0])
             player_z_index = round((1500.0 if y_ref < far_post_y else 3200.0) + y_ref * 0.1, 2)
-        # Rollen-Hygiene auf Entity-Ebene: ausschließlich der echte Torschütze trägt role == 'striker',
-        # vorgeschaltete Pass-/Flankengeber erhalten 'passer', Herausforderer 'defender'.
-        if shooter and actor_id == shooter:
-            eff_role = "striker"
-        elif any(
-            getattr(st, "step_type", "") in ("pass", "flank") and resolve_actor_id(st.actor, playbook, "passer") == actor_id
-            for st in steps
-        ):
-            eff_role = "passer"
-        elif any(
-            getattr(st, "step_type", "") == "aerial_duel" and resolve_actor_id(st.actor, playbook, "passer") == actor_id
-            for st in steps
-        ):
-            eff_role = "creator"
-        elif actor_team_roles.get(actor_id) == "defense":
-            eff_role = "defender"
-        else:
-            eff_role = "support"
+        eff_role = _resolve_actor_entity_role(actor_id, shooter, steps, playbook, actor_team_roles)
 
         tl["entities"].append({
             "entity_id": f"player_{actor_id}",
@@ -1564,57 +1624,21 @@ def _build_camera_track_16_9(
         tl["compensate_target_depth"] = False
 
 
-def _build_camera_track_9_16(
+def _resolve_ball_first_buildup_origin(
     tl: Dict[str, Any],
     playbook: OpenPlayPlaybook,
     steps: List[PlayStep],
     state: PlayState,
     ctx: StepContext,
-    finish_result: Optional[Dict[str, Any]],
-    total_duration: float,
-    is_goal: bool,
-    shooter: Optional[str],
-    celeb_run_vec: Tuple[float, float],
-    *, user_zoom: float, is_side_view: bool, aspect_ratio_val: str, canvas_w: float, canvas_h: float, open_play_cam: Dict[str, Any],
-) -> None:
-    """Builds the dynamic 9:16 portrait camera track along play steps and goal review."""
-    _open_play_cam = open_play_cam
+    t_k_val: Optional[float],
+    user_zoom: float,
+    is_side_view: bool,
+    is_portrait_cam: bool,
+    kick_bx_ref: float,
+    kick_by_ref: float,
+) -> Dict[str, Any]:
+    """Determines the earliest ball/pass origin and auto buildup zoom for 9:16 tracking."""
     pitch = ctx.pitch
-    project_root = ctx.project_root
-    bg_ctx = ctx.bg_ctx
-    from pipeline.playbook_helpers import (
-        build_celebration_camera_keyframes,
-        clamp_camera_center_to_canvas,
-    )
-    # Dynamisches Kamera-Tracking entlang der Spielzug-Stationen + Dead-Ball 3-Phasen-Abschlussregie
-    cam_track = []
-    t_k_val = float(finish_result.get("t_kick", 0.0)) if finish_result else None
-
-    is_away_cam = bool(
-        getattr(ctx, "is_away_goal", False)
-        or getattr(pitch, "is_away", False)
-        or (finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
-    )
-    gt = getattr(pitch, "goal_targets", {})
-    lp = gt.get("left_post_goalline", {})
-    rp = gt.get("right_post_goalline", {})
-    if lp and rp and "x" in lp and "x" in rp:
-        goal_x_side = (float(lp["x"]) + float(rp["x"])) / 2.0
-        goal_y_side = (float(lp["y"]) + float(rp["y"])) / 2.0
-    else:
-        goal_x_side = 2145.5 if is_away_cam else 413.5
-        goal_y_side = 863.5
-
-    goal_center_x = (
-        float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
-        if hasattr(pitch, "goal_targets")
-        else 1258.4
-    )
-
-    kick_bx_ref = float(finish_result.get("ball_sx", 1280.0)) if finish_result else 1280.0
-    kick_by_ref = float(finish_result.get("ball_sy", 770.0)) if finish_result else 770.0
-    is_portrait_cam = "9:16" in str(aspect_ratio_val)
-
     # Paket I2.5: Ersten echten Ballbesitzer / Pass- bzw. Flankenursprung aus dem frühesten
     # Ball-Event (mode_timeline) bzw. frühesten Pass/Flank-Step ermitteln — NICHT blind tracks[0]!
     pass_origin_x: Optional[float] = None
@@ -1696,78 +1720,53 @@ def _build_camera_track_9_16(
     else:
         buildup_zoom = round(user_zoom, 2)
 
-    def _compute_side_ball_first_cam(
-        bx_v: float,
-        by_v: float,
-        z_v: float,
-        look_x: float,
-        look_y: float,
-        margin_px: float = 125.0,
-    ) -> Tuple[float, float]:
-        r_half_s = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
-        smart_cx, smart_cy = calculate_smart_camera_framing(
-            ball_x=bx_v,
-            ball_y=by_v,
-            target_x=look_x,
-            target_y=look_y,
-            shooter_spawn_x=bx_v,
-            shooter_spawn_y=by_v,
-            zoom=z_v,
-            bg_ctx=bg_ctx,
-            cam_cfg=_open_play_cam,
-            aspect_ratio=aspect_ratio_val,
-            is_side_view=True,
-        )
-        # Ball/Passgeber MUSS mit Randpuffer im 9:16-Viewport bleiben — niemals Richtung Tor abschneiden!
-        eff_margin = min(margin_px, max(45.0, r_half_s * 0.35))
-        cam_x_v = float(smart_cx)
-        if bx_v > cam_x_v + r_half_s - eff_margin:
-            cam_x_v = bx_v + eff_margin - r_half_s
-        elif bx_v < cam_x_v - r_half_s + eff_margin:
-            cam_x_v = bx_v - eff_margin + r_half_s
-        return clamp_camera_center_to_canvas(
-            cam_x_v, smart_cy, z_v, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
-        )
+    return {
+        "pre_shot_segs": pre_shot_segs,
+        "pass_origin_x": pass_origin_x,
+        "pass_origin_y": pass_origin_y,
+        "first_flight_t": first_flight_t,
+        "max_pre_shot_seg_dist": max_pre_shot_seg_dist,
+        "first_pass_step": first_pass_step,
+        "is_long_buildup": is_long_buildup,
+        "wide_pass_dx": wide_pass_dx,
+        "buildup_zoom": buildup_zoom,
+        "passer_spawn_x": passer_spawn_x,
+        "passer_spawn_y": passer_spawn_y,
+    }
 
-    def _compute_front_ball_first_cam(
-        bx_v: float,
-        z_v: float,
-        by_v: Optional[float] = None,
-        margin_px: float = 125.0,
-    ) -> Tuple[float, float]:
-        half_vis_w = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
-        offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
-        front_mid_x = bx_v * (1.0 - offset_ratio) + goal_center_x * offset_ratio
-        front_cam_x = front_mid_x
-        if bx_v > front_cam_x + half_vis_w - margin_px:
-            front_cam_x = bx_v + margin_px - half_vis_w
-        elif bx_v < front_cam_x - half_vis_w + margin_px:
-            front_cam_x = bx_v - margin_px + half_vis_w
-        ref_passer_x = pass_origin_x if pass_origin_x is not None else passer_spawn_x
-        if ref_passer_x is not None and abs(bx_v - ref_passer_x) <= max(0.0, 2.0 * half_vis_w - 2.0 * margin_px):
-            if ref_passer_x > goal_center_x:
-                front_cam_x = max(ref_passer_x + 100.0 - half_vis_w, front_cam_x)
-            else:
-                front_cam_x = min(ref_passer_x - 100.0 + half_vis_w, front_cam_x)
-        front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
-        base_y = float(_open_play_cam.get("front_view_center_y", 685.0))
-        if by_v is not None:
-            # Vertikales Tracking in front_view weich mit der aktuellen Ball-/Akteurs-ground_y
-            # mitführen (clamped auf den sichtbaren Rasenbereich 685..1120 + Canvas-Grenzen).
-            raw_y = base_y + (float(by_v) - base_y) * 0.72
-            raw_y = max(base_y, min(1120.0, raw_y))
-            front_cam_x, front_cam_y = clamp_camera_center_to_canvas(
-                front_cam_x,
-                raw_y,
-                z_v,
-                aspect_ratio=aspect_ratio_val,
-                canvas_w=canvas_w,
-                canvas_h=canvas_h,
-            )
-        else:
-            front_cam_y = base_y
-        return round(front_cam_x, 1), round(front_cam_y, 1)
 
+def _build_buildup_camera_keyframes(
+    cam_track: List[Dict[str, Any]],
+    buildup_info: Dict[str, Any],
+    *,
+    is_side_view: bool,
+    is_portrait_cam: bool,
+    is_away_cam: bool,
+    aspect_ratio_val: str,
+    goal_x_side: float,
+    goal_y_side: float,
+    goal_center_x: float,
+    kick_bx_ref: float,
+    kick_by_ref: float,
+    user_zoom: float,
+    canvas_w: float,
+    canvas_h: float,
+    t_k_val: Optional[float],
+    compute_side_ball_first_cam: Any,
+    compute_front_ball_first_cam: Any,
+    clamp_camera_center_to_canvas: Any,
+) -> None:
+    """Appends ball-first start and pre-shot buildup keyframes to cam_track."""
+    _compute_side_ball_first_cam = compute_side_ball_first_cam
+    _compute_front_ball_first_cam = compute_front_ball_first_cam
+    pre_shot_segs = buildup_info["pre_shot_segs"]
+    pass_origin_x = buildup_info["pass_origin_x"]
+    pass_origin_y = buildup_info["pass_origin_y"]
+    first_flight_t = buildup_info["first_flight_t"]
+    buildup_zoom = buildup_info["buildup_zoom"]
+    is_long_buildup = buildup_info["is_long_buildup"]
+    passer_spawn_x = buildup_info["passer_spawn_x"]
+    passer_spawn_y = buildup_info["passer_spawn_y"]
     # 1. Ball-First-Start bei t=0.0 (und bis zum ersten Abspiel) fixieren
     if pass_origin_x is not None and pass_origin_y is not None:
         if is_side_view:
@@ -1905,157 +1904,351 @@ def _build_camera_track_9_16(
                 "continuous_follow": True,
             })
 
-    if finish_result:
-        t_k = float(finish_result.get("t_kick", 0.0))
-        t_g = float(finish_result.get("t_goal", t_k + 0.70))
-        kick_bx = float(finish_result.get("shot_ground_x", finish_result.get("ball_sx", 1280.0)))
-        kick_by = float(finish_result.get("shot_ground_y", finish_result.get("ball_sy", 770.0)))
 
-        target_str_lower = str(finish_result.get("target") or getattr(playbook, "target", "goal_left_corner")).lower()
-        target_side = finish_result.get(
-            "target_side",
-            "left" if "left" in target_str_lower else ("right" if "right" in target_str_lower else "middle"),
+
+def _build_finish_camera_keyframes(
+    cam_track: List[Dict[str, Any]],
+    tl: Dict[str, Any],
+    playbook: OpenPlayPlaybook,
+    ctx: StepContext,
+    finish_result: Dict[str, Any],
+    total_duration: float,
+    is_goal: bool,
+    shooter: Optional[str],
+    celeb_run_vec: Tuple[float, float],
+    buildup_info: Dict[str, Any],
+    *,
+    user_zoom: float,
+    is_side_view: bool,
+    is_portrait_cam: bool,
+    is_away_cam: bool,
+    aspect_ratio_val: str,
+    goal_x_side: float,
+    goal_y_side: float,
+    goal_center_x: float,
+    kick_bx_ref: float,
+    kick_by_ref: float,
+    canvas_w: float,
+    canvas_h: float,
+    open_play_cam: Dict[str, Any],
+    clamp_camera_center_to_canvas: Any,
+    build_celebration_camera_keyframes: Any,
+) -> None:
+    """Appends shot-contact, side-view lead-in, and celebration keyframes to cam_track."""
+    _open_play_cam = open_play_cam
+    bg_ctx = ctx.bg_ctx
+    pitch = ctx.pitch
+    is_long_buildup = buildup_info["is_long_buildup"]
+    pass_origin_x = buildup_info["pass_origin_x"]
+    pass_origin_y = buildup_info["pass_origin_y"]
+    t_k = float(finish_result.get("t_kick", 0.0))
+    t_g = float(finish_result.get("t_goal", t_k + 0.70))
+    kick_bx = float(finish_result.get("shot_ground_x", finish_result.get("ball_sx", 1280.0)))
+    kick_by = float(finish_result.get("shot_ground_y", finish_result.get("ball_sy", 770.0)))
+
+    target_str_lower = str(finish_result.get("target") or getattr(playbook, "target", "goal_left_corner")).lower()
+    target_side = finish_result.get(
+        "target_side",
+        "left" if "left" in target_str_lower else ("right" if "right" in target_str_lower else "middle"),
+    )
+    is_high = finish_result.get(
+        "is_high",
+        ("corner" in target_str_lower or "high" in target_str_lower or "crossbar" in target_str_lower),
+    )
+    t_early_side_arrive = None
+    side_impact_hold = 0.35
+    if is_side_view:
+        from pipeline.core.tactical_ambient import compute_side_view_9_16_goal_framing
+        side_framing = compute_side_view_9_16_goal_framing(
+            goal_x_side=goal_x_side,
+            goal_y_side=goal_y_side,
+            kick_bx=kick_bx,
+            t_kick=t_k,
+            t_goal=t_g,
+            user_zoom=user_zoom,
+            is_away_cam=is_away_cam,
+            is_high=is_high,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
         )
-        is_high = finish_result.get(
-            "is_high",
-            ("corner" in target_str_lower or "high" in target_str_lower or "crossbar" in target_str_lower),
+        impact_cam_x = side_framing["impact_cam_x"]
+        impact_cam_y = side_framing["impact_cam_y"]
+        impact_zoom_side = side_framing["impact_zoom"]
+        t_early_side_arrive = side_framing["t_early_arrive"]
+        side_impact_hold = side_framing["impact_hold_sec"]
+        smart_kx, smart_ky = calculate_smart_camera_framing(
+            ball_x=kick_bx,
+            ball_y=kick_by,
+            target_x=goal_x_side,
+            target_y=goal_y_side,
+            shooter_spawn_x=kick_bx,
+            shooter_spawn_y=kick_by,
+            zoom=user_zoom,
+            bg_ctx=bg_ctx,
+            cam_cfg=_open_play_cam,
+            aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
+            is_side_view=True
         )
-        t_early_side_arrive = None
-        side_impact_hold = 0.35
-        if is_side_view:
-            from pipeline.core.tactical_ambient import compute_side_view_9_16_goal_framing
-            side_framing = compute_side_view_9_16_goal_framing(
-                goal_x_side=goal_x_side,
-                goal_y_side=goal_y_side,
-                kick_bx=kick_bx,
-                t_kick=t_k,
-                t_goal=t_g,
-                user_zoom=user_zoom,
-                is_away_cam=is_away_cam,
-                is_high=is_high,
+        # Bei t_kick Schütze + Tor im 9:16-Frame halten (Schütze darf nicht links/rechts abgeschnitten werden)
+        r_half_shot_sv = (
+            ((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, user_zoom)
+        ) / 2.0
+        shot_margin_sv = min(110.0, max(55.0, r_half_shot_sv * 0.25))
+        if kick_bx < smart_kx - r_half_shot_sv + shot_margin_sv:
+            smart_kx = round(kick_bx - shot_margin_sv + r_half_shot_sv, 1)
+        elif kick_bx > smart_kx + r_half_shot_sv - shot_margin_sv:
+            smart_kx = round(kick_bx + shot_margin_sv - r_half_shot_sv, 1)
+    else:
+        impact_zoom_side = None
+        goal_center_x = (
+            float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
+            if hasattr(pitch, "goal_targets")
+            else 1258.4
+        )
+        goal_center_y = float(_open_play_cam.get("front_view_center_y", 745.0))
+        corner_pan_x = float(_open_play_cam.get("corner_pan_x_px", 100.0))
+        target_pan_y = float(_open_play_cam.get("target_pan_y_px", -45.0))
+        if "left" in target_str_lower or target_side == "left":
+            pan_x = -corner_pan_x
+        elif "right" in target_str_lower or target_side == "right":
+            pan_x = corner_pan_x
+        else:
+            pan_x = 0.0
+        pan_y = target_pan_y if is_high else (target_pan_y * 0.5)
+        impact_cam_x = round(goal_center_x + pan_x, 2)
+        impact_cam_y = round(goal_center_y + pan_y, 2)
+        # Paket I2: Akteurs- & Tor-bewusstes 9:16-Framing statt hartem [1240..1360]-Clamp
+        is_portrait_front = "9:16" in str(aspect_ratio_val)
+        r_half_front = (
+            ((canvas_h * (9.0 / 16.0)) if is_portrait_front else canvas_w) / max(0.5, user_zoom)
+        ) / 2.0
+        mid_x = (kick_bx + impact_cam_x) / 2.0
+        actor_margin_px = 135.0
+        if kick_bx > impact_cam_x:
+            smart_kx = max(mid_x, kick_bx + actor_margin_px - r_half_front)
+        elif kick_bx < impact_cam_x:
+            smart_kx = min(mid_x, kick_bx - actor_margin_px + r_half_front)
+        else:
+            smart_kx = mid_x
+        smart_kx = round(max(r_half_front, min(canvas_w - r_half_front, smart_kx)), 1)
+        smart_ky = round(goal_center_y, 1)
+
+    # 1. Schuss-Kontaktpunkt am Fuß des Schützen
+    kx_clamped, ky_clamped = clamp_camera_center_to_canvas(
+        smart_kx, smart_ky, user_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+    )
+    is_wide_front_shot = (not is_side_view) and (abs(kick_bx - goal_center_x) > 180.0)
+    cam_track.append({
+        "t": round(t_k, 3),
+        "x": kx_clamped,
+        "y": ky_clamped,
+        "zoom": round(user_zoom, 2),
+        "ease": "ease_in_out",
+        **({"pin_camera": True} if (is_side_view or is_wide_front_shot) else {}),
+    })
+
+    impact_zoom = (
+        impact_zoom_side
+        if (is_side_view and impact_zoom_side is not None)
+        else round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
+    )
+
+    # 1b. Side-View Distanzschuss: Früher Lead-In-Schwenk zum Tor VOR dem Einschlag!
+    if is_side_view and t_early_side_arrive is not None and t_early_side_arrive < t_g - 0.05:
+        ea_cx, ea_cy = clamp_camera_center_to_canvas(
+            impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+        )
+        cam_track.append({
+            "t": round(t_early_side_arrive, 3),
+            "x": ea_cx,
+            "y": ea_cy,
+            "zoom": round(impact_zoom, 2),
+            "ease": "ease_in_out",
+            "pin_camera": True,
+        })
+
+    # 2. Paket D: Dynamischer 3-Phasen-TV-Torjubel-Kameraschwenk
+    #    (Impact Hold t_goal..t_goal+0.50s in side_view -> Smooth Pan/Zoom -> Aktives Mitziehen)
+    #    Nach t_goal strikt dem echten Torschützen (goal_event["scoring_player"]) folgen!
+    scoring_player_id = str((tl.get("goal_event") or {}).get("scoring_player") or shooter or "").strip()
+    target_entity = f"player_{scoring_player_id}" if (is_goal and scoring_player_id) else "player_gk"
+    celeb_kfs = build_celebration_camera_keyframes(
+        t_goal=t_g,
+        total_duration=total_duration,
+        impact_cam_x=impact_cam_x,
+        impact_cam_y=impact_cam_y,
+        impact_zoom=impact_zoom,
+        target_entity=target_entity,
+        timeline=tl,
+        aspect_ratio=aspect_ratio_val,
+        is_side_view=is_side_view,
+        user_zoom=user_zoom,
+        celeb_run_dx=celeb_run_vec[0],
+        celeb_run_dy=celeb_run_vec[1],
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        impact_hold_sec=side_impact_hold,
+        pin_impact=is_side_view,
+    )
+    cam_track.extend(celeb_kfs)
+
+
+
+def _build_camera_track_9_16(
+    tl: Dict[str, Any],
+    playbook: OpenPlayPlaybook,
+    steps: List[PlayStep],
+    state: PlayState,
+    ctx: StepContext,
+    finish_result: Optional[Dict[str, Any]],
+    total_duration: float,
+    is_goal: bool,
+    shooter: Optional[str],
+    celeb_run_vec: Tuple[float, float],
+    *, user_zoom: float, is_side_view: bool, aspect_ratio_val: str, canvas_w: float, canvas_h: float, open_play_cam: Dict[str, Any],
+) -> None:
+    """Builds the dynamic 9:16 portrait camera track along play steps and goal review."""
+    _open_play_cam = open_play_cam
+    pitch = ctx.pitch
+    project_root = ctx.project_root
+    bg_ctx = ctx.bg_ctx
+    from pipeline.playbook_helpers import (
+        build_celebration_camera_keyframes,
+        clamp_camera_center_to_canvas,
+    )
+    # Dynamisches Kamera-Tracking entlang der Spielzug-Stationen + Dead-Ball 3-Phasen-Abschlussregie
+    cam_track = []
+    t_k_val = float(finish_result.get("t_kick", 0.0)) if finish_result else None
+
+    is_away_cam = bool(
+        getattr(ctx, "is_away_goal", False)
+        or getattr(pitch, "is_away", False)
+        or (finish_result and finish_result.get("ball_tx", 0.0) > 1280.0)
+    )
+    gt = getattr(pitch, "goal_targets", {})
+    lp = gt.get("left_post_goalline", {})
+    rp = gt.get("right_post_goalline", {})
+    if lp and rp and "x" in lp and "x" in rp:
+        goal_x_side = (float(lp["x"]) + float(rp["x"])) / 2.0
+        goal_y_side = (float(lp["y"]) + float(rp["y"])) / 2.0
+    else:
+        goal_x_side = 2145.5 if is_away_cam else 413.5
+        goal_y_side = 863.5
+
+    goal_center_x = (
+        float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
+        if hasattr(pitch, "goal_targets")
+        else 1258.4
+    )
+
+    kick_bx_ref = float(finish_result.get("ball_sx", 1280.0)) if finish_result else 1280.0
+    kick_by_ref = float(finish_result.get("ball_sy", 770.0)) if finish_result else 770.0
+    is_portrait_cam = "9:16" in str(aspect_ratio_val)
+
+
+    buildup_info = _resolve_ball_first_buildup_origin(
+        tl, playbook, steps, state, ctx, t_k_val, user_zoom, is_side_view, is_portrait_cam, kick_bx_ref, kick_by_ref
+    )
+    pass_origin_x = buildup_info["pass_origin_x"]
+    pass_origin_y = buildup_info["pass_origin_y"]
+    buildup_zoom = buildup_info["buildup_zoom"]
+    passer_spawn_x = buildup_info["passer_spawn_x"]
+
+    def _compute_side_ball_first_cam(
+        bx_v: float,
+        by_v: float,
+        z_v: float,
+        look_x: float,
+        look_y: float,
+        margin_px: float = 125.0,
+    ) -> Tuple[float, float]:
+        r_half_s = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
+        smart_cx, smart_cy = calculate_smart_camera_framing(
+            ball_x=bx_v,
+            ball_y=by_v,
+            target_x=look_x,
+            target_y=look_y,
+            shooter_spawn_x=bx_v,
+            shooter_spawn_y=by_v,
+            zoom=z_v,
+            bg_ctx=bg_ctx,
+            cam_cfg=_open_play_cam,
+            aspect_ratio=aspect_ratio_val,
+            is_side_view=True,
+        )
+        # Ball/Passgeber MUSS mit Randpuffer im 9:16-Viewport bleiben — niemals Richtung Tor abschneiden!
+        eff_margin = min(margin_px, max(45.0, r_half_s * 0.35))
+        cam_x_v = float(smart_cx)
+        if bx_v > cam_x_v + r_half_s - eff_margin:
+            cam_x_v = bx_v + eff_margin - r_half_s
+        elif bx_v < cam_x_v - r_half_s + eff_margin:
+            cam_x_v = bx_v - eff_margin + r_half_s
+        return clamp_camera_center_to_canvas(
+            cam_x_v, smart_cy, z_v, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+        )
+
+    def _compute_front_ball_first_cam(
+        bx_v: float,
+        z_v: float,
+        by_v: Optional[float] = None,
+        margin_px: float = 125.0,
+    ) -> Tuple[float, float]:
+        half_vis_w = (((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, z_v)) / 2.0
+        offset_ratio = float(_open_play_cam.get("front_ball_goal_offset_ratio", 0.50))
+        front_mid_x = bx_v * (1.0 - offset_ratio) + goal_center_x * offset_ratio
+        front_cam_x = front_mid_x
+        if bx_v > front_cam_x + half_vis_w - margin_px:
+            front_cam_x = bx_v + margin_px - half_vis_w
+        elif bx_v < front_cam_x - half_vis_w + margin_px:
+            front_cam_x = bx_v - margin_px + half_vis_w
+        ref_passer_x = pass_origin_x if pass_origin_x is not None else passer_spawn_x
+        if ref_passer_x is not None and abs(bx_v - ref_passer_x) <= max(0.0, 2.0 * half_vis_w - 2.0 * margin_px):
+            if ref_passer_x > goal_center_x:
+                front_cam_x = max(ref_passer_x + 100.0 - half_vis_w, front_cam_x)
+            else:
+                front_cam_x = min(ref_passer_x - 100.0 + half_vis_w, front_cam_x)
+        front_cam_x = max(half_vis_w, min(canvas_w - half_vis_w, front_cam_x))
+        base_y = float(_open_play_cam.get("front_view_center_y", 685.0))
+        if by_v is not None:
+            # Vertikales Tracking in front_view weich mit der aktuellen Ball-/Akteurs-ground_y
+            # mitführen (clamped auf den sichtbaren Rasenbereich 685..1120 + Canvas-Grenzen).
+            raw_y = base_y + (float(by_v) - base_y) * 0.72
+            raw_y = max(base_y, min(1120.0, raw_y))
+            front_cam_x, front_cam_y = clamp_camera_center_to_canvas(
+                front_cam_x,
+                raw_y,
+                z_v,
+                aspect_ratio=aspect_ratio_val,
                 canvas_w=canvas_w,
                 canvas_h=canvas_h,
             )
-            impact_cam_x = side_framing["impact_cam_x"]
-            impact_cam_y = side_framing["impact_cam_y"]
-            impact_zoom_side = side_framing["impact_zoom"]
-            t_early_side_arrive = side_framing["t_early_arrive"]
-            side_impact_hold = side_framing["impact_hold_sec"]
-            smart_kx, smart_ky = calculate_smart_camera_framing(
-                ball_x=kick_bx,
-                ball_y=kick_by,
-                target_x=goal_x_side,
-                target_y=goal_y_side,
-                shooter_spawn_x=kick_bx,
-                shooter_spawn_y=kick_by,
-                zoom=user_zoom,
-                bg_ctx=bg_ctx,
-                cam_cfg=_open_play_cam,
-                aspect_ratio=getattr(playbook, "aspect_ratio", "9:16"),
-                is_side_view=True
-            )
-            # Bei t_kick Schütze + Tor im 9:16-Frame halten (Schütze darf nicht links/rechts abgeschnitten werden)
-            r_half_shot_sv = (
-                ((canvas_h * (9.0 / 16.0)) if is_portrait_cam else canvas_w) / max(0.5, user_zoom)
-            ) / 2.0
-            shot_margin_sv = min(110.0, max(55.0, r_half_shot_sv * 0.25))
-            if kick_bx < smart_kx - r_half_shot_sv + shot_margin_sv:
-                smart_kx = round(kick_bx - shot_margin_sv + r_half_shot_sv, 1)
-            elif kick_bx > smart_kx + r_half_shot_sv - shot_margin_sv:
-                smart_kx = round(kick_bx + shot_margin_sv - r_half_shot_sv, 1)
         else:
-            impact_zoom_side = None
-            goal_center_x = (
-                float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))
-                if hasattr(pitch, "goal_targets")
-                else 1258.4
-            )
-            goal_center_y = float(_open_play_cam.get("front_view_center_y", 745.0))
-            corner_pan_x = float(_open_play_cam.get("corner_pan_x_px", 100.0))
-            target_pan_y = float(_open_play_cam.get("target_pan_y_px", -45.0))
-            if "left" in target_str_lower or target_side == "left":
-                pan_x = -corner_pan_x
-            elif "right" in target_str_lower or target_side == "right":
-                pan_x = corner_pan_x
-            else:
-                pan_x = 0.0
-            pan_y = target_pan_y if is_high else (target_pan_y * 0.5)
-            impact_cam_x = round(goal_center_x + pan_x, 2)
-            impact_cam_y = round(goal_center_y + pan_y, 2)
-            # Paket I2: Akteurs- & Tor-bewusstes 9:16-Framing statt hartem [1240..1360]-Clamp
-            is_portrait_front = "9:16" in str(aspect_ratio_val)
-            r_half_front = (
-                ((canvas_h * (9.0 / 16.0)) if is_portrait_front else canvas_w) / max(0.5, user_zoom)
-            ) / 2.0
-            mid_x = (kick_bx + impact_cam_x) / 2.0
-            actor_margin_px = 135.0
-            if kick_bx > impact_cam_x:
-                smart_kx = max(mid_x, kick_bx + actor_margin_px - r_half_front)
-            elif kick_bx < impact_cam_x:
-                smart_kx = min(mid_x, kick_bx - actor_margin_px + r_half_front)
-            else:
-                smart_kx = mid_x
-            smart_kx = round(max(r_half_front, min(canvas_w - r_half_front, smart_kx)), 1)
-            smart_ky = round(goal_center_y, 1)
+            front_cam_y = base_y
+        return round(front_cam_x, 1), round(front_cam_y, 1)
 
-        # 1. Schuss-Kontaktpunkt am Fuß des Schützen
-        kx_clamped, ky_clamped = clamp_camera_center_to_canvas(
-            smart_kx, smart_ky, user_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
+
+    _build_buildup_camera_keyframes(
+        cam_track, buildup_info,
+        is_side_view=is_side_view, is_portrait_cam=is_portrait_cam, is_away_cam=is_away_cam,
+        aspect_ratio_val=aspect_ratio_val,
+        goal_x_side=goal_x_side, goal_y_side=goal_y_side, goal_center_x=goal_center_x,
+        kick_bx_ref=kick_bx_ref, kick_by_ref=kick_by_ref, user_zoom=user_zoom,
+        canvas_w=canvas_w, canvas_h=canvas_h, t_k_val=t_k_val,
+        compute_side_ball_first_cam=_compute_side_ball_first_cam,
+        compute_front_ball_first_cam=_compute_front_ball_first_cam,
+        clamp_camera_center_to_canvas=clamp_camera_center_to_canvas,
+    )
+
+    if finish_result:
+        _build_finish_camera_keyframes(
+            cam_track, tl, playbook, ctx, finish_result, total_duration, is_goal, shooter, celeb_run_vec, buildup_info,
+            user_zoom=user_zoom, is_side_view=is_side_view, is_portrait_cam=is_portrait_cam, is_away_cam=is_away_cam,
+            aspect_ratio_val=aspect_ratio_val, goal_x_side=goal_x_side, goal_y_side=goal_y_side,
+            goal_center_x=goal_center_x, kick_bx_ref=kick_bx_ref, kick_by_ref=kick_by_ref,
+            canvas_w=canvas_w, canvas_h=canvas_h, open_play_cam=_open_play_cam,
+            clamp_camera_center_to_canvas=clamp_camera_center_to_canvas,
+            build_celebration_camera_keyframes=build_celebration_camera_keyframes,
         )
-        is_wide_front_shot = (not is_side_view) and (abs(kick_bx - goal_center_x) > 180.0)
-        cam_track.append({
-            "t": round(t_k, 3),
-            "x": kx_clamped,
-            "y": ky_clamped,
-            "zoom": round(user_zoom, 2),
-            "ease": "ease_in_out",
-            **({"pin_camera": True} if (is_side_view or is_wide_front_shot) else {}),
-        })
-
-        impact_zoom = (
-            impact_zoom_side
-            if (is_side_view and impact_zoom_side is not None)
-            else round(user_zoom + float(_open_play_cam.get("impact_zoom_boost", 0.05)), 2)
-        )
-
-        # 1b. Side-View Distanzschuss: Früher Lead-In-Schwenk zum Tor VOR dem Einschlag!
-        if is_side_view and t_early_side_arrive is not None and t_early_side_arrive < t_g - 0.05:
-            ea_cx, ea_cy = clamp_camera_center_to_canvas(
-                impact_cam_x, impact_cam_y, impact_zoom, aspect_ratio=aspect_ratio_val, canvas_w=canvas_w, canvas_h=canvas_h
-            )
-            cam_track.append({
-                "t": round(t_early_side_arrive, 3),
-                "x": ea_cx,
-                "y": ea_cy,
-                "zoom": round(impact_zoom, 2),
-                "ease": "ease_in_out",
-                "pin_camera": True,
-            })
-
-        # 2. Paket D: Dynamischer 3-Phasen-TV-Torjubel-Kameraschwenk
-        #    (Impact Hold t_goal..t_goal+0.50s in side_view -> Smooth Pan/Zoom -> Aktives Mitziehen)
-        #    Nach t_goal strikt dem echten Torschützen (goal_event["scoring_player"]) folgen!
-        scoring_player_id = str((tl.get("goal_event") or {}).get("scoring_player") or shooter or "").strip()
-        target_entity = f"player_{scoring_player_id}" if (is_goal and scoring_player_id) else "player_gk"
-        celeb_kfs = build_celebration_camera_keyframes(
-            t_goal=t_g,
-            total_duration=total_duration,
-            impact_cam_x=impact_cam_x,
-            impact_cam_y=impact_cam_y,
-            impact_zoom=impact_zoom,
-            target_entity=target_entity,
-            timeline=tl,
-            aspect_ratio=aspect_ratio_val,
-            is_side_view=is_side_view,
-            user_zoom=user_zoom,
-            celeb_run_dx=celeb_run_vec[0],
-            celeb_run_dy=celeb_run_vec[1],
-            canvas_w=canvas_w,
-            canvas_h=canvas_h,
-            impact_hold_sec=side_impact_hold,
-            pin_impact=is_side_view,
-        )
-        cam_track.extend(celeb_kfs)
 
     if cam_track:
         # Duplikate bei gleichem t entfernen
