@@ -31,6 +31,29 @@ def test_validate_action_timing_guard_exact_and_fail_fast():
         _validate_action_timing_guard(good_act, "volley_l", 1, 32, 30.0, scene=bad_scene)
 
 
+def test_validate_action_timing_guard_allow_subrange():
+    good_scene = SimpleNamespace(render=SimpleNamespace(fps=30, fps_base=1.0))
+    long_act = SimpleNamespace(frame_range=(1.0, 187.0))
+    mid_act = SimpleNamespace(frame_range=(1.0, 49.0))
+    short_act = SimpleNamespace(frame_range=(1.0, 29.0))
+    late_act = SimpleNamespace(frame_range=(10.0, 49.0))
+
+    _validate_action_timing_guard(long_act, "receive_l", 1, 30, 30.0, scene=good_scene, allow_subrange=True)
+    _validate_action_timing_guard(mid_act, "pass_l", 8, 39, 30.0, scene=good_scene, allow_subrange=True)
+
+    with pytest.raises(RuntimeError, match="frame_range Mismatch"):
+        _validate_action_timing_guard(long_act, "receive_l", 1, 30, 30.0, scene=good_scene)
+
+    with pytest.raises(RuntimeError, match="Subrange ausserhalb"):
+        _validate_action_timing_guard(short_act, "receive_l", 1, 30, 30.0, scene=good_scene, allow_subrange=True)
+
+    with pytest.raises(RuntimeError, match="Subrange ausserhalb"):
+        _validate_action_timing_guard(late_act, "pass_l", 8, 39, 30.0, scene=good_scene, allow_subrange=True)
+
+    with pytest.raises(RuntimeError, match="Subrange ausserhalb"):
+        _validate_action_timing_guard(long_act, "bad_inv", 30, 1, 30.0, scene=good_scene, allow_subrange=True)
+
+
 def test_volley_hides_ball_even_when_supports_ball_true(monkeypatch):
     class FakeConstraint:
         def __init__(self):

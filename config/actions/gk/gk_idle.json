@@ -6,7 +6,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 40
+    "frame_end": 40, "allow_subrange": true
   },
   "motion_class": "gk_idle",
   "semantic_role": "gk_stance",

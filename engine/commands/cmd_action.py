@@ -78,14 +78,25 @@ def _validate_action_timing_guard(
     frame_end: int,
     fps: float,
     scene: Any = None,
+    allow_subrange: bool = False,
 ) -> None:
-    """Fail-fast guard: verifies exact action frame_range and scene FPS match action timing JSON."""
+    """Fail-fast guard: verifies exact action frame_range (or containment if allow_subrange) and scene FPS."""
     if action_obj is None:
         raise RuntimeError(f"[GUARD] Action fehlt in Blender: '{action_name}'")
     fr = getattr(action_obj, "frame_range", None)
     if fr is not None and len(fr) >= 2:
         act_start, act_end = float(fr[0]), float(fr[1])
-        if abs(act_start - float(frame_start)) > 0.01 or abs(act_end - float(frame_end)) > 0.01:
+        if allow_subrange:
+            if (
+                float(frame_start) > float(frame_end)
+                or float(frame_start) < act_start - 0.01
+                or float(frame_end) > act_end + 0.01
+            ):
+                raise RuntimeError(
+                    f"[GUARD] Action frame_range Subrange ausserhalb fuer '{action_name}': "
+                    f"json=[{frame_start}, {frame_end}] nicht in blend=[{act_start:g}, {act_end:g}]"
+                )
+        elif abs(act_start - float(frame_start)) > 0.01 or abs(act_end - float(frame_end)) > 0.01:
             raise RuntimeError(
                 f"[GUARD] Action frame_range Mismatch fuer '{action_name}': "
                 f"blend=[{act_start:g}, {act_end:g}] != json=[{frame_start}, {frame_end}]"
@@ -805,8 +816,20 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
                 scene.render.fps = int(round(float(fps)))
                 scene.frame_start = frame_start
                 scene.frame_end = frame_end
+                _timing_cfg = action_cfg.get("timing") if isinstance(action_cfg, dict) else None
+                _allow_subrange = (
+                    bool(_timing_cfg.get("allow_subrange", False))
+                    if isinstance(_timing_cfg, dict)
+                    else False
+                )
                 _validate_action_timing_guard(
-                    applied_act, action_name, frame_start, frame_end, fps, scene=scene
+                    applied_act,
+                    action_name,
+                    frame_start,
+                    frame_end,
+                    fps,
+                    scene=scene,
+                    allow_subrange=_allow_subrange,
                 )
 
             render_kwargs: Dict[str, Any] = {

@@ -5,7 +5,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 30,
+    "frame_end": 30, "allow_subrange": true,
     "contact_frame": 15
   },
   "anchors_by_view": {

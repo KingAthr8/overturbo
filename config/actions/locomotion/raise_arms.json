@@ -5,7 +5,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 90
+    "frame_end": 90, "allow_subrange": true
   },
   "motion_class": "celebration",
   "semantic_role": "celebration",
