@@ -147,7 +147,10 @@ def test_lineup_badges_and_player_scaling(base_lineup_pb):
 
     tl = generate_timeline_from_playbook(pb)
     assert tl["render"]["player_scale"] == 2.50
-    badge_layers = tl["render"].get("badge_layers", [])
+    all_badge_layers = tl["render"].get("badge_layers", [])
+    shadow_layers = [b for b in all_badge_layers if str(b.get("name", "")).startswith("contact_shadow_")]
+    badge_layers = [b for b in all_badge_layers if not str(b.get("name", "")).startswith("contact_shadow_")]
+    assert len(shadow_layers) == 11
     assert len(badge_layers) == 11
 
     # Check badge physical image dimensions (h_target = 54)

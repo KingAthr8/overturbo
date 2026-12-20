@@ -386,9 +386,9 @@ def test_goalkeeper_catch_exact_timing_and_seamless_handoff(pitch_front, bg_ctx_
         assert abs(final_pt["t"] - round(t_goal - bf["t_start"], 4)) < 0.005
 
         if tgt == "goal_middle":
-            # Torso height verification (not ground level 686.0px)
-            assert 615.0 <= final_pt["y"] <= 630.0, (
-                f"Target goal_middle ball_ty ({final_pt['y']:.1f}) must be at torso/chest height (~621.6px), not turf (686.0px)"
+            # Torso/hand height verification (gk_base_y + (583.9 - 900.0) * gk_scale ~= 610.9px at scale 0.3008)
+            assert 605.0 <= final_pt["y"] <= 630.0, (
+                f"Target goal_middle ball_ty ({final_pt['y']:.1f}) must be at torso/chest height (~611-622px), not turf (686.0px)"
             )
         elif "down" in tgt:
             # Low ball on turf

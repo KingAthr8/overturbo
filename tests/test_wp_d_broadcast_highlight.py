@@ -110,8 +110,8 @@ def test_side_view_celebration_zoom_16_9():
     assert zoom_kfs[1]["zoom"] == 1.0
     assert zoom_kfs[1]["ease"] == "ease_in_out"
 
-    # 3. t = t_arrival (3.85 + 0.9s = 4.75s) -> snappy arrival at zoom = 1.85
-    assert zoom_kfs[2]["t"] == 4.75
+    # 3. Commit ea7190f: pan_dur=0.75s -> t_arrival = 3.85 + 0.75 = 4.6s
+    assert zoom_kfs[2]["t"] == 4.6
     assert zoom_kfs[2]["zoom"] == 1.85
     assert zoom_kfs[2]["ease"] == "ease_in_out"
 
@@ -124,8 +124,8 @@ def test_side_view_celebration_zoom_16_9():
     # Center framing until t_goal + 0.35s
     assert pos_kfs[0]["x"] == 1280.0 and pos_kfs[0]["y"] == 720.0
     assert pos_kfs[1]["x"] == 1280.0 and pos_kfs[1]["y"] == 720.0
-    # Snappy arrival at t = 4.75s
-    assert pos_kfs[2]["t"] == 4.75
+    # Commit ea7190f: pan_dur=0.75s -> t_arrival = 3.85 + 0.75 = 4.6s
+    assert pos_kfs[2]["t"] == 4.6
     assert pos_kfs[2]["y"] == 865.0
     # Final frame focuses on shooter (x=650.0, y=920.0 - 55.0 = 865.0)
     assert pos_kfs[3]["t"] == 5.5
