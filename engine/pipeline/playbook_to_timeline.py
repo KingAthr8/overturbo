@@ -334,7 +334,7 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         insert_hub_bridges_into_timeline(tl)
         
     virtual_camera = None
-    if (playbook_type not in ("lineup", "penalty", "free_kick", "corner")
+    if (playbook_type not in ("lineup", "penalty", "freekick", "free_kick", "corner")
             and getattr(pb, "aspect_ratio", None) == "9:16"
             and getattr(pb, "camera_mode", "") != "static"):
         from pipeline.broadcast_camera import build_broadcast_camera
