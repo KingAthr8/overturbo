@@ -6,7 +6,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 30
+    "frame_end": 20
   },
   "dribble": {
     "foot": "none",
@@ -52,7 +52,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 511.9,
         "y": 577.3,
@@ -77,7 +77,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 512.1,
         "y": 585.6,
@@ -102,7 +102,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 500.3,
         "y": 581.4,
@@ -127,7 +127,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 523.7,
         "y": 581.3,
@@ -145,7 +145,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 520.2,
         "y": 578.4,
@@ -163,7 +163,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 503.6,
         "y": 578.5,
@@ -181,7 +181,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 520.4,
         "y": 584.3,
@@ -199,7 +199,7 @@
         "canvas_h": 1080
       },
       "end_anchor": {
-        "frame": 30,
+        "frame": 20,
         "anchor": "root",
         "x": 503.8,
         "y": 584.4,
