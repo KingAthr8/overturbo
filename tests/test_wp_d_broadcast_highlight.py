@@ -244,10 +244,10 @@ def test_smart_replay_trimming_window_and_overlay():
     replay_badges = [u for u in ui_elems if u.get("sub_type") == "replay_badge"]
     assert len(replay_badges) == 1, "Expected broadcast 'REPLAY' badge in ui_elements"
     badge = replay_badges[0]
-    assert badge["text"] == "REPLAY"
-    assert badge["type"] == "drawtext"
-    assert badge.get("box") == 1
-    assert "w-tw-60" in str(badge.get("x", ""))
+    assert badge["type"] == "overlay"
+    assert badge.get("style") == "dark_glass"
+    assert "replay_badge" in str(badge.get("src", ""))
+    assert "W-w-" in str(badge.get("x", ""))
 
 
 def test_smart_replay_trimming_with_assist_event():

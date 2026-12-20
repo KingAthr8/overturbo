@@ -367,10 +367,12 @@ def test_goalkeeper_catch_exact_timing_and_seamless_handoff(pitch_front, bg_ctx_
         bf = next(m for m in ball["mode_timeline"] if m["prop_mode_id"] == "ball_flight")
         gk = next(e for e in tl["entities"] if e["entity_id"] == "player_gk")
 
-        # 1. No 1-frame gap: ball_flight ends at t_goal
+        # 1. Commit c89601d: standalone ball_flight ends 1 frame before Blender catch handoff
         t_goal = tl["t_goal"]
-        assert abs(bf["t_end"] - t_goal) < 0.005, (
-            f"Target {tgt}: ball_flight t_end ({bf['t_end']}) must equal t_goal ({t_goal})"
+        fps = float((tl.get("render") or {}).get("fps") or 30.0)
+        expected_t_end = t_goal - (1.0 / max(1.0, fps))
+        assert abs(bf["t_end"] - expected_t_end) < 0.005, (
+            f"Target {tgt}: ball_flight t_end ({bf['t_end']}) must end 1 frame before t_goal ({t_goal}, expected {expected_t_end:.4f})"
         )
 
         # 2. No -2000 off-screen glitch keyframe

@@ -114,11 +114,11 @@ def test_transform_playbook_transforms_steps_start_pos_and_main_preserves_from_v
     assert st["receiver_start_pos"]["x"] != 1260.0
     assert st["target_pos"]["x"] != 1529.0
 
-    # Verify api/main.py transforms pb_seg2 BEFORE overwriting view_id to 'front_view'
+    # Verify api/main.py transforms pb_front BEFORE overwriting view_id to 'front_view'
     main_src = (PROJECT_ROOT / "api" / "main.py").read_text(encoding="utf-8")
-    idx_seg2 = main_src.index("# Segment 2: Front view replay trimmed to core window")
+    idx_seg2 = main_src.index("src_view = resolve_physical_source_view(playbook_data)")
     seg2_block = main_src[idx_seg2 : idx_seg2 + 950]
-    assert seg2_block.index("transform_playbook_between_views(pb_seg2, \"front_view\", goal_side)") < seg2_block.index('pb_seg2["view_id"] = "front_view"')
+    assert seg2_block.index('transform_playbook_between_views(pb_front, "front_view", goal_side)') < seg2_block.index('pb_front["view_id"] = "front_view"')
 
 
 # ---------------------------------------------------------------------------
