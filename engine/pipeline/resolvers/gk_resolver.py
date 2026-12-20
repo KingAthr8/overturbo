@@ -2105,7 +2105,13 @@ def resolve_goalkeeper(
 
     # 🚀 EARLY EXIT: target_side == 'middle_high' 🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀🚀
     # GK springt gk_jump_short_r (+10px X), auf contact-frame wechsel zu falling, landet auf GK_LANDING_Y
-    if target_side == "middle_high" and not has_explicit_dive and not (gk_behavior == "catch" and not is_goal_scored):
+    _is_side_mh_chk = "side" in str(bg_ctx.get("view_id", "")).lower()
+    if (
+        target_side == "middle_high"
+        and not has_explicit_dive
+        and not (gk_behavior == "catch" and not is_goal_scored)
+        and (_is_side_mh_chk or abs(float(ball_tx) - float(gk_base_x)) < 35.0)
+    ):
         from pipeline.playbook_helpers import get_action_duration
         _mid_x_offset = float(_GK_PHYSICS.get("jump", {}).get("middle_high_x_offset", 10.0))
         t_goal = t_kick + flight_dur
@@ -2457,7 +2463,10 @@ def resolve_goalkeeper(
     # Bei zentralem Ziel ("center") die tatsächliche Richtung relativ zur GK-Position ableiten,
     # damit der Keeper bei einem Block/Save nie in die falsche Richtung hechtet (z.B. gk_jump_short_l bei ball_tx < gk_base_x).
     eff_target_side = target_side
-    if str(target_side).lower() == "center" and not gk_dive_for_resolver:
+    if not gk_dive_for_resolver and (
+        str(target_side).lower() == "center"
+        or (not is_side_view and str(target_side).lower() in ("middle", "middle_high"))
+    ):
         eff_target_side = "right" if (ball_tx >= effective_gk_base_x) else "left"
 
     gk_jump_action = resolve_gk_action(
