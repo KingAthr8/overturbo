@@ -421,15 +421,14 @@ def synthesize_commentary_voiceover(
     project_root: Optional[Path | str] = None,
     force_fallback: bool = False,
     sample_rate: int = 44100,
-) -> Tuple[Path, float]:
+) -> Tuple[Optional[Path], float]:
     """
-    Multi-tier TTS synthesizer with automatic content-hash caching.
-    Tier 1: ElevenLabs API (if ELEVENLABS_API_KEY is configured)
-    Tier 2: Local OS TTS (edge-tts / pyttsx3 if installed)
-    Tier 3: DSP-filtered Formant Speech Synthesizer (offline zero-dependency)
+    ElevenLabs TTS synthesizer with automatic content-hash caching.
+    Returns (None, 0.0) when force_fallback=True or live ElevenLabs TTS
+    is unavailable (no silent placeholder or formant fallback).
 
     Returns:
-        (audio_file_path, duration_seconds)
+        (audio_file_path_or_none, duration_seconds)
     """
     root = _resolve_project_root(project_root)
     cache_dir = root / "assets" / "sfx" / "commentary_cache"

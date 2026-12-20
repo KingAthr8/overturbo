@@ -816,35 +816,58 @@ async def test_live_ingest_3act_view_uses_physical_timeline_view():
     assert res["timeline"]["world"]["view_id"] == "front_view"
 
 
-def test_commentary_tts_caching_and_offline_fallback():
+def test_commentary_tts_caching_and_offline_fallback(tmp_path, monkeypatch):
     """
     Verifies that synthesize_commentary_voiceover:
-    - Generates a valid audio file in assets/sfx/commentary_cache/
-    - Caches based on text hash so subsequent identical requests are instant
-    - Functions reliably in offline test mode without network/API keys
+    - Returns (None, 0.0) when force_fallback=True or no ElevenLabs key is set
+    - Serves valid cached wav entries from assets/sfx/commentary_cache/ without re-synthesizing
     """
+    import hashlib
+    import wave
+
     test_sentence = "Kane läuft an und verwandelt eiskalt!"
     voice = "commentator_de_male"
+    monkeypatch.delenv("ELEVENLABS_API_KEY", raising=False)
 
-    # Call 1: Synthesizes and writes to cache
+    # Call 1: Explicit offline/fallback mode skips placeholder synthesis
+    path_fb, dur_fb = synthesize_commentary_voiceover(
+        text=test_sentence,
+        voice_id=voice,
+        project_root=tmp_path,
+        force_fallback=True,
+    )
+    assert path_fb is None
+    assert dur_fb == 0.0
+
+    # Prepare a valid cached WAV entry matching the content-hash path
+    cache_dir = tmp_path / "assets" / "sfx" / "commentary_cache"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    h = hashlib.sha256(f"{voice}_de_{test_sentence.strip()}".encode("utf-8")).hexdigest()[:16]
+    wav_path = cache_dir / f"com_{h}.wav"
+    sample_rate = 44100
+    with wave.open(str(wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(b"\x00\x00" * int(sample_rate * 0.6))
+    mtime1 = wav_path.stat().st_mtime
+
+    # Call 2 & 3: Cache hit returns identical path, duration and untouched mtime
     path1, dur1 = synthesize_commentary_voiceover(
         text=test_sentence,
         voice_id=voice,
-        project_root=PROJECT_ROOT,
-        force_fallback=True,
+        project_root=tmp_path,
+        force_fallback=False,
     )
-    assert path1.is_file(), f"Cached voiceover must exist at {path1}"
-    assert dur1 > 0.5, "Duration must be positive"
-    mtime1 = path1.stat().st_mtime
-
-    # Call 2: Uses existing cache file without re-synthesizing
     path2, dur2 = synthesize_commentary_voiceover(
         text=test_sentence,
         voice_id=voice,
-        project_root=PROJECT_ROOT,
+        project_root=tmp_path,
         force_fallback=False,
     )
+    assert path1.resolve() == wav_path.resolve()
     assert path1 == path2, "Must return identical cache path"
+    assert abs(dur1 - 0.6) < 0.01, "Duration must match"
     assert abs(dur1 - dur2) < 0.001, "Duration must match"
     assert path2.stat().st_mtime == mtime1, "File mtime must not change on cache hit"
 
