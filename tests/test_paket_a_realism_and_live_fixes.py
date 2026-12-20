@@ -221,7 +221,13 @@ def test_real_bundesliga_celebration_clearance_past_gk():
         t_cur += dur
 
     assert t_run_start is not None, "Scorer must execute celebration fast_run"
+    paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
+    pitch_f = Pitch(bg_ctx=resolve_background({"view_id": "front_view", "goal_side": "home"}, paths_cfg))
+
+    start_dist = None
+    end_dist = 0.0
     min_dist = 9999.0
+    min_world_m = 9999.0
     worst_t = 0.0
     steps = 40
     for k in range(steps + 1):
@@ -229,12 +235,29 @@ def test_real_bundesliga_celebration_clearance_past_gk():
         fx, fy = _entity_pos_at(fuehrich, t)
         gx, gy = _entity_pos_at(gk, t)
         d = math.hypot(fx - gx, fy - gy)
+        flx, fly = pitch_f.screen_to_logical(fx, fy)
+        glx, gly = pitch_f.screen_to_logical(gx, gy)
+        d_m = math.hypot(flx - glx, fly - gly)
+        if start_dist is None:
+            start_dist = d
+        end_dist = d
         if d < min_dist:
             min_dist = d
             worst_t = t
+        if d_m < min_world_m:
+            min_world_m = d_m
 
-    assert min_dist >= 95.0, (
-        f"Scorer celebration crosses too close to GK: min_dist={min_dist:.1f}px at t={worst_t:.2f}s (must be >= 95px)"
+    # Mit In-Place-Pivot (<= 12px, Commit 50422b8) darf der Scorer während des Jubellaufs
+    # (1) nicht näher an den Keeper kreuzen, (2) muss klar >= 95px Endabstand aufbauen
+    # und (3) in Welt-Metern jederzeit >= 2.0m Tiefenabstand zum Keeper halten.
+    assert min_dist >= start_dist - 1.0, (
+        f"Scorer celebration moves toward GK: min_dist={min_dist:.1f}px < start={start_dist:.1f}px at t={worst_t:.2f}s"
+    )
+    assert end_dist >= 95.0, (
+        f"Scorer celebration failed to open >= 95px clearance past GK: end_dist={end_dist:.1f}px"
+    )
+    assert min_world_m >= 2.0, (
+        f"Scorer celebration too close to GK in world meters: min_world_m={min_world_m:.2f}m"
     )
 
 

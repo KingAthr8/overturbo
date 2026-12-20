@@ -597,20 +597,38 @@ def _lateral_safe_spot(
     min_px: float,
     occupied: List[Tuple[float, float]],
     prefer_sign: float,
+    min_occ_px: float = 56.0,
+    min_final_px: float = 42.0,
+    world_occupied: Optional[List[Tuple[float, float]]] = None,
+    min_world_m: float = 2.0,
 ) -> Tuple[float, float, float]:
     """Sucht auf GLEICHER Tiefe (lx = Abseitslinie) die naechste seitliche Position ausserhalb aller Korridore."""
-    for k in range(0, 18):
-        signs = (1.0,) if k == 0 else (prefer_sign, -prefer_sign)
-        for sgn in signs:
-            cand_ly = ly + sgn * k * 0.9
-            if abs(cand_ly) > 30.0:
-                continue
-            sx, sy = pitch.logical_to_screen(lx, cand_ly)
-            if _min_corridor_dist(sx, sy, segments) < min_px:
-                continue
-            if any(math.hypot(sx - ox, sy - oy) < 42.0 for ox, oy in occupied):
-                continue
-            return sx, sy, cand_ly
+    def _fits(sx: float, sy: float, cand_ly: float, corr_px: float, occ_px: float, check_world: bool) -> bool:
+        if not (40.0 <= sx <= 2520.0):
+            return False
+        if corr_px > 0.0 and _min_corridor_dist(sx, sy, segments) < corr_px:
+            return False
+        if occ_px > 0.0 and any(math.hypot(sx - ox, sy - oy) < occ_px for ox, oy in occupied):
+            return False
+        if check_world and world_occupied and any(math.hypot(lx - wx, cand_ly - wy) < min_world_m for wx, wy in world_occupied):
+            return False
+        return True
+
+    passes = (
+        (min_px, max(min_occ_px, min_final_px), True),
+        (min(min_px, 55.0), max(min_final_px, 46.0), True),
+        (0.0, min_final_px, False),
+    )
+    for corr_px, occ_px, check_w in passes:
+        for k in range(0, 34):
+            signs = (1.0,) if k == 0 else (prefer_sign, -prefer_sign)
+            for sgn in signs:
+                cand_ly = round(ly + sgn * k * 0.9, 2)
+                if abs(cand_ly) > 30.0:
+                    continue
+                sx, sy = pitch.logical_to_screen(lx, cand_ly)
+                if _fits(sx, sy, cand_ly, corr_px, occ_px, check_w):
+                    return sx, sy, cand_ly
     sx, sy = pitch.logical_to_screen(lx, ly)
     return sx, sy, ly
 
@@ -1151,7 +1169,11 @@ def inject_ambient_actors(
             line_lx = offside_lx + (0.3 * direction if role == "defender" else 0.0)
             prefer = 1.0 if raw_ly >= 0.0 else -1.0
             safe_sx, safe_sy, _ = _lateral_safe_spot(
-                pitch, line_lx, raw_ly, corridor_segments, min_corridor_px, existing_spawn_positions, prefer
+                pitch, line_lx, raw_ly, corridor_segments, min_corridor_px, existing_spawn_positions, prefer,
+                min_occ_px=56.0,
+                min_final_px=52.0 if is_front else 42.0,
+                world_occupied=placed_world_pts,
+                min_world_m=2.0,
             )
         else:
             dist_from_goal = abs(-52.5 - raw_lx)
@@ -1220,17 +1242,18 @@ def inject_ambient_actors(
                 safe_sx = bx + ux * (br + 18.0)
                 safe_sy = by + uy * (br + 18.0)
 
-        # Welt-Meter-Separation (insb. Freekick-Box-Spieler; Mauer bleibt als Hindernis fixiert)
-        try:
-            _nlx, _nly = pitch.screen_to_logical(safe_sx, safe_sy)
-            _nlx, _nly = enforce_world_anti_clumping(
-                _nlx, _nly, placed_world_pts, [],
-                goal_x, direction, min_player_dist_m=2.0, min_corridor_dist_m=2.0,
-            )
-            safe_sx, safe_sy = pitch.logical_to_screen(_nlx, _nly)
-            placed_world_pts.append((round(float(_nlx), 2), round(float(_nly), 2)))
-        except Exception:
-            pass
+        # Welt-Meter-Separation (insb. Freekick-Box-Spieler; Mauer bleibt als Hindernis fixiert).
+        # Linien-Slots (Abseitslinie) behalten strikt ihre Tiefe line_lx -> nicht 2D Richtung Tor schieben!
+        if not is_line_slot:
+            try:
+                _nlx, _nly = pitch.screen_to_logical(safe_sx, safe_sy)
+                _nlx, _nly = enforce_world_anti_clumping(
+                    _nlx, _nly, placed_world_pts, [],
+                    goal_x, direction, min_player_dist_m=2.0, min_corridor_dist_m=2.0,
+                )
+                safe_sx, safe_sy = pitch.logical_to_screen(_nlx, _nly)
+            except Exception:
+                pass
         _min_sep_px = 52.0 if is_front else 42.0
         if any(math.hypot(safe_sx - ex, safe_sy - ey) < _min_sep_px for ex, ey in existing_spawn_positions):
             continue
@@ -1269,27 +1292,29 @@ def inject_ambient_actors(
 
         safe_sx, safe_sy, pos_l = _clamp_out_of_goal_area(safe_sx, safe_sy)
 
-        # Pairwise Anti-Stacking nach Torraum-Clamp (verhindert Stapeln mehrerer Ambients am selben Punkt)
-        for _ in range(5):
-            stacked = False
-            for ex_x, ex_y in existing_spawn_positions:
-                if math.hypot(safe_sx - ex_x, safe_sy - ex_y) < 55.0:
-                    stacked = True
-                    # Verschiebe seitlich & leicht weg vom Tor (+Y in front_view)
-                    lat_dir = 1.0 if (safe_sx >= ex_x and safe_sx < 1800.0) else -1.0
-                    safe_sx += lat_dir * 68.0
-                    if is_front:
-                        safe_sy += 24.0
-                    # Auch Deflection-Schutzzone respektieren
-                    for bx, by, br in block_exclusion_zones:
-                        if math.hypot(safe_sx - bx, safe_sy - by) < br:
-                            safe_sx = bx + (1.0 if safe_sx >= bx else -1.0) * (br + 20.0)
-                            if is_front:
-                                safe_sy = max(safe_sy, by + 30.0)
-                    safe_sx, safe_sy, pos_l = _clamp_out_of_goal_area(safe_sx, safe_sy)
+        # Pairwise Anti-Stacking nach Torraum-Clamp (verhindert Stapeln mehrerer Ambients am selben Punkt).
+        # Linien-Slots (is_line_slot) sind bereits lateral ueber _lateral_safe_spot entflochten.
+        if not is_line_slot:
+            for _ in range(5):
+                stacked = False
+                for ex_x, ex_y in existing_spawn_positions:
+                    if math.hypot(safe_sx - ex_x, safe_sy - ex_y) < 55.0:
+                        stacked = True
+                        # Verschiebe seitlich & leicht weg vom Tor (+Y in front_view)
+                        lat_dir = 1.0 if (safe_sx >= ex_x and safe_sx < 1800.0) else -1.0
+                        safe_sx += lat_dir * 68.0
+                        if is_front:
+                            safe_sy += 24.0
+                        # Auch Deflection-Schutzzone respektieren
+                        for bx, by, br in block_exclusion_zones:
+                            if math.hypot(safe_sx - bx, safe_sy - by) < br:
+                                safe_sx = bx + (1.0 if safe_sx >= bx else -1.0) * (br + 20.0)
+                                if is_front:
+                                    safe_sy = max(safe_sy, by + 30.0)
+                        safe_sx, safe_sy, pos_l = _clamp_out_of_goal_area(safe_sx, safe_sy)
+                        break
+                if not stacked:
                     break
-            if not stacked:
-                break
 
         # Re-check corridor clearance after goal-area / anti-stacking adjustments (preserves >= 90px safety corridor)
         if not is_line_slot and corridor_segments:
@@ -1340,6 +1365,7 @@ def inject_ambient_actors(
             if too_close_sh or too_close_ball or in_fk_corridor or out_of_view:
                 continue
 
+        placed_world_pts.append(pos_l)
         existing_spawn_positions.append((safe_sx, safe_sy))
 
         placed.append({

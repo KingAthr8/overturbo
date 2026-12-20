@@ -472,12 +472,23 @@ def _pad_actor_tail_actions(
                 # Prüft bei Nahdistanz-Toren (cur_y < 860px), ob der Jubellauf
                 # zu nahe am Keeper vorbeiführt -> Diagonal-Ausweichen Richtung Kamera (+Y)
                 # und/oder Umschwenken auf die freie Torseite.
+                # Planungs-Cap entspricht exakt max_turn_step_px = 12.0 beim Ausführen (kein virtueller 79px-Rutschschritt!)
+                _pivot_cap_px = 12.0
+
+                def _cap_turn_preview(dx_v: float, dy_v: float) -> Tuple[float, float]:
+                    t_len = math.hypot(dx_v, dy_v)
+                    if t_len > _pivot_cap_px and t_len > 1e-6:
+                        sc = _pivot_cap_px / t_len
+                        return (round(dx_v * sc, 1), round(dy_v * sc, 1))
+                    return (round(dx_v, 1), round(dy_v, 1))
+
                 _clear_y_thresh = 860.0 if is_goal_review_view else 800.0
                 _clear_min_dist = 140.0 if is_goal_review_view else 105.0
                 if gk_final_pos is not None and cur_p[1] < _clear_y_thresh:
                     gkx, gky = gk_final_pos
                     gk_on_planned_side = ((gkx - cur_p[0]) * celeb_dir > -45.0)
-                    p_turn_def = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + dy_turn)
+                    _tdx_def, _tdy_def = _cap_turn_preview(celeb_dir * 35.0, dy_turn)
+                    p_turn_def = (cur_p[0] + _tdx_def, cur_p[1] + _tdy_def)
                     p_run_def = (p_turn_def[0] + run_dx, p_turn_def[1] + run_dy)
                     min_d_def = min(
                         _seg_point_dist(gkx, gky, cur_p[0], cur_p[1], p_turn_def[0], p_turn_def[1]),
@@ -487,7 +498,8 @@ def _pad_actor_tail_actions(
                         # Option A: Geplante Seite mit diagonaler Ausweich-Komponente nach vorne (+Y)
                         cand_a_dy = 115.0 if cur_p[1] < 765.0 else 95.0
                         cand_a_turn_dy = 25.0
-                        p_t_a = (cur_p[0] + celeb_dir * 35.0, cur_p[1] + cand_a_turn_dy)
+                        _tdx_a, _tdy_a = _cap_turn_preview(celeb_dir * 35.0, cand_a_turn_dy)
+                        p_t_a = (cur_p[0] + _tdx_a, cur_p[1] + _tdy_a)
                         p_r_a = (p_t_a[0] + celeb_dir * base_run_mag, p_t_a[1] + cand_a_dy)
                         dist_a_run = _seg_point_dist(gkx, gky, p_t_a[0], p_t_a[1], p_r_a[0], p_r_a[1])
                         dist_a_turn_end = math.hypot(p_t_a[0] - gkx, p_t_a[1] - gky)
@@ -497,7 +509,8 @@ def _pad_actor_tail_actions(
                         cand_b_dy = 120.0
                         cand_b_turn_dy = 52.0
                         cand_b_turn_dx = 60.0
-                        p_t_b = (cur_p[0] + alt_dir * cand_b_turn_dx, cur_p[1] + cand_b_turn_dy)
+                        _tdx_b, _tdy_b = _cap_turn_preview(alt_dir * cand_b_turn_dx, cand_b_turn_dy)
+                        p_t_b = (cur_p[0] + _tdx_b, cur_p[1] + _tdy_b)
                         p_r_b = (p_t_b[0] + alt_dir * base_run_mag, p_t_b[1] + cand_b_dy)
                         dist_b_run = _seg_point_dist(gkx, gky, p_t_b[0], p_t_b[1], p_r_b[0], p_r_b[1])
                         dist_b_turn_end = math.hypot(p_t_b[0] - gkx, p_t_b[1] - gky)
@@ -514,8 +527,9 @@ def _pad_actor_tail_actions(
                             dx_turn_mag = 45.0 if min(dist_a_run, dist_a_turn_end) < _clear_min_dist else 35.0
 
                 # Sauberer Canvas-Clamp für den Jubellauf (innerhalb [220 .. 2340] x [650 .. 1240])
-                est_turn_x = cur_p[0] + celeb_dir * dx_turn_mag
-                est_turn_y = cur_p[1] + dy_turn
+                _est_tdx, _est_tdy = _cap_turn_preview(celeb_dir * dx_turn_mag, dy_turn)
+                est_turn_x = cur_p[0] + _est_tdx
+                est_turn_y = cur_p[1] + _est_tdy
                 clamped_end_x = max(220.0, min(2340.0, est_turn_x + run_dx))
                 clamped_end_y = max(650.0, min(1240.0, est_turn_y + run_dy))
                 run_dx = round(clamped_end_x - est_turn_x, 1)
@@ -525,7 +539,7 @@ def _pad_actor_tail_actions(
                 fallback_celeb_view = rotate_cam_view("CAM_side_right" if run_right else "CAM_side_left", ctx.view_id_str)
                 if run_dy > 15.0:
                     # 8-Wege-Kamera für diagonalen Jubellauf Richtung Kamera (CAM_front_right / CAM_front_left)
-                    run_start_est = (cur_p[0] + celeb_dir * dx_turn_mag, cur_p[1] + dy_turn)
+                    run_start_est = (est_turn_x, est_turn_y)
                     run_end_est = (run_start_est[0] + run_dx, run_start_est[1] + run_dy)
                     # Verfügbare Kamerawinkel des Akteurs für fast_run prüfen (Graceful Fallback auf 4-Wege)
                     avail_celeb_views: Optional[List[str]] = None

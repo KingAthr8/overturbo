@@ -335,10 +335,12 @@ def test_penalty_ambient_box_exclusion_and_rebound_sprint(pitch_front, pitch_sid
                     f"dist_pen={dist_pen:.2f}m (< 9.15m), lx={lx:.2f}m, ly={ly:.2f}m"
                 )
 
-                # 2. Rebound-Sprint und Auslauf
+                # 2. Rebound-Sprint mit anschließender geloopter Outcome-Pose
+                # (Seit Commit fe37a9e bewusst ohne 0.93s run_to_idle-Einfrieren auf Zwischenframe)
                 action_ids = [a["action_id"] for a in ent.get("actions", [])]
                 assert "fast_run" in action_ids, f"Ambient-Spieler muss Richtung Tor sprinten: {action_ids}"
-                assert "run_to_idle" in action_ids, f"Sprint muss mit run_to_idle auslaufen: {action_ids}"
+                run_idx = action_ids.index("fast_run")
+                assert run_idx < len(action_ids) - 1, f"Nach fast_run muss eine Outcome-Pose folgen: {action_ids}"
 
                 # 3. Outcome-spezifische Reaktion
                 role = "attacker" if "attacker" in ent["entity_id"] else "defender"
