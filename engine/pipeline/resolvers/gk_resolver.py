@@ -2897,7 +2897,7 @@ def resolve_goalkeeper(
                     step_action_name = "gk_sidestep_r"
                 step_y_val = round(step_x_val * _goalline_slope_dy_dx, 2) if is_side_view else 0.0
                 print(f"[GK_CORNER_SAVE_STEP] Corner catch/block -> additional step: step={step_action_name} ({step_x_val:+.1f}px, {step_y_val:+.1f}px), remaining jump={target_travel_x - step_x_val:+.1f}px", flush=True)
-        elif not is_in_gk_corner and has_enough_time and lateral_dist_needed >= _trigger_thresh:
+        elif not is_in_gk_corner and has_enough_time and lateral_dist_needed >= _trigger_thresh and not bool(shot_context.get("is_deflection_reaction", False)):
             use_step_dive = True
             nominal_step = _step_px_nominal if lateral_dist_needed >= (_step_px_nominal + 20.0) else round(lateral_dist_needed * 0.5, 1)
             step_amount = round(min(10.0, nominal_step * _span_x_scale), 2) if is_side_view else nominal_step

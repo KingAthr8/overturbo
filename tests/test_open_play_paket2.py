@@ -1323,7 +1323,7 @@ def test_pro_defense_keypoint_directives_mark_tight_and_tackle():
     acts_1 = [a["action_id"] for a in pro_defs["player_pro_def_1"]["actions"]]
     acts_2 = [a["action_id"] for a in pro_defs["player_pro_def_2"]["actions"]]
     assert "jockey_defend" in acts_1, f"mark_tight defender should perform jockey_defend: {acts_1}"
-    assert "slide_tackle" in acts_2, f"tackle defender should perform slide_tackle: {acts_2}"
+    assert "jockey_defend" in acts_2, f"Weg B: legacy tackle directive falls back to jockey_defend: {acts_2}"
 
     step_times = tl["metadata"]["step_start_times"]
     assert pro_defs["player_pro_def_2"]["defense_directive"]["trigger_t"] == step_times[1]
