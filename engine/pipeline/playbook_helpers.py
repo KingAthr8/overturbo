@@ -1578,7 +1578,7 @@ def trim_timeline_for_deadball_front_shot(
 
             new_act = dict(act)
             new_act["duration_sec"] = new_dur
-            new_act["t_start"] = round(slice_t0 - t_start, 3)
+            new_act["t_start"] = round(act_t0, 3)
             if "events" in new_act:
                 fps = float(act.get("fps", 30.0))
                 f_start = int(act.get("start_frame", 0))
