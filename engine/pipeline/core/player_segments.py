@@ -491,8 +491,6 @@ def build_player_layers(
                     "powershot_r": ("powershot_l",),
                     "spin_to_l": ("spin_to_r",),
                     "spin_to_r": ("spin_to_l",),
-                    "turn_to_l": ("turn_to_r",),
-                    "turn_to_r": ("turn_to_l",),
                     "turn_to_run_l": ("turn_to_run_r",),
                     "turn_to_run_r": ("turn_to_run_l",),
                 }

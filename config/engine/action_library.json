@@ -85,13 +85,10 @@
         "run_to_idle",
         "spin_to_l",
         "spin_to_r",
-        "turn_to_l",
-        "turn_to_r",
         "turn_to_run_l",
         "turn_to_run_r",
         "disappointed",
         "idle",
-        "preview_pose",
         "chip_l",
         "chip_r",
         "free_kick_l",
@@ -188,15 +185,12 @@
       "run_to_idle",
       "spin_to_l",
       "spin_to_r",
-      "turn_to_l",
-      "turn_to_r",
       "turn_to_run_l",
       "turn_to_run_r"
     ],
     "passive": [
       "disappointed",
-      "idle",
-      "preview_pose"
+      "idle"
     ],
     "shoots": [
       "chip_l",
