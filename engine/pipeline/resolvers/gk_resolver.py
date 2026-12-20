@@ -2030,7 +2030,11 @@ def resolve_goalkeeper(
 
     # 🚀 EARLY EXIT: target_side == 'middle' 🚀
     # GK bleibt in idle an x=gk_base_x, y=gk_base_y
-    if target_side in ("middle", "center") and is_goal_scored and not has_explicit_dive:
+    if (
+        target_side in ("middle", "center")
+        and (is_goal_scored or (target_side == "middle" and gk_behavior == "catch"))
+        and not has_explicit_dive
+    ):
         is_catch = (gk_behavior == "catch" and not is_goal_scored)
         gk_id = getattr(getattr(playbook, "cast", None), "gk", "none") if hasattr(playbook, "cast") else (playbook.get("cast", {}).get("gk", "none") if isinstance(playbook, dict) else "none")
         gk_cfg = load_player_config(gk_id)
