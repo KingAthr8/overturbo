@@ -6,7 +6,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 60,
+    "frame_end": 60, "allow_subrange": true,
     "contact_frame": 44,
     "jump_end_frame": 60,
     "anchor_x": 1414.5,

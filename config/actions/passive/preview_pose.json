@@ -3,7 +3,7 @@
   "blender_action": "idle",
   "timing": {
     "frame_start": 1,
-    "frame_end": 1,
+    "frame_end": 1, "allow_subrange": true,
     "fps": 30
   },
   "hubs": {

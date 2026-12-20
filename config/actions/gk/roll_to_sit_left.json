@@ -4,7 +4,7 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 35,
-    "frame_end": 85
+    "frame_end": 85, "allow_subrange": true
   },
   "anchors_by_view": {
     "CAM_front": {
