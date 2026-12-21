@@ -702,7 +702,8 @@ class LiveMatchdayWatcher:
                     t_code = str(t_obj.get("code") or t_obj.get("developer_name") or "").lower()
                     is_own_goal = (ev.get("type_id") == 15) or ("own" in t_code)
                     is_home_ev = (ev.get("participant_id") == home_sm_id)
-                    scoring_side = ("away" if is_home_ev else "home") if is_own_goal else ("home" if is_home_ev else "away")
+                    # Sportmonks v3 sets participant_id on own-goal events (type_id=15) to the benefiting team.
+                    scoring_side = "home" if is_home_ev else "away"
                     scoring_team_name = home_name if scoring_side == "home" else away_name
 
                     minute_fmt = _format_sportmonks_minute(ev.get("minute"), ev.get("extra_minute"))

@@ -1026,7 +1026,8 @@ def sportmonks_fixture_to_goal_records(
 
         ev_team_id = ev.get("participant_id")
         is_home_event = (ev_team_id == home_sm_id)
-        scoring_side = ("away" if is_home_event else "home") if is_own_goal else ("home" if is_home_event else "away")
+        # Sportmonks v3 sets participant_id on own-goal events (type_id=15) to the benefiting team.
+        scoring_side = "home" if is_home_event else "away"
 
         score_h, score_a = _parse_pre_goal_score(ev.get("result"), scoring_side, running_h, running_a)
         if scoring_side == "home":
