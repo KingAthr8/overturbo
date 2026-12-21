@@ -507,7 +507,7 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
     t_start = state.current_time
     skill_pos = resolve_pos_to_screen(step.start_pos or step.target_pos, ctx.pitch, state.ball_pos)
 
-    skill_id = step.skill_type or step.action_override or "spin_to_r"
+    skill_id = step.skill_type or step.action_override or "turn_to_run_r"
     skill_dur = 1.0  # SSOT Spin-Dauer
     skill_view = determine_step_view(step, 0.0, -1.0, ctx, current_view=state.entity_views.get(actor), default_front="CAM_back")
 

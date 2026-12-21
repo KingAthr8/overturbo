@@ -10168,8 +10168,8 @@ function drawMarker(rawX, rawY) {
                                 <label>Skill Move</label>
                                 <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'skill_type', this.value)">
                                     <option value="finesse_spin" ${act.skill_type === 'finesse_spin' ? 'selected' : ''}>🔄 Finesse Spin / Haken</option>
-                                    <option value="spin_to_r" ${act.skill_type === 'spin_to_r' ? 'selected' : ''}>↪️ Spin nach rechts</option>
-                                    <option value="spin_to_l" ${act.skill_type === 'spin_to_l' ? 'selected' : ''}>↩️ Spin nach links</option>
+                                    <option value="fakeshoot_r" ${act.skill_type === 'fakeshoot_r' ? 'selected' : ''}>↪️ Schussfinte rechts</option>
+                                    <option value="fakeshoot_l" ${act.skill_type === 'fakeshoot_l' ? 'selected' : ''}>↩️ Schussfinte links</option>
                                     <option value="fast_turn_180" ${act.skill_type === 'fast_turn_180' ? 'selected' : ''}>↩️ 180° Wende</option>
                                     <option value="chop" ${act.skill_type === 'chop' ? 'selected' : ''}>⚡ Ronaldo Chop</option>
                                 </select>

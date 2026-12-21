@@ -42,12 +42,17 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 38 active 8-view outfield actions (archived: celebrate, celebrate_thankful, jump, tpose, turn_to_l, turn_to_r) + 22 gk (incl. gk_jump_short_catch_l/r & fast_run)
-    assert len(outfield_actions) == 38, f"Expected 38 outfield actions, got {len(outfield_actions)}"
+    # 33 active 8-view outfield actions (+ 7 CAM_front celebrations, + fakeshoot_l/r; archived: bind_ground_to_idle, block_chest_turn_l/r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l/r, tpose, turn_to_l/r) + 22 gk
+    assert len(outfield_actions) == 33, f"Expected 33 outfield actions, got {len(outfield_actions)}"
     assert "volley_l" in outfield_actions and "volley_r" in outfield_actions
+    assert "fakeshoot_l" in outfield_actions and "fakeshoot_r" in outfield_actions
     assert len(gk_actions) == 22, f"Expected 22 goalkeeper actions, got {len(gk_actions)}"
     assert "gk_jump_short_catch_l" in gk_actions and "gk_jump_short_catch_r" in gk_actions
-    for archived_act in ("celebrate", "celebrate_thankful", "jump", "tpose", "turn_to_l", "turn_to_r"):
+    for archived_act in (
+        "celebrate", "celebrate_thankful", "jump", "tpose", "turn_to_l", "turn_to_r",
+        "block_chest_turn_l", "block_chest_turn_r", "spin_to_l", "spin_to_r",
+        "run_to_idle", "bind_ground_to_idle",
+    ):
         assert archived_act not in outfield_actions, f"Archived action {archived_act} must not be in outfield manifest"
 
     # Only shared locomotion action is fast_run
@@ -432,13 +437,14 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         "celebrate_breakdance",
         "celebrate_boxing",
         "celebrate_bow",
+        "silly_jump_celebrate",
     ]
     manifest = load_action_library_manifest()
     registered = get_front_cam_celebrations(manifest=manifest)
     assert registered == expected_celebrations
 
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
-    assert len(outfield_actions) == 38
+    assert len(outfield_actions) == 33
 
     cat_celebs = manifest.get("categories", {}).get("celebration", [])
     for aid in expected_celebrations:
@@ -472,7 +478,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         timeout=30,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "38 Actions" in proc.stdout, proc.stdout
+    assert "33 Actions" in proc.stdout, proc.stdout
     for aid in expected_celebrations:
         assert aid not in proc.stdout, f"1-cam celebration {aid} leaked into standard away dry-run!"
 

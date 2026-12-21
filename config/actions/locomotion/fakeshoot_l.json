@@ -1,0 +1,31 @@
+{
+  "action_id": "fakeshoot_l",
+  "blender_action": "fakeshoot_l",
+  "description": "Schussfinte (Fake Shot) - Left Foot windup, plant & cut left (-77.2 deg exit yaw).",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 70,
+    "peak_fake_frame": 15
+  },
+  "motion_class": "dribble",
+  "semantic_role": "shot_feint",
+  "tags": [
+    "grounded",
+    "feint",
+    "fakeshoot",
+    "dribble",
+    "cut"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": true,
+    "supports_ball": true
+  },
+  "hubs": {
+    "start_hub": "HUB_RUN",
+    "end_hub": "HUB_RUN"
+  }
+}

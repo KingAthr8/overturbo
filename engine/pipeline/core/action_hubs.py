@@ -7,7 +7,6 @@ BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
     ("HUB_IDLE", "HUB_RUN"):      ("bind_idle_to_run",     round(8.0 / 30.0, 3),  8),
     ("HUB_RUN",  "HUB_IDLE"):     ("bind_run_to_idle",     round(8.0 / 30.0, 3),  8),
     ("GROUND_FIELD", "HUB_RUN"):  ("bind_ground_to_run",  round(12.0 / 30.0, 3), 12),
-    ("GROUND_FIELD", "HUB_IDLE"): ("bind_ground_to_idle", round(12.0 / 30.0, 3), 12),
     ("HUB_GK", "HUB_GK_BALL"):    ("bind_gk_idle_to_ball", round(8.0 / 30.0, 3),  8),
     ("HUB_GK_BALL", "HUB_GK"):    ("bind_gk_ball_to_idle", round(8.0 / 30.0, 3),  8),
 }
@@ -15,13 +14,11 @@ BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
 # Actions that already perform an explicit hub transition and must not be wrapped by another HUB_IDLE<->HUB_RUN bridge
 NATIVE_TRANSITION_ACTIONS = {
     "jog",
-    "run_to_idle",
     "turn_to_run_l",
     "turn_to_run_r",
     "bind_idle_to_run",
     "bind_run_to_idle",
     "bind_ground_to_run",
-    "bind_ground_to_idle",
     "bind_gk_ball_to_idle",
     "bind_gk_idle_to_ball",
 }
@@ -42,6 +39,7 @@ CLOSEUP_ONLY_CELEBRATION_ACTIONS = (
     "celebrate_breakdance",
     "celebrate_boxing",
     "celebrate_bow",
+    "silly_jump_celebrate",
 )
 
 _HUB_CACHE: Dict[str, Tuple[Optional[str], Optional[str]]] = {}

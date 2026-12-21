@@ -43,6 +43,7 @@ NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = (
     "celebrate_breakdance",
     "celebrate_boxing",
     "celebrate_bow",
+    "silly_jump_celebrate",
 )
 
 CELEBRATION_CLOSEUP_POOL: Tuple[str, ...] = (

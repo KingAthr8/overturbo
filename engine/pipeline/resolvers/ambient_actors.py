@@ -361,7 +361,7 @@ def _enforce_corridor_exclusion(
 
 # ── Verhaltens-Bausteine (Behaviour Track) ──────────────────────────────────
 
-_RUN_TO_IDLE_DUR = 0.933      # 28 Frames @ 30fps (config/actions/locomotion/run_to_idle.json)
+_RUN_TO_IDLE_DUR = round(8.0 / 30.0, 3)  # 8 Frames @ 30fps (bind_run_to_idle)
 _RUN_TO_IDLE_DECEL_M = 0.6    # Auslauf-Strecke waehrend run_to_idle (verhindert Rutschen/Moonwalk)
 _BRIDGE_DUR = round(8.0 / 30.0, 3)
 
@@ -504,7 +504,7 @@ class _BehaviourTrack:
                 tgt = (self.pos_l[0] + dlx / dn * _RUN_TO_IDLE_DECEL_M, self.pos_l[1] + dly / dn * _RUN_TO_IDLE_DECEL_M)
                 dx, dy = self._screen_delta_to(tgt)
                 self.pos_l = tgt
-        self._append("run_to_idle", _RUN_TO_IDLE_DUR, self.view, dx, dy)
+        self._append("bind_run_to_idle", _RUN_TO_IDLE_DUR, self.view, dx, dy)
         self.running = False
 
     def hold_until(
