@@ -76,15 +76,23 @@ def is_in_shooter_sightline(
     direction: float,
     half_width_m: float = 0.95,
     depth_m: float = 3.5,
+    is_front: bool = True,
+    cam_depth_sign: float = 1.0,
 ) -> bool:
     """
     Paket J2 Sichtlinien-Korridor vor dem finalen Schützen:
     Prüft, ob ein Ambient-Spieler im schmalen frontalen Sichtkorridor
-    (`±half_width_m` seitlich und bis `depth_m` Meter in Kamera-/Mittelfeld-Richtung
+    (`±half_width_m` seitlich und bis `depth_m` Meter in Kamera-Richtung
     vor dem finalen Schützen) steht und dessen Schusskontakt verdecken würde.
+    - front_view (`is_front=True`): Tiefe entlang X (`-direction`), seitlich entlang Y.
+    - side_view (`is_front=False`): Tiefe entlang Y (`cam_depth_sign` aus `pitch.logical_to_screen`), seitlich entlang X.
     """
     if shot_l is None:
         return False
+    if not is_front:
+        dy_toward_cam = (float(ly) - float(shot_l[1])) * float(cam_depth_sign)
+        dx_lat = abs(float(lx) - float(shot_l[0]))
+        return (0.75 <= dy_toward_cam <= float(depth_m)) and (dx_lat <= float(half_width_m))
     # `direction` zeigt zum Tor (-1 für Home-Tor bei x=-52.5, +1 für Away-Tor bei x=+52.5).
     # Richtung Kamera / Vordergrund ist also `-direction`!
     dx_toward_cam = (float(lx) - float(shot_l[0])) * (-float(direction))

@@ -1583,12 +1583,33 @@ def inject_ambient_actors(
             # Zielpunkt darf nicht in Deflection-Zone liegen oder bei freiem Schuss in den Schusskorridor laufen
             if block_exclusion_zones and any(math.hypot(tx_s - bx_z, ty_s - by_z) < br_z for bx_z, by_z, br_z in block_exclusion_zones):
                 return False
-            if is_front and playbook_type == "open_play" and final_shooter_world is not None:
-                if is_in_shooter_sightline(tgt_l_c[0], tgt_l_c[1], final_shooter_world, direction, half_width_m=0.95, depth_m=3.5):
-                    # Seitlich aus dem Sichtlinien-Korridor herauslenken, statt vor den Schützen zu laufen
+            if playbook_type == "open_play" and final_shooter_world is not None and not is_deflected_scene:
+                if is_front and is_in_shooter_sightline(
+                    tgt_l_c[0], tgt_l_c[1], final_shooter_world, direction,
+                    half_width_m=0.95, depth_m=3.5, is_front=True,
+                ):
+                    # Seitlich (entlang Y) aus dem Sichtlinien-Korridor herauslenken
                     lat_sign = 1.0 if (tgt_l_c[1] >= final_shooter_world[1]) else -1.0
                     tgt_l_c = (tgt_l_c[0], round(final_shooter_world[1] + lat_sign * 1.25, 2))
                     tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
+                elif not is_front:
+                    # Kameratiefe in side_view aus pitch.logical_to_screen bestimmen (nicht raten)
+                    _, _sy_p = pitch.logical_to_screen(final_shooter_world[0], final_shooter_world[1] + 1.0)
+                    _, _sy_m = pitch.logical_to_screen(final_shooter_world[0], final_shooter_world[1] - 1.0)
+                    _cam_depth_sign = 1.0 if _sy_p >= _sy_m else -1.0
+                    if is_in_shooter_sightline(
+                        tgt_l_c[0], tgt_l_c[1], final_shooter_world, direction,
+                        half_width_m=2.05, depth_m=6.5, is_front=False, cam_depth_sign=_cam_depth_sign,
+                    ):
+                        # Seitlich (entlang X) aus dem side_view-Vordergrund lenken
+                        lat_x_sign = -1.0 if (tgt_l_c[0] <= final_shooter_world[0]) else 1.0
+                        cand_x = round(final_shooter_world[0] + lat_x_sign * 2.4, 2)
+                        # 5m-Raum-Schutz respektieren statt den Lauf hart auf < 1.2m abzuwürgen
+                        min_gx_off = 5.8 if abs(tgt_l_c[1]) <= 10.5 else 3.2
+                        if abs(goal_x - cand_x) < min_gx_off:
+                            cand_x = round(goal_x - min_gx_off * direction, 2)
+                        tgt_l_c = (cand_x, tgt_l_c[1])
+                        tx_s, ty_s = pitch.logical_to_screen(tgt_l_c[0], tgt_l_c[1])
             if use_unified_world_plan and unified_plan is not None:
                 # Paket H2.5: Korridorprüfung in kanonischen Welt-Metern statt 2D-Screen-Pixeln!
                 # Verhindert, dass perspektivische Y-Stauchung in side_view Läufe blockiert,
