@@ -1760,7 +1760,7 @@ def resolve_archive_filename(
     return f"{cid}__{kit}.tar"
 
 
-NON_ARCHIVE_ACTION_DIRS = frozenset({"preview_pose", "turn_to_l", "turn_to_r"})
+NON_ARCHIVE_ACTION_DIRS = frozenset({"celebrate", "celebrate_thankful", "jump", "preview_pose", "tpose", "turn_to_l", "turn_to_r"})
 
 
 def resolve_kit_archive_plan(
