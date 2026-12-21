@@ -1,7 +1,4 @@
 {
-  "scenario_id": "real_bundesliga_stuttgart_goal",
-  "title": "VfB Stuttgart vs. Werder Bremen (Führich 39')",
-  "description": "StatsBomb 360 Open Data: Führich sprintet in die Schnittstelle nach Pass von Vagnoman und netzt flach ins linke Eck ein.",
   "event_id": "statsbomb_3895167_goal_0",
   "event_type": "open_play",
   "play_pattern": "regular_play",

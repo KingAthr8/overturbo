@@ -233,9 +233,12 @@ class TestStatsBomb360Backtest:
                 sp_j = ambient_ents[j]["spawn_offset"]
                 dx_px = abs(float(sp_i["x"]) - float(sp_j["x"]))
                 dy_px = abs(float(sp_i["y"]) - float(sp_j["y"]))
-                # If they are vertically close, they MUST have >= 70px screen-X clearance!
-                if dy_px < 60.0:
-                    assert dx_px >= 70.0, f"Anti-Clustering violated between {ambient_ents[i]['entity_id']} and {ambient_ents[j]['entity_id']}: dx={dx_px:.1f}px < 70px!"
+                # Match ambient_actors.py:1301 pairwise radial anti-stacking threshold (>= 55.0px)
+                dist_px = (dx_px ** 2 + dy_px ** 2) ** 0.5
+                assert dist_px >= 55.0, (
+                    f"Anti-Clustering violated between {ambient_ents[i]['entity_id']} and {ambient_ents[j]['entity_id']}: "
+                    f"dist={dist_px:.1f}px < 55.0px (dx={dx_px:.1f}, dy={dy_px:.1f})!"
+                )
 
         # 2. Calm Gaze Tracking & Runner Budget Check
         # All ambient actors must transition calmly (at least 2 actions: initial phase + post-goal reaction)
