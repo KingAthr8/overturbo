@@ -319,10 +319,9 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         else:
             shooter_view = "CAM_side_left" if not is_away_goal else "CAM_side_right"
 
-        if y0 < side_wall_far_y:
-            wall_view = "CAM_back_right" if not is_away_goal else "CAM_back_left"
-        else:
-            wall_view = "CAM_front_right" if not is_away_goal else "CAM_front_left"
+        # Side view wall orientation: wall always faces the kicker (never shows backs toward kicker).
+        # Home goal (left, kicker on right): CAM_front_right; Away goal (right, kicker on left): CAM_front_left.
+        wall_view = "CAM_front_right" if not is_away_goal else "CAM_front_left"
 
         gk_view = "CAM_side_right" if not is_away_goal else "CAM_side_left"
     elif is_wide_fk:

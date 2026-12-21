@@ -417,6 +417,120 @@ def test_cull_skips_webp_conversion_and_ramp_uses_even_dims_and_iw_ow(tmp_path: 
     assert not any("overturbo_webp_" in str(a) for a in args)
     # Tall player whose torso reaches into the bottom of the frame is NOT clipped
     assert tall_vis_pat in args
-    # Dynamic zoom ramp scales to even dimensions and clamps crop against iw-ow / ih-oh
+    # Dynamic zoom ramp scales to even dimensions and clamps crop against exact per-frame
+    # scaled dimensions (NOT frozen frame-0 iw-ow/ih-oh which pins crop_y=0 into the tribune!)
     assert "trunc(" in fg
-    assert "iw-ow" in fg and "ih-oh" in fg
+    assert "iw-ow" not in fg and "ih-oh" not in fg
+
+
+def test_ramp_crop_y_tracks_scorer_without_tribune_jump_from_zoom_1(tmp_path: Path):
+    """Regression: zoom 1.0 -> 2.15 ramp must keep crop_y centered on scorer (never pinned to y=0 tribune)."""
+    import math
+    import re as _re
+
+    fg: list[str] = []
+    cam = {
+        "w": 1440,
+        "h": 2560,
+        "anim": {
+            "pos": [
+                {"t": 0.0, "x": 1280.0, "y": 720.0, "ease": "linear"},
+                {"t": 1.0, "x": 1300.0, "y": 760.0, "ease": "ease_in_out"},
+                {"t": 1.6, "x": 1360.0, "y": 800.0, "ease": "ease_in_out"},
+                {"t": 3.0, "x": 1360.0, "y": 800.0, "ease": "linear"},
+            ],
+            "zoom": [
+                {"t": 0.0, "zoom": 1.0, "ease": "linear"},
+                {"t": 1.0, "zoom": 1.0, "ease": "ease_in_out"},
+                {"t": 1.6, "zoom": 2.15, "ease": "ease_in_out"},
+                {"t": 3.0, "zoom": 2.15, "ease": "linear"},
+            ],
+        },
+    }
+    wcl._build_camera_filter_node(fg, "[main]", cam, w=2560, h=1440, fps=30, duration=3.0)
+    ramp_lines = [line for line in fg if "eval=frame" in line]
+    assert ramp_lines, "Expected a dynamic zoom ramp filter node"
+    ramp_line = ramp_lines[0]
+    assert "ih-oh" not in ramp_line and "iw-ow" not in ramp_line
+
+    # Extract crop y expression and evaluate at mid-ramp t=1.35s
+    m_y = _re.search(r"crop=w=1440:h=2560:x='[^']+':y='([^']+)'", ramp_line)
+    assert m_y, f"Could not parse ramp crop y expr from: {ramp_line[:300]}"
+    y_expr = m_y.group(1)
+    env = {
+        "t": 1.35,
+        "PI": math.pi,
+        "cos": math.cos,
+        "sin": math.sin,
+        "max": max,
+        "min": min,
+        "trunc": math.trunc,
+        "sgn": lambda v: 1.0 if v > 0 else (-1.0 if v < 0 else 0.0),
+    }
+    crop_y_mid = float(eval(y_expr, {"__builtins__": {}}, env))
+    # Mid-ramp at zoom ~1.7x, scorer y~785 must produce crop_y >> 0 (around 800..1200px), NEVER 0 (roof/tribune)!
+    assert crop_y_mid > 400.0, f"Ramp crop_y collapsed toward tribune: {crop_y_mid}"
+
+
+def test_freekick_wall_faces_kicker_in_side_view_home_and_away():
+    """Wall camera in side_view must face the kicker (CAM_front_right for home, CAM_front_left for away)."""
+    import sys as _sys
+
+    root = Path(__file__).resolve().parents[1]
+    if str(root / "engine") not in _sys.path:
+        _sys.path.insert(0, str(root / "engine"))
+    from pipeline.core.pitch import Pitch
+    from pipeline.playbook_models import FreekickPlaybook
+    from pipeline.resolvers.deadball_wall import compute_wall_geometry
+    from pipeline.resolvers.freekick_timeline import build_freekick_timeline
+
+    # 1. deadball_wall.compute_wall_geometry parity for side_view:home & side_view:away
+    p_home = Pitch({"view_id": "side_view", "goal_side": "home", "canvas": {"w": 2560, "h": 1440}, "anchors": {}})
+    g_home = compute_wall_geometry(
+        pitch=p_home,
+        ball_screen_xy=p_home.logical_to_screen(-30.0, -6.0),
+        target_screen_xy=p_home.logical_to_screen(-52.5, 0.0),
+        num_wall=4,
+        is_front=False,
+        is_away_goal=False,
+    )
+    assert g_home["wall_view"] == "CAM_front_right"
+
+    p_away = Pitch({"view_id": "side_view", "goal_side": "away", "canvas": {"w": 2560, "h": 1440}, "anchors": {}})
+    g_away = compute_wall_geometry(
+        pitch=p_away,
+        ball_screen_xy=p_away.logical_to_screen(30.0, -6.0),
+        target_screen_xy=p_away.logical_to_screen(52.5, 0.0),
+        num_wall=4,
+        is_front=False,
+        is_away_goal=True,
+    )
+    assert g_away["wall_view"] == "CAM_front_left"
+
+    # 2. freekick_timeline (exact 3_side_freekick_wall case with y0 < -5.0 in side_view:home & mirrored side_view:away)
+    for goal_side, expected_view in (("home", "CAM_front_right"), ("away", "CAM_front_left")):
+        bg = {"view_id": "side_view", "goal_side": goal_side, "canvas": {"w": 2560, "h": 1440}, "anchors": {}}
+        pt = Pitch(bg)
+        pb = FreekickPlaybook(
+            playbook_type="freekick",
+            delivery_type="direct_shot",
+            view="side_view",
+            goal_side=goal_side,
+            distance=19.0,
+            click_x=1073.0 if goal_side == "home" else 1487.0,
+            click_y=837.0,
+            target="goal_right_corner",
+            home_team="bayern_muenchen",
+            away_team="bayer_leverkusen",
+            attacking_team="bayern_muenchen",
+            defending_team="bayer_leverkusen",
+            cast={"shooter": "olise", "gk": "flekken", "wall": ["tapsoba", "bade", "quansah", "andrich"]},
+            ambient_crowd="off",
+        )
+        tl = build_freekick_timeline(pb, pt, "side_view", bg)
+        wall_ents = [e for e in tl.get("entities", []) if "wall" in str(e.get("entity_id", "")).lower()]
+        assert wall_ents, f"Expected wall entities for side_view:{goal_side}"
+        for we in wall_ents:
+            views = {a.get("view") or we.get("view") for a in we.get("actions", [])}
+            assert expected_view in views, f"side_view:{goal_side} expected {expected_view}, got {views}"
+            assert "CAM_back_right" not in views and "CAM_back_left" not in views

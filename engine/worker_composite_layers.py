@@ -1341,17 +1341,27 @@ def _build_camera_filter_node(
         x_full = f"max(0,min((({w}*({zoom_expr}))-({cam_w})),(({cam_x_expr})*({zoom_expr}))-({cam_w})/2))"
         y_full = f"max(0,min((({h}*({zoom_expr}))-({cam_h})),(({cam_y_expr})*({zoom_expr}))-({cam_h})/2))"
 
+        # NOTE: Never use FFmpeg's `iw-ow` / `ih-oh` inside `crop` after `scale=eval=frame`!
+        # In libavfilter/vf_crop.c, `iw`/`ih` are frozen at frame-0 config_input() dimensions
+        # (e.g. 2560 at zoom=1.0 -> ih-oh=0), which pins crop_y=0 (tribune/roof) across the
+        # entire zoom ramp until snapping hard at the next const-zoom segment.
+        # Clamping against the exact per-frame even scaled dimensions (`sc_w_raw - cam_w`,
+        # `sc_h_raw - cam_h`) guarantees BOTH zero OOB crop AND smooth per-frame tracking.
         if use_roi:
-            sc_w = safe_expr(f"max({cam_w},trunc(({rw}*({zoom_expr}))/2)*2)")
-            sc_h = safe_expr(f"max({cam_h},trunc(({rh}*({zoom_expr}))/2)*2)")
-            cx_safe = safe_expr(f"max(0,min(iw-ow,({x_full})-({rx0})*({zoom_expr})))")
-            cy_safe = safe_expr(f"max(0,min(ih-oh,({y_full})-({ry0})*({zoom_expr})))")
+            sc_w_raw = f"max({cam_w},trunc(({rw}*({zoom_expr}))/2)*2)"
+            sc_h_raw = f"max({cam_h},trunc(({rh}*({zoom_expr}))/2)*2)"
+            sc_w = safe_expr(sc_w_raw)
+            sc_h = safe_expr(sc_h_raw)
+            cx_safe = safe_expr(f"max(0,min(({sc_w_raw})-({cam_w}),({x_full})-({rx0})*({zoom_expr})))")
+            cy_safe = safe_expr(f"max(0,min(({sc_h_raw})-({cam_h}),({y_full})-({ry0})*({zoom_expr})))")
             pre = f"{trim_prefix},crop=w={rw}:h={rh}:x={rx0}:y={ry0}" if trim_prefix else f"crop=w={rw}:h={rh}:x={rx0}:y={ry0}"
         else:
-            sc_w = safe_expr(f"max({cam_w},trunc(({w}*({zoom_expr}))/2)*2)")
-            sc_h = safe_expr(f"max({cam_h},trunc(({h}*({zoom_expr}))/2)*2)")
-            cx_safe = safe_expr(f"max(0,min(iw-ow,{x_full}))")
-            cy_safe = safe_expr(f"max(0,min(ih-oh,{y_full}))")
+            sc_w_raw = f"max({cam_w},trunc(({w}*({zoom_expr}))/2)*2)"
+            sc_h_raw = f"max({cam_h},trunc(({h}*({zoom_expr}))/2)*2)"
+            sc_w = safe_expr(sc_w_raw)
+            sc_h = safe_expr(sc_h_raw)
+            cx_safe = safe_expr(f"max(0,min(({sc_w_raw})-({cam_w}),{x_full}))")
+            cy_safe = safe_expr(f"max(0,min(({sc_h_raw})-({cam_h}),{y_full}))")
             pre = trim_prefix
 
         pre_comma = f"{pre}," if pre else ""

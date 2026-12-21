@@ -101,8 +101,9 @@ def compute_wall_geometry(
     if is_front:
         wall_view = "CAM_front"
     else:
-        # Side view: face the kicker (toward ball from wall)
-        wall_view = "CAM_side_left" if (bx_s < float(wx0_s)) else "CAM_side_right"
+        # Side view: face the kicker with front/chest visible (never turn backs to kicker):
+        # kicker on left (side_view:away) -> CAM_front_left; kicker on right (side_view:home) -> CAM_front_right.
+        wall_view = "CAM_front_left" if (bx_s < float(wx0_s)) else "CAM_front_right"
 
     return {
         "wall_start_offset": {"x": round(float(wx0_s), 2), "y": round(float(wy0_s), 2)},
