@@ -198,6 +198,8 @@ def _build_mirrored_scenario(sc: Dict[str, Any]) -> Dict[str, Any]:
         pb["corner_side"] = "right" if pb["corner_side"] == "left" else "left"
     if "layoff_direction" in pb:
         pb["layoff_direction"] = "left" if pb["layoff_direction"] == "right" else "right"
+    if isinstance(pb.get("spot_pos"), list) and len(pb["spot_pos"]) >= 2:
+        pb["spot_pos"] = [-float(pb["spot_pos"][0]), -float(pb["spot_pos"][1])]
     if isinstance(pb.get("steps"), list):
         for st in pb["steps"]:
             if not isinstance(st, dict):
@@ -480,7 +482,7 @@ def check_gk_and_wall(tl: Dict[str, Any], pitch: Any, expected: Dict[str, Any]) 
             fk_meta = (tl.get("metadata") or {}).get("free_kick_deadball") or {}
             fk_world = None
             if isinstance(fk_meta.get("fk_pos"), (list, tuple)) and len(fk_meta["fk_pos"]) >= 2:
-                fk_world = (float(fk_meta["fk_pos"][0]), float(fk_meta["fk_pos"][1]))
+                fk_world = pitch.screen_to_logical(float(fk_meta["fk_pos"][0]), float(fk_meta["fk_pos"][1]))
             else:
                 # Fallback: ball position at t=0
                 for p in tl.get("props") or []:

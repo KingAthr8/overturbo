@@ -36,7 +36,7 @@
           "wall": ["orban", "lukeba", "seiwald", "henrichs"]
         },
         "delivery_type": "direct_shot",
-        "freekick_anchor": {"goal_dist_m": 19.5, "lateral_m": -5.5},
+        "spot_pos": [-33.0, -5.5],
         "target": "goal_left_corner",
         "ball_trajectory": "curveshoot",
         "is_goal": true,
@@ -84,7 +84,7 @@
           "wall": ["orban", "lukeba", "seiwald", "raum"]
         },
         "delivery_type": "direct_shot",
-        "freekick_anchor": {"goal_dist_m": 25.0, "lateral_m": 6.5},
+        "spot_pos": [-27.5, 6.5],
         "target": "goal_right_corner",
         "ball_trajectory": "curveshoot",
         "is_goal": true,
@@ -132,7 +132,7 @@
           "wall": ["orban", "lukeba", "seiwald"]
         },
         "delivery_type": "direct_shot",
-        "freekick_anchor": {"goal_dist_m": 21.0, "lateral_m": 3.5},
+        "spot_pos": [-31.5, 3.5],
         "target": "goal_right_corner",
         "ball_trajectory": "curveshoot",
         "is_goal": false,
@@ -181,7 +181,7 @@
           "wall": ["orban", "lukeba", "seiwald"]
         },
         "delivery_type": "direct_shot",
-        "freekick_anchor": {"goal_dist_m": 20.5, "lateral_m": -4.0},
+        "spot_pos": [-32.0, -4.0],
         "target": "goal_left_down",
         "ball_trajectory": "power",
         "is_goal": false,
@@ -237,7 +237,7 @@
         },
         "delivery_type": "cross",
         "finish_type": "header",
-        "freekick_anchor": {"goal_dist_m": 27.0, "lateral_m": 16.0},
+        "spot_pos": [-25.5, 16.0],
         "freekick_cross_anchor_target": {"goal_dist_m": 8.5, "lateral_m": -1.5},
         "target": "goal_left_corner",
         "is_goal": true,
@@ -287,7 +287,7 @@
         },
         "delivery_type": "layoff",
         "layoff_direction": "right",
-        "freekick_anchor": {"goal_dist_m": 20.0, "lateral_m": -2.5},
+        "spot_pos": [-32.5, -2.5],
         "target": "goal_right_corner",
         "ball_trajectory": "power",
         "is_goal": true,
