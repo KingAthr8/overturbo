@@ -878,7 +878,7 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
                     with open(cam_meta_path, "w", encoding="utf-8") as f:
                         json.dump(current_metadata, f, indent=2)
 
-            # Lightweight memory hygiene between actions in long 37-action sessions
+            # Lightweight memory hygiene between actions in long multi-action sessions
             gc.collect()
     finally:
         if shared_encoder is not None:

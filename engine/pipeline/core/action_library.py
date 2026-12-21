@@ -340,14 +340,17 @@ def audit_player_action_library(
     project_root: Optional[Path | str] = None,
     force: bool = False,
     face_mode: Optional[str] = None,
+    strict_kit: bool = False,
 ) -> Dict[str, Any]:
     """
     Audits the completeness and freshness of pre-rendered actions for a given player.
     Supports Dual-Cache isolation (`photo` -> assets/actions, `stylized` -> assets/actions_stylized).
     Checks:
-      - All required actions for the player's role (outfield: 37, gk: 20)
+      - All required actions for the player's role (outfield: 38 + 6 front_cam_celebrations, gk: 22)
       - WebP/PNG frame completeness from frame_start to frame_end for each required camera
-      - Metadata freshness (face_mode, face_archetype, boot_color, face_texture, face_sha256, hair_type, frame boundaries)
+      - Metadata freshness (face_mode, face_archetype, boot_color, face_texture, face_sha256, hair_type, frame boundaries, kit_id)
+      - When `strict_kit=True`: never falls back to another kit directory (`home`/`away`/etc.)
+        and marks cached actions as stale (`kit_mismatch`) if `cache_metadata.json` records a conflicting `kit_id`.
     Returns:
       Dict with status counts ('ready', 'missing', 'stale') and exact frames to render.
     """
@@ -451,7 +454,7 @@ def audit_player_action_library(
     # Base action assets folder (Dual-Cache isolated by face_mode)
     actions_root_dir = resolve_actions_output_dir(root, face_mode=eff_face_mode)
     base_actions_dir = actions_root_dir / eff_club / eff_kit / player_id
-    if not base_actions_dir.is_dir():
+    if not strict_kit and not base_actions_dir.is_dir():
         # If no folder exists for eff_kit, check if another kit directory exists for this player
         club_dir = actions_root_dir / eff_club
         if club_dir.is_dir():
@@ -466,6 +469,7 @@ def audit_player_action_library(
     missing_actions: List[str] = []
     stale_actions: List[str] = []
     action_details: Dict[str, Any] = {}
+    audit_warnings: List[str] = []
 
     total_frames_required = 0
     total_frames_ready = 0
@@ -503,6 +507,7 @@ def audit_player_action_library(
         metadata_file = act_dir / "cache_metadata.json"
         is_stale = False
         stale_reason = ""
+        kit_id_warning: Optional[str] = None
         cached_meta: Dict[str, Any] = {}
         if metadata_file.is_file():
             try:
@@ -510,13 +515,32 @@ def audit_player_action_library(
                     cached_meta = json.load(f)
             except Exception:
                 cached_meta = {}
+        if not cached_meta:
+            for cam in cameras:
+                cam_meta_file = act_dir / cam / "cache_metadata.json"
+                if cam_meta_file.is_file():
+                    try:
+                        with cam_meta_file.open("r", encoding="utf-8-sig") as f:
+                            cached_meta = json.load(f)
+                        if cached_meta:
+                            break
+                    except Exception:
+                        cached_meta = {}
 
         if not force and cached_meta:
+            cached_kit = str(cached_meta.get("kit_id") or "").strip().lower()
+            if cached_kit:
+                if cached_kit != str(eff_kit).strip().lower():
+                    is_stale = True
+                    stale_reason = f"kit_mismatch ({cached_meta.get('kit_id')} != {eff_kit})"
+            elif strict_kit:
+                kit_id_warning = f"legacy cache_metadata.json missing kit_id for {act_id}"
+                audit_warnings.append(kit_id_warning)
             # Check face texture and portable face_sha256 (with backward-compatible face_mtime fallback)
-            if face_texture and cached_meta.get("face_texture") != face_texture:
+            if not is_stale and face_texture and cached_meta.get("face_texture") != face_texture:
                 is_stale = True
                 stale_reason = f"face_texture changed ({cached_meta.get('face_texture')} != {face_texture})"
-            else:
+            elif not is_stale:
                 cached_sha = str(cached_meta.get("face_sha256") or "").strip()
                 if cached_sha and face_sha256:
                     if cached_sha != face_sha256:
@@ -527,19 +551,19 @@ def audit_player_action_library(
                     if abs(float(cached_meta["face_mtime"]) - face_mtime) > 1.0:
                         is_stale = True
                         stale_reason = "face_mtime changed"
-            if hair_type and cached_meta.get("hair_type") and cached_meta.get("hair_type") != hair_type:
+            if not is_stale and hair_type and cached_meta.get("hair_type") and cached_meta.get("hair_type") != hair_type:
                 is_stale = True
                 stale_reason = f"hair_type changed ({cached_meta.get('hair_type')} != {hair_type})"
-            if eff_face_mode == "stylized" and face_archetype and cached_meta.get("face_archetype") not in (None, face_archetype):
+            if not is_stale and eff_face_mode == "stylized" and face_archetype and cached_meta.get("face_archetype") not in (None, face_archetype):
                 is_stale = True
                 stale_reason = f"face_archetype changed ({cached_meta.get('face_archetype')} != {face_archetype})"
-            if boot_color and cached_meta.get("boot_color") is not None and cached_meta.get("boot_color") != boot_color:
+            if not is_stale and boot_color and cached_meta.get("boot_color") is not None and cached_meta.get("boot_color") != boot_color:
                 is_stale = True
                 stale_reason = f"boot_color changed ({cached_meta.get('boot_color')} != {boot_color})"
-            if cached_meta.get("frame_start") is not None and cached_meta["frame_start"] != f_start:
+            if not is_stale and cached_meta.get("frame_start") is not None and cached_meta["frame_start"] != f_start:
                 is_stale = True
                 stale_reason = f"frame_start trim changed ({cached_meta['frame_start']} != {f_start})"
-            if cached_meta.get("frame_end") is not None and cached_meta["frame_end"] != f_end:
+            if not is_stale and cached_meta.get("frame_end") is not None and cached_meta["frame_end"] != f_end:
                 is_stale = True
                 stale_reason = f"frame_end trim changed ({cached_meta['frame_end']} != {f_end})"
         elif force:
@@ -599,7 +623,7 @@ def audit_player_action_library(
         total_frames_ready += act_ready_frames
         total_frames_to_render += frames_to_render_for_act
 
-        action_details[act_id] = {
+        detail_entry: Dict[str, Any] = {
             "status": status,
             "frame_start": f_start,
             "frame_end": f_end,
@@ -611,12 +635,16 @@ def audit_player_action_library(
             "missing_cameras": missing_cams,
             "reason": stale_reason if is_stale else ("ok" if status == "ready" else "incomplete frames"),
         }
+        if kit_id_warning:
+            detail_entry["kit_id_warning"] = kit_id_warning
+        action_details[act_id] = detail_entry
 
     return {
         "player_id": player_id,
         "club_id": eff_club,
         "kit_id": eff_kit,
         "role": eff_role,
+        "strict_kit": bool(strict_kit),
         "total_actions": len(required_actions),
         "ready_actions_count": len(ready_actions),
         "missing_actions_count": len(missing_actions),
@@ -629,6 +657,7 @@ def audit_player_action_library(
         "total_frames_ready": total_frames_ready,
         "total_frames_to_render": total_frames_to_render,
         "action_details": action_details,
+        "warnings": audit_warnings,
     }
 
 

@@ -61,8 +61,8 @@
   },
   "roles": {
     "outfield": {
-      "description": "Actions applicable to outfield players (field players). Contains 41 active actions across celebration, defense, locomotion, passive, and shoots (archived dead/duplicate: celebrate, jump, tpose).",
-      "action_count": 41,
+      "description": "Actions applicable to outfield players (field players). Contains 38 active 8-view actions across celebration, defense, locomotion, passive, and shoots (plus 6 CAM_front celebrations in front_cam_celebrations; archived: celebrate, celebrate_thankful, jump, tpose, turn_to_l, turn_to_r).",
+      "action_count": 38,
       "actions": [
         "silly_jump_celebrate",
         "block_chest_turn_l",
@@ -105,8 +105,8 @@
       ]
     },
     "gk": {
-      "description": "Actions specific to goalkeepers. Contains 20 goalkeeper actions including rush locomotion and roll transitions.",
-      "action_count": 20,
+      "description": "Actions specific to goalkeepers. Contains 22 goalkeeper actions including rush locomotion, short dive catches, and roll transitions.",
+      "action_count": 22,
       "actions": [
         "bind_gk_ball_to_idle",
         "bind_gk_idle_to_ball",
@@ -122,6 +122,8 @@
         "gk_jump_catch_r",
         "gk_jump_l",
         "gk_jump_r",
+        "gk_jump_short_catch_l",
+        "gk_jump_short_catch_r",
         "gk_jump_short_l",
         "gk_jump_short_r",
         "gk_sidestep_l",
@@ -163,6 +165,8 @@
       "gk_jump_catch_r",
       "gk_jump_l",
       "gk_jump_r",
+      "gk_jump_short_catch_l",
+      "gk_jump_short_catch_r",
       "gk_jump_short_l",
       "gk_jump_short_r",
       "gk_sidestep_l",

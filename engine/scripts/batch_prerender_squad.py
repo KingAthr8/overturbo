@@ -4,7 +4,7 @@ engine/scripts/batch_prerender_squad.py
 CLI Command Tool for Automated Squad Pre-Rendering across the 8-Camera Ring System.
 Features:
   - 8-Camera Ring Support (default) with optional 4-camera fallback.
-  - Role-based Action Partitioning (37 Outfield vs. 20 Goalkeeper actions).
+  - Role-based Action Partitioning (38 Outfield + 6 CAM_front Celebrations vs. 22 Goalkeeper actions).
   - Single-Session Player Batching (1 Blender boot per player, rendering in RAM).
   - Async RGBA-WebP Pipeline (RLE TARGA -> background `.venv` Pillow WebP q80).
   - CPU Thread-Oversubscription Control (`--threads-per-worker`, auto `-t N`).
@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
 import inspect
 import json
 import math
@@ -46,11 +47,15 @@ PROJECT_ROOT = Path(__file__).resolve().parents[2]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from config.path_resolver import load_paths_config, normalize_face_mode
+from config.path_resolver import load_paths_config, normalize_face_mode, resolve_actions_output_dir
 from engine.pipeline.core.action_library import (
     audit_player_action_library,
+    get_action_metadata,
+    get_action_render_trim,
     get_action_views,
     get_actions_for_role,
+    get_front_cam_celebrations,
+    load_action_library_manifest,
     normalize_role,
 )
 
@@ -376,11 +381,21 @@ def get_squad_player_ids(club_data: Dict[str, Any], role_filter: str = "all", pr
     return gks + field_players
 
 
-def print_audit_report(club_id: str, kit_type: str, audits: List[Dict[str, Any]], cameras: List[str]):
+def print_audit_report(
+    club_id: str,
+    kit_type: str,
+    audits: List[Dict[str, Any]],
+    cameras: List[str],
+    action_filter: Optional[Sequence[str]] = None,
+):
     """Prints a formatted CLI summary table of the squad audit."""
     print("=" * 84)
     print(f"📊 OVERTURBO ACTION AUDIT: {club_id.upper()} ({kit_type.upper()}) — {len(cameras)} CAMERAS")
     print(f"   Kameras: {', '.join(cameras)}")
+    if action_filter:
+        af_list = list(action_filter)
+        preview = ", ".join(af_list[:6]) + ("..." if len(af_list) > 6 else "")
+        print(f"   Filter (--action): {len(af_list)} Action(s) ({preview})")
     print("=" * 84)
     print(f"{'Player ID':<16} {'Role':<10} {'Ready':<8} {'Missing':<8} {'Stale':<8} {'Frames Ready':<14} {'Status':<10}")
     print("-" * 84)
@@ -486,25 +501,206 @@ def filter_pids_by_tier(
     return matched
 
 
+def _load_manifest_for_root(root: Path) -> Dict[str, Any]:
+    """Loads action_library.json from `root` if present, otherwise falls back to repo default."""
+    m_path = root / "config" / "engine" / "action_library.json"
+    if m_path.is_file():
+        return load_action_library_manifest(m_path)
+    return load_action_library_manifest()
+
+
+def get_allowed_actions_for_role(
+    role: str,
+    manifest: Optional[Dict[str, Any]] = None,
+    project_root: Optional[Path] = None,
+) -> Set[str]:
+    """
+    Strict symmetric role whitelist:
+      - `gk`: ONLY actions in `roles.gk.actions` (never outfield actions or front_cam_celebrations).
+      - `outfield`: `roles.outfield.actions` + `front_cam_celebrations` (never `gk_*`, `bind_gk_*`, `roll_to_sit_*`).
+    """
+    eff_manifest = manifest if manifest is not None else _load_manifest_for_root(project_root or PROJECT_ROOT)
+    norm_role = normalize_role(role)
+    allowed = set(get_actions_for_role(norm_role, manifest=eff_manifest))
+    if norm_role == "outfield":
+        allowed |= set(get_front_cam_celebrations(manifest=eff_manifest))
+    return allowed
+
+
+def scan_action_hygiene_junk(target_dirs: Sequence[Path]) -> List[str]:
+    """Finds `.ipynb_checkpoints` or `._*` junk entries inside target directories."""
+    found: List[str] = []
+    seen: Set[str] = set()
+    for base in target_dirs:
+        b = Path(base)
+        if not b.is_dir():
+            continue
+        for dirpath, dirnames, filenames in os.walk(b):
+            dp = Path(dirpath)
+            for dname in list(dirnames):
+                if dname == ".ipynb_checkpoints" or dname.startswith("._"):
+                    p_str = str(dp / dname)
+                    if p_str not in seen:
+                        seen.add(p_str)
+                        found.append(p_str)
+                    dirnames.remove(dname)
+            for fname in filenames:
+                if fname == ".ipynb_checkpoints" or fname.startswith("._"):
+                    p_str = str(dp / fname)
+                    if p_str not in seen:
+                        seen.add(p_str)
+                        found.append(p_str)
+    return found
+
+
+def check_action_disk_complete(
+    act_out_root: Path,
+    club_id: str,
+    kit_id: str,
+    player_id: str,
+    action_id: str,
+    effective_cams: Sequence[str],
+    face_mode: str,
+    project_root: Path,
+    manifest: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, int, int, List[str]]:
+    """
+    Verifies full disk completeness for one action (including non-manifest actions like `front_cam_celebrations`):
+      - Checks exact expected camera list (`1` cam for `front_cam_celebrations`, else role/view cameras)
+      - Checks every frame in `[frame_start..frame_end]` exists with size > 0 (`.webp` or `.png` in photo mode)
+      - Checks `cache_metadata.json` for `kit_id` mismatch when present
+      - Collects hygiene warnings for `.ipynb_checkpoints` / `._*`
+    Returns `(is_complete, frames_ready, expected_total_frames, hygiene_warnings)`.
+    """
+    eff_face = normalize_face_mode(face_mode)
+    act_allowed_views = get_action_views(action_id, manifest=manifest, project_root=project_root)
+    check_cams = [c for c in effective_cams if c in act_allowed_views] or list(act_allowed_views)
+    try:
+        f_start, f_end = get_action_render_trim(action_id, project_root=project_root)
+    except Exception:
+        f_start, f_end = 1, 1
+    frames_per_cam = max(1, int(f_end) - int(f_start) + 1)
+    expected_total = frames_per_cam * max(1, len(check_cams))
+
+    act_dir = Path(act_out_root) / club_id / kit_id / player_id / action_id
+    if not act_dir.is_dir():
+        return False, 0, expected_total, []
+
+    hygiene_warnings = scan_action_hygiene_junk([act_dir])
+
+    # Check cache_metadata.json kit_id mismatch if present
+    cached_meta: Dict[str, Any] = {}
+    meta_candidates = [act_dir / "cache_metadata.json"] + [act_dir / c / "cache_metadata.json" for c in check_cams]
+    for mp in meta_candidates:
+        if mp.is_file():
+            try:
+                cached_meta = json.loads(mp.read_text(encoding="utf-8-sig"))
+                if cached_meta:
+                    break
+            except Exception:
+                cached_meta = {}
+    cached_kit = str(cached_meta.get("kit_id") or "").strip().lower()
+    if cached_kit and cached_kit != str(kit_id).strip().lower():
+        return False, 0, expected_total, hygiene_warnings
+
+    frames_ready = 0
+    ready_cams = 0
+    for cam in check_cams:
+        cdir = act_dir / cam
+        if not cdir.is_dir():
+            continue
+        try:
+            entries = {e.name: e.stat().st_size for e in os.scandir(cdir) if e.is_file()}
+        except OSError:
+            continue
+        cam_ok = True
+        for fn in range(int(f_start), int(f_end) + 1):
+            webp_sz = entries.get(f"{fn:04d}.webp", 0)
+            png_sz = entries.get(f"{fn:04d}.png", 0)
+            if eff_face == "photo":
+                ok_frame = (png_sz > 0) or (webp_sz > 0)
+            else:
+                ok_frame = webp_sz > 0
+            if not ok_frame:
+                cam_ok = False
+                break
+        if cam_ok:
+            ready_cams += 1
+            frames_ready += frames_per_cam
+
+    is_complete = (ready_cams == len(check_cams)) and len(check_cams) > 0
+    return is_complete, frames_ready, expected_total, hygiene_warnings
+
+
+def _action_expected_frames_fallback(
+    aid: str,
+    effective_cams: Sequence[str],
+    root: Path,
+    manifest: Optional[Dict[str, Any]] = None,
+) -> int:
+    """Computes real expected frame count (`(frame_end - frame_start + 1) * len(views)`) from action JSON."""
+    try:
+        f_start, f_end = get_action_render_trim(aid, project_root=root)
+        f_per_cam = max(1, int(f_end) - int(f_start) + 1)
+    except Exception:
+        f_per_cam = 30
+    try:
+        allowed_v = get_action_views(aid, manifest=manifest, project_root=root)
+        cams = [c for c in effective_cams if c in allowed_v] or list(allowed_v)
+        n_cams = max(1, len(cams))
+    except Exception:
+        n_cams = max(1, len(effective_cams))
+    return f_per_cam * n_cams
+
+
+def _extract_per_action_audit(p_audit: Dict[str, Any]) -> Dict[str, Any]:
+    """Reads `action_details` from real `audit_player_action_library` (with legacy `actions` fallback for mocks)."""
+    ad = p_audit.get("action_details")
+    if isinstance(ad, dict) and ad:
+        return ad
+    legacy = p_audit.get("actions")
+    if isinstance(legacy, dict) and legacy:
+        return legacy
+    return {}
+
+
+def _extract_action_frames_from_info(info: Any) -> int:
+    if not isinstance(info, dict):
+        return 0
+    f_rem = int(info.get("frames_to_render") or 0)
+    if f_rem <= 0:
+        f_rem = int(info.get("expected_total_frames") or info.get("frames_required") or 0)
+    return max(0, f_rem)
+
+
 def _estimate_task_frames(
     p_audit: Dict[str, Any],
     act_jobs: List[str],
     num_cameras: int,
     action_filter: Optional[List[str]] = None,
+    effective_cams: Optional[Sequence[str]] = None,
+    project_root: Optional[Path] = None,
+    manifest: Optional[Dict[str, Any]] = None,
 ) -> int:
-    """Estimates remaining frame count for Longest-Job-First (LJF) sorting."""
-    per_action = p_audit.get("actions")
-    if isinstance(per_action, dict):
-        total = 0
-        for aid in act_jobs:
-            info = per_action.get(aid)
-            if isinstance(info, dict):
-                f_rem = int(info.get("frames_to_render") or 0)
-                if f_rem <= 0:
-                    f_rem = int(info.get("frames_required") or 0)
-                total += f_rem
-        if total > 0:
-            return total
+    """Estimates remaining frame count for Longest-Job-First (LJF) sorting using real `action_details`."""
+    per_action = _extract_per_action_audit(p_audit)
+    cams_seq = list(effective_cams) if effective_cams is not None else STANDARD_8_CAMERAS[: max(1, int(num_cameras))]
+    root = project_root or PROJECT_ROOT
+
+    total = 0
+    resolved_any = False
+    for aid in act_jobs:
+        info = per_action.get(aid)
+        f_rem = _extract_action_frames_from_info(info)
+        if f_rem > 0:
+            total += f_rem
+            resolved_any = True
+        elif project_root is not None:
+            total += _action_expected_frames_fallback(aid, cams_seq, root, manifest=manifest)
+            resolved_any = True
+
+    if resolved_any and total > 0:
+        return total
 
     if not action_filter:
         audit_rem = int(p_audit.get("total_frames_to_render") or 0)
@@ -512,6 +708,333 @@ def _estimate_task_frames(
             return audit_rem
 
     return max(1, len(act_jobs)) * 30 * max(1, int(num_cameras))
+
+
+def compute_catalog_sha256(project_root: Optional[Path] = None) -> str:
+    """Returns SHA-256 hex digest of `config/engine/action_library.json`."""
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    cat_path = root / "config" / "engine" / "action_library.json"
+    if not cat_path.is_file():
+        raise FileNotFoundError(f"Action-Katalog nicht gefunden: {cat_path}")
+    return hashlib.sha256(cat_path.read_bytes()).hexdigest()
+
+
+def get_current_git_branch(project_root: Optional[Path] = None) -> str:
+    """Returns the current Git branch name for `project_root`."""
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    proc = subprocess.run(
+        ["git", "-C", str(root), "rev-parse", "--abbrev-ref", "HEAD"],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(f"Git-Branch konnte nicht ermittelt werden: {proc.stderr.strip()}")
+    return proc.stdout.strip()
+
+
+def run_batch_preflight(
+    *,
+    project_root: Optional[Path] = None,
+    tasks: Optional[Sequence[Dict[str, Any]]] = None,
+    action_filter: Optional[Sequence[str]] = None,
+    role_filter: str = "all",
+    kit_type: Optional[str] = None,
+    kit_mode: Optional[str] = None,
+    input_player_configs: Optional[Sequence[Dict[str, Any]]] = None,
+    archive_plan: Optional[Dict[str, Any]] = None,
+    archive_kit: Optional[str] = None,
+    archive_actions: Optional[Sequence[str]] = None,
+    expect_branch: Optional[str] = None,
+    expect_catalog_sha: Optional[str] = None,
+    current_branch_override: Optional[str] = None,
+    check_disk_hygiene_dirs: Optional[Sequence[Path]] = None,
+    strict_hygiene: bool = False,
+) -> Dict[str, Any]:
+    """
+    Fail-Fast Pre-Flight Gate vor jedem Render und vor jedem Archiv-Tagging.
+    Prüft:
+      1. Optionales Branch-Lock (`expect_branch`) & Katalog-SHA256-Lock (`expect_catalog_sha`).
+      2. `action_library.json`-Selbstkonsistenz (`len(roles[r]["actions"]) == roles[r]["action_count"]`)
+         sowie `contact_frame` innerhalb `[frame_start, frame_end]` für betroffene Actions.
+      3. Strikte Rollen-Isolation in geplanten `tasks` (keine Outfield-Actions für GK, keine GK-Actions für Outfield).
+      4. `kit_id`-Übereinstimmung zwischen expliziten Input-Player-JSONs und angefordertem `--kit`.
+      5. Archiv-Überschreibschutz: kein `FULL`-Archivname für Teil-Batches (< voller Rollenkatalog)
+         und kein `FULL`-GK-Archiv mit 0 GK-spezifischen Actions.
+      6. Hygiene-Scan auf `.ipynb_checkpoints` / `._*` (Warnung; mit `strict_hygiene=True` harter Abbruch).
+    """
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    warnings: List[str] = []
+
+    # 1. Optional branch & catalog SHA locks
+    cur_branch: Optional[str] = None
+    if expect_branch:
+        cur_branch = (
+            str(current_branch_override).strip()
+            if current_branch_override is not None
+            else get_current_git_branch(root)
+        )
+        if cur_branch != str(expect_branch).strip():
+            raise RuntimeError(
+                f"Pre-Flight Branch-Mismatch: erwartet '{expect_branch}', aktuell '{cur_branch}'."
+            )
+
+    cat_sha: Optional[str] = None
+    manifest_path = root / "config" / "engine" / "action_library.json"
+    if expect_catalog_sha:
+        cat_sha = compute_catalog_sha256(root)
+        exp_sha = str(expect_catalog_sha).strip().lower()
+        if not (cat_sha.lower() == exp_sha or (len(exp_sha) >= 8 and cat_sha.lower().startswith(exp_sha))):
+            raise RuntimeError(
+                f"Pre-Flight Catalog-SHA-Mismatch: erwartet '{expect_catalog_sha}', aktuell '{cat_sha}'."
+            )
+
+    # 2. Manifest self-consistency + contact_frame bounds
+    manifest = _load_manifest_for_root(root)
+    roles_cfg = manifest.get("roles") or {}
+    for r_name, r_cfg in roles_cfg.items():
+        if not isinstance(r_cfg, dict):
+            continue
+        r_acts = r_cfg.get("actions") or []
+        if "action_count" in r_cfg and int(r_cfg["action_count"]) != len(r_acts):
+            raise ValueError(
+                f"action_library.json Selbstwiderspruch in roles.{r_name}: "
+                f"action_count={r_cfg['action_count']} != len(actions)={len(r_acts)}."
+            )
+
+    outfield_allowed = get_allowed_actions_for_role("outfield", manifest=manifest)
+    gk_allowed = get_allowed_actions_for_role("gk", manifest=manifest)
+    gk_exclusive = gk_allowed - outfield_allowed
+
+    actions_dir = root / "config" / "actions"
+    if actions_dir.is_dir():
+        affected_actions: List[str] = []
+        seen_aff: Set[str] = set()
+        for src_seq in (
+            [a for t in (tasks or []) for a in (t.get("actions") or [])],
+            list(action_filter or []),
+            list(archive_actions or []),
+        ):
+            for aid in src_seq:
+                if aid not in seen_aff:
+                    seen_aff.add(aid)
+                    affected_actions.append(aid)
+        if not affected_actions:
+            for aid in sorted(outfield_allowed | gk_allowed):
+                if aid not in seen_aff:
+                    seen_aff.add(aid)
+                    affected_actions.append(aid)
+
+        for aid in affected_actions:
+            try:
+                meta = get_action_metadata(aid, project_root=root)
+            except FileNotFoundError:
+                continue
+            timing = meta.get("timing") if isinstance(meta.get("timing"), dict) else {}
+            fs = timing.get("frame_start")
+            fe = timing.get("frame_end")
+            cf = timing.get("contact_frame")
+            if fs is not None and fe is not None:
+                if int(fe) < int(fs):
+                    raise ValueError(
+                        f"Ungültiges Action-Timing in '{aid}': frame_end={fe} < frame_start={fs}."
+                    )
+                if cf is not None and not (int(fs) <= int(cf) <= int(fe)):
+                    raise ValueError(
+                        f"Ungültiger contact_frame in Action '{aid}': "
+                        f"contact_frame={cf} außerhalb [{fs}, {fe}]."
+                    )
+
+    # 3. Strict role isolation across planned tasks
+    for task in tasks or []:
+        cid = str(task.get("club_id") or "?")
+        pid = str(task.get("player_id") or "?")
+        t_kit = str(task.get("kit_id") or "").strip().lower()
+        t_role_raw = task.get("role")
+        if t_role_raw:
+            t_role = normalize_role(str(t_role_raw))
+        elif t_kit.startswith("gk"):
+            t_role = "gk"
+        else:
+            pcfg = load_player_config_for_club(cid, pid, project_root=root) if cid != "?" else {}
+            t_role = normalize_role(pcfg.get("role") or pcfg.get("position"))
+        allowed = gk_allowed if t_role == "gk" else outfield_allowed
+        bad_acts = [a for a in (task.get("actions") or []) if a not in allowed]
+        if bad_acts:
+            raise ValueError(
+                f"Rollen-Verstoß im Task-Plan für {cid}/{pid} (role={t_role}, kit={t_kit}): "
+                f"unzulässige Actions {bad_acts}."
+            )
+
+    # 4. Explicit input player JSONs vs requested --kit
+    if input_player_configs and kit_type:
+        for pcfg in input_player_configs:
+            if not isinstance(pcfg, dict):
+                continue
+            explicit_kit = str(pcfg.get("kit_id") or pcfg.get("kit") or "").strip().lower()
+            if not explicit_kit:
+                continue
+            expected_kit = resolve_effective_kit_for_player(
+                pcfg,
+                kit_type=kit_type,
+                kit_mode=kit_mode,
+            ).strip().lower()
+            if explicit_kit != expected_kit:
+                pid = pcfg.get("player_id") or "?"
+                raise ValueError(
+                    f"kit_id-Abweichung für Input-Spieler '{pid}': "
+                    f"JSON hat kit_id='{explicit_kit}', erwartet '{expected_kit}' "
+                    f"(--kit={kit_type}, --kit-mode={kit_mode or 'auto'})."
+                )
+
+    # 5. Archive-Plan role & FULL-overwrite guard
+    if archive_plan is not None:
+        arch_name = str(archive_plan.get("archive_name") or "").strip()
+        is_partial = bool(archive_plan.get("is_partial", False))
+        eff_kit = str(archive_kit or archive_plan.get("kit_id") or "").strip().lower()
+        if not eff_kit and "__" in arch_name and arch_name.endswith(".tar"):
+            suffix = arch_name.split("__", 1)[1][:-4]
+            for cand_kit in ("gk_home", "gk_away", "home", "away", "third"):
+                if suffix == cand_kit or suffix.startswith(cand_kit + "_"):
+                    eff_kit = cand_kit
+                    break
+
+        is_full_tag = (
+            not is_partial
+            and bool(arch_name)
+            and bool(eff_kit)
+            and arch_name.endswith(f"__{eff_kit}.tar")
+        )
+        eff_acts = list(
+            archive_actions
+            if archive_actions is not None
+            else (archive_plan.get("actions") or [])
+        )
+        eff_act_set = set(eff_acts)
+        want_role = "gk" if eff_kit.startswith("gk") else "outfield"
+        role_allowed = gk_allowed if want_role == "gk" else outfield_allowed
+        full_role_catalog = set(get_actions_for_role(want_role, manifest=manifest))
+
+        if eff_acts:
+            disallowed = sorted(a for a in eff_act_set if a not in role_allowed)
+            if disallowed:
+                raise ValueError(
+                    f"Rollen-Verstoß im Archiv-Plan '{arch_name}' (kit={eff_kit}, role={want_role}): "
+                    f"unzulässige Actions {disallowed[:8]}."
+                )
+
+        if is_full_tag:
+            if want_role == "gk" and eff_acts and not (eff_act_set & gk_exclusive):
+                raise ValueError(
+                    f"Rollen-Verstoß: GK-FULL-Archiv '{arch_name}' enthält 0 GK-spezifische Actions!"
+                )
+            if eff_acts and not full_role_catalog.issubset(eff_act_set):
+                missing_cnt = len(full_role_catalog - eff_act_set)
+                raise ValueError(
+                    f"Überschreib-Risiko: Teil-Batch ({len(eff_act_set & full_role_catalog)}/"
+                    f"{len(full_role_catalog)} Rollen-Actions, {missing_cnt} fehlen) darf keinen "
+                    f"FULL-Archivnamen '{arch_name}' erhalten — nutze PARTIAL/DELTA-Tag!"
+                )
+
+    # 6. Disk hygiene check (.ipynb_checkpoints / ._*)
+    if check_disk_hygiene_dirs:
+        junk_hits = scan_action_hygiene_junk(check_disk_hygiene_dirs)
+        if junk_hits:
+            msg = f"Hygiene-Warnung: {len(junk_hits)} Stördatei(en)/-ordner gefunden: {junk_hits[:5]}"
+            warnings.append(msg)
+            print(f"⚠️  [WARN][HYGIENE] {msg}", flush=True)
+            if strict_hygiene:
+                raise ValueError(msg)
+
+    return {
+        "ok": True,
+        "branch": cur_branch,
+        "catalog_sha256": cat_sha,
+        "warnings": warnings,
+    }
+
+
+def _build_filtered_audit_summary(
+    p_audit: Dict[str, Any],
+    candidates: List[str],
+    act_jobs: List[str],
+    club_id: str,
+    p_kit: str,
+    pid: str,
+    effective_cams: Sequence[str],
+    root: Path,
+    eff_face_mode: str,
+    manifest: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Builds a player audit summary scoped strictly to `candidates` for accurate `--action` reporting."""
+    per_act = _extract_per_action_audit(p_audit)
+    stale_set = set(p_audit.get("stale_actions") or [])
+    job_set = set(act_jobs)
+    act_out_root = resolve_actions_output_dir(root, face_mode=eff_face_mode)
+
+    ready_c = 0
+    missing_c = 0
+    stale_c = 0
+    f_ready_tot = 0
+    f_req_tot = 0
+    f_rem_tot = 0
+
+    for aid in candidates:
+        info = per_act.get(aid)
+        if isinstance(info, dict):
+            f_req = int(info.get("expected_total_frames") or info.get("frames_required") or info.get("frames_to_render") or 0)
+            f_rdy = int(info.get("frames_ready") or (0 if aid in job_set else f_req))
+            f_rem = int(info.get("frames_to_render") or (f_req if aid in job_set else 0))
+            if aid not in job_set:
+                ready_c += 1
+                f_rdy = f_req
+                f_rem = 0
+            elif aid in stale_set or info.get("status") == "stale":
+                stale_c += 1
+            else:
+                missing_c += 1
+            f_req_tot += f_req
+            f_ready_tot += f_rdy
+            f_rem_tot += f_rem
+        else:
+            is_ok, f_rdy, f_req, _ = check_action_disk_complete(
+                act_out_root=act_out_root,
+                club_id=club_id,
+                kit_id=p_kit,
+                player_id=pid,
+                action_id=aid,
+                effective_cams=effective_cams,
+                face_mode=eff_face_mode,
+                project_root=root,
+                manifest=manifest,
+            )
+            f_req_tot += f_req
+            if aid not in job_set and is_ok:
+                ready_c += 1
+                f_ready_tot += f_req
+            elif aid not in job_set:
+                ready_c += 1
+                f_ready_tot += f_req
+            else:
+                missing_c += 1
+                f_ready_tot += f_rdy
+                f_rem_tot += max(0, f_req - f_rdy)
+
+    return {
+        "player_id": pid,
+        "club_id": club_id,
+        "kit_id": p_kit,
+        "role": p_audit.get("role", "outfield"),
+        "total_actions": len(candidates),
+        "ready_actions_count": ready_c,
+        "missing_actions_count": missing_c,
+        "stale_actions_count": stale_c,
+        "total_frames_ready": f_ready_tot,
+        "total_frames_required": f_req_tot,
+        "total_frames_to_render": f_rem_tot,
+    }
 
 
 def _plan_club_tasks(
@@ -548,7 +1071,47 @@ def _plan_club_tasks(
     tier_label = f" | Tier: {tier_filter}" if tier_filter else ""
     print(f"\n🔎 Starte Pre-Flight Audit für {club_id} ({eff_kit_label}{tier_label} | face-mode: {eff_face_mode})...")
 
+    manifest = _load_manifest_for_root(root)
+    outfield_whitelist = get_allowed_actions_for_role("outfield", manifest=manifest)
+    gk_whitelist = get_allowed_actions_for_role("gk", manifest=manifest)
+    outfield_only_set = outfield_whitelist - gk_whitelist
+    gk_only_set = gk_whitelist - outfield_whitelist
+    act_out_root = resolve_actions_output_dir(root, face_mode=eff_face_mode)
+
+    # Pre-check player roles in this club batch to distinguish single-role vs mixed-role batches
+    player_cfgs: Dict[str, Dict[str, Any]] = {}
+    player_roles_preview: Dict[str, str] = {}
+    for pid in target_pids:
+        pcfg = load_player_config_for_club(club_id, pid, project_root=root)
+        player_cfgs[pid] = pcfg
+        p_role_raw = pcfg.get("role") or pcfg.get("position")
+        p_kit_raw = str(pcfg.get("kit_id") or "")
+        if p_role_raw:
+            player_roles_preview[pid] = normalize_role(str(p_role_raw))
+        elif p_kit_raw.lower().startswith("gk"):
+            player_roles_preview[pid] = "gk"
+        else:
+            player_roles_preview[pid] = "outfield"
+
+    batch_roles = set(player_roles_preview.values())
+    req_actions_set = set(action_filter or [])
+    has_req_outfield_only = bool(req_actions_set & outfield_only_set)
+    has_req_gk_only = bool(req_actions_set & gk_only_set)
+    # Single-club single-role cross-role Fail-Fast check (multi-club mixed batches filter per player role)
+    if action_filter and allow_unmatched_player_filter:
+        if (role_filter == "gk" or batch_roles == {"gk"}) and has_req_outfield_only:
+            bad = sorted(req_actions_set & outfield_only_set)
+            raise ValueError(
+                f"Rollen-Verstoß: Outfield-Action(s) {bad[:6]} wurden für GK-Batch ({club_id}) angefordert!"
+            )
+        if (role_filter == "outfield" or batch_roles == {"outfield"}) and has_req_gk_only:
+            bad = sorted(req_actions_set & gk_only_set)
+            raise ValueError(
+                f"Rollen-Verstoß: GK-Action(s) {bad[:6]} wurden für Outfield-Batch ({club_id}) angefordert!"
+            )
+
     audits: List[Dict[str, Any]] = []
+    display_audits: List[Dict[str, Any]] = []
     planned_jobs_by_player: Dict[str, List[str]] = {}
     target_kit_by_player: Dict[str, str] = {}
     tasks: List[Dict[str, Any]] = []
@@ -556,7 +1119,7 @@ def _plan_club_tasks(
     skipped_actions = 0
 
     for pid in target_pids:
-        pcfg = load_player_config_for_club(club_id, pid, project_root=root)
+        pcfg = player_cfgs[pid]
         p_kit = resolve_effective_kit_for_player(pcfg, kit_type=kit_type, kit_mode=kit_mode)
         target_kit_by_player[pid] = p_kit
 
@@ -570,61 +1133,95 @@ def _plan_club_tasks(
         }
         try:
             sig_params = inspect.signature(audit_player_action_library).parameters
-            if "face_mode" in sig_params or any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values()):
+            has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig_params.values())
+            if "face_mode" in sig_params or has_varkw:
                 audit_kwargs["face_mode"] = eff_face_mode
+            if "strict_kit" in sig_params or has_varkw:
+                audit_kwargs["strict_kit"] = True
         except (TypeError, ValueError):
             pass
 
         p_audit = audit_player_action_library(**audit_kwargs)
         audits.append(p_audit)
 
-        eff_role = p_audit.get("role", "outfield")
-        allowed = set(get_actions_for_role(eff_role))
-
-        def _action_json_exists(aid: str) -> bool:
-            if aid in allowed:
-                return True
-            if eff_role == "outfield" and aid.startswith("gk_"):
-                return False
-            act_root = root / "config" / "actions"
-            return (act_root / f"{aid}.json").is_file() or any(
-                "_archived" not in p.parts for p in act_root.rglob(f"{aid}.json")
-            )
+        eff_role = normalize_role(p_audit.get("role") or player_roles_preview.get(pid) or "outfield")
+        role_manifest_actions = set(get_actions_for_role(eff_role, manifest=manifest))
+        allowed = get_allowed_actions_for_role(eff_role, manifest=manifest)
 
         if action_filter:
-            candidates = [a for a in action_filter if _action_json_exists(a)]
-            # Bei reinen celebrate_*-Läufen exklusives signature_celebration aus player.json nur für diesen Spieler anhängen
-            if eff_role == "outfield" and candidates and all(a.startswith("celebrate_") for a in candidates):
-                sig_act = str(pcfg.get("signature_celebration") or "").strip()
-                if sig_act and sig_act not in candidates and _action_json_exists(sig_act):
-                    candidates.append(sig_act)
+            # Mixed-role guard: if --action contains outfield-only actions and 0 GK-exclusive actions,
+            # skip GK completely so shared `fast_run` never triggers a corrupt GK-only render/archive.
+            if eff_role == "gk" and has_req_outfield_only and not has_req_gk_only:
+                print(
+                    f"⚠️  [WARN][ROLE_GUARD] Überspringe GK '{club_id}/{pid}': --action enthält Outfield-Actions "
+                    f"({len(req_actions_set & outfield_only_set)}), aber 0 GK-spezifische Actions.",
+                    flush=True,
+                )
+                candidates: List[str] = []
+            else:
+                rejected = [a for a in action_filter if a not in allowed]
+                if rejected:
+                    print(
+                        f"⚠️  [WARN][ROLE_GUARD] Filtere {len(rejected)} rollenfremde/ungültige Action(s) "
+                        f"für {eff_role} '{club_id}/{pid}': {rejected[:6]}",
+                        flush=True,
+                    )
+                candidates = [a for a in action_filter if a in allowed]
+                # Bei reinen celebrate_*-Läufen exklusives signature_celebration aus player.json nur für Outfield anhängen
+                if eff_role == "outfield" and candidates and all(a.startswith("celebrate_") for a in candidates):
+                    sig_act = str(pcfg.get("signature_celebration") or "").strip()
+                    if sig_act and sig_act not in candidates and sig_act in allowed:
+                        candidates.append(sig_act)
         else:
-            candidates = get_actions_for_role(eff_role)
+            candidates = get_actions_for_role(eff_role, manifest=manifest)
+
+        per_act_audit = _extract_per_action_audit(p_audit)
 
         if delta and not force:
             to_render = set(p_audit.get("to_render_actions", []))
             ready_acts = set(p_audit.get("ready_actions", []))
-            per_act_audit = p_audit.get("actions") if isinstance(p_audit.get("actions"), dict) else {}
-            act_out_root = root / ("assets/actions_stylized" if str(face_mode).lower() == "stylized" else "assets/actions")
             act_jobs = []
             for a in candidates:
-                if a in allowed or a in per_act_audit or a in ready_acts or a in to_render:
+                if a in role_manifest_actions or a in per_act_audit or a in ready_acts or a in to_render:
                     if a in to_render:
                         act_jobs.append(a)
                 else:
-                    # Direkter Disk-Delta-Check für explizit angeforderte Actions (z. B. celebrate_* in CAM_front)
-                    act_allowed_views = get_action_views(a, project_root=root)
-                    check_cams = [c for c in effective_cams if c in act_allowed_views] or act_allowed_views
-                    all_cams_ok = True
-                    for cam in check_cams:
-                        cdir = act_out_root / club_id / p_kit / pid / a / cam
-                        if not (cdir.is_dir() and any(cdir.glob("*.webp"))):
-                            all_cams_ok = False
-                            break
-                    if not all_cams_ok:
+                    # Vollständiger Disk-Delta-Check für explizit angeforderte Actions (z. B. celebrate_* in CAM_front)
+                    is_ok, _, _, hyg_warns = check_action_disk_complete(
+                        act_out_root=act_out_root,
+                        club_id=club_id,
+                        kit_id=p_kit,
+                        player_id=pid,
+                        action_id=a,
+                        effective_cams=effective_cams,
+                        face_mode=eff_face_mode,
+                        project_root=root,
+                        manifest=manifest,
+                    )
+                    for hw in hyg_warns:
+                        print(f"⚠️  [WARN][HYGIENE] Stördatei/-ordner entdeckt: {hw}", flush=True)
+                    if not is_ok:
                         act_jobs.append(a)
         else:
-            act_jobs = candidates
+            act_jobs = list(candidates)
+
+        if action_filter:
+            display_audits.append(
+                _build_filtered_audit_summary(
+                    p_audit=p_audit,
+                    candidates=candidates,
+                    act_jobs=act_jobs,
+                    club_id=club_id,
+                    p_kit=p_kit,
+                    pid=pid,
+                    effective_cams=effective_cams,
+                    root=root,
+                    eff_face_mode=eff_face_mode,
+                    manifest=manifest,
+                )
+            )
+        else:
+            display_audits.append(p_audit)
 
         skipped_actions += max(0, len(candidates) - len(act_jobs))
         if act_jobs:
@@ -634,20 +1231,21 @@ def _plan_club_tasks(
                 act_jobs=act_jobs,
                 num_cameras=len(effective_cams),
                 action_filter=action_filter,
+                effective_cams=effective_cams,
+                project_root=root,
+                manifest=manifest,
             )
-            per_action = p_audit.get("actions") if isinstance(p_audit.get("actions"), dict) else {}
-            fallback_f = max(1, est_frames // max(1, len(act_jobs)))
             action_frames: Dict[str, int] = {}
             for aid in act_jobs:
-                info = per_action.get(aid) if isinstance(per_action, dict) else None
-                f_val = 0
-                if isinstance(info, dict):
-                    f_val = int(info.get("frames_to_render") or info.get("frames_required") or 0)
-                action_frames[aid] = f_val if f_val > 0 else fallback_f
+                f_val = _extract_action_frames_from_info(per_act_audit.get(aid))
+                if f_val <= 0:
+                    f_val = _action_expected_frames_fallback(aid, effective_cams, root, manifest=manifest)
+                action_frames[aid] = max(1, f_val)
             tasks.append(
                 {
                     "club_id": club_id,
                     "player_id": pid,
+                    "role": eff_role,
                     "actions": act_jobs,
                     "action_frames": action_frames,
                     "kit_id": p_kit,
@@ -657,7 +1255,7 @@ def _plan_club_tasks(
         else:
             skipped_players += 1
 
-    print_audit_report(club_id, eff_kit_label, audits, effective_cams)
+    print_audit_report(club_id, eff_kit_label, display_audits, effective_cams, action_filter=action_filter)
 
     club_meta = {
         "club_id": club_id,
@@ -727,6 +1325,8 @@ def run_multi_club_prerender(
     face_mode: str = "photo",
     chunk_size: int = 0,
     project_root: Optional[Path] = None,
+    expect_branch: Optional[str] = None,
+    expect_catalog_sha: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes or simulates unified Multi-Club batch pre-rendering using ONE shared
@@ -740,6 +1340,17 @@ def run_multi_club_prerender(
     root = project_root or PROJECT_ROOT
     paths_cfg = load_paths_config(root / "config" / "paths_config.json", face_mode=eff_face_mode)
     effective_cams = cameras or STANDARD_8_CAMERAS
+
+    # Fail-Fast Pre-Flight Gate (Branch/SHA locks + Manifest consistency) before planning/rendering
+    run_batch_preflight(
+        project_root=root,
+        action_filter=action_filter,
+        role_filter=role_filter,
+        kit_type=kit_type,
+        kit_mode=kit_mode,
+        expect_branch=expect_branch,
+        expect_catalog_sha=expect_catalog_sha,
+    )
 
     t_global_start = time.time()
     all_tasks: List[Dict[str, Any]] = []
@@ -763,6 +1374,24 @@ def run_multi_club_prerender(
         )
         all_tasks.extend(c_tasks)
         club_stats[cid] = c_meta
+
+    # Verify planned tasks pass strict role isolation & hygiene warnings before chunking/execution
+    act_out_root = resolve_actions_output_dir(root, face_mode=eff_face_mode)
+    hygiene_dirs = [
+        act_out_root / t["club_id"] / t["kit_id"] / t["player_id"] / aid
+        for t in all_tasks
+        for aid in t.get("actions", [])
+        if (act_out_root / t["club_id"] / t["kit_id"] / t["player_id"] / aid).is_dir()
+    ]
+    run_batch_preflight(
+        project_root=root,
+        tasks=all_tasks,
+        action_filter=action_filter,
+        role_filter=role_filter,
+        kit_type=kit_type,
+        kit_mode=kit_mode,
+        check_disk_hygiene_dirs=hygiene_dirs,
+    )
 
     # Split into balanced action chunks (when chunk_size > 0) and sort Longest-Job-First (LJF)
     chunked_tasks = split_tasks_into_action_chunks(
@@ -976,6 +1605,8 @@ def run_squad_prerender(
     face_mode: str = "photo",
     chunk_size: int = 0,
     project_root: Optional[Path] = None,
+    expect_branch: Optional[str] = None,
+    expect_catalog_sha: Optional[str] = None,
 ) -> Dict[str, Any]:
     """
     Executes or simulates batch pre-rendering for a single club squad.
@@ -1002,6 +1633,8 @@ def run_squad_prerender(
         face_mode=face_mode,
         chunk_size=chunk_size,
         project_root=project_root,
+        expect_branch=expect_branch,
+        expect_catalog_sha=expect_catalog_sha,
     )
     c_meta = multi["clubs"][club_id]
     res: Dict[str, Any] = {
@@ -1197,6 +1830,8 @@ def resolve_kit_archive_plan(
         "tar_targets": tar_targets,
         "packed_players": packed_players,
         "is_partial": partial,
+        "kit_id": kit,
+        "actions": eff_actions,
     }
 
 
@@ -1264,6 +1899,16 @@ def main():
     )
     parser.add_argument("--force", action="store_true", help="Force re-render even if cache is valid")
     parser.add_argument("--debug", action="store_true", help="Enable debug output in Blender")
+    parser.add_argument(
+        "--expect-branch",
+        default=None,
+        help="Optional fail-fast guard: abort with exit code 2 if current Git branch does not match",
+    )
+    parser.add_argument(
+        "--expect-catalog-sha",
+        default=None,
+        help="Optional fail-fast guard: abort with exit code 2 if SHA-256 of config/engine/action_library.json does not match",
+    )
 
     args = parser.parse_args()
     club_ids = parse_club_ids(club=args.club, clubs=args.clubs)
@@ -1282,7 +1927,24 @@ def main():
     player_filter = [p.strip() for p in args.player.split(",") if p.strip()] if args.player else None
     action_filter = [a.strip() for a in args.action.split(",") if a.strip()] if args.action else None
 
+    try:
+        run_batch_preflight(
+            project_root=PROJECT_ROOT,
+            action_filter=action_filter,
+            role_filter=effective_role,
+            kit_type=args.kit,
+            kit_mode=args.kit_mode,
+            expect_branch=args.expect_branch,
+            expect_catalog_sha=args.expect_catalog_sha,
+        )
+    except (ValueError, RuntimeError) as exc:
+        print(f"❌ [FAIL-FAST] Pre-Flight-Check fehlgeschlagen: {exc}", file=sys.stderr, flush=True)
+        sys.exit(2)
+
     if args.audit:
+        manifest = _load_manifest_for_root(PROJECT_ROOT)
+        eff_face_mode = normalize_face_mode(args.face_mode)
+        act_out_root = resolve_actions_output_dir(PROJECT_ROOT, face_mode=eff_face_mode)
         for cid in club_ids:
             club_data = resolve_club_roster(cid, PROJECT_ROOT)
             pids = get_squad_player_ids(club_data, role_filter=effective_role, project_root=PROJECT_ROOT)
@@ -1294,66 +1956,120 @@ def main():
             for pid in pids:
                 pcfg = load_player_config_for_club(cid, pid, project_root=PROJECT_ROOT)
                 p_kit = resolve_effective_kit_for_player(pcfg, kit_type=args.kit, kit_mode=args.kit_mode)
-                audits.append(
-                    audit_player_action_library(
-                        club=cid,
-                        kit=p_kit,
-                        player_id=pid,
-                        cameras=cams,
-                        project_root=PROJECT_ROOT,
-                        force=args.force,
-                        face_mode=args.face_mode,
-                    )
+                p_audit = audit_player_action_library(
+                    club=cid,
+                    kit=p_kit,
+                    player_id=pid,
+                    cameras=cams,
+                    project_root=PROJECT_ROOT,
+                    force=args.force,
+                    face_mode=eff_face_mode,
+                    strict_kit=True,
                 )
-            print_audit_report(cid, args.kit_mode if args.kit_mode != "auto" else args.kit, audits, cams)
+                if action_filter:
+                    eff_role = normalize_role(p_audit.get("role") or "outfield")
+                    allowed = get_allowed_actions_for_role(eff_role, manifest=manifest)
+                    role_manifest_actions = set(get_actions_for_role(eff_role, manifest=manifest))
+                    cands = [a for a in action_filter if a in allowed]
+                    to_render_set = set(p_audit.get("to_render_actions") or [])
+                    pending = []
+                    for aid in cands:
+                        if aid in role_manifest_actions:
+                            if aid in to_render_set:
+                                pending.append(aid)
+                        else:
+                            ok_d, _, _, _ = check_action_disk_complete(
+                                act_out_root=act_out_root,
+                                club_id=cid,
+                                kit_id=p_kit,
+                                player_id=pid,
+                                action_id=aid,
+                                effective_cams=cams,
+                                face_mode=eff_face_mode,
+                                project_root=PROJECT_ROOT,
+                                manifest=manifest,
+                            )
+                            if not ok_d:
+                                pending.append(aid)
+                    audits.append(
+                        _build_filtered_audit_summary(
+                            p_audit=p_audit,
+                            candidates=cands,
+                            act_jobs=pending,
+                            club_id=cid,
+                            p_kit=p_kit,
+                            pid=pid,
+                            effective_cams=cams,
+                            root=PROJECT_ROOT,
+                            eff_face_mode=eff_face_mode,
+                            manifest=manifest,
+                        )
+                    )
+                else:
+                    audits.append(p_audit)
+            print_audit_report(
+                cid,
+                args.kit_mode if args.kit_mode != "auto" else args.kit,
+                audits,
+                cams,
+                action_filter=action_filter,
+            )
         return
 
-    if len(club_ids) == 1:
-        run_squad_prerender(
-            club_id=club_ids[0],
-            kit_type=args.kit,
-            player_filter=player_filter,
-            action_filter=action_filter,
-            role_filter=effective_role,
-            tier_filter=args.tier,
-            kit_mode=args.kit_mode,
-            cameras=cams,
-            delta=not args.force,
-            force=args.force,
-            dry_run=args.dry_run,
-            debug=args.debug,
-            workers=args.workers,
-            threads_per_worker=args.threads_per_worker,
-            gpu_backend=args.gpu_backend,
-            async_webp=not args.no_async_webp,
-            webp_method=args.webp_method,
-            face_mode=args.face_mode,
-            chunk_size=args.chunk_size,
-            project_root=PROJECT_ROOT,
-        )
-    else:
-        run_multi_club_prerender(
-            club_ids=club_ids,
-            kit_type=args.kit,
-            player_filter=player_filter,
-            action_filter=action_filter,
-            role_filter=effective_role,
-            tier_filter=args.tier,
-            kit_mode=args.kit_mode,
-            cameras=cams,
-            delta=not args.force,
-            force=args.force,
-            dry_run=args.dry_run,
-            debug=args.debug,
-            workers=args.workers,
-            threads_per_worker=args.threads_per_worker,
-            gpu_backend=args.gpu_backend,
-            async_webp=not args.no_async_webp,
-            webp_method=args.webp_method,
-            face_mode=args.face_mode,
-            chunk_size=args.chunk_size,
-            project_root=PROJECT_ROOT,
-        )
+    try:
+        if len(club_ids) == 1:
+            run_squad_prerender(
+                club_id=club_ids[0],
+                kit_type=args.kit,
+                player_filter=player_filter,
+                action_filter=action_filter,
+                role_filter=effective_role,
+                tier_filter=args.tier,
+                kit_mode=args.kit_mode,
+                cameras=cams,
+                delta=not args.force,
+                force=args.force,
+                dry_run=args.dry_run,
+                debug=args.debug,
+                workers=args.workers,
+                threads_per_worker=args.threads_per_worker,
+                gpu_backend=args.gpu_backend,
+                async_webp=not args.no_async_webp,
+                webp_method=args.webp_method,
+                face_mode=args.face_mode,
+                chunk_size=args.chunk_size,
+                project_root=PROJECT_ROOT,
+                expect_branch=args.expect_branch,
+                expect_catalog_sha=args.expect_catalog_sha,
+            )
+        else:
+            run_multi_club_prerender(
+                club_ids=club_ids,
+                kit_type=args.kit,
+                player_filter=player_filter,
+                action_filter=action_filter,
+                role_filter=effective_role,
+                tier_filter=args.tier,
+                kit_mode=args.kit_mode,
+                cameras=cams,
+                delta=not args.force,
+                force=args.force,
+                dry_run=args.dry_run,
+                debug=args.debug,
+                workers=args.workers,
+                threads_per_worker=args.threads_per_worker,
+                gpu_backend=args.gpu_backend,
+                async_webp=not args.no_async_webp,
+                webp_method=args.webp_method,
+                face_mode=args.face_mode,
+                chunk_size=args.chunk_size,
+                project_root=PROJECT_ROOT,
+                expect_branch=args.expect_branch,
+                expect_catalog_sha=args.expect_catalog_sha,
+            )
+    except (ValueError, RuntimeError) as exc:
+        print(f"❌ [FAIL-FAST] Batch-Abbruch: {exc}", file=sys.stderr, flush=True)
+        sys.exit(2)
 
 
 if __name__ == "__main__":

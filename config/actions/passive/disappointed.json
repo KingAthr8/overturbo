@@ -8,7 +8,8 @@
   "timing": {
     "fps": 30,
     "frame_start": 48,
-    "frame_end": 70
+    "frame_end": 70,
+    "allow_subrange": true
   },
   "motion_class": "reaction",
   "semantic_role": "shooter",
