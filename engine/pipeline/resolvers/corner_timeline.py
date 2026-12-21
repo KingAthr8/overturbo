@@ -2425,8 +2425,19 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         else:
             scorer_pid = getattr(playbook.cast, "striker", "") or "player_striker"
         target_gx = 52.5 if (is_side_view and is_away_goal) else -52.5
-        finish_type = getattr(playbook, "finish_type", "header")
-        finish_lbl = "KOPFBALL" if finish_type == "header" else "DIREKTABNAHME"
+        finish_type = str(getattr(playbook, "finish_type", "header") or "header").lower()
+        if finish_action.startswith("volley_"):
+            finish_lbl = "VOLLEY"
+        elif finish_action.startswith("scissor_kick_"):
+            finish_lbl = "FALLRÜCKZIEHER"
+        elif finish_action.startswith("powershot_"):
+            finish_lbl = "POWERSHOT"
+        elif is_edge_layoff or is_cut_inside:
+            finish_lbl = "DIREKTABNAHME"
+        elif finish_action == "header" or finish_type == "header":
+            finish_lbl = "KOPFBALL"
+        else:
+            finish_lbl = "DIREKTABNAHME"
         dist_m = round(math.hypot(target_gx - header_lx, 0.0 - header_ly), 1)
 
         tl["goal_event"] = {

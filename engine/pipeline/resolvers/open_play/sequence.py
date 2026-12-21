@@ -1492,6 +1492,7 @@ def _apply_free_kick_deadball_handling(
     project_root = ctx.project_root
     view_id_str = ctx.view_id_str
     is_away_goal = ctx.is_away_goal
+    is_front = ctx.is_front
     # ── SSOT Free-Kick 9.15m Gegner-Schutz & Attacking-Support-Bots ──────────
     if state.free_kick_deadball_info is not None:
         from pipeline.core.common import load_json
