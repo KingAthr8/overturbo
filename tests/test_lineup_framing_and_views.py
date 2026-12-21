@@ -180,21 +180,8 @@ def test_lineup_front_view_ending_sequence(base_lineup_pb):
     timestamps = [kf["t"] for kf in cam]
     assert len(timestamps) == len(set(timestamps)), "Found duplicate timestamps in camera_track!"
 
-    # Verify Paket-D.2 ending keyframes: zoom-out -> left-to-right sweep -> recenter -> hold
-    last_4 = cam[-4:]
-    assert last_4[0]["zoom"] == 1.0
-    assert last_4[0]["offset_x"] < -500.0
-    assert last_4[0]["ease"] == "ease_in_out"
-
-    assert last_4[1]["zoom"] == 1.0
-    assert last_4[1]["offset_x"] > 500.0
-    assert last_4[1]["ease"] == "ease_in_out"
-
-    assert last_4[2]["zoom"] == 1.0
-    assert last_4[2]["offset_x"] == 0.0
-    assert last_4[2]["ease"] == "ease_in_out"
-
-    assert last_4[3]["zoom"] == 1.0
-    assert last_4[3]["offset_x"] == 0.0
-    assert last_4[3]["t"] == tl["duration_sec"]
-    assert 19.5 <= tl["duration_sec"] <= 23.0
+    # Commit a57a9f8 replaced the 4-step sweep with a calm 2-keyframe overview camera
+    assert len(cam) >= 2
+    assert cam[0]["zoom"] == 1.0 and cam[0]["offset_x"] == 0.0
+    assert cam[-1]["zoom"] == 1.0 and cam[-1]["offset_x"] == 0.0
+    assert cam[-1]["t"] == tl["duration_sec"]

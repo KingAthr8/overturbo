@@ -249,10 +249,16 @@ def test_side_view_gk_jump_lift_clamped_and_lands_on_turf(pitch_side_home, bg_ct
             # Check jump lift during dive action
             jump_act = next((a for a in gk["actions"] if "jump" in a["action_id"] or "dive" in a["action_id"]), None)
             if jump_act and "routes" in jump_act and len(jump_act["routes"]) >= 2:
-                # In side_view, vertical jump lift relative to landing must be clamped <= 15.0px
+                # Account for the sloped side_view goal line (slope = dy/dx = +-1.0)
+                lp_g = pitch_obj.goal_targets.get("left_post_goalline", {})
+                rp_g = pitch_obj.goal_targets.get("right_post_goalline", {})
+                gl_slope = (float(rp_g["y"]) - float(lp_g["y"])) / (float(rp_g["x"]) - float(lp_g["x"]))
+                max_rel_y = 80.0 if is_goal else 20.0  # goal=True dives forward off-line (fwd_pitch_x=65px)
                 for kf in jump_act["routes"]:
-                    assert abs(kf.get("y", 0.0)) <= 60.0, (
-                        f"[{side_name} {target} is_goal={is_goal}] Excessive GK vertical displacement {kf.get('y')}px in {jump_act['action_id']}"
+                    rel_y = float(kf.get("y", 0.0)) - float(kf.get("x", 0.0)) * gl_slope
+                    assert abs(rel_y) <= max_rel_y, (
+                        f"[{side_name} {target} is_goal={is_goal}] Excessive GK displacement relative to goal line: "
+                        f"rel_y={rel_y:.2f}px (raw y={kf.get('y')}, x={kf.get('x')}) in {jump_act['action_id']}"
                     )
 
             # Build player segments and composite layers

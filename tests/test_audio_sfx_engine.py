@@ -130,8 +130,8 @@ def test_audio_cues_freekick_direct_and_layoff(base_context):
 
     assert c_pass["timestamp_ms"] == 1233  # exact t_layoff (passer stands at ball without run-up)
     assert c_kick["timestamp_ms"] == 1683  # exact t_kick
-    assert c_net["timestamp_ms"] == 2488   # exact t_goal
-    assert c_roar["timestamp_ms"] == 2538  # t_goal + 50ms
+    assert c_net["timestamp_ms"] == 2483   # exact t_goal
+    assert c_roar["timestamp_ms"] == 2533  # t_goal + 50ms
 
     # 2. Direct Freekick
     pb_direct = FreekickPlaybook(

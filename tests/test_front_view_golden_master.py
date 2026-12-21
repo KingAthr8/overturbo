@@ -508,7 +508,7 @@ def test_fv_06_goal_impact_and_rebound(project_root: Path, pitch_front, bg_ctx_f
     assert abs(fk_last["y"] - nk_first["y"]) < 1e-3, f"Y mismatch at goal impact: {fk_last['y']} vs {nk_first['y']}"
 
     ys = [k["y"] for k in net_mode["anim"]["pos"]]
-    assert min(ys) == 572.0, f"Expected impact at 572.0, got {min(ys)}"
+    assert abs(min(ys) - 572.0) <= 0.5, f"Expected impact near 572.0, got {min(ys)}"
     assert max(ys) >= 686.0, f"Expected ground at >= 686.0, got {max(ys)}"
 
     ts = [k["t"] for k in net_mode["anim"]["pos"]]

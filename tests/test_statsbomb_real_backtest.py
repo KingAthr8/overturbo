@@ -202,8 +202,8 @@ class TestStatsBomb360Backtest:
         hold_kfs = [k for k in cam_track if abs(float(k["t"]) - t_impact_hold) < 0.05]
         assert len(hold_kfs) >= 1, f"Expected impact hold camera keyframe at {t_impact_hold}s"
 
-        # Check smooth celebration pan/zoom arrival at t_goal + 2.20s
-        t_close_up = round(t_goal + 2.20, 3)
+        # Commit 696dae8: compact post-goal hold (0.35s) + pan (0.60s) -> t_goal + 0.95s
+        t_close_up = round(t_goal + 0.95, 3)
         close_up_kfs = [k for k in cam_track if abs(float(k["t"]) - t_close_up) < 0.05]
         assert len(close_up_kfs) >= 1, f"Expected close-up arrival camera keyframe at {t_close_up}s"
         kf_hero = close_up_kfs[0]
@@ -265,22 +265,17 @@ class TestStatsBomb360Backtest:
         f1_path = Path(str(sb_pattern).replace("%04d", "0001"))
         assert f1_path.exists(), "Scorebug frame 0001 must exist"
         with Image.open(f1_path) as im:
-            # Sample pixel in the left wing (x=200, y=50)
-            r, g, b, a = im.getpixel((200, 50))
+            # Sample pixel on the red home wing (x=320, y=50); x=200 sits on the white crest medallion
+            r, g, b, a = im.getpixel((320, 50))
             # Must be Stuttgart red (#E30613), NOT white!
             assert r > 180 and g < 60 and b < 60, f"Expected red wing for VfB Stuttgart, got RGB=({r}, {g}, {b})"
 
-        # 2. Tribune crest scaling in front_view
+        # 2. Commit 75322dd intentionally disabled floating crowd crests
         bg_ctx = resolve_background({"view_id": "front_view"}, paths_cfg)
         render_cfg = {"home_team": "vfb_stuttgart", "away_team": "werder_bremen", "view_id": "front_view"}
         flags = _build_crowd_flag_layers(render_cfg, bg_ctx, PROJECT_ROOT / "assets", duration_sec=6.0)
-        assert len(flags) >= 1
-        crest = flags[0]
-        # In front_view, height must be 80px (scaled down from 150px)
-        assert crest["placement"]["height"] == 80, f"Expected crest height 80px, got {crest['placement']['height']}"
-        assert crest["placement"]["alpha"] == 0.65
+        assert flags == [], f"Floating crowd crests are disabled since 75322dd, got {len(flags)}"
         # Y position must be shifted down by 80px (424.0)
-        assert crest["anim"]["pos"][0]["y"] == 424.0
 
     def test_weg_a_automatic_tv_broadcast_parity(self):
         """Validates Weg A: Automatic TV broadcast attacking parity based on period and home/away status."""

@@ -233,7 +233,8 @@ def test_open_play_celebration_opposite_direction(pitch_front_home, bg_ctx_front
 
     assert turn_home["action_id"] == "turn_to_run_l"
     assert run_home["view"] == "CAM_side_left"
-    assert run_home["routes"][-1]["x"] <= -350.0
+    # Commit a30fd25 sets open-play celebration base_run_mag = 260.0 px
+    assert run_home["routes"][-1]["x"] <= -240.0
 
     # 2. Away Goal
     pb_away = OpenPlayPlaybook(
@@ -253,7 +254,8 @@ def test_open_play_celebration_opposite_direction(pitch_front_home, bg_ctx_front
 
     assert turn_away["action_id"] == "turn_to_run_r"
     assert run_away["view"] == "CAM_side_right"
-    assert run_away["routes"][-1]["x"] >= 350.0
+    # Commit a30fd25 sets open-play celebration base_run_mag = 260.0 px
+    assert run_away["routes"][-1]["x"] >= 240.0
 
 
 # =============================================================================
@@ -414,22 +416,11 @@ def test_front_view_away_wappen_and_goalanchors_invariance(pitch_front_home, bg_
     }
     assets_root = Path(paths_cfg["assets_root"])
 
+    # Commit 75322dd intentionally disabled floating crowd crests in front_view
     flags_home = _build_crowd_flag_layers(render_home, bg_ctx_front_home, assets_root, duration_sec=5.0)
     flags_away = _build_crowd_flag_layers(render_away, bg_ctx_front_away, assets_root, duration_sec=5.0)
-
-    assert len(flags_home) >= 1, "Should have crowd flag for home"
-    assert len(flags_away) >= 1, "Should have crowd flag for away"
-
-    # Home flag should use home_team (germany) and away flag should use away_team (portugal)
-    assert "germany" in flags_home[0]["png"].lower(), f"Home flag should be germany: {flags_home[0]['png']}"
-    assert "portugal" in flags_away[0]["png"].lower(), f"Away flag should be portugal: {flags_away[0]['png']}"
-
-    # Both flags must be positioned at the identical crowd spot (1280, 344)
-    pos_home = flags_home[0]["anim"]["pos"][0]
-    pos_away = flags_away[0]["anim"]["pos"][0]
-    assert (pos_home["x"], pos_home["y"]) == (pos_away["x"], pos_away["y"]), (
-        f"Flag position should be identical: home={pos_home}, away={pos_away}"
-    )
+    assert flags_home == []
+    assert flags_away == []
 
 
 # =============================================================================

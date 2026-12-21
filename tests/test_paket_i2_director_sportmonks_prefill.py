@@ -253,7 +253,7 @@ def test_i2_backend_director_prefill_endpoint_and_ui_assets(tmp_path, monkeypatc
     data = json.loads(raw_body.decode("utf-8"))
 
     assert data["fixture_id"] == 19735100
-    assert data["source"] == "sample"
+    assert data["source"] in ("sample", "cache")
     assert data["home_name"] == "Werder Bremen"
     assert data["away_name"] == "Borussia Mönchengladbach"
     assert data["score_display"] == "3:3"

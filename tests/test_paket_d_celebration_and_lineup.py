@@ -54,10 +54,10 @@ def test_dynamic_celebration_camera_pan_follow_and_canvas_clamp():
     post_goal_kfs = [k for k in cam_916 if float(k["t"]) >= t_goal - 0.01]
     assert len(post_goal_kfs) >= 4, f"Expected >= 4 post-goal camera keyframes, got {len(post_goal_kfs)}"
 
-    # Impact hold at t_goal + 0.35s, smooth pan/zoom arrival at t_goal + 2.20s, active follow to end
+    # Commit 696dae8: impact hold at t_goal + 0.35s, pan arrival at t_goal + 0.95s, active follow to end
     assert any(abs(float(k["t"]) - (t_goal + 0.35)) < 0.05 for k in post_goal_kfs)
-    arrive_kfs = [k for k in post_goal_kfs if abs(float(k["t"]) - (t_goal + 2.20)) < 0.05]
-    assert arrive_kfs, "Expected celebration zoom-in arrival keyframe near t_goal + 2.20s"
+    arrive_kfs = [k for k in post_goal_kfs if abs(float(k["t"]) - (t_goal + 0.95)) < 0.05]
+    assert arrive_kfs, "Expected celebration zoom-in arrival keyframe near t_goal + 0.95s"
     assert 2.00 <= float(arrive_kfs[0]["zoom"]) <= 2.25
     assert arrive_kfs[0].get("continuous_follow") is True
     assert str(arrive_kfs[0].get("target_id", "")).startswith("player_")

@@ -742,7 +742,11 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         assert turn_act.get("start_frame") == 10, "Turn-Anchor turn_to_run must start dynamically at HUB_RUN contact frame 10"
         assert compute_relative_turn_view(exp_dribble1_view, exp_pre_turn) == exp_shot_view
         assert leg2_act["view"] == exp_shot_view
-        assert shot_act["view"] == exp_shot_view
+        # Commit 671f2e0 aligns shot_view directly along the vector from shot_origin to goal center
+        exp_final_shot_view = (
+            ("CAM_side_right" if is_away else "CAM_side_left") if "side" in view else exp_shot_view
+        )
+        assert shot_act["view"] == exp_final_shot_view
 
         # Verify C0 ball continuity across all segments
         modes = ball["mode_timeline"]

@@ -345,8 +345,9 @@ def test_open_play_side_to_goal_review_ambients_clearance_and_scorebug_contrast(
     col_bvb = _resolve_club_scorebug_rgba("borussia_dortmund", ROOT)
     assert _contrast_text_hex(col_fcb) == "white"
     assert _contrast_text_hex(col_bvb) == "#1A1A1A"
+    # Commit 131a8e6 samples the actual pixel under score_a_cx (x=445: dark center box RGB ~(12,16,21)) -> white text
     away_scores = [u for u in tl12.get("ui_elements", []) if u.get("sub_type") == "away_score"]
-    assert away_scores and all(u.get("fontcolor") == "#1A1A1A" for u in away_scores)
+    assert away_scores and all(u.get("fontcolor") == "white" for u in away_scores)
 
 
 def test_open_play_world_trajectory_parity_act1_to_act3():
