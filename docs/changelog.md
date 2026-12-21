@@ -4,6 +4,17 @@
 
 ---
 
+## [2026-12-19 … 2026-12-21] Loop-Playback (`action_playback.json`), Compositor-Fixes, Kader-Audit & Stuttgart `part2`
+* **Loop- & Ping-Pong-Playback:** 3-Phasen-Steuerung (Intro/Loop/Outro) mit Soft-Exit und Hardlink-Remap über `config/engine/action_playback.json` verifiziert; Split-Drift in Compositor/Splitter behoben. Bestehendes Werder-Bremen-Set (`away`: 14 Spieler × 44 Actions) muss dafür nicht komplett neu gerendert werden.
+* **Kader- & Archiv-Hygiene:**
+  * `werder_bremen\away` und `bayer_leverkusen\away` (je 14 Spieler, 44 Actions) abgeglichen: Bei Leverkusen/`bade` wurde `scissor_kick_r\scissor_kick_l` eine Ebene hochgeschoben (alle 8 `CAM_*` mit je 90 WebPs intakt) und `.ipynb_checkpoints` entfernt. *(Hinweis: Ein älteres `bayer_leverkusen__away.tar` in Drive kann den alten Stand noch enthalten.)*
+  * `vfb_stuttgart__away.tar` (~1,05 GB) lokal entpackt (71.773 Dateien entpackt, 229 unverändert übersprungen) → 17/44 Actions vorhanden, exakt 27 Actions (`MISSING_STUTTGART_AWAY`) fehlen bei allen 14 Spielern.
+* **Colab-Watcher & Input-Fix:**
+  * Alle 14 `vfb_stuttgart`-JSONs in `Overturbo_Input/` von `"kit_id": "home"` auf `"away"` korrigiert (Backup unter `C:\overturbo\_tmp_stuttgart_input_backup`).
+  * Watcher-Zelle (`overturbo_factory.ipynb`) um `RUN_MODE` (`STUTTGART_PART2` / `FULL_AWAY`), `pack_only_actions=True`, `skip_hydrate=True`, `--exclude=.ipynb_checkpoints --exclude=._*`, Überschreibschutz und Größenprüfung vor `os.replace` erweitert.
+  * `batch_prerender_squad.py`-Audit-Befund festgehalten: Pre-Flight-Audit zeigt ungefilterte Rollen-Actions (`0/41` = `574`), während `--action` die eigentliche Queue (`act_jobs`) filtert. Drift bei `get_actions_for_role("outfield")`: lokal **38** (identisch zu `action_library.json`), Colab-Remote **41**, volles Referenzset **44** (inkl. 6 `celebrate_*`).
+* **Offen:** `vfb_stuttgart__away_part2.tar` nach Abschluss lokal zusammenführen (44/44-Check); danach restliche `FULL_AWAY`-Kader mit expliziter 44er-Liste (ohne `gk` im selben Batch) rendern; optional `jog`-Glättung in Blender und spätere SSOT-Umstellung für `frame_end - 1` über `action_playback.json`.
+
 ## [2026-12-16 … 2026-12-18] Modulares Deadball-System im `open_play`-Sequencer, 3-Act Cross-View-SSOT & Colab-L4-Watcher
 * **Ausgangslage:** Ecken und Freistöße liefen nur über die Legacy-Resolver (`corner_timeline.py`, `freekick_timeline.py`) bzw. eigene Formulare im Director-Pult. Im 3-Akt-Broadcast (`front_to_closeup_to_goal_replay`) standen passive Spieler in Act 1 und Act 3 an unterschiedlichen Orten, und Nicht-Tor-Ausgänge (`saved`, `rebound`, `miss`) landeten trotzdem im Tor.
 * **Lösung & Implementierung (Commit-Reihe `ec157e4` … `cd3eec5` auf `feat/stylized-appearance`):**
@@ -157,7 +168,7 @@
 * **Problem & Root Cause:**
   - In `side_view` traten bei Ecken und Flanken nach der vorherigen Heuristik zwei kritische Fehler auf:
     1. *Phantom-Ball bei Toren*: Die kurzfristig getestete `gk_jump_short_r`/`l`-Aktion hat in Blender ab Frame 27 einen 3D-Ball fest im Sprite gebacken (`"supports_ball": true`). Wenn ein Tor fiel, hielt der Torwart einen Phantom-Ball in den Händen, während der echte Ball gleichzeitig im Tornetz zappelte.
-    2. *Extrem überlanger Sprung & Landung außerhalb des Spielfelds*: Die 2D-Pixel-Formel `target_ground_y = (jump_x_contact + extra_x_land) * _slope_dy_dx_c + fwd_pitch_y` multiplizierte $-76\text{ px}$ mit $\text{slope} = -1.0$, was $+76\text{ px} + 10\text{ px} = +86\text{ px}$ in $Y$ erzeugte. Der Keeper wurde so auf $X=384.7, Y=967.3$ geschleudert – über $70\text{ px}$ außerhalb des Spielfelds in die Stadionecke!
+    2. *Extrem überlanger Sprung & Landung außerhalb des Spielfelds*: Die 2D-Pixel-Formel `target_ground_y = (jump_x_contact + extra_x_land) * _slope_dy_dx_c + fwd_pitch_y` multiplizierte $-76\text{ px}$ mit $\text{slope} = -1.0$, was $+76\text{ px} + 10\text{ px} = +86\text{ px}$ in $Y$ erzeugte.  Der Keeper wurde so auf $X=384.7, Y=967.3$ geschleudert – über $70\text{ px}$ außerhalb des Spielfelds in die Stadionecke!
 * **Lösung & Implementierung:**
   1. *Pitch-Perspektivische Berechnung via `pitch.logical_to_screen`*:
      - Die gesamte Sprungbahn wird nicht mehr über fehleranfällige Pixel-Steigungen interpoliert, sondern direkt in 3D-Spielfeldmetern berechnet und durch die Pitch-Homographie projiziert:
@@ -181,7 +192,7 @@
 * **Problem & Root Cause:**
   - In `api/index.html` waren die Preset-Buttons ("1. Pfosten", "Elfmeterpunkt", "2. Pfosten", "Fünfmeterraum", "Rückraum") mit festen Front-View-Koordinaten (`1100, 740`, `1282, 781`, etc.) verdrahtet. In `side_view` führten Klicks auf diese Presets dazu, dass das Ziel mitten ins Niemandsland im Mittelfeld oder auf die gegnerische Hälfte gesetzt wurde.
   - In `corner_timeline.py` wurden übergebene `corner_anchor_target`-Koordinaten blind über `pitch_front.screen_to_logical` umgerechnet. Klickte der Nutzer in `side_view:home` auf den Elfmeterpunkt ($X=776.5, Y=870.0$), interpretierte die Engine dies als Front-View-Punkt und projizierte den Kopfball-Abnehmer um über 340 Pixel ins Mittelfeld ($X=1115.5, Y=964.9$).
-  - In `side_view:away` waren die Eckfahnen vertauscht: Beim Angriff auf das rechte Tor ($+X$) liegt die linke Angriffsflanke an der oberen Seitenlinie ($Y=-34.0	ext{ m}$, Screen $X=1955.4, Y=680.9$). `corner_timeline.py` nutzte jedoch starr `corner_ly = 34.0`, wodurch der Schütze an der unteren Eckfahne ($X=2481.3, Y=1209.2$) spiegelverkehrt zur UI-Anzeige spawnte.
+  - In `side_view:away` waren die Eckfahnen vertauscht: Beim Angriff auf das rechte Tor ($+X$) liegt die linke Angriffsflanke an der oberen Seitenlinie ($Y=-34.0\text{ m}$, Screen $X=1955.4, Y=680.9$). `corner_timeline.py` nutzte jedoch starr `corner_ly = 34.0`, wodurch der Schütze an der unteren Eckfahne ($X=2481.3, Y=1209.2$) spiegelverkehrt zur UI-Anzeige spawnte.
   - Bei der Jubelszene in der Seitenansicht drehte sich der Stürmer seitlich weg und lief seitwärts, anstatt sich zur Hauptkamera (`CAM_front`) zu drehen und nach vorne zur Seitenlinie zu jubeln.
   - In `pitch.py` (`transform_playbook_between_views`) wurden `corner_anchor_target`, `freekick_cross_anchor_target`, `rebound_anchor` und `finesse_anchors` beim Wechsel zwischen den Perspektiven noch nicht automatisch mitprojiziert.
 * **Lösung & Implementierung:**
@@ -195,8 +206,8 @@
      - In `reprojectPlaybookUI` bleiben gewählte Presets beim Perspektivenwechsel erhalten und synchronisieren sich direkt auf die Subpixel-Position der Ziel-Kamera.
   2. *Flag-Geometrie & Kamera-Facing (`corner_timeline.py`)*:
      - Korrekte Vorzeichen für `corner_lx` und `corner_ly` für Home vs Away:
-       - Home: Left = $(-52.5, +34.0)$ (unten, $Y pprox 1210$); Right = $(-52.5, -34.0)$ (oben, $Y pprox 681$).
-       - Away: Left = $(+52.5, -34.0)$ (oben, $Y pprox 681$); Right = $(+52.5, +34.0)$ (unten, $Y pprox 1210$).
+       - Home: Left = $(-52.5, +34.0)$ (unten, $Y \approx  1210$); Right = $(-52.5, -34.0)$ (oben, $Y \approx  681$).
+       - Away: Left = $(+52.5, -34.0)$ (oben, $Y \approx  681$); Right = $(+52.5, +34.0)$ (unten, $Y \approx  1210$).
      - Ersetzung des naiven 90°-Rotations-Lookups durch `transform_cam_between_views` für Kicker, Striker und Torwart.
   3. *Robuste 3D-Homographie für Box-Targets (`corner_timeline.py` & `freekick_timeline.py`)*:
      - Automatische Erkennung, ob Zielkoordinaten in `side_view` oder `front_view` übergeben wurden, und Projektion via passender Pitch-Homographie.
@@ -204,7 +215,7 @@
   4. *Playbook-Transformation (`pitch.py`)*:
      - `transform_playbook_between_views` konvertiert nun `corner_anchor_target`, `freekick_cross_anchor_target`, `rebound_anchor` und `finesse_anchors`.
 * **Verifikation:**
-  - Neue dedizierte Test-Suite `tests/test_side_view_corner_anchors.py` mit 4 umfassenden Tests für Eckfahnen-Spawns, Blickwinkel, Target-Auflösung, Jubellauf, Keeper Freeze Rule ($0.000	ext{ px}$ Drift) und Playbook-Transformation.
+  - Neue dedizierte Test-Suite `tests/test_side_view_corner_anchors.py` mit 4 umfassenden Tests für Eckfahnen-Spawns, Blickwinkel, Target-Auflösung, Jubellauf, Keeper Freeze Rule ($0.000\text{ px}$ Drift) und Playbook-Transformation.
   - Sämtliche **78 von 78 Tests (100 %)** im Gesamtsystem grün.
 
 ---

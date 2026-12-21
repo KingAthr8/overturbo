@@ -117,6 +117,7 @@ Weitere Spieler-Layer-Felder aus `player_segments.py`: `player_id`, `club_id`, `
 
 ### 2.4 Schatten (`shadow_squash`)
 Schatten werden im Worker aus der Alphamaske der Sprites erzeugt (`colorchannelmixer` + vertikales `scale` mit `shadow_squash`), am `ground_y` auf den Rasen gesetzt und mit dem Layer zusammen überlagert. Globale Defaults stehen in `shadow_defaults`.
+Für den aktuellen Single-Decode-Pfad wird in `engine/worker_composite_layers.py` `split=2` verwendet. Loop-Actions (`fast_run`, `idle`, `jockey_defend`) werden über die Loop-/Intro-/Outro-/Ping-Pong-Grenzen in `config/engine/action_playback.json` und das Hardlink-Remap im Compositor aufgelöst.
 
 ### 2.5 FFmpeg-Übersetzung im Worker
 - Layers werden nach `z_index` sortiert und seriell per `overlay` gestapelt.

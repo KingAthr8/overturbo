@@ -48,3 +48,9 @@ Bei `rclone config`:
   ```powershell
   .\scripts\sync_clubs.ps1 -Remote "gdrive:Overturbo_Output/actions_stylized_archives"
   ```
+
+## Archiv-Hygiene & Multi-Part-Archive
+
+- Das lokale Asset-Archiv umfasst grob **3,6+ Mio. `.webp`-Sprites** als Richtwert; Archive stets auf verschachtelte Ordner, `.ipynb_checkpoints` und `._*` prüfen.
+- `vfb_stuttgart__away.tar` und `vfb_stuttgart__away_part2.tar` müssen lokal zusammengeführt und anschließend auf **44/44 Actions** sowie vollständige Frame-Sätze je 14 Spieler geprüft werden.
+- Das ältere `bayer_leverkusen__away.tar` in Drive kann noch den alten verschachtelten Stand enthalten. Lokal wurde der Kader bei `bade` am `2026-12-21` bereinigt: `scissor_kick_r/scissor_kick_l` wurde eine Ebene hochgeschoben und `.ipynb_checkpoints` entfernt; alle 8 `CAM_*` mit je 90 WebPs bleiben intakt.
