@@ -239,7 +239,7 @@ def main() -> int:
         if tmp.exists():
             tmp.unlink()
         print(f"[{idx}/{len(plan)}] Packe {dst.name} ({n_players} Sp., {n_files} Dateien, ~{est_mb:.1f} MiB) ...", flush=True)
-        with tarfile.open(tmp, "w") as tf:
+        with tarfile.open(tmp, "w", format=tarfile.GNU_FORMAT) as tf:
             written, _ = add_kit_to_tar(tf, kit_dir, club, kit)
         tmp.replace(dst)
         size_mb = dst.stat().st_size / (1024 * 1024)

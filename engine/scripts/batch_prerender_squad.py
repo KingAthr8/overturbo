@@ -808,6 +808,18 @@ def run_batch_preflight(
     gk_allowed = get_allowed_actions_for_role("gk", manifest=manifest)
     gk_exclusive = gk_allowed - outfield_allowed
 
+    catalog_allowed = outfield_allowed | gk_allowed
+    if action_filter and catalog_allowed:
+        unknown_actions = sorted({
+            str(a).strip() for a in action_filter
+            if str(a).strip() and str(a).strip() not in catalog_allowed
+        })
+        if unknown_actions:
+            raise ValueError(
+                f"Unbekannte/archivierte Action(s) in action_filter: {unknown_actions[:8]}. "
+                f"Erlaubt laut Manifest: {len(catalog_allowed)} Actions."
+            )
+
     actions_dir = root / "config" / "actions"
     if actions_dir.is_dir():
         affected_actions: List[str] = []
@@ -1748,6 +1760,9 @@ def resolve_archive_filename(
     return f"{cid}__{kit}.tar"
 
 
+NON_ARCHIVE_ACTION_DIRS = frozenset({"preview_pose", "turn_to_l", "turn_to_r"})
+
+
 def resolve_kit_archive_plan(
     local_root: Path,
     club_id: str,
@@ -1800,12 +1815,17 @@ def resolve_kit_archive_plan(
         is_ghost_only = False
         partial = False
 
-    eff_actions = list(actions) if actions else [
+    eff_actions = list(actions) if actions else sorted({
         a_dir.name
         for pid in packed_players
-        for a_dir in sorted((kit_dir / pid).iterdir())
-        if a_dir.is_dir()
-    ]
+        for a_dir in (kit_dir / pid).iterdir()
+        if (
+            a_dir.is_dir()
+            and a_dir.name != ".ipynb_checkpoints"
+            and not a_dir.name.startswith("._")
+            and a_dir.name not in NON_ARCHIVE_ACTION_DIRS
+        )
+    })
 
     eff_tag = str(archive_tag or "").strip()
     if not eff_tag and partial and not is_ghost_only:
