@@ -687,6 +687,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             _rx_raw = float(rebound_anchor["x"])
             _ry_raw = float(rebound_anchor["y"])
             if abs(_rx_raw) <= 60.0 and abs(_ry_raw) <= 40.0:
+                if (not is_side_view) and is_away_goal and _rx_raw > 0.0:
+                    _rx_raw = -_rx_raw
+                    _ry_raw = -_ry_raw
                 reb_x, reb_y = pitch.logical_to_screen(_rx_raw, _ry_raw)
                 reb_x, reb_y = round(float(reb_x), 2), round(float(reb_y), 2)
             else:

@@ -969,10 +969,15 @@ def transform_playbook_between_views(
     if "rebound_anchor" in pb and isinstance(pb["rebound_anchor"], dict):
         ra = pb["rebound_anchor"]
         if "x" in ra and "y" in ra:
-            nx, ny = transform_point_between_views(
-                ra["x"], ra["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
-            )
-            pb["rebound_anchor"] = {"x": nx, "y": ny}
+            _rax, _ray = float(ra["x"]), float(ra["y"])
+            # Canonical logical meters (|x|<=60, |y|<=40) must NOT be passed through screen->logical!
+            if abs(_rax) <= 60.0 and abs(_ray) <= 40.0:
+                pb["rebound_anchor"] = {"x": _rax, "y": _ray}
+            else:
+                nx, ny = transform_point_between_views(
+                    _rax, _ray, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                )
+                pb["rebound_anchor"] = {"x": nx, "y": ny}
 
     if "finesse_anchors" in pb and isinstance(pb["finesse_anchors"], dict):
         for fa_k, fa_pt in pb["finesse_anchors"].items():
