@@ -1,0 +1,73 @@
+{
+  "_comment": "SSOT playback overrides for stylized/photo action sprite sequences. Only verified dead leads (e.g. raise_arms) are trimmed.",
+  "defaults": {
+    "start_frame": 1,
+    "loop": false,
+    "hold_last": true
+  },
+  "actions": {
+    "fast_run": {
+      "start_frame": 1,
+      "loop": true,
+      "end_frame": 16,
+      "loop_mode": "forward"
+    },
+    "jog": {
+      "start_frame": 1,
+      "loop": true,
+      "end_frame": 25,
+      "loop_mode": "forward",
+      "_note": "Quell-Dip wird separat in Blender gefixt."
+    },
+    "idle": {
+      "start_frame": 1,
+      "loop": true,
+      "end_frame": 19,
+      "loop_mode": "forward"
+    },
+    "raise_arms": {
+      "start_frame": 32,
+      "loop": false,
+      "hold_last": true
+    },
+    "bind_idle_to_run": {
+      "start_frame": 1,
+      "loop": false,
+      "hold_last": true
+    },
+    "bind_run_to_idle": {
+      "start_frame": 1,
+      "loop": false,
+      "hold_last": true
+    },
+    "bind_ground_to_idle": {
+      "start_frame": 1,
+      "loop": false,
+      "hold_last": true
+    },
+    "bind_ground_to_run": {
+      "start_frame": 1,
+      "loop": false,
+      "hold_last": true
+    },
+    "jockey_defend": {
+      "start_frame": 1,
+      "loop": true,
+      "loop_mode": "pingpong",
+      "intro": {
+        "start": 1,
+        "end": 3
+      },
+      "loop_range": {
+        "start": 4,
+        "end": 17
+      },
+      "outro": {
+        "start": 18,
+        "end": 20
+      },
+      "end_frame": 17,
+      "_note": "3-phase playback (intro 1..3, pingpong loop 4..17 period 26, soft-exit outro 18..20) resolved via action_playback.resolve_phase_frames and hardlink remap in worker_composite_layers.py."
+    }
+  }
+}

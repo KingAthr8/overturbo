@@ -117,6 +117,7 @@ Thumbs.db
 desktop.ini
 *.tmp
 *.bak
+*.bak*
 
 # --- Local Club Sprite Sync ---
 sync_manifest.json
@@ -126,6 +127,7 @@ assets/actions_stylized_archives/
 
 
 tmp/
+_tmp_*
 _tmp_*/
 _archive/
 _repack_out/

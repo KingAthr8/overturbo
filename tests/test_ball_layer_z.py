@@ -429,3 +429,73 @@ def test_close_range_cam_back_shot_ball_behind_shooter_in_front_view():
         f"Close-range shot moving behind CAM_back shooter must have z_ball < z_shooter, got {res[0]['z']} vs {shooter_layer['z']}"
     )
     assert res[0]["z"] == 2353.96
+
+
+def test_c13_goal_and_net_layers_sort_by_z_index_not_bg_bucket_0():
+    """C-13: bg_goal_frame_*, bg_goal_mask_*, bg_net_* must sort strictly by z_index in bucket 2."""
+    from engine.pipeline.timeline_to_composite import _layer_sort_key
+
+    layers = [
+        {"name": "player_front", "placement": {"z_index": 3290.0}},
+        {"name": "bg_goal_frame_side_view", "placement": {"z_index": 2950.0}},
+        {"name": "ball_in_net", "placement": {"z_index": 2900.0}},
+        {"name": "bg_pitch_overlay_side_view", "placement": {"z_index": 5000.0}},
+        {"name": "bg_net_static_side_view", "placement": {"z_index": 2940.0}},
+        {"name": "contact_shadow_0", "placement": {"z_index": 3290.0}},
+        {"name": "player_behind_post", "placement": {"z_index": 1580.0}},
+        {"name": "gk_0", "placement": {"z_index": 3100.0}},
+    ]
+    ordered = [L["name"] for L in sorted(layers, key=_layer_sort_key)]
+    assert ordered == [
+        "bg_pitch_overlay_side_view",
+        "contact_shadow_0",
+        "player_behind_post",
+        "ball_in_net",
+        "bg_net_static_side_view",
+        "bg_goal_frame_side_view",
+        "gk_0",
+        "player_front",
+    ]
+
+
+def test_split_player_layer_subrange_frame_start_gt_1(tmp_path: Path):
+    """_split_player_layer must respect actual disk frame_start > 1 (pass_l 8..39, disappointed 48..70)."""
+    from engine.pipeline.timeline_to_composite import _split_player_layer
+
+    pass_dir = tmp_path / "pass_l" / "CAM_side_left"
+    pass_dir.mkdir(parents=True)
+    for i in range(8, 40):
+        (pass_dir / f"{i:04d}.webp").write_bytes(b"RIFF")
+
+    pass_layer = {
+        "name": "p_pass_l",
+        "action_id": "pass_l",
+        "t_start": 1.0,
+        "t_end": 2.1,
+        "start_number": 8,
+        "loop": False,
+        "png": str(pass_dir / "%04d.webp").replace("\\", "/"),
+        "placement": {"kind": "player_bg"},
+        "anim": {"pos": [{"t": 1.0, "x": 800.0, "y": 850.0, "ground_y": 850.0}, {"t": 2.1, "x": 900.0, "y": 900.0, "ground_y": 900.0}]},
+    }
+    # dt1 = 0.9333s @ 30fps -> 28 frames -> 8 + 28 = 36 (must NOT be clamped to len=32!)
+    _, sub2_pass = _split_player_layer(pass_layer, t_cross=1.9333, fps=30.0)
+    assert sub2_pass["start_number"] == 36
+    assert (pass_dir / f"{sub2_pass['start_number']:04d}.webp").exists()
+
+    dis_dir = tmp_path / "disappointed" / "CAM_front"
+    dis_dir.mkdir(parents=True)
+    for i in range(48, 71):
+        (dis_dir / f"{i:04d}.webp").write_bytes(b"RIFF")
+
+    dis_layer = dict(
+        pass_layer,
+        name="p_disappointed",
+        action_id="disappointed",
+        start_number=48,
+        png=str(dis_dir / "%04d.webp").replace("\\", "/"),
+    )
+    # dt1 = 0.3333s @ 30fps -> 10 frames -> 48 + 10 = 58 (must NOT be clamped to len=23!)
+    _, sub2_dis = _split_player_layer(dis_layer, t_cross=1.3333, fps=30.0)
+    assert sub2_dis["start_number"] == 58
+    assert (dis_dir / f"{sub2_dis['start_number']:04d}.webp").exists()

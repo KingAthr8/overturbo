@@ -241,3 +241,182 @@ def test_nvenc_probe_uses_256x256_and_falls_back_cleanly(monkeypatch):
     nvenc_cmds = [c for c in seen_cmds if "h264_nvenc" in c]
     assert len(nvenc_cmds) == 1
     assert any("nullsrc=s=256x256" in tok for tok in nvenc_cmds[0])
+
+
+def test_c04_loop_end_frame_and_phase_offset_applied_for_start_1(tmp_path: Path):
+    bg_root = tmp_path / "backgrounds"
+    front_dir = bg_root / "front_view"
+    front_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (640, 360), (40, 120, 50)).save(front_dir / "1.png", format="PNG")
+
+    # 17 frames on disk; config/engine/action_playback.json sets fast_run end_frame=16
+    fr_pat = _make_dummy_seq(tmp_path / "fast_run" / "CAM_front", count=17)
+    paths = {"project_root": str(tmp_path), "background_assets_dir": str(bg_root)}
+    job = {
+        "fps": 30,
+        "duration_sec": 3.0,
+        "out_mp4": str(tmp_path / "c04.mp4"),
+        "canvas": {"w": 640, "h": 360},
+        "view": "front_view",
+        "use_stadium_plate_cache": False,
+        "layers": [
+            {
+                "name": "runner_start1_no_phase",
+                "entity_id": "p1",
+                "action_id": "fast_run",
+                "png": fr_pat,
+                "start_number": 1,
+                "loop": True,
+                "t_start": 0.0,
+                "t_end": 2.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.4},
+                "anim": {"pos": [{"t": 0.0, "x": 200.0, "y": 220.0, "ground_y": 220.0}]},
+            },
+            {
+                "name": "runner_start1_with_phase",
+                "entity_id": "p2",
+                "action_id": "fast_run",
+                "png": fr_pat,
+                "start_number": 1,
+                "phase_offset": 5,
+                "loop": True,
+                "t_start": 0.0,
+                "t_end": 2.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.4},
+                "anim": {"pos": [{"t": 0.0, "x": 400.0, "y": 220.0, "ground_y": 220.0}]},
+            },
+        ],
+    }
+
+    args, fg, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
+    # Both start==1 fast_run layers MUST trim the duplicate 17th frame via trim=end_frame=16
+    assert fg.count("trim=end_frame=16,setpts=PTS-STARTPTS,loop=loop=-1:") == 2
+    # Layer 2 with phase_offset=5 MUST apply trim=start_frame=5 after loop
+    assert "trim=start_frame=5,setpts=PTS-STARTPTS," in fg
+    # Both inputs start from frame 1 so the full 1..16 cycle is buffered
+    assert args.count("-start_number") >= 2
+
+
+def test_c12_png_single_fade_uses_loop_1_and_ui_fps_does_not_shadow_output_fps(tmp_path: Path):
+    bg_root = tmp_path / "backgrounds"
+    front_dir = bg_root / "front_view"
+    front_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (640, 360), (40, 120, 50)).save(front_dir / "1.png", format="PNG")
+
+    sprite_png = tmp_path / "lineup_player.png"
+    Image.new("RGBA", (64, 64), (200, 50, 50, 255)).save(sprite_png, format="PNG")
+    ui_png = tmp_path / "scorebug.png"
+    Image.new("RGBA", (120, 40), (10, 10, 10, 220)).save(ui_png, format="PNG")
+
+    paths = {"project_root": str(tmp_path), "background_assets_dir": str(bg_root)}
+    job = {
+        "fps": 25,
+        "duration_sec": 4.0,
+        "out_mp4": str(tmp_path / "c12.mp4"),
+        "canvas": {"w": 640, "h": 360},
+        "view": "front_view",
+        "use_stadium_plate_cache": False,
+        "layers": [
+            {
+                "name": "fading_lineup_sprite",
+                "entity_id": "p_lineup",
+                "src": {"type": "png_single", "png": str(sprite_png)},
+                "t_start": 1.0,
+                "t_end": 3.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.5, "fade_in_sec": 0.4},
+                "anim": {"pos": [{"t": 1.0, "x": 320.0, "y": 240.0, "ground_y": 240.0}]},
+            }
+        ],
+        "ui_elements": [
+            {
+                "type": "overlay",
+                "src": str(ui_png),
+                "x": "10",
+                "y": "10",
+                "framerate": 30,
+            }
+        ],
+    }
+
+    args, fg, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
+    # 1. Static png_single with fade_in_sec MUST receive -loop 1 and timeline-aligned PTS
+    idx_sp = args.index(str(sprite_png))
+    sp_window = args[max(0, idx_sp - 8):idx_sp]
+    assert "-loop" in sp_window and sp_window[sp_window.index("-loop") + 1] == "1"
+    assert "setpts=PTS-STARTPTS+1.0/TB" in fg
+    assert "fade=t=in:st=1.0000:d=0.4000:alpha=1" in fg
+
+    # 2. Output -r framerate MUST remain 25 (NOT shadowed by ui_elements framerate=30)
+    r_idx = len(args) - 1 - args[::-1].index("-r")
+    assert args[r_idx + 1] == "25"
+
+
+def test_cull_skips_webp_conversion_and_ramp_uses_even_dims_and_iw_ow(tmp_path: Path):
+    bg_root = tmp_path / "backgrounds"
+    front_dir = bg_root / "front_view"
+    front_dir.mkdir(parents=True, exist_ok=True)
+    Image.new("RGB", (2560, 1440), (35, 110, 45)).save(front_dir / "1.png", format="PNG")
+
+    off_webp_dir = tmp_path / "off_webp"
+    off_webp_dir.mkdir(parents=True)
+    for i in range(1, 5):
+        Image.new("RGBA", (32, 32), (255, 0, 0, 255)).save(off_webp_dir / f"{i:04d}.webp", format="WEBP")
+    off_webp_pat = str(off_webp_dir / "%04d.webp")
+
+    tall_vis_pat = _make_dummy_seq(tmp_path / "tall_bottom_vis", count=3)
+    paths = {"project_root": str(tmp_path), "background_assets_dir": str(bg_root)}
+    job = {
+        "fps": 30,
+        "duration_sec": 3.0,
+        "out_mp4": str(tmp_path / "ramp_cull.mp4"),
+        "canvas": {"w": 2560, "h": 1440},
+        "view": "front_view",
+        "use_stadium_plate_cache": False,
+        "camera": {
+            "w": 1440,
+            "h": 2560,
+            "anim": {
+                "pos": [
+                    {"t": 0.0, "x": 1280.0, "y": 720.0},
+                    {"t": 3.0, "x": 1280.0, "y": 720.0},
+                ],
+                "zoom": [
+                    {"t": 0.0, "zoom": 1.2},
+                    {"t": 3.0, "zoom": 2.0},
+                ],
+            },
+        },
+        "layers": [
+            {
+                "name": "far_offscreen_webp_player",
+                "entity_id": "p_off",
+                "png": off_webp_pat,
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 3.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.4},
+                "anim": {"pos": [{"t": 0.0, "x": 50.0, "y": 720.0, "ground_y": 720.0}]},
+            },
+            {
+                "name": "bottom_edge_tall_player",
+                "entity_id": "p_tall",
+                "png": tall_vis_pat,
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 3.0,
+                "placement": {"kind": "player_bg", "scale_mul": 0.4},
+                # At zoom=1.2, viewport bottom is vy1=1320; feet at y=1600 are 280px below vy1
+                # (would be clipped by old 120px margin, kept by new bottom torso margin!)
+                "anim": {"pos": [{"t": 0.0, "x": 1280.0, "y": 1600.0, "ground_y": 1600.0}]},
+            },
+        ],
+    }
+
+    args, fg, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
+    # Offscreen webp sequence was culled BEFORE WebP->PNG conversion (zero seq_0000 temp dirs referenced)
+    assert not any("overturbo_webp_" in str(a) for a in args)
+    # Tall player whose torso reaches into the bottom of the frame is NOT clipped
+    assert tall_vis_pat in args
+    # Dynamic zoom ramp scales to even dimensions and clamps crop against iw-ow / ih-oh
+    assert "trunc(" in fg
+    assert "iw-ow" in fg and "ih-oh" in fg

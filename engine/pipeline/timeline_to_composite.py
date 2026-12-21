@@ -19,6 +19,25 @@ from core.composite_builder import build_composite_job
 from core.common import require, resolve_action_path
 
 
+_GOAL_AND_NET_LAYER_PREFIXES = ("bg_goal_frame_", "bg_goal_mask_", "bg_net_")
+
+
+def _layer_sort_key(layer: dict[str, Any]) -> tuple[int, float]:
+    """Z-sort key: real bg_* in bucket 0, contact_shadow_* in bucket 1, content + goal/net layers strictly by z_index in bucket 2."""
+    lname = str(layer.get("name", ""))
+    placement = layer.get("placement", {})
+    if "z_index" in placement:
+        z_val = float(placement["z_index"])
+    else:
+        pos = layer.get("anim", {}).get("pos", [])
+        z_val = float(pos[0]["y"]) if pos else 0.0
+    if lname.startswith("contact_shadow_"):
+        return (1, z_val)
+    if lname.startswith("bg_") and not lname.startswith(_GOAL_AND_NET_LAYER_PREFIXES):
+        return (0, z_val)
+    return (2, z_val)
+
+
 def _build_inline_sequence(entity: dict[str, Any], actions_dir: Path) -> list[dict[str, Any]]:
     seq = []
     for act in entity.get("actions", []):
@@ -1226,7 +1245,7 @@ def _split_player_layer(
     t1 = float(layer["t_end"])
     f_start = int(layer.get("start_number", 0))
     dt1 = t_cross - t0
-    frames1 = int(round(dt1 * fps))
+    frames1 = max(0, int(round(dt1 * fps)))
 
     orig_keys = layer.get("anim", {}).get("pos", [])
     x0, y0, gy0 = _sample_pos_at_t(layer, t0)
@@ -1259,13 +1278,44 @@ def _split_player_layer(
     if "%04d" in png_path:
         seq_dir = Path(png_path).parent
         if seq_dir.is_dir():
-            n_frames = len(list(seq_dir.glob("*.webp"))) or len(list(seq_dir.glob("*.png")))
-            if n_frames > 0:
+            raw_files = list(seq_dir.glob("*.webp")) or list(seq_dir.glob("*.png"))
+            disk_frames = sorted(int(p.stem) for p in raw_files if p.stem.isdigit())
+            if disk_frames:
+                min_f = disk_frames[0]
+                max_f = disk_frames[-1]
                 if layer.get("loop", False):
-                    sub2_start = ((max(1, f_start) - 1 + frames1) % n_frames) + 1
+                    loop_frames = list(disk_frames)
+                    act_id = str(layer.get("action_id") or "").strip()
+                    if act_id:
+                        try:
+                            from core.action_playback import apply_playback_bounds, load_playback_cfg
+                            _act_cfg = (load_playback_cfg().get("actions") or {}).get(act_id) or {}
+                            if _act_cfg:
+                                loop_frames = apply_playback_bounds(loop_frames, _act_cfg)
+                        except Exception:
+                            pass
+                    if loop_frames:
+                        base_f = loop_frames[0]
+                        eff_f0 = max(base_f, f_start)
+                        sub2_start = loop_frames[(eff_f0 - base_f + frames1) % len(loop_frames)]
                 else:
-                    sub2_start = min(n_frames, max(1, f_start) + frames1)
+                    # Subrange-safe clamping for frame_start > 1 (e.g. pass_l 8..39, roll_to_sit 35..85, disappointed 48..70)
+                    eff_f0 = max(min_f, f_start)
+                    sub2_start = min(max_f, eff_f0 + frames1)
     sub2["start_number"] = sub2_start
+
+    # 3-phase actions (intro/loop/outro): intro only at real start (offset 0), outro only on last chunk
+    try:
+        from core.action_playback import load_playback_cfg, is_three_phase
+        _act_cfg = (load_playback_cfg().get("actions") or {}).get(str(layer.get("action_id", "")))
+        if _act_cfg and is_three_phase(_act_cfg):
+            _pbk = layer.get("playback") or {}
+            _off0 = int(_pbk.get("offset", max(0, f_start - 1)))
+            _outro0 = bool(_pbk.get("has_outro", layer.get("is_action_end", True)))
+            sub1["playback"] = {"offset": _off0, "has_outro": False}
+            sub2["playback"] = {"offset": _off0 + frames1, "has_outro": _outro0}
+    except Exception:
+        pass
 
     mid_keys2 = [dict(k) for k in orig_keys if t_cross < float(k["t"]) < t1]
     keys2 = [{"t": round(t_cross, 4), "x": x_cross, "y": y_cross, "ground_y": gy_cross}] + mid_keys2 + [
@@ -1868,21 +1918,7 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     if pitch_overlay_layer:
         sortable_layers.append(pitch_overlay_layer)
 
-    def _get_start_y(layer: dict[str, Any]) -> tuple[int, float]:
-        lname = str(layer.get("name", ""))
-        placement = layer.get("placement", {})
-        if "z_index" in placement:
-            z_val = float(placement["z_index"])
-        else:
-            pos = layer.get("anim", {}).get("pos", [])
-            z_val = float(pos[0]["y"]) if pos else 0.0
-        # Kontaktschatten immer strikt vor allen Spieler-Sprites (direkt auf Rasen/Hintergrund)
-        if lname.startswith("contact_shadow_"):
-            return (1, z_val)
-        if lname.startswith("bg_"):
-            return (0, z_val)
-        return (2, z_val)
-    sortable_layers.sort(key=_get_start_y)
+    sortable_layers.sort(key=_layer_sort_key)
 
     # Background layers (drawn behind sorted content)
     all_layers = crowd_flag_layers + sortable_layers

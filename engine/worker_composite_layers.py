@@ -18,8 +18,18 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+_ENGINE_DIR = str(Path(__file__).resolve().parent)
+_REPO_ROOT = str(Path(__file__).resolve().parent.parent)
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+if _ENGINE_DIR not in sys.path:
+    sys.path.insert(0, _ENGINE_DIR)
+
 from engine.ffmpeg_expr import escape_ffmpeg_text, safe_expr, piecewise, build_scale_from_y_expr
+from pipeline.core import action_playback as _action_playback
+from pipeline.core.webp_compat import ensure_ffmpeg_safe_sprite_path
+
+_GOAL_AND_NET_LAYER_PREFIXES = ("bg_goal_frame_", "bg_goal_mask_", "bg_net_")
 
 def load_json(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8-sig") as f:
@@ -906,7 +916,10 @@ def _resolve_layer_scale_and_flags(
     is_dynamic_scale = _has_time_var(final_scale_expr) and (kind != "fullscreen")
     is_seq = "%04d" in png
     has_rot = (not is_seq) and bool(anim_cfg.get("rot"))
-    is_static_single = (not is_seq) and (not is_dynamic_scale) and (not has_rot)
+    fade_in_sec = float(placement.get("fade_in_sec", 0.0) or 0.0)
+    fade_out_sec = float(placement.get("fade_out_sec", 0.0) or 0.0)
+    has_fade = (fade_in_sec > 0.005) or (fade_out_sec > 0.005)
+    is_static_single = (not is_seq) and (not is_dynamic_scale) and (not has_rot) and (not has_fade)
     use_ram_loop = is_seq and is_loop and (not is_dynamic_scale) and (not has_rot) and (not preview_png)
     use_ram_loop_dyn = is_seq and is_loop and is_dynamic_scale and (not has_rot) and (not preview_png)
 
@@ -923,6 +936,7 @@ def _resolve_layer_scale_and_flags(
         "is_dynamic_scale": is_dynamic_scale,
         "is_seq": is_seq,
         "has_rot": has_rot,
+        "has_fade": has_fade,
         "is_static_single": is_static_single,
         "use_ram_loop": use_ram_loop,
         "use_ram_loop_dyn": use_ram_loop_dyn,
@@ -1023,6 +1037,8 @@ def _compute_layer_camera_visibility(
 
     mx = float(margin_px)
     my = float(margin_px) + extra_y
+    # Player anchor is at feet (ground_y); body extends ~340px upward so keep a generous bottom margin
+    my_bottom = max(my, 380.0 + extra_y)
     has_gy = "ground_y" in pos[0]
 
     step_dt = 1.0 / max(1, int(fps))
@@ -1037,7 +1053,7 @@ def _compute_layer_camera_visibility(
         vx1 = vx0 + vcw
         vy1 = vy0 + vch
         in_x = (vx0 - mx) <= px <= (vx1 + mx)
-        in_y = ((vy0 - my) <= py <= (vy1 + my)) or ((vy0 - my) <= gy <= (vy1 + my))
+        in_y = ((vy0 - my) <= py <= (vy1 + my_bottom)) or ((vy0 - my) <= gy <= (vy1 + my_bottom))
         if in_x and in_y:
             last_vis_t = t
 
@@ -1047,6 +1063,38 @@ def _compute_layer_camera_visibility(
     # Keep a small temporal tail pad (3 frames) so exit is always smooth and conservative
     clipped_te = min(te, last_vis_t + (3.0 / max(1, int(fps))))
     return (ts, max(ts + (1.0 / max(1, int(fps))), clipped_te))
+
+
+def _build_remap_seq(src_pattern: str, frames: List[int], dst_dir: str) -> str:
+    """Materialize an exact frame order as a contiguous 0001..N sequence (hardlinks, copy fallback)."""
+    import shutil
+    os.makedirs(dst_dir, exist_ok=True)
+    ext = os.path.splitext(src_pattern)[1]
+    last_ok = None
+    for i, fn in enumerate(frames, 1):
+        src = src_pattern.replace("%04d", f"{fn:04d}")
+        if not os.path.exists(src):
+            src = last_ok if last_ok else src
+        else:
+            last_ok = src
+        dst = os.path.join(dst_dir, f"{i:04d}{ext}")
+        if os.path.exists(dst):
+            continue
+        try:
+            os.link(src, dst)
+        except OSError:
+            shutil.copyfile(src, dst)
+    return os.path.join(dst_dir, f"%04d{ext}").replace("\\", "/")
+
+
+def _list_seq_frames(src_pattern: str) -> List[int]:
+    d = os.path.dirname(src_pattern)
+    ext = os.path.splitext(src_pattern)[1].lower()
+    try:
+        return sorted(int(os.path.splitext(f)[0]) for f in os.listdir(d)
+                      if f.lower().endswith(ext) and os.path.splitext(f)[0].isdigit())
+    except OSError:
+        return []
 
 
 def _append_layer_input_args(
@@ -1069,10 +1117,12 @@ def _append_layer_input_args(
         return idx
 
     active_dur = round(max(1.0 / fps, min(canvas_duration, te) - ts + (2.0 / fps)), 4)
+    loop_offset = int(meta.get("loop_offset", 0) or 0)
 
     if meta["use_ram_loop"] or meta.get("use_ram_loop_dyn"):
-        # Decode each frame of the loop sequence AT MOST once (capped at active window duration)
-        if not preview_png:
+        # Decode each frame of the loop sequence AT MOST once (capped at active window duration
+        # unless a loop_offset requires loading the full cycle for trim=start_frame).
+        if not preview_png and not (is_loop and loop_offset > 0):
             args += ["-t", str(active_dur)]
         idx = args.count("-i")
         args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
@@ -1083,7 +1133,8 @@ def _append_layer_input_args(
 
     if not preview_png:
         # Strictly trim ALL active streams (including non-looping sequences!) to [ts, te]
-        args += ["-t", str(active_dur)]
+        _in_t = round(active_dur + loop_offset / fps, 4) if (is_seq and is_loop and loop_offset > 0) else active_dur
+        args += ["-t", str(_in_t)]
 
     idx = args.count("-i")
     if is_seq:
@@ -1291,16 +1342,16 @@ def _build_camera_filter_node(
         y_full = f"max(0,min((({h}*({zoom_expr}))-({cam_h})),(({cam_y_expr})*({zoom_expr}))-({cam_h})/2))"
 
         if use_roi:
-            sc_w = safe_expr(f"max({cam_w},{rw}*({zoom_expr}))")
-            sc_h = safe_expr(f"max({cam_h},{rh}*({zoom_expr}))")
-            cx_safe = safe_expr(f"max(0,min((({rw}*({zoom_expr}))-({cam_w})),({x_full})-({rx0})*({zoom_expr})))")
-            cy_safe = safe_expr(f"max(0,min((({rh}*({zoom_expr}))-({cam_h})),({y_full})-({ry0})*({zoom_expr})))")
+            sc_w = safe_expr(f"max({cam_w},trunc(({rw}*({zoom_expr}))/2)*2)")
+            sc_h = safe_expr(f"max({cam_h},trunc(({rh}*({zoom_expr}))/2)*2)")
+            cx_safe = safe_expr(f"max(0,min(iw-ow,({x_full})-({rx0})*({zoom_expr})))")
+            cy_safe = safe_expr(f"max(0,min(ih-oh,({y_full})-({ry0})*({zoom_expr})))")
             pre = f"{trim_prefix},crop=w={rw}:h={rh}:x={rx0}:y={ry0}" if trim_prefix else f"crop=w={rw}:h={rh}:x={rx0}:y={ry0}"
         else:
-            sc_w = safe_expr(f"max({cam_w},{w}*({zoom_expr}))")
-            sc_h = safe_expr(f"max({cam_h},{h}*({zoom_expr}))")
-            cx_safe = safe_expr(x_full)
-            cy_safe = safe_expr(y_full)
+            sc_w = safe_expr(f"max({cam_w},trunc(({w}*({zoom_expr}))/2)*2)")
+            sc_h = safe_expr(f"max({cam_h},trunc(({h}*({zoom_expr}))/2)*2)")
+            cx_safe = safe_expr(f"max(0,min(iw-ow,{x_full}))")
+            cy_safe = safe_expr(f"max(0,min(ih-oh,{y_full}))")
             pre = trim_prefix
 
         pre_comma = f"{pre}," if pre else ""
@@ -1363,10 +1414,14 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
 
     layers: List[Dict[str, Any]] = list(job["layers"])
     # Harte Invariante: contact_shadow_* immer strikt VOR allen Spieler-Sprites (nie über vorderen Spielern!)
+    # Nur echte Hintergrund-Layer (nicht bg_goal_*/bg_net_*) vor den Schatten lassen!
     _sh_layers = [L for L in layers if str(L.get("name", "")).startswith("contact_shadow_")]
     if _sh_layers:
-        _bg_pre = [L for L in layers if str(L.get("name", "")).startswith("bg_")]
-        _other = [L for L in layers if not str(L.get("name", "")).startswith(("contact_shadow_", "bg_"))]
+        def _is_true_bg(L_item: Dict[str, Any]) -> bool:
+            nm = str(L_item.get("name", ""))
+            return nm.startswith("bg_") and not nm.startswith(_GOAL_AND_NET_LAYER_PREFIXES)
+        _bg_pre = [L for L in layers if _is_true_bg(L)]
+        _other = [L for L in layers if (not str(L.get("name", "")).startswith("contact_shadow_")) and (not _is_true_bg(L))]
         layers = _bg_pre + _sh_layers + _other
 
 
@@ -1630,6 +1685,14 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     valid_layers: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     cam_cfg = job.get("camera")
     culled_layers = 0
+    import atexit as _atexit
+    import tempfile as _tempfile
+    import time as _time
+    _webp_tmp_obj = _tempfile.TemporaryDirectory(prefix="overturbo_webp_")
+    _atexit.register(_webp_tmp_obj.cleanup)
+    _webp_dir_cache: Dict[str, str] = {}
+    _webp_t0 = _time.perf_counter()
+    _webp_frames_total = 0
 
     # Eingaenge anhaengen & vorab analysieren
     for L in layers:
@@ -1660,41 +1723,209 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             from config.path_resolver import remap_action_sprite_path_for_face_mode
             png = remap_action_sprite_path_for_face_mode(png, eff_face_mode)
 
+        # SSOT action playback overrides (config/engine/action_playback.json)
+        _orig_start = start
+        _pb_loop_override = None
+        _pb_act: Dict[str, Any] = {}
+        _loop_len = None
+        _norm_png = png.replace("\\", "/")
+        _explicit_aid = str(L.get("action_id") or "").strip()
+        if "%04d" in png and ("/actions/" in _norm_png or "/actions_stylized/" in _norm_png or _explicit_aid):
+            if not hasattr(build, "_action_playback_cfg"):
+                _pb_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "config", "engine", "action_playback.json")
+                if os.path.isfile(_pb_path):
+                    with open(_pb_path, "r", encoding="utf-8") as _f:
+                        build._action_playback_cfg = json.load(_f)
+                else:
+                    build._action_playback_cfg = {}
+            _pb_cfg = build._action_playback_cfg
+            _norm_parts = _norm_png.split("/")
+            _aid = ""
+            if len(_norm_parts) >= 3 and _norm_parts[-2].startswith("CAM_"):
+                _aid = _norm_parts[-3]
+            elif _explicit_aid:
+                _aid = _explicit_aid
+            if _aid:
+                _pb_def = _pb_cfg.get("defaults") or {}
+                _pb_act = (_pb_cfg.get("actions") or {}).get(_aid) or {}
+                _cfg_start = int(_pb_act.get("start_frame", _pb_def.get("start_frame", start)))
+                if start < _cfg_start:
+                    start = _cfg_start
+                if "loop" in _pb_act:
+                    _pb_loop_override = bool(_pb_act["loop"])
+
         if "%04d" in png:
             test = png.replace("%04d", f"{start:04d}")
         else:
             test = png
+
+        # Fallback .png <-> .webp (actions_stylized frames are stored as .webp)
+        if not os.path.exists(test):
+            if test.lower().endswith(".png"):
+                alt_test = test[:-4] + ".webp"
+                if os.path.exists(alt_test):
+                    png = png[:-4] + ".webp"
+                    test = alt_test
+            elif test.lower().endswith(".webp"):
+                alt_test = test[:-5] + ".png"
+                if os.path.exists(alt_test):
+                    png = png[:-5] + ".png"
+                    test = alt_test
+
+        is_loop = bool(L.get("loop", False))
+        if "src" in L and isinstance(L["src"], dict):
+            is_loop = is_loop or bool(L["src"].get("loop", False))
+        if _pb_loop_override is not None:
+            is_loop = _pb_loop_override
+
+        # Unified sequence-bounds, loop_len, phase_offset & missing-frame fallback handling (C-04):
+        # Always compute _loop_len and _loop_offset for ALL looping sequences (even when start==base_start),
+        # so action_playback.json end_frame/drop_duplicate_last and L['phase_offset'] always take effect.
+        _loop_offset = 0
+        _pb_bounded = bool(_pb_act) and bool(_pb_act.get("end_frame") is not None or _pb_act.get("loop_range") or _pb_act.get("drop_duplicate_last"))
+        _raw_phase_offset = int(L.get("phase_offset", 0) or 0)
+        if "%04d" in png:
+            _dir = os.path.dirname(test)
+            _found_frames = None
+            if os.path.isdir(_dir):
+                _pref_ext = os.path.splitext(png)[1].lower()
+                _ext_order = (_pref_ext, ".png" if _pref_ext == ".webp" else ".webp") if _pref_ext in (".webp", ".png") else (".webp", ".png")
+                for _ext in _ext_order:
+                    _cands = sorted(
+                        int(os.path.splitext(fn)[0])
+                        for fn in os.listdir(_dir)
+                        if fn.lower().endswith(_ext) and os.path.splitext(fn)[0].isdigit()
+                    )
+                    if _cands:
+                        _found_frames = (_cands, _ext)
+                        break
+            if _found_frames:
+                _raw_cands, _ext = _found_frames
+                _cands = _action_playback.apply_playback_bounds(_raw_cands, _pb_act) if _pb_bounded else list(_raw_cands)
+                if is_loop and len(_cands) > 1:
+                    if _pb_bounded:
+                        _loop_len = len(_cands)
+                    _base_start = _cands[0]
+                    if start > _base_start:
+                        _loop_offset = (start - _base_start) % len(_cands)
+                    elif _raw_phase_offset > 0:
+                        _loop_offset = _raw_phase_offset % len(_cands)
+                    if _loop_offset > 0 or start < _base_start or not os.path.exists(test):
+                        if start > _cands[-1] or not os.path.exists(test):
+                            _clamped_dbg = _cands[_loop_offset]
+                            print(
+                                f"   [WRAP] {L.get('name', '?')}: start={start} -> {_clamped_dbg} "
+                                f"(base_start={_base_start}, offset={_loop_offset}, len={len(_cands)})",
+                                flush=True,
+                            )
+                        # Always load full cycle from base_start so loop buffer wraps cleanly through 0001..N!
+                        start = _base_start
+                        png = os.path.join(_dir, f"%04d{_ext}").replace("\\", "/")
+                        test = os.path.join(_dir, f"{start:04d}{_ext}").replace("\\", "/")
+                elif not os.path.exists(test):
+                    _clamped = _cands[0] if start < _cands[0] else _cands[-1]
+                    start = _clamped
+                    png = os.path.join(_dir, f"%04d{_ext}").replace("\\", "/")
+                    test = os.path.join(_dir, f"{start:04d}{_ext}").replace("\\", "/")
+            elif not os.path.exists(test):
+                # Folder missing/empty -> try actor's idle/CAM_* in same parent
+                _norm_dir = _dir.replace("\\", "/")
+                _parts = _norm_dir.split("/")
+                if len(_parts) >= 3 and _parts[-1].startswith("CAM_"):
+                    _cam_name = _parts[-1]
+                    _idle_dir = "/".join(_parts[:-2] + ["idle", _cam_name])
+                    if os.path.isdir(_idle_dir):
+                        for _ext in (".webp", ".png"):
+                            _cands = sorted(
+                                int(os.path.splitext(fn)[0])
+                                for fn in os.listdir(_idle_dir)
+                                if fn.lower().endswith(_ext) and os.path.splitext(fn)[0].isdigit()
+                            )
+                            if _cands:
+                                start = _cands[0]
+                                png = f"{_idle_dir}/%04d{_ext}"
+                                test = f"{_idle_dir}/{start:04d}{_ext}"
+                                break
 
         # NEU: Fehlende Ordner/Dateien sicher abfangen, statt das Skript crashen zu lassen
         if not os.path.exists(test):
             print(f"   [WARN] Layer-Asset FEHLT, Element wird ignoriert: {test}", flush=True)
             continue
 
-        is_loop = bool(L.get("loop", False))
-        if "src" in L and isinstance(L["src"], dict):
-            is_loop = is_loop or bool(L["src"].get("loop", False))
-
         meta = _resolve_layer_scale_and_flags(L, png, is_loop, duration, preview_png)
         meta["test_path"] = test
+        meta["loop_offset"] = _loop_offset
+        meta["loop_len"] = _loop_len
 
-        # Frustum-Culling & Tail-Visibility-Clipping (spart WebP-Decodes & FFmpeg-Inputs ausserhalb der Kamera)
+        # Frustum-Culling & Tail-Visibility-Clipping VOR WebP->Temp-PNG-Konvertierung
+        # (spart unnoetige Temp-PNG-Konvertierungen, WebP-Decodes & FFmpeg-Inputs fuer Off-Screen-Spieler)
         if cam_cfg and not preview_png:
             vis_win = _compute_layer_camera_visibility(
-                L, meta, cam_cfg, w, h, duration, fps, margin_px=120.0
+                L, meta, cam_cfg, w, h, duration, fps, margin_px=220.0
             )
             if vis_win is None:
                 culled_layers += 1
                 continue
             meta["te"] = min(meta["te"], vis_win[1])
 
-        # FFmpeg WebP Decoder Guard: VP8X + ALPH(0x01) WebPs via Pillow verlustfrei in lokalen
-        # PNG-Cache konvertieren, um `[dec:webp] Invalid data` / Exit-Code 69 sicher zu verhindern.
-        if png.lower().endswith(".webp"):
-            sys.path.insert(0, str(Path(__file__).resolve().parent))
-            from pipeline.core.webp_compat import ensure_ffmpeg_safe_sprite_path
+        # Workaround for FFmpeg built-in webp decoder silently dropping valid frames in %04d.webp sequences
+        # and VP8X+ALPH single WebP compatibility guard (runs only for visible, non-culled layers):
+        if "%04d" in png and png.lower().endswith(".webp"):
+            _src_dir = os.path.dirname(test).replace("\\", "/")
+            if _src_dir not in _webp_dir_cache:
+                _dst_dir = os.path.join(_webp_tmp_obj.name, f"seq_{len(_webp_dir_cache):04d}").replace("\\", "/")
+                os.makedirs(_dst_dir, exist_ok=True)
+                for _fn in sorted(os.listdir(_src_dir)):
+                    if _fn.lower().endswith(".webp") and os.path.splitext(_fn)[0].isdigit():
+                        _dst_p = os.path.join(_dst_dir, os.path.splitext(_fn)[0] + ".png")
+                        Image.open(os.path.join(_src_dir, _fn)).convert("RGBA").save(_dst_p, format="PNG", compress_level=0)
+                        _webp_frames_total += 1
+                _webp_dir_cache[_src_dir] = _dst_dir
+            _dst_dir = _webp_dir_cache[_src_dir]
+            png = f"{_dst_dir}/%04d.png"
+            test = f"{_dst_dir}/{start:04d}.png"
+            meta["test_path"] = test
+        elif png.lower().endswith(".webp"):
             png = ensure_ffmpeg_safe_sprite_path(png, start, proj_root)
             test = png.replace("%04d", f"{start:04d}") if "%04d" in png else png
             meta["test_path"] = test
+
+        # --- Frame-exakte Wiedergabe: 3-Phasen (intro/loop/outro) & has_rot-Loops via Remap-Sequenz ---
+        if "%04d" in png and not preview_png and not meta["is_static_single"] and _pb_act:
+            _remap = None
+            _ts_l = float(meta["ts"])
+            _n_need = int(math.ceil((min(canvas_duration, meta["te"]) - _ts_l + 2.0 / fps) * fps)) + 1
+            if _action_playback.is_three_phase(_pb_act):
+                _pbk = L.get("playback") or {}
+                _off = int(_pbk.get("offset", max(0, _orig_start - 1)))
+                _hs = bool(_pbk.get("has_outro", L.get("is_action_end", True)))
+                _n_tot = max(1, int(round((float(L.get("t_end", meta["te"])) - _ts_l) * fps)))
+                _fr = _action_playback.resolve_phase_frames(_pb_act, _off, _n_tot, _hs)
+                _remap = _fr[:_n_need]
+                _tag = f"3phase off={_off} outro={_hs} n={_n_tot}"
+            elif is_loop and meta.get("has_rot") and _pb_bounded:
+                _c = _action_playback.apply_playback_bounds(_list_seq_frames(png), _pb_act)
+                if len(_c) > 1:
+                    _i0 = (start - _c[0]) + int(meta.get("loop_offset", 0) or 0)
+                    _remap = [_c[(_i0 + k) % len(_c)] for k in range(_n_need)]
+                    _tag = f"rot-loop len={len(_c)}"
+            if _remap and png.lower().endswith(".webp"):
+                # Nie rohe WebPs verlinken: FFmpeg-sichere PNG-Sequenz ist Voraussetzung.
+                print(f"   [WARN] Remap uebersprungen (kein FFmpeg-sicheres PNG): {png}", flush=True)
+                _remap = None
+            if _remap:
+                while len(_remap) < _n_need:
+                    _remap.append(_remap[-1])
+                _safe = re.sub(r"[^A-Za-z0-9_]", "_", str(L.get("name", "x")))
+                png = _build_remap_seq(png, _remap, os.path.join(_webp_tmp_obj.name, f"remap_{len(valid_layers):03d}_{_safe}"))
+                print(f"   [PHASE] {L.get('name', '?')}: {_tag} frames[:12]={_remap[:12]}", flush=True)
+                start = 1
+                is_loop = False
+                meta["use_ram_loop"] = False
+                meta["use_ram_loop_dyn"] = False
+                meta["loop_offset"] = 0
+                meta["loop_len"] = None
+                meta["test_path"] = png.replace("%04d", "0001")
 
         # --- Echter Layer Input (Single-Decode: Schatten zweigt via split=2 ab!) ---
         L["input_idx"] = _append_layer_input_args(
@@ -1798,18 +2029,24 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         need_split_after_scale = (len(echo_stages) > 1) or (needs_shadow and not meta["has_rot"])
         scaled_out = f"[{layer_label}]" if need_split_after_scale else f"[{layer_label}_s0]"
 
+        _layer_loop_offset = int(meta.get("loop_offset", 0) or 0)
+        _trim_off = f"trim=start_frame={_layer_loop_offset},setpts=PTS-STARTPTS," if _layer_loop_offset > 0 else ""
+        _ll = meta.get("loop_len")
+        _pre_trim = f"trim=end_frame={int(_ll)},setpts=PTS-STARTPTS," if _ll else ""
+        _loop_size = max(128, int(_ll or 0))
+        _loop_size_dyn = max(128, int(_ll or 0))
         if use_ram_loop:
             sc_part = "" if skip_fullscreen_scale else f"scale=w={scale_w_safe}:h={scale_h_safe}:flags=fast_bilinear,"
             flip_clean = "hflip," if L.get("flip_x") else ""
             fg.append(
                 f"[{idx}:v]{sc_part}{flip_clean}format={sprite_pix_fmt},"
-                f"loop=loop=-1:size=128:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}{fade_part}"
+                f"{_pre_trim}loop=loop=-1:size={_loop_size}:start=0,{_trim_off}setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim}{fade_part}"
                 f"{scaled_out}"
             )
         elif use_ram_loop_dyn:
             # Decode loop cycle ONCE into RAM, then apply dynamic depth scaling per frame
             fg.append(
-                f"[{idx}:v]loop=loop=-1:size=64:start=0,setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
+                f"[{idx}:v]{_pre_trim}loop=loop=-1:size={_loop_size_dyn}:start=0,{_trim_off}setpts=N/({fps}*TB)+{ts}/TB,trim=end={te_trim},"
                 f"scale=w={scale_w_safe}:h={scale_h_safe}:eval=frame:flags=bilinear{flip_part},format={sprite_pix_fmt}{fade_part}"
                 f"{scaled_out}"
             )
@@ -1835,7 +2072,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 rot_safe = safe_expr(f"({rot_expr_deg})*PI/180")
                 if needs_shadow:
                     fg.append(
-                        f"[{idx}:v]setpts={setpts_expr},"
+                        f"[{idx}:v]{_trim_off}setpts={setpts_expr},"
                         f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part},"
                         f"split=2[{src_label}_rot_in][{layer_label}_sh_src]"
                     )
@@ -1843,18 +2080,18 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                         f"[{src_label}_rot_in]rotate={rot_safe}:ow=iw:oh=ih:c=black@0,format={sprite_pix_fmt}{scaled_out}"
                     )
                 else:
-                    fg.append(f"[{idx}:v]setpts={setpts_expr},rotate={rot_safe}:ow=iw:oh=ih:c=black@0[{src_label}]")
+                    fg.append(f"[{idx}:v]{_trim_off}setpts={setpts_expr},rotate={rot_safe}:ow=iw:oh=ih:c=black@0[{src_label}]")
                     fg.append(
                         f"[{src_label}]scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
                     )
             else:
                 if skip_fullscreen_scale:
                     fg.append(
-                        f"[{idx}:v]setpts={setpts_expr}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
+                        f"[{idx}:v]{_trim_off}setpts={setpts_expr}{flip_part},format={sprite_pix_fmt}{fade_part}{scaled_out}"
                     )
                 else:
                     fg.append(
-                        f"[{idx}:v]setpts={setpts_expr},"
+                        f"[{idx}:v]{_trim_off}setpts={setpts_expr},"
                         f"scale=w={scale_w_safe}:h={scale_h_safe}{scale_eval_opts}{flip_part},format={sprite_pix_fmt}{fade_part}"
                         f"{scaled_out}"
                     )
@@ -2054,7 +2291,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 is_seq = "%" in os.path.basename(src_path)
                 exists = False
                 start_num = int(ui.get("start_number", 1))
-                fps = int(ui.get("framerate", 30))
+                ui_fps = int(ui.get("framerate", 30))
                 if is_seq:
                     test_file = src_path.replace("%04d", f"{start_num:04d}").replace("%d", str(start_num))
                     if not os.path.exists(test_file) and os.path.exists(test_file + ".png"):
@@ -2082,11 +2319,11 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                             seq_args += ["-stream_loop", "-1"]
                         elif t_start > 0:
                             seq_args += ["-itsoffset", str(t_start)]
-                        seq_args += ["-framerate", str(fps), "-start_number", str(start_num), "-i", src_path]
+                        seq_args += ["-framerate", str(ui_fps), "-start_number", str(start_num), "-i", src_path]
                         args += seq_args
                     else:
                         if _has_time_var(ui_sw) or _has_time_var(ui_sh) or is_loop or needs_ui_fade:
-                            args += ["-loop", "1", "-framerate", str(fps), "-i", src_path]
+                            args += ["-loop", "1", "-framerate", str(ui_fps), "-i", src_path]
                         else:
                             args += ["-i", src_path]
 
