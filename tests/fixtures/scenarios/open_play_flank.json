@@ -1,0 +1,354 @@
+{
+  "category": "open_play_flank",
+  "description": "Open Play & Flank SSOT scenarios (chip_l/r vs pass_l/r + header/volley/scissor_kick) using clean paderborn & rb_leipzig assets.",
+  "scenarios": [
+    {
+      "id": "flank_wing_sprint_chip_header",
+      "category": "open_play_flank",
+      "title": "Flanken-SSOT: Vollsprint Aussenbahn (|lat|=25m >= 22m) -> chip_* -> Header-Tor",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": true,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "finish_action_prefix": "header",
+        "flank_rule": {
+          "passer_actor": "obermair",
+          "expected_family": "chip",
+          "expected_foot": "l"
+        }
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_flank_wing_chip_header",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "obermair",
+          "striker": "tigges",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "obermair",
+            "start_pos": {"goal_dist_m": 22.0, "lateral_m": 25.0},
+            "target_pos": {"goal_dist_m": 12.0, "lateral_m": 25.0}
+          },
+          {
+            "step_type": "flank",
+            "actor": "obermair",
+            "secondary_actor": "tigges",
+            "flank_type": "high_cross",
+            "start_pos": {"goal_dist_m": 12.0, "lateral_m": 25.0},
+            "target_pos": {"goal_dist_m": 8.0, "lateral_m": 0.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 13.0, "lateral_m": -2.0},
+            "target_pos": {"goal_dist_m": 8.0, "lateral_m": 0.0},
+            "finish_type": "header",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "19"
+      }
+    },
+    {
+      "id": "flank_halfspace_pass_volley",
+      "category": "open_play_flank",
+      "title": "Flanken-SSOT: Halbfeld (|lat|=14m < 22m) -> pass_* -> Volley-Tor",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "finish_action_prefix": "volley_",
+        "flank_rule": {
+          "passer_actor": "marino",
+          "expected_family": "pass",
+          "expected_foot": "r"
+        }
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_flank_halfspace_volley",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "marino",
+          "striker": "pieringer",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "marino",
+            "start_pos": {"goal_dist_m": 25.0, "lateral_m": -14.0},
+            "target_pos": {"goal_dist_m": 18.0, "lateral_m": -14.0}
+          },
+          {
+            "step_type": "flank",
+            "actor": "marino",
+            "secondary_actor": "pieringer",
+            "flank_type": "half_space_cross",
+            "start_pos": {"goal_dist_m": 18.0, "lateral_m": -14.0},
+            "target_pos": {"goal_dist_m": 10.0, "lateral_m": 1.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 14.0, "lateral_m": 3.0},
+            "target_pos": {"goal_dist_m": 10.0, "lateral_m": 1.5},
+            "finish_type": "volley",
+            "finish_target": "goal_right_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "1:0",
+        "match_minute": "42"
+      }
+    },
+    {
+      "id": "flank_standing_pass_scissor",
+      "category": "open_play_flank",
+      "title": "Flanken-SSOT: Aus dem Stand (|lat|=24m, ohne Anlauf) -> pass_* -> Fallrueckzieher (scissor_kick)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "finish_action_prefix": "scissor_kick_",
+        "flank_rule": {
+          "passer_actor": "obermair",
+          "expected_family": "pass",
+          "expected_foot": "l"
+        }
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_flank_standing_scissor",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "obermair",
+          "striker": "tigges",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "flank",
+            "actor": "obermair",
+            "secondary_actor": "tigges",
+            "flank_type": "high_cross",
+            "start_pos": {"goal_dist_m": 15.0, "lateral_m": 24.0},
+            "target_pos": {"goal_dist_m": 10.5, "lateral_m": -0.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 13.0, "lateral_m": -1.5},
+            "target_pos": {"goal_dist_m": 10.5, "lateral_m": -0.5},
+            "finish_type": "scissor_kick",
+            "finish_target": "goal_right_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "2:0",
+        "match_minute": "86"
+      }
+    },
+    {
+      "id": "flank_post_clearance_pass_finish",
+      "category": "open_play_flank",
+      "title": "Flanken-SSOT: Nach Klaerung (clearance_fail -> Flanke |lat|=24m) -> pass_* (kein chip_*)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "flank_rule": {
+          "passer_actor": "obermair",
+          "expected_family": "pass",
+          "expected_foot": "l"
+        }
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_flank_post_clearance",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "obermair",
+          "striker": "tigges",
+          "defender": "orban",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "pass",
+            "actor": "castaneda",
+            "secondary_actor": "orban",
+            "pass_style": "cross",
+            "start_pos": {"goal_dist_m": 25.0, "lateral_m": -10.0},
+            "target_pos": {"goal_dist_m": 12.0, "lateral_m": 4.0}
+          },
+          {
+            "step_type": "clearance_fail",
+            "actor": "orban",
+            "team_role": "defense",
+            "secondary_actor": "obermair",
+            "body_part": "head",
+            "start_pos": {"goal_dist_m": 12.0, "lateral_m": 4.0},
+            "target_pos": {"goal_dist_m": 16.0, "lateral_m": 24.0}
+          },
+          {
+            "step_type": "flank",
+            "actor": "obermair",
+            "secondary_actor": "tigges",
+            "flank_type": "high_cross",
+            "start_pos": {"goal_dist_m": 16.0, "lateral_m": 24.0},
+            "target_pos": {"goal_dist_m": 9.0, "lateral_m": -1.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 13.0, "lateral_m": -2.5},
+            "target_pos": {"goal_dist_m": 9.0, "lateral_m": -1.0},
+            "finish_type": "header",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "77"
+      }
+    },
+    {
+      "id": "open_play_saved_miss_check",
+      "category": "open_play_flank",
+      "title": "Open Play: Abschluss Gehalten (gk_catch) — Scorebug darf NICHT flippen",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": false,
+        "outcome": "gk_catch",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_open_play_gk_catch",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "castaneda",
+          "striker": "pieringer",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "pass",
+            "actor": "castaneda",
+            "secondary_actor": "pieringer",
+            "pass_style": "through_ball",
+            "start_pos": {"goal_dist_m": 25.0, "lateral_m": -5.0},
+            "target_pos": {"goal_dist_m": 14.5, "lateral_m": -1.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 16.5, "lateral_m": -2.5},
+            "target_pos": {"goal_dist_m": 14.5, "lateral_m": -1.5},
+            "finish_type": "finesse",
+            "finish_target": "goal_right_down",
+            "outcome": "gk_catch"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "52"
+      }
+    }
+  ]
+}

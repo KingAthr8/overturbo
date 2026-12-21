@@ -1,0 +1,23 @@
+{
+  "category": "real_fixture",
+  "description": "Real-fixture smoke scenarios loaded from local Sportmonks cache (e.g., fixture 19735134).",
+  "scenarios": [
+    {
+      "id": "sportmonks_19735134_goal0_3act",
+      "category": "real_fixture",
+      "title": "Real-Fixture Smoke: Sportmonks 19735134 Goal 0 (Bayern vs Dortmund, Open Play 3-Act)",
+      "status": "active",
+      "loader": "sportmonks_cached_goal",
+      "fixture_id": 19735134,
+      "goal_index": 0,
+      "mirrorable": false,
+      "run_3act": true,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "skip_local_asset_club_check": true
+      }
+    }
+  ]
+}

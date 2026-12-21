@@ -1,0 +1,210 @@
+{
+  "category": "rebounds_deflections",
+  "description": "Rebounds (GK parry, post rebound) and deflected shot scenarios in OpenPlay using clean paderborn & rb_leipzig assets.",
+  "scenarios": [
+    {
+      "id": "rebound_gk_parry_followup",
+      "category": "rebounds_deflections",
+      "title": "Rebound: Schuss -> GK-Parade (gk_block) -> Nachschuss-Tor (tap_in)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "rebound_goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_rebound_gk_parry",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "vidovic",
+          "striker": "tigges",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 22.0, "lateral_m": -4.0},
+            "target_pos": {"goal_dist_m": 16.5, "lateral_m": -3.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 16.5, "lateral_m": -3.0},
+            "finish_type": "power",
+            "finish_target": "goal_left_down",
+            "outcome": "gk_block",
+            "rebound_pos": {"goal_dist_m": 7.5, "lateral_m": 2.5},
+            "rebound_target_actor": "tigges"
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 10.5, "lateral_m": 4.0},
+            "target_pos": {"goal_dist_m": 7.5, "lateral_m": 2.5},
+            "finish_type": "tap_in",
+            "finish_target": "goal_right_down",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "29"
+      }
+    },
+    {
+      "id": "rebound_post_followup",
+      "category": "rebounds_deflections",
+      "title": "Rebound: Schuss -> Pfosten (miss_post) -> Nachschuss-Tor (volley)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "rebound_goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_rebound_post_followup",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "pieringer",
+          "striker": "tigges",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 21.0, "lateral_m": 4.5},
+            "target_pos": {"goal_dist_m": 15.5, "lateral_m": 3.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 15.5, "lateral_m": 3.5},
+            "finish_type": "finesse",
+            "finish_target": "goal_right_corner",
+            "outcome": "miss_post",
+            "rebound_pos": {"goal_dist_m": 8.5, "lateral_m": -2.5},
+            "rebound_target_actor": "tigges"
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 11.5, "lateral_m": -4.0},
+            "target_pos": {"goal_dist_m": 8.5, "lateral_m": -2.5},
+            "finish_type": "volley",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "1:1",
+        "match_minute": "73"
+      }
+    },
+    {
+      "id": "deflection_shot_goal",
+      "category": "rebounds_deflections",
+      "title": "Deflection: Abgefaelschter Schuss (shot_modifier=deflected, chest_block -> Flugbahn-Knick)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_deflection_shot_goal",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "castaneda",
+          "striker": "vidovic",
+          "defender": "orban",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 23.0, "lateral_m": -2.0},
+            "target_pos": {"goal_dist_m": 17.5, "lateral_m": -1.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 17.5, "lateral_m": -1.0},
+            "finish_type": "power",
+            "finish_target": "goal_left_corner",
+            "shot_modifier": "deflected",
+            "deflect_style": "chest_block",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "48"
+      }
+    },
+    {
+      "id": "deflection_own_goal",
+      "category": "rebounds_deflections",
+      "title": "Deflection: Echtes Eigentor (Verteidiger lenkt ins eigene Tor)",
+      "status": "unsupported",
+      "unsupported_reason": "is_own_goal ist nur ein Metadaten-/Kommentar-Flag (sportmonks_connector.py:1025, commentary_director.py:196). shooting.py/open_play hat keinen dedizierten Eigentor-Resolver.",
+      "unsupported_refs": [
+        "engine/pipeline/core/sportmonks_connector.py:1025-1029",
+        "engine/pipeline/resolvers/open_play/shooting.py:972-1250"
+      ]
+    }
+  ]
+}

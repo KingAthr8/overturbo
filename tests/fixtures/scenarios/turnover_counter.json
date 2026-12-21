@@ -1,0 +1,291 @@
+{
+  "category": "turnover_counter",
+  "description": "Ball loss, tackle turnover, clearance_fail, and dribble/skill breakthrough scenarios using clean paderborn & rb_leipzig assets.",
+  "scenarios": [
+    {
+      "id": "turnover_stand_tackle_counter",
+      "category": "turnover_counter",
+      "title": "Ballverlust & Konter: Stand-Tackling (tackle_style=stand) -> Ballwechsel -> Abschluss",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_turnover_stand_tackle",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "play_pattern": "from_counter",
+        "cast": {
+          "passer": "castaneda",
+          "striker": "pieringer",
+          "defender": "seiwald",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "tackle",
+            "actor": "castaneda",
+            "secondary_actor": "seiwald",
+            "tackle_style": "stand",
+            "start_pos": {"goal_dist_m": 29.0, "lateral_m": -4.0},
+            "target_pos": {"goal_dist_m": 27.0, "lateral_m": -3.5},
+            "outcome": "won"
+          },
+          {
+            "step_type": "carry",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 22.0, "lateral_m": -2.0},
+            "target_pos": {"goal_dist_m": 13.5, "lateral_m": -1.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 13.5, "lateral_m": -1.0},
+            "finish_type": "finesse",
+            "finish_target": "goal_right_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "21"
+      }
+    },
+    {
+      "id": "turnover_slide_tackle_counter",
+      "category": "turnover_counter",
+      "title": "Ballverlust & Konter: Graetsche (tackle_style=slide) -> Ballwechsel -> Abschluss",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_turnover_slide_tackle",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "play_pattern": "from_counter",
+        "cast": {
+          "passer": "castaneda",
+          "striker": "tigges",
+          "defender": "henrichs",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "tackle",
+            "actor": "castaneda",
+            "secondary_actor": "henrichs",
+            "tackle_style": "slide",
+            "start_pos": {"goal_dist_m": 28.5, "lateral_m": 5.0},
+            "target_pos": {"goal_dist_m": 26.5, "lateral_m": 4.0},
+            "outcome": "won"
+          },
+          {
+            "step_type": "carry",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 21.0, "lateral_m": 2.5},
+            "target_pos": {"goal_dist_m": 12.5, "lateral_m": 1.0}
+          },
+          {
+            "step_type": "finish",
+            "actor": "tigges",
+            "start_pos": {"goal_dist_m": 12.5, "lateral_m": 1.0},
+            "finish_type": "power",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:1",
+        "match_minute": "58"
+      }
+    },
+    {
+      "id": "turnover_clearance_fail_finish",
+      "category": "turnover_counter",
+      "title": "Ballverlust: Missglueckte Klaerung (clearance_fail) -> Direkter Abschluss",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_turnover_clearance_fail",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "obermair",
+          "striker": "vidovic",
+          "defender": "lukeba",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "pass",
+            "actor": "obermair",
+            "secondary_actor": "lukeba",
+            "pass_style": "cross",
+            "start_pos": {"goal_dist_m": 22.0, "lateral_m": -15.0},
+            "target_pos": {"goal_dist_m": 10.0, "lateral_m": -2.0}
+          },
+          {
+            "step_type": "clearance_fail",
+            "actor": "lukeba",
+            "team_role": "defense",
+            "secondary_actor": "vidovic",
+            "body_part": "foot",
+            "start_pos": {"goal_dist_m": 10.0, "lateral_m": -2.0},
+            "target_pos": {"goal_dist_m": 15.5, "lateral_m": 2.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 17.0, "lateral_m": 3.0},
+            "target_pos": {"goal_dist_m": 15.5, "lateral_m": 2.5},
+            "finish_type": "power",
+            "finish_target": "goal_right_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "66"
+      }
+    },
+    {
+      "id": "turnover_dribble_skill_breakthrough",
+      "category": "turnover_counter",
+      "title": "Dribbling/Turn: Carry -> Skill (spin_to_r) -> Durchbruch -> Tor",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_dribble_skill_breakthrough",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "passer": "castaneda",
+          "striker": "vidovic",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba"]
+        },
+        "steps": [
+          {
+            "step_type": "carry",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 26.0, "lateral_m": -5.0},
+            "target_pos": {"goal_dist_m": 19.5, "lateral_m": -3.0}
+          },
+          {
+            "step_type": "skill",
+            "actor": "vidovic",
+            "skill_type": "spin_to_r",
+            "start_pos": {"goal_dist_m": 19.5, "lateral_m": -3.0},
+            "target_pos": {"goal_dist_m": 17.5, "lateral_m": -1.5}
+          },
+          {
+            "step_type": "carry",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 17.5, "lateral_m": -1.5},
+            "target_pos": {"goal_dist_m": 12.0, "lateral_m": 0.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "vidovic",
+            "start_pos": {"goal_dist_m": 12.0, "lateral_m": 0.5},
+            "finish_type": "finesse",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "1:0",
+        "match_minute": "74"
+      }
+    },
+    {
+      "id": "counter_after_saved_setpiece",
+      "category": "turnover_counter",
+      "title": "Gegenstoss nach abgewehrtem Standard (GK-Fang/Klaerung -> Konter)",
+      "status": "unsupported",
+      "unsupported_reason": "Weder penalty_timeline.py, freekick_timeline.py, corner_timeline.py noch open_play/set_pieces.py modellieren einen Ballbesitzwechsel + Konter nach gehaltenem/geklaertem Standard.",
+      "unsupported_refs": [
+        "engine/pipeline/resolvers/penalty_timeline.py:445-716",
+        "engine/pipeline/resolvers/freekick_timeline.py:1382-1690",
+        "engine/pipeline/resolvers/corner_timeline.py:658-843",
+        "engine/pipeline/resolvers/open_play/set_pieces.py:651-1065"
+      ]
+    }
+  ]
+}

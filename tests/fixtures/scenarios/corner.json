@@ -1,0 +1,225 @@
+{
+  "category": "corner",
+  "description": "Corner kick scenarios (dedicated CornerPlaybook + OpenPlay corner_kick/clearance_fail) using clean paderborn & rb_leipzig assets.",
+  "scenarios": [
+    {
+      "id": "corner_short_cut_inside",
+      "category": "corner",
+      "title": "Corner: Kurzvariante (short_cut_inside) -> Schuss-Tor",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "corner",
+        "out_name": "suite_corner_short_cut_inside",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "kicker": "obermair",
+          "short_receiver": "vidovic",
+          "striker": "tigges",
+          "gk": "vandevoordt"
+        },
+        "corner_side": "left",
+        "delivery_type": "short",
+        "short_variant": "short_cut_inside",
+        "target": "goal_right_corner",
+        "is_goal": true,
+        "gk_behavior": "block",
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "14"
+      }
+    },
+    {
+      "id": "corner_short_edge_layoff",
+      "category": "corner",
+      "title": "Corner: Kurzvariante (short_edge_layoff) -> Rueckraum-Schuss",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "corner",
+        "out_name": "suite_corner_short_edge_layoff",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "kicker": "obermair",
+          "short_receiver": "marino",
+          "striker": "pieringer",
+          "gk": "vandevoordt"
+        },
+        "corner_side": "right",
+        "delivery_type": "short",
+        "short_variant": "short_edge_layoff",
+        "target": "goal_left_corner",
+        "is_goal": true,
+        "gk_behavior": "block",
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "1:0",
+        "match_minute": "32"
+      }
+    },
+    {
+      "id": "corner_long_header_goal",
+      "category": "corner",
+      "title": "Corner: Lange Flanke -> Kopfball-Tor (3-Act)",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": true,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true,
+        "finish_action_prefix": "header"
+      },
+      "playbook": {
+        "playbook_type": "corner",
+        "out_name": "suite_corner_long_header",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+          "kicker": "obermair",
+          "striker": "tigges",
+          "gk": "vandevoordt"
+        },
+        "corner_side": "left",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "target": "goal_right_corner",
+        "is_goal": true,
+        "gk_behavior": "block",
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:0",
+        "match_minute": "44"
+      }
+    },
+    {
+      "id": "corner_cleared_second_ball",
+      "category": "corner",
+      "title": "Corner (OpenPlay): Geklaert (clearance_fail) -> 2. Ball Nachschuss + corner_box_defense",
+      "status": "active",
+      "mirrorable": true,
+      "run_3act": false,
+      "expected": {
+        "is_goal": true,
+        "outcome": "goal",
+        "gk_required": true
+      },
+      "playbook": {
+        "playbook_type": "open_play",
+        "out_name": "suite_corner_cleared_2nd_ball",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "paderborn",
+        "away_team": "rb_leipzig",
+        "attacking_team": "paderborn",
+        "defending_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "play_pattern": "from_corner",
+        "defense_behavior_model": "corner_box_defense",
+        "cast": {
+          "passer": "obermair",
+          "striker": "pieringer",
+          "defender": "orban",
+          "gk": "vandevoordt",
+          "defenders": ["orban", "lukeba", "raum", "henrichs"]
+        },
+        "steps": [
+          {
+            "step_type": "corner_kick",
+            "actor": "obermair",
+            "secondary_actor": "orban",
+            "corner_side": "left",
+            "target_pos": {"goal_dist_m": 9.0, "lateral_m": -1.0}
+          },
+          {
+            "step_type": "clearance_fail",
+            "actor": "orban",
+            "team_role": "defense",
+            "secondary_actor": "pieringer",
+            "body_part": "head",
+            "start_pos": {"goal_dist_m": 9.0, "lateral_m": -1.0},
+            "target_pos": {"goal_dist_m": 16.5, "lateral_m": 3.5}
+          },
+          {
+            "step_type": "finish",
+            "actor": "pieringer",
+            "start_pos": {"goal_dist_m": 18.0, "lateral_m": 4.0},
+            "target_pos": {"goal_dist_m": 16.5, "lateral_m": 3.5},
+            "finish_type": "volley",
+            "finish_target": "goal_left_corner",
+            "outcome": "goal"
+          }
+        ],
+        "ambient_crowd": "light",
+        "commentary_enabled": false,
+        "audio_enabled": false,
+        "score": "0:1",
+        "match_minute": "67"
+      }
+    },
+    {
+      "id": "corner_intercepted_counter",
+      "category": "corner",
+      "title": "Corner: Abgefangene Ecke -> Konter in Gegenrichtung",
+      "status": "unsupported",
+      "unsupported_reason": "Weder corner_timeline.py noch open_play/set_pieces.py implementieren einen Ballbesitzwechsel nach abgefangener Ecke mit Gegenstoss.",
+      "unsupported_refs": [
+        "engine/pipeline/resolvers/corner_timeline.py:658-843",
+        "engine/pipeline/resolvers/open_play/set_pieces.py:651-723"
+      ]
+    }
+  ]
+}
