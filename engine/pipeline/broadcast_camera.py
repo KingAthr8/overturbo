@@ -130,7 +130,15 @@ def build_broadcast_camera(
             if t_hold > 0.05:
                 live_end = min(duration, t_hold)
                 celeb_tail = [dict(k) for k in post_kfs if float(k["t"]) >= live_end - 1e-4]
-    pinned_live_kfs = [
+    _bc_view_hint = " ".join(str(v or "") for v in (
+        (timeline.get("render") or {}).get("view_id"),
+        timeline.get("view_id"),
+        timeline.get("view"),
+        getattr(pitch, "view_id", ""),
+        getattr(pitch, "name", ""),
+    )).lower()
+    _is_side_bc = ("side" in _bc_view_hint)
+    pinned_live_kfs = [] if _is_side_bc else [
         dict(k) for k in existing_cam
         if k.get("pin_camera") and 0.05 < float(k.get("t", -1.0)) < live_end - 1e-3
     ]

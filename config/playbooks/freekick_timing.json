@@ -75,7 +75,7 @@
         "count": 1
       }
     ],
-    "step_x_px_side": 88.0,
+    "step_x_px_side": 65.0,
     "spacing_m_side": 0.65,
     "side_cam_max_distance_depth_m": 16.5,
     "side_cam_min_lateral_m": 20.16,

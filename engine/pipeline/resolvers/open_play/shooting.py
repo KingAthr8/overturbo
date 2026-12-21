@@ -854,7 +854,13 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         _est_shot_dist_m = max(1.0, math.hypot(_gx_est - _slx_est, 0.0 - _sly_est))
     except Exception:
         _est_shot_dist_m = 14.0
-    if not is_aerial_finish and f_type in ("tap_in", "tapin", "square_finish"):
+    _f_act_l_zen = str(f_action).lower()
+    if (
+        f_type in ("tap_in", "tapin", "square_finish")
+        and not bt["is_high"]
+        and "header" not in _f_act_l_zen
+        and "scissor" not in _f_act_l_zen
+    ):
         eff_zenith_m = min(eff_zenith_m, 0.30)
     if (
         not is_aerial_finish
