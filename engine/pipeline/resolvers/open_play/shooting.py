@@ -213,8 +213,9 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             target_x = float(post_anchor_bottom["x"])
             target_y = float(post_anchor_bottom["y"])
         else:
-            post_ly = -3.66 if is_left_post else 3.66
-            post_lx = 52.5 if ctx.is_away_goal else -52.5
+            post_lx = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            right_ly_sign = 1.0 if post_lx > 0.0 else -1.0
+            post_ly = (-3.66 if is_left_post else 3.66) * right_ly_sign
             target_x, target_y = resolve_pos_to_screen([post_lx, post_ly], ctx.pitch, (1280.0, 706.0))
 
         bt = {
@@ -248,7 +249,19 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             bt["ball_ty"] = round(max(585.0, bt["ball_ty"]), 1)
 
     dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
-    flight_dur = round(max(0.40, min(0.85, dist_px / 650.0)), 3)
+    _shot_dist_m = None
+    if hasattr(ctx.pitch, "screen_to_logical"):
+        try:
+            _gx_ref = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            _slx_r, _sly_r = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+            _shot_dist_m = max(1.0, math.hypot(_gx_ref - float(_slx_r), 0.0 - float(_sly_r)))
+        except Exception:
+            _shot_dist_m = None
+    if _shot_dist_m is not None:
+        # Weltmeter-basierte Flugzeit (view-invariant in front_view & side_view, ~26 m/s)
+        flight_dur = round(max(0.40, min(0.85, _shot_dist_m / 26.0)), 3)
+    else:
+        flight_dur = round(max(0.40, min(0.85, dist_px / 650.0)), 3)
     t_contact = round(t_kick + flight_dur, 3)
 
     # Ballflug Segment 1: Schuss zum Torwart
@@ -816,14 +829,25 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             bt["ball_ty"] = round(float(bt["ball_ty"]) - 75.0, 2)
             bt["ball_tx"] = round(float(bt["ball_tx"]) + (45.0 if ctx.is_away_goal else -45.0), 2)
 
-    # Dynamische Flugzeit über Ball-Distanz zum Tor (+ optionaler shot_speed_factor aus xG/xGOT)
+    # Dynamische Flugzeit über Weltmeter-Distanz zum Tor (view-invariant; + optionaler shot_speed_factor aus xG/xGOT)
     dist_px = math.hypot(bt["ball_tx"] - ball_sx, bt["ball_ty"] - ball_sy)
     try:
         _raw_sf = float(getattr(ctx.playbook, "shot_speed_factor", 1.0) or 1.0)
     except (TypeError, ValueError):
         _raw_sf = 1.0
     _speed_factor = max(0.80, min(1.25, _raw_sf))
-    _base_flight_dur = max(0.50, min(1.05, dist_px / 650.0))
+    _flight_dist_m = None
+    if hasattr(ctx.pitch, "screen_to_logical"):
+        try:
+            _gx_fl = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+            _slx_fl, _sly_fl = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
+            _flight_dist_m = max(1.0, math.hypot(_gx_fl - float(_slx_fl), 0.0 - float(_sly_fl)))
+        except Exception:
+            _flight_dist_m = None
+    if _flight_dist_m is not None:
+        _base_flight_dur = max(0.50, min(1.05, _flight_dist_m / 26.0))
+    else:
+        _base_flight_dur = max(0.50, min(1.05, dist_px / 650.0))
     if abs(_speed_factor - 1.0) <= 1e-6:
         flight_dur = round(_base_flight_dur, 3)
     else:
@@ -932,6 +956,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         ),
         "zenith_meters": eff_zenith_m,
         "apex_p": 0.42 if (is_dead_ball_fk and has_fk_wall) else float(_traj_cfg.get("apex_p", 0.5)),
+        "is_free_kick": bool(is_dead_ball_fk),
         "is_free_kick_over_wall": bool(is_dead_ball_fk and has_fk_wall),
         "spin_degrees": float(_traj_cfg.get("spin_degrees", 720.0)),
         "target": target_str,

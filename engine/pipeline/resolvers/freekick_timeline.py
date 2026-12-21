@@ -2353,5 +2353,20 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         from pipeline.resolvers.ambient_actors import inject_ambient_actors
         inject_ambient_actors(timeline, playbook, pitch, bg_ctx)
 
+    # SSOT 9.15m & Schusskorridor-Schutz für alle Nicht-Mauer-Verteidiger vor t_kick
+    try:
+        from pipeline.resolvers.open_play.set_pieces import enforce_free_kick_915m_clearance
+        _fk_gx = 52.5 if (is_side_view and is_away_goal) else -52.5
+        enforce_free_kick_915m_clearance(
+            timeline.get("entities", []),
+            fk_pos=(float(orig_ball_sx), float(orig_ball_sy)),
+            t_kick=float(t_kick),
+            defending_club=str(def_club or ""),
+            pitch=pitch,
+            goal_x=_fk_gx,
+        )
+    except Exception:
+        pass
+
     from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
     return insert_hub_bridges_into_timeline(timeline)

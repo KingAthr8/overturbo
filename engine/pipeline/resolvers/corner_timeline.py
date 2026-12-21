@@ -459,7 +459,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 fallback_view=compute_relative_turn_view(srec_receive_view, "fast_turn_180"),
                 coord_system="logical",
             )
-            turn_action = _resolve_turn_between_views(srec_receive_view, layoff_pass_view) or ("turn_to_l" if (edge_y <= srec_pass_y) else "turn_to_r")
+            turn_action = _resolve_turn_between_views(srec_receive_view, layoff_pass_view) or ("turn_to_run_l" if (edge_y <= srec_pass_y) else "turn_to_run_r")
             turn_dur = float(_short_cfg.get("turn_dur_sec", 0.35))
             t_turn_end = round(t_receive_end + turn_dur, 3)
             t_layoff_pass_start = t_turn_end

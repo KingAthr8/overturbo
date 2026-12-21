@@ -1510,12 +1510,15 @@ def _apply_free_kick_deadball_handling(
         if not _fk_def_c or (_fk_atk_c and _fk_def_c == _fk_atk_c):
             _fk_def_c = _fk_away_c if (_fk_atk_c == _fk_home_c and _fk_away_c) else (_fk_home_c or _fk_away_c)
 
+        _fk_goal_x = 52.5 if (not is_front and is_away_goal) else -52.5
+
         # Store metadata so post-ambient passes (open_play_resolver) enforce the same 9.15m rule
         tl.setdefault("metadata", {})["free_kick_deadball"] = {
             "fk_pos": [float(_fk_pos[0]), float(_fk_pos[1])],
             "t_kick": round(_fk_t_kick, 3),
             "defending_club": _fk_def_c,
             "attacking_club": _fk_atk_c,
+            "goal_x": _fk_goal_x,
         }
 
         # 1. Hard 9.15m clearance for all non-wall defending outfield players before t_kick
@@ -1525,6 +1528,7 @@ def _apply_free_kick_deadball_handling(
             t_kick=_fk_t_kick,
             defending_club=_fk_def_c,
             pitch=pitch,
+            goal_x=_fk_goal_x,
         )
 
         # 2. Auto-spawn 3-4 attacking support bots if fewer than 4 attacking outfield entities exist

@@ -434,14 +434,17 @@ def build_gk_dive_actions(is_goal: bool,
     import json
     from pipeline.core.common import resolve_action_path
     
-    # Try to resolve actions_dir from bg_ctx or default
-    actions_dir = None
-    if bg_ctx and "paths" in bg_ctx:
-        from pathlib import Path
-        actions_dir = Path(bg_ctx["paths"].get(
-            "actions_dir",
-            Path(__file__).resolve().parents[3] / "config" / "actions"
-        ))
+    # Try to resolve actions_dir from bg_ctx (paths_cfg or legacy paths) or repo default
+    from pathlib import Path
+    _paths_dict = (
+        (bg_ctx.get("paths_cfg") or bg_ctx.get("paths") or {})
+        if isinstance(bg_ctx, dict)
+        else {}
+    )
+    actions_dir = Path(_paths_dict.get(
+        "actions_dir",
+        Path(__file__).resolve().parents[3] / "config" / "actions"
+    ))
         
     jump_end_f = 98  # fallback
     roll_start_f = 10 if is_short_jump else 35 # fallback
@@ -2129,7 +2132,7 @@ def resolve_goalkeeper(
         _land_dur     = get_action_duration(_land_action, 0.6)
         
         _is_side_mh = "side" in str(bg_ctx.get("view_id", "")).lower()
-        is_catch = (gk_behavior == "catch" and not getattr(playbook, 'is_goal', True))
+        is_catch = (gk_behavior == "catch" and not is_goal_scored)
         _route_y = 0.0 if _is_side_mh else round(GK_LANDING_Y - GK_SPAWN_Y, 1)
         
         if is_catch:
@@ -2962,9 +2965,38 @@ def resolve_goalkeeper(
                 max_delay = max(0.05, flight_dur - 0.15)
                 react_delay = round(max(min_delay, min(max_delay, raw_delay)), 3)
         else:
-            # PARADE / CATCH / BLOCK (is_goal = False): Exakte Antizipation (flight_dur - t_target),
+            # PARADE / CATCH / BLOCK / MISS (is_goal = False): Exakte Antizipation (flight_dur - t_target),
             # sodass GK contact exakt im selben Frame wie t_goal eintrifft!
-            react_delay = round(flight_dur - t_target, 3)
+            # C-11 Guard: Bei free_kick (saved/rebound/miss) oder negativem (t_save - contact_sec)
+            # darf der Keeper nicht bei t < 0 oder vor t_kick abspringen -> Anlauf-Crouch dynamisch trimmen.
+            _is_free_kick_shot = bool(
+                str(getattr(playbook, "playbook_type", "") or "").lower() == "freekick"
+                or shot_context.get("is_free_kick")
+                or shot_context.get("is_free_kick_over_wall")
+                or str(shot_context.get("deadball_type", "") or "").lower() == "free_kick"
+            )
+            raw_delay = flight_dur - t_target
+            min_allowed_delay = 0.02 if (_is_free_kick_shot and not is_penalty) else -float(t_kick)
+            if (not is_penalty) and (raw_delay < min_allowed_delay):
+                # Trim idle crouch lead-in frames up to push-off frame so contact still aligns with t_save
+                max_trim_f = max(gk_start_f, min(gk_jump_f, gk_contact_f - 6))
+                need_trim_sec = min_allowed_delay - raw_delay
+                new_start_f = min(max_trim_f, gk_start_f + int(math.ceil(need_trim_sec * 30.0)))
+                gk_start_f = new_start_f
+                contact_elapsed_f = max(1, gk_contact_f - gk_start_f)
+                t_target = (contact_elapsed_f / 30.0) + (_step_dur if use_step_dive else 0.0)
+                raw_delay = flight_dur - t_target
+                if raw_delay < min_allowed_delay and use_step_dive:
+                    # Drop pre-dive sidestep if it would force a jump before t_kick / t < 0
+                    use_step_dive = False
+                    step_action_name = "gk_sidestep_l"
+                    step_x_val = 0.0
+                    step_y_val = 0.0
+                    t_target = contact_elapsed_f / 30.0
+                    raw_delay = flight_dur - t_target
+                react_delay = round(max(0.0 if _is_free_kick_shot else -float(t_kick), raw_delay), 3)
+            else:
+                react_delay = round(raw_delay, 3)
 
     # 7. Build Physics (Delegated entirely to build_gk_dive_actions and JSON templates)
     t_goal = t_kick + flight_dur
@@ -3167,16 +3199,45 @@ def sanitize_gk_entity_timeline(
                 last["duration_sec"] = new_d
                 last["routes"][-1]["t"] = new_d
             else:
-                # Letzten Standbild-Frame der Landung halten, ohne zusätzliche Verschiebung
-                hold_aid = last.get("action_id") or "roll_to_sit_right"
-                cleaned.append({
-                    "action_id": hold_aid,
-                    "view": last_view,
-                    "duration_sec": rem,
-                    "loop_allowed": False,
-                    "start_frame": int(last.get("end_frame") or 80) if "roll_to_sit" in last_aid else 1,
-                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem, "x": 0.0, "y": 0.0}],
-                })
+                # Keeper Freeze Rule (C-09): Immer exakt im dynamisch geladenen frame_end der
+                # letzten Catch-/Dive-/Folgeaktion einfrieren (0.0 px Drift), nie auf stehendes Frame 1!
+                hold_aid = str(last.get("action_id") or "roll_to_sit_right")
+                if hold_aid.lower() in ("gk_idle", "gk_idle_ball"):
+                    cleaned.append({
+                        "action_id": hold_aid,
+                        "view": last_view,
+                        "duration_sec": rem,
+                        "loop_allowed": True,
+                        "start_frame": int(last.get("start_frame") or 1),
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem, "x": 0.0, "y": 0.0}],
+                    })
+                else:
+                    hold_frame = last.get("freeze_frame") or last.get("end_frame")
+                    if hold_frame is None:
+                        try:
+                            from pathlib import Path
+                            import json as _json
+                            from pipeline.core.common import resolve_action_path
+                            _act_dir = Path(__file__).resolve().parents[3] / "config" / "actions"
+                            _ap = resolve_action_path(_act_dir, hold_aid)
+                            if _ap and _ap.exists():
+                                _acfg = _json.loads(_ap.read_text(encoding="utf-8-sig"))
+                                hold_frame = int(_acfg.get("timing", {}).get("frame_end", 0) or 0) or None
+                        except Exception:
+                            hold_frame = None
+                    if hold_frame is None:
+                        hold_frame = 85 if "roll_to_sit" in hold_aid.lower() else (98 if "gk_jump" in hold_aid.lower() else int(last.get("start_frame") or 1))
+                    hold_frame = max(1, int(hold_frame))
+                    cleaned.append({
+                        "action_id": hold_aid,
+                        "view": last_view,
+                        "duration_sec": rem,
+                        "loop_allowed": False,
+                        "freeze": True,
+                        "start_frame": hold_frame,
+                        "freeze_frame": hold_frame,
+                        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem, "x": 0.0, "y": 0.0}],
+                    })
     elif cleaned and t_cursor > target_dur + 0.05:
         overflow = round(t_cursor - target_dur, 3)
         last = cleaned[-1]

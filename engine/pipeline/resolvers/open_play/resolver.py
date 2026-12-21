@@ -88,6 +88,7 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
                     t_kick=float(_fk_meta.get("t_kick", 0.733)),
                     defending_club=str(_fk_meta.get("defending_club") or ""),
                     pitch=pitch,
+                    goal_x=_fk_meta.get("goal_x"),
                 )
         seq_tl = insert_hub_bridges_into_timeline(seq_tl)
         avoid_ambient_obstacles_in_celebration(seq_tl, pitch)

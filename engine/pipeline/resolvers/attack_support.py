@@ -72,6 +72,9 @@ def build_corner_attack_support_entities(
 
     chosen_players = available[:4]
 
+    # Chirality SSOT (pitch.py): goal at +52.5 (side_view:away) -> right=+ly; goal at -52.5 (front_view & side_view:home) -> right=-ly.
+    right_ly_sign = 1.0 if effective_goal_x > 0.0 else -1.0
+
     b0_scr = _sample_ball_screen(ball_keyframes, 0.0)
     if corner_side in ("left", "right"):
         eff_corner_side = corner_side
@@ -80,10 +83,10 @@ def build_corner_attack_support_entities(
             eff_corner_side = "right" if b0_scr[0] >= 1280.0 else "left"
         else:
             _, b0_ly_tmp = _sample_ball_logical(ball_keyframes, pitch, 0.0)
-            eff_corner_side = "right" if b0_ly_tmp >= 0.0 else "left"
+            eff_corner_side = "right" if (b0_ly_tmp * right_ly_sign) >= 0.0 else "left"
     else:
         eff_corner_side = "left"
-    side_sign = 1.0 if eff_corner_side == "right" else -1.0
+    side_sign = right_ly_sign if eff_corner_side == "right" else -right_ly_sign
 
     t_kick_clamped = max(0.0, min(dur - 0.30, float(t_kick or 0.0)))
     t_goal_clamped = (

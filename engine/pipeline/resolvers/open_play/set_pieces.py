@@ -132,7 +132,18 @@ def _compute_dead_ball_runup_start(
 
 def _resolve_true_corner_flag_pos(step: PlayStep, raw_start: Tuple[float, float], ctx: StepContext) -> Tuple[float, float]:
     """Hard-snap corner ball position to the canonical corner flag anchor / FIFA world coordinate."""
-    is_right = (step.corner_side == "right") or (step.corner_side is None and float(raw_start[0]) >= 1280.0)
+    goal_x = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
+    right_ly_sign = 1.0 if goal_x > 0.0 else -1.0
+    if step.corner_side in ("left", "right"):
+        is_right = (step.corner_side == "right")
+    elif ctx.is_front:
+        is_right = float(raw_start[0]) >= 1280.0
+    else:
+        try:
+            _, raw_ly = ctx.pitch.screen_to_logical(float(raw_start[0]), float(raw_start[1]))
+            is_right = (float(raw_ly) * right_ly_sign) >= 0.0
+        except Exception:
+            is_right = float(raw_start[1]) >= 900.0 if goal_x > 0.0 else float(raw_start[1]) < 900.0
     anchors = getattr(ctx.pitch, "anchors", None) or {}
     if ctx.is_front:
         anc = anchors.get("corner_right" if is_right else "corner_left")
@@ -143,8 +154,9 @@ def _resolve_true_corner_flag_pos(step: PlayStep, raw_start: Tuple[float, float]
             )
         return (2452.6, 706.4) if is_right else (111.4, 706.5)
     try:
-        goal_x = 52.5 if ctx.is_away_goal else -52.5
-        corner_ly = 34.0 if is_right else -34.0
+        # Chirality SSOT (pitch.py): side_view:away (goal_x=+52.5) -> right=+34.0, left=-34.0;
+        # side_view:home (goal_x=-52.5) -> right=-34.0 (home_right_corner), left=+34.0 (home_left_corner).
+        corner_ly = (34.0 if is_right else -34.0) * right_ly_sign
         cx, cy = ctx.pitch.logical_to_screen(goal_x, corner_ly)
         return (
             round(max(40.0, min(2520.0, float(cx))), 2),
@@ -277,10 +289,23 @@ def enforce_free_kick_915m_clearance(
         return 0
     def_c = str(defending_club or "").strip().lower()
     target_r_m = max(min_dist_m + 0.35, 9.50)
-    eff_gx = float(goal_x) if goal_x is not None else (52.5 if float(fk_lx) >= 0.0 else -52.5)
+    if goal_x is not None:
+        eff_gx = float(goal_x)
+    else:
+        _p_is_front = bool(getattr(pitch, "is_front", False))
+        _p_is_away = bool(getattr(pitch, "is_away", False))
+        eff_gx = 52.5 if ((not _p_is_front) and _p_is_away) else -52.5
     goal_dir = 1.0 if eff_gx > 0.0 else -1.0
     fk_gd = abs(eff_gx - float(fk_lx))
     adjusted = 0
+
+    def _pt_seg_dist(px: float, py: float, x1: float, y1: float, x2: float, y2: float) -> float:
+        sdx, sdy = x2 - x1, y2 - y1
+        l2 = sdx * sdx + sdy * sdy
+        if l2 < 1e-9:
+            return math.hypot(px - x1, py - y1)
+        u = max(0.0, min(1.0, ((px - x1) * sdx + (py - y1) * sdy) / l2))
+        return math.hypot(px - (x1 + u * sdx), py - (y1 + u * sdy))
 
     # Collect occupied wall world positions so relocated defenders stay cleanly separated (>= 2.2m)
     occ_pts: List[Tuple[float, float]] = []
@@ -333,10 +358,15 @@ def enforce_free_kick_915m_clearance(
         dist_m = math.hypot(dx_m, dy_m)
         ent_gd = abs(eff_gx - float(elx))
         behind_kicker = (ent_gd > fk_gd + 1.0)
+        in_shot_corridor = (
+            (ent_gd < fk_gd - 0.5)
+            and (ent_gd > 2.5)
+            and (_pt_seg_dist(float(elx), float(ely), float(fk_lx), float(fk_ly), eff_gx, 0.0) < 1.8)
+        )
         spawn_moved = False
 
-        if dist_m < min_dist_m or behind_kicker:
-            # Place defender goal-side in the penalty-box defense zone, >= 9.35m from fk_pos
+        if dist_m < min_dist_m or behind_kicker or in_shot_corridor:
+            # Place defender goal-side in the penalty-box defense zone, >= 9.35m from fk_pos and outside shot corridor
             chosen = None
             for attempt in range(len(lat_slot_candidates) + 6):
                 cand_gd, cand_lat = lat_slot_candidates[(slot_idx + attempt) % len(lat_slot_candidates)]
@@ -352,7 +382,8 @@ def enforce_free_kick_915m_clearance(
                     nly = max(-31.0, min(31.0, float(fk_ly) + sgn * need_dy))
                     if math.hypot(nlx - fk_lx, nly - fk_ly) < target_r_m:
                         nly = max(-31.0, min(31.0, float(fk_ly) - sgn * need_dy))
-                if math.hypot(nlx - fk_lx, nly - fk_ly) >= min_dist_m + 0.15:
+                corridor_clear = _pt_seg_dist(nlx, nly, float(fk_lx), float(fk_ly), eff_gx, 0.0) >= 2.0
+                if math.hypot(nlx - fk_lx, nly - fk_ly) >= min_dist_m + 0.15 and corridor_clear:
                     if all(math.hypot(nlx - ox, nly - oy) >= 2.2 for ox, oy in occ_pts):
                         chosen = (nlx, nly)
                         break
@@ -374,43 +405,74 @@ def enforce_free_kick_915m_clearance(
         else:
             occ_pts.append((float(elx), float(ely)))
 
-        # Also prevent ANY pre-kick movement before t_kick (even when an action spans across t_kick!)
+        # Also prevent ANY pre-kick movement before t_kick (and prevent moonwalking by switching
+        # frozen pre-kick segments cleanly to `idle` instead of zero-velocity locomotion!).
         t_acc = 0.0
         cur_sx = float(sp["x"])
         cur_sy = float(sp["y"])
+        new_actions: List[Dict[str, Any]] = []
+        locomotion_ids = {"fast_run", "jog", "sprint", "jockey_defend"}
         for act in ent.get("actions") or []:
             dur = float(act.get("duration_sec", 0.0) or 0.0)
             routes = act.get("routes")
-            if isinstance(routes, list) and routes:
-                if t_acc < t_kick - 0.01:
-                    end_dx = float(routes[-1].get("x", 0.0) or 0.0)
-                    end_dy = float(routes[-1].get("y", 0.0) or 0.0)
-                    if t_acc + dur <= t_kick + 0.02:
-                        if math.hypot(end_dx, end_dy) > 0.5:
-                            act["action_id"] = "idle"
-                            act["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": 0.0, "y": 0.0}]
-                            if not spawn_moved:
-                                adjusted += 1
-                    else:
-                        # Action spans across t_kick: hold stationary at (0, 0) until t_rel_kick,
-                        # then allow post-kick movement to resume cleanly after t_kick!
-                        t_rel_kick = round(max(0.0, t_kick - t_acc), 3)
-                        post_pts = [
-                            dict(r) for r in routes
-                            if float(r.get("t", 0.0) or 0.0) > t_rel_kick + 0.01
-                        ]
-                        new_r = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_rel_kick, "x": 0.0, "y": 0.0}]
-                        if post_pts:
-                            new_r.extend(post_pts)
-                        else:
-                            new_r.append({"t": round(dur, 3), "x": round(end_dx, 2), "y": round(end_dy, 2)})
-                        act["routes"] = new_r
+            aid_l = str(act.get("action_id") or "").strip().lower()
+            if isinstance(routes, list) and routes and t_acc < t_kick - 0.01:
+                end_dx = float(routes[-1].get("x", 0.0) or 0.0)
+                end_dy = float(routes[-1].get("y", 0.0) or 0.0)
+                if t_acc + dur <= t_kick + 0.02:
+                    if math.hypot(end_dx, end_dy) > 0.5 or aid_l in locomotion_ids:
+                        act["action_id"] = "idle"
+                        act["loop_allowed"] = True
+                        act["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(dur, 3), "x": 0.0, "y": 0.0}]
                         if not spawn_moved:
                             adjusted += 1
-                last_r = act["routes"][-1]
-                cur_sx += float(last_r.get("x", 0.0) or 0.0)
-                cur_sy += float(last_r.get("y", 0.0) or 0.0)
+                    new_actions.append(act)
+                else:
+                    # Action spans across t_kick: split into pre-kick `idle` hold [0..t_rel_kick]
+                    # and post-kick movement [0..post_dur] so frozen defenders NEVER moonwalk!
+                    t_rel_kick = round(max(0.0, t_kick - t_acc), 3)
+                    post_dur = round(max(0.0, dur - t_rel_kick), 3)
+                    if t_rel_kick > 0.01:
+                        pre_act = dict(act)
+                        pre_act["action_id"] = "idle"
+                        pre_act["loop_allowed"] = True
+                        pre_act["duration_sec"] = t_rel_kick
+                        pre_act["routes"] = [
+                            {"t": 0.0, "x": 0.0, "y": 0.0},
+                            {"t": t_rel_kick, "x": 0.0, "y": 0.0},
+                        ]
+                        new_actions.append(pre_act)
+                    if post_dur > 0.01:
+                        post_act = dict(act)
+                        post_act["duration_sec"] = post_dur
+                        post_pts = [
+                            {**dict(r), "t": round(float(r.get("t", 0.0) or 0.0) - t_rel_kick, 3)}
+                            for r in routes
+                            if float(r.get("t", 0.0) or 0.0) > t_rel_kick + 0.01
+                        ]
+                        post_routes = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                        if post_pts:
+                            post_routes.extend(post_pts)
+                        else:
+                            post_routes.append({"t": post_dur, "x": round(end_dx, 2), "y": round(end_dy, 2)})
+                        if math.hypot(float(post_routes[-1].get("x", 0.0) or 0.0), float(post_routes[-1].get("y", 0.0) or 0.0)) <= 0.5 and aid_l in locomotion_ids:
+                            post_act["action_id"] = "idle"
+                            post_act["loop_allowed"] = True
+                        post_act["routes"] = post_routes
+                        new_actions.append(post_act)
+                        cur_sx += float(post_routes[-1].get("x", 0.0) or 0.0)
+                        cur_sy += float(post_routes[-1].get("y", 0.0) or 0.0)
+                    if not spawn_moved:
+                        adjusted += 1
+            else:
+                new_actions.append(act)
+                if isinstance(routes, list) and routes:
+                    last_r = routes[-1]
+                    cur_sx += float(last_r.get("x", 0.0) or 0.0)
+                    cur_sy += float(last_r.get("y", 0.0) or 0.0)
             t_acc += dur
+        if new_actions:
+            ent["actions"] = new_actions
 
     return adjusted
 

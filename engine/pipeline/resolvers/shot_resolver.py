@@ -151,23 +151,25 @@ def resolve_shot_physics(
         else:
             flight_spin = spin
 
-    if pitch:
-        # 3. Bounce Out Vector: Ball prallt von den Händen des Torwarts zurück ins Feld Richtung Seitenaus!
-        goal_center_x = 1280.0 if not is_side_view else (152.0 if is_away else 2400.0)
+    # 3. Bounce Out Vector: Ball prallt von den Händen des Torwarts zurück ins Feld Richtung Seitenaus!
+    # C-07: In side_view liegt das Home-Tor links (x~152..413 -> Abpraller nach rechts +X ins Feld)
+    # und das Away-Tor rechts (x~2145..2400 -> Abpraller nach links -X ins Feld).
+    # Unbedingt auch bei pitch=None berechnen, damit kein UnboundLocalError auftritt.
+    goal_center_x = 1280.0 if not is_side_view else (2400.0 if is_away else 152.0)
 
-        # Richtungsbestimmung für den Abpraller (links vs rechts ins Seitenaus)
-        if ball_tx < goal_center_x - 30.0:
-            block_dir_x = -1.0  # nach links ins Seitenaus
-        elif ball_tx > goal_center_x + 30.0:
-            block_dir_x = 1.0   # nach rechts ins Seitenaus
-        else:
-            block_dir_x = -1.0 if (ball_tx - ball_sx) < 0 else 1.0
+    # Richtungsbestimmung für den Abpraller (links vs rechts ins Seitenaus)
+    if ball_tx < goal_center_x - 30.0:
+        block_dir_x = -1.0  # nach links ins Seitenaus / ins Feld (side_view:away)
+    elif ball_tx > goal_center_x + 30.0:
+        block_dir_x = 1.0   # nach rechts ins Seitenaus / ins Feld (side_view:home)
+    else:
+        block_dir_x = -1.0 if (ball_tx - ball_sx) < 0 else 1.0
 
-        # Distanzen für Abprall & Ausrollen zum Seitenaus
-        bounce_out_x = (320.0 if not is_side_view else 180.0) * block_dir_x
-        bounce_out_y = 180.0 if not is_side_view else 80.0
-        roll_out_x = (550.0 if not is_side_view else 280.0) * block_dir_x
-        roll_out_y = 280.0 if not is_side_view else 130.0
+    # Distanzen für Abprall & Ausrollen zum Seitenaus
+    bounce_out_x = (320.0 if not is_side_view else 180.0) * block_dir_x
+    bounce_out_y = 180.0 if not is_side_view else 80.0
+    roll_out_x = (550.0 if not is_side_view else 280.0) * block_dir_x
+    roll_out_y = 280.0 if not is_side_view else 130.0
 
     goal_rot_dir = 1.0 if ball_tx > goal_center_x else -1.0
     block_rot_dir = 1.0 if bounce_out_x > 0 else -1.0

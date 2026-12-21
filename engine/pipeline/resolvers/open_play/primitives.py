@@ -49,17 +49,17 @@ def _get_val(obj: Any, key: str, default: Any = None) -> Any:
 
 
 def _to_screen(pos_val: Any, pitch: Any, fallback: Tuple[float, float]) -> Tuple[float, float]:
-    if pos_val is None:
-        return (float(fallback[0]), float(fallback[1]))
-    if isinstance(pos_val, dict) and "x" in pos_val and "y" in pos_val:
-        return (float(pos_val["x"]), float(pos_val["y"]))
-    if isinstance(pos_val, (list, tuple)) and len(pos_val) >= 2:
-        lx, ly = float(pos_val[0]), float(pos_val[1])
-        if abs(lx) <= 60.0 and abs(ly) <= 40.0 and pitch is not None:
-            sx, sy = pitch.logical_to_screen(lx, ly)
-            return (float(sx), float(sy))
-        return (lx, ly)
-    return (float(fallback[0]), float(fallback[1]))
+    """Delegates to SSOT `resolve_pos_to_screen` (incl. front_view:away chirality reflection)."""
+    fb = (float(fallback[0]), float(fallback[1]))
+    if pitch is None:
+        if isinstance(pos_val, dict) and "x" in pos_val and "y" in pos_val:
+            return (float(pos_val["x"]), float(pos_val["y"]))
+        if isinstance(pos_val, (list, tuple)) and len(pos_val) >= 2:
+            return (float(pos_val[0]), float(pos_val[1]))
+        return fb
+    from pipeline.resolvers.open_play.state import resolve_pos_to_screen
+    sx, sy = resolve_pos_to_screen(pos_val, pitch, default_pos=fb)
+    return (float(sx), float(sy))
 
 
 def _dist_meters(p1: Tuple[float, float], p2: Tuple[float, float], ctx: Any) -> float:
