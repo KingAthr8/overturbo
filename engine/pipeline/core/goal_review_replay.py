@@ -263,6 +263,7 @@ def _sync_passive_entities_cross_view(
         logical_to_goal_relative,
         transform_cam_between_views,
     )
+    from pipeline.core.vector_math import resolve_actor_view_from_vectors
     from pipeline.physics.player_physics import get_player_scale
 
     project_root = Path(__file__).resolve().parents[3]
@@ -278,6 +279,123 @@ def _sync_passive_entities_cross_view(
         dlx, dly = goal_relative_to_logical(gd, lat, dst_view_id, goal_side)
         dsx, dsy = pitch_dst.logical_to_screen(float(dlx), float(dly))
         return round(float(dsx), 2), round(float(dsy), 2)
+
+    def _passive_ref_time(tl: Dict[str, Any]) -> Optional[float]:
+        wp_tk = (tl.get("world_positions") or {}).get("t_kick")
+        ge = tl.get("goal_event") or {}
+        for cand in (wp_tk, ge.get("t_shot"), ge.get("t_goal")):
+            if cand is not None:
+                try:
+                    fv = float(cand)
+                    if fv > 0.0:
+                        return fv
+                except (TypeError, ValueError):
+                    pass
+        return None
+
+    def _interp_route_xy(rts: list, t_q: float) -> Tuple[float, float]:
+        if not rts:
+            return 0.0, 0.0
+        if t_q <= float(rts[0].get("t", 0.0) or 0.0):
+            return float(rts[0].get("x", 0.0) or 0.0), float(rts[0].get("y", 0.0) or 0.0)
+        for i in range(len(rts) - 1):
+            t0 = float(rts[i].get("t", 0.0) or 0.0)
+            t1 = float(rts[i + 1].get("t", 0.0) or 0.0)
+            if t_q <= t1:
+                a = (t_q - t0) / max(1e-6, t1 - t0)
+                x0, y0 = float(rts[i].get("x", 0.0) or 0.0), float(rts[i].get("y", 0.0) or 0.0)
+                x1, y1 = float(rts[i + 1].get("x", 0.0) or 0.0), float(rts[i + 1].get("y", 0.0) or 0.0)
+                return x0 + a * (x1 - x0), y0 + a * (y1 - y0)
+        return float(rts[-1].get("x", 0.0) or 0.0), float(rts[-1].get("y", 0.0) or 0.0)
+
+    def _align_passive_timing(ent: Dict[str, Any], dt_shift: float) -> None:
+        if abs(dt_shift) <= 0.001:
+            return
+        acts = ent.get("actions") or []
+        if not acts:
+            return
+        if dt_shift > 0.0:
+            first_act = acts[0]
+            if str(first_act.get("action_id") or "") == "idle":
+                old_dur = float(first_act.get("duration_sec", 0.0) or 0.0)
+                new_dur = round(old_dur + dt_shift, 3)
+                first_act["duration_sec"] = new_dur
+                if "duration" in first_act:
+                    first_act["duration"] = new_dur
+                rts = first_act.get("routes")
+                if isinstance(rts, list) and rts:
+                    last_r = dict(rts[-1])
+                    last_r["t"] = round(float(last_r.get("t", old_dur) or 0.0) + dt_shift, 3)
+                    rts[-1] = last_r
+                if "t_end" in first_act and first_act["t_end"] is not None:
+                    first_act["t_end"] = round(float(first_act["t_end"]) + dt_shift, 3)
+                shift_rest = acts[1:]
+            else:
+                pad_view = str(first_act.get("view") or ent.get("view") or "CAM_back")
+                acts.insert(0, {
+                    "action_id": "idle",
+                    "view": pad_view,
+                    "duration_sec": round(dt_shift, 3),
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": round(dt_shift, 3), "x": 0.0, "y": 0.0},
+                    ],
+                })
+                ent["actions"] = acts
+                shift_rest = acts[1:]
+            for act_tail in shift_rest:
+                for tk in ("t_start", "t_end"):
+                    if tk in act_tail and act_tail[tk] is not None:
+                        act_tail[tk] = round(float(act_tail[tk]) + dt_shift, 3)
+        else:
+            rem = -dt_shift
+            sp_cur = ent.get("spawn_offset") or {}
+            sx, sy = float(sp_cur.get("x", 0.0)), float(sp_cur.get("y", 0.0))
+            new_acts = []
+            for idx_a, act in enumerate(acts):
+                dur = float(act.get("duration_sec", 0.0) or 0.0)
+                rts = act.get("routes") if isinstance(act.get("routes"), list) else []
+                if rem <= 1e-6:
+                    new_acts.append(act)
+                elif rem >= dur - 1e-6:
+                    if rts:
+                        sx += float(rts[-1].get("x", 0.0) or 0.0)
+                        sy += float(rts[-1].get("y", 0.0) or 0.0)
+                    rem -= dur
+                else:
+                    dx_c, dy_c = _interp_route_xy(rts, rem)
+                    sx += dx_c
+                    sy += dy_c
+                    new_dur = round(dur - rem, 3)
+                    act["duration_sec"] = new_dur
+                    if "duration" in act:
+                        act["duration"] = new_dur
+                    if rts:
+                        kept_r = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                        for r in rts:
+                            rt = float(r.get("t", 0.0) or 0.0)
+                            if rt > rem + 1e-6:
+                                kept_r.append({
+                                    **r,
+                                    "t": round(rt - rem, 3),
+                                    "x": round(float(r.get("x", 0.0) or 0.0) - dx_c, 2),
+                                    "y": round(float(r.get("y", 0.0) or 0.0) - dy_c, 2),
+                                })
+                        if len(kept_r) == 1:
+                            ex, ey = float(rts[-1].get("x", 0.0) or 0.0), float(rts[-1].get("y", 0.0) or 0.0)
+                            kept_r.append({"t": new_dur, "x": round(ex - dx_c, 2), "y": round(ey - dy_c, 2)})
+                        act["routes"] = kept_r
+                    new_acts.append(act)
+                    rem = 0.0
+            if new_acts:
+                ent["actions"] = new_acts
+                ent["spawn_offset"] = {"x": round(sx, 2), "y": round(sy, 2)}
+                ent["scale_mul"] = round(float(get_player_scale(sy, bg_dst)), 4)
+                ent["z_index"] = round(3000.0 + sy * 0.1, 2)
+
+    _t_src_ref = _passive_ref_time(tl_src)
+    _t_dst_ref = _passive_ref_time(tl_dst)
+    _dt_shift = round(_t_dst_ref - _t_src_ref, 3) if (_t_src_ref is not None and _t_dst_ref is not None) else 0.0
 
     kept_dst = [e for e in dst_ents if not _is_passive_cross_view_entity(e)]
     synced_count = 0
@@ -336,6 +454,28 @@ def _sync_passive_entities_cross_view(
                 dst_cur_x = act_dst_origin_x + float(new_routes[-1]["x"])
                 dst_cur_y = act_dst_origin_y + float(new_routes[-1]["y"])
 
+        _align_passive_timing(dst_ent, _dt_shift)
+        # Re-align locomotion sprite view to the projected screen route vector
+        # (perspective convergence turns parallel side_view runs into diagonal screen moves).
+        _vx = float(dst_ent["spawn_offset"]["x"])
+        _vy = float(dst_ent["spawn_offset"]["y"])
+        for _act in dst_ent.get("actions") or []:
+            _rts = _act.get("routes") or []
+            _dx = float(_rts[-1].get("x", 0.0) or 0.0) if _rts else 0.0
+            _dy = float(_rts[-1].get("y", 0.0) or 0.0) if _rts else 0.0
+            if (
+                str(_act.get("action_id") or "") in ("jog", "fast_run", "run", "jockey_defend")
+                and (_dx * _dx + _dy * _dy) ** 0.5 > 20.0
+            ):
+                _act["view"] = resolve_actor_view_from_vectors(
+                    pos_start=(_vx, _vy),
+                    pos_end=(_vx + _dx, _vy + _dy),
+                    camera_view=dst_view_id,
+                    coord_system="screen",
+                    use_eight_way=True,
+                )
+            _vx += _dx
+            _vy += _dy
         kept_dst.append(dst_ent)
         synced_count += 1
 

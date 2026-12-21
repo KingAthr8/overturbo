@@ -289,14 +289,14 @@ def test_open_play_goal_review_is_front_and_box_header_coords():
     assert 872.0 <= float(sp3["x"]) <= 1682.0, f"Upamecano outside 9:16 X viewport: {sp3}"
     assert 0.0 < float(sp3["y"]) < 1440.0, f"Upamecano outside vertical viewport: {sp3}"
 
-    # Lateral open-play dynamic start_cx shifts toward scorer while clamped inside [1276.8 - 145, 1276.8 + 145]
+    # Lateral open-play dynamic start_cx shifts toward scorer while clamped inside [1276.8 - 240, 1276.8 + 240]
     fake_tl = {
         "playbook": {"playbook_type": "open_play"},
         "goal_event": {"scorer_id": "player_striker", "target": "goal_right_down"},
         "entities": [{"entity_id": "player_striker", "spawn_offset": {"x": 650.0, "y": 950.0}}],
     }
     cam = build_goal_review_replay_camera_track(0.85, 2.2, fake_tl)
-    assert cam[0]["x"] == 1131.8, f"Expected left-clamped start_cx 1131.8, got {cam[0]['x']}"
+    assert cam[0]["x"] == 1036.8, f"Expected left-clamped start_cx 1036.8, got {cam[0]['x']}"
 
 
 def test_open_play_side_to_goal_review_ambients_clearance_and_scorebug_contrast():

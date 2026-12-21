@@ -202,6 +202,56 @@ def load_dribble_anchors(
     return out
 
 
+def resolve_flank_pass_action(
+    step: Any,
+    passer: str,
+    pass_start_pos: Tuple[float, float],
+    pass_target_pos: Tuple[float, float],
+    dx_p: float,
+    state: Any,
+    ctx: Any,
+) -> str:
+    """SSOT-Regel fuer Flanken: `chip_l/r` nur bei explizitem `chip_cross` oder
+    aus dem Lauf/Dribbling nahe der Aussenbahn (|lateral_m| >= 22 m, nicht nach Klaerung);
+    sonst `pass_l/r` (Halbfeld, 2. Ball, Stand-Flanke).
+    """
+    _sp_raw = getattr(step, "start_pos", None)
+    _tp_raw = getattr(step, "target_pos", None)
+    _s_lat = _sp_raw.get("lateral_m") if isinstance(_sp_raw, dict) else getattr(_sp_raw, "lateral_m", None)
+    _t_lat = _tp_raw.get("lateral_m") if isinstance(_tp_raw, dict) else getattr(_tp_raw, "lateral_m", None)
+    if _s_lat is not None and _t_lat is not None:
+        _s_lat, _t_lat = float(_s_lat), float(_t_lat)
+    else:
+        try:
+            _, _s_lat = ctx.pitch.screen_to_logical(pass_start_pos[0], pass_start_pos[1])
+            _, _t_lat = ctx.pitch.screen_to_logical(pass_target_pos[0], pass_target_pos[1])
+        except Exception:
+            _s_lat, _t_lat = (1.0, 0.0) if dx_p >= 0 else (0.0, 1.0)
+
+    _prev_passer_acts = state.entity_actions.get(passer) or []
+    _prev_passer_aid = str(_prev_passer_acts[-1].get("action_id") or "").lower() if _prev_passer_acts else ""
+    _from_run_or_carry = any(
+        tok in _prev_passer_aid for tok in ("dribble", "fast_run", "sprint", "jog", "run_with_ball")
+    )
+    _was_after_clearance = bool(isinstance(state.last_pass_info, dict) and state.last_pass_info.get("is_clearance"))
+    _explicit_chip = (str(getattr(step, "flank_type", "") or "").lower() == "chip_cross")
+    _use_chip_flank = _explicit_chip or (
+        _from_run_or_carry and (not _was_after_clearance) and abs(float(_s_lat)) >= 22.0
+    )
+
+    _foot_pref = str(getattr(step, "pass_foot", "auto") or "auto").lower()
+    if _foot_pref == "left":
+        _use_left_foot = True
+    elif _foot_pref == "right":
+        _use_left_foot = False
+    else:
+        _use_left_foot = (_s_lat > _t_lat)
+
+    if _use_chip_flank:
+        return "chip_l" if _use_left_foot else "chip_r"
+    return "pass_l" if _use_left_foot else "pass_r"
+
+
 def _predict_next_step_ball_target(
     actor: str,
     anchor_pos: Tuple[float, float],
@@ -263,9 +313,16 @@ def _predict_next_step_ball_target(
     if st_type in ("pass", "flank"):
         style = getattr(next_step, "pass_style", None) or "flat"
         is_flank_step = (st_type == "flank" or style == "cross")
+        pass_target_pos = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, (anchor_pos[0] + 180.0, anchor_pos[1]))
+        dx_p = pass_target_pos[0] - anchor_pos[0]
+        dy_p = pass_target_pos[1] - anchor_pos[1]
         if getattr(next_step, "action_override", None):
             pass_action = next_step.action_override
-        elif is_flank_step or style == "chip":
+        elif is_flank_step:
+            pass_action = resolve_flank_pass_action(
+                next_step, actor, anchor_pos, pass_target_pos, dx_p, state, ctx
+            )
+        elif style == "chip":
             p_foot = getattr(next_step, "pass_foot", "auto")
             if p_foot == "left":
                 pass_action = "chip_l"
@@ -285,9 +342,6 @@ def _predict_next_step_ball_target(
         else:
             pass_action = "pass_r"
 
-        pass_target_pos = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, (anchor_pos[0] + 180.0, anchor_pos[1]))
-        dx_p = pass_target_pos[0] - anchor_pos[0]
-        dy_p = pass_target_pos[1] - anchor_pos[1]
         passer_view = determine_step_view(next_step, dx_p, dy_p, ctx, current_view=post_view, default_front="CAM_back")
         from pipeline.playbook_helpers import get_action_contact_screen_offset
         anc_x, anc_y = get_action_contact_screen_offset(

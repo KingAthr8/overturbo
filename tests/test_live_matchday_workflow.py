@@ -1536,7 +1536,7 @@ def test_colab_delta_archive_plan_packs_only_requested_players(tmp_path):
 
 
 def test_rightward_cross_uses_left_foot_chip_l():
-    """Köln vs. Leipzig Flanke von links nach rechts (lateral_m: 20 -> -2) nutzt natürlich chip_l statt chip_r."""
+    """Aussenbahn-Flanke aus dem Lauf (lateral_m: 24 -> -2) nutzt chip_l ohne vorherige Drehung."""
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
     pb_dict = {
@@ -1549,7 +1549,8 @@ def test_rightward_cross_uses_left_foot_chip_l():
         "target_goal_side": "away",
         "cast": {"striker": "nusa", "goalkeeper": "schwaebe", "passer": "raum"},
         "steps": [
-            {"step_type": "flank", "actor": "raum", "secondary_actor": "orban", "start_pos": {"goal_dist_m": 22.0, "lateral_m": 20.0}, "target_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}},
+            {"step_type": "carry", "actor": "raum", "start_pos": {"goal_dist_m": 30.0, "lateral_m": 24.0}, "target_pos": {"goal_dist_m": 22.0, "lateral_m": 24.0}},
+            {"step_type": "flank", "actor": "raum", "secondary_actor": "orban", "start_pos": {"goal_dist_m": 22.0, "lateral_m": 24.0}, "target_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}},
             {"step_type": "finish", "actor": "orban", "start_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}, "finish_type": "header", "action_override": "header", "finish_target": "goal_left_corner", "outcome": "miss_post", "rebound_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}},
             {"step_type": "run", "actor": "nusa", "start_pos": {"goal_dist_m": 15.0, "lateral_m": 4.5}, "target_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}},
             {"step_type": "finish", "actor": "nusa", "start_pos": {"goal_dist_m": 9.0, "lateral_m": 2.5}, "finish_type": "tap_in", "finish_target": "goal_right_down", "outcome": "goal"},
@@ -1560,6 +1561,31 @@ def test_rightward_cross_uses_left_foot_chip_l():
     raum_acts = [a["action_id"] for a in raum_ent.get("actions", [])]
     assert "chip_l" in raum_acts, f"Expected left-foot cross chip_l for rightward cross, got {raum_acts}"
     assert "chip_r" not in raum_acts, f"Rightward cross must not use chip_r, got {raum_acts}"
+
+
+def test_halfspace_standing_flank_uses_left_foot_pass_l():
+    """Halbfeld-/Stand-Flanke ohne Anlauf (lateral_m: 20 -> -2) nutzt pass_l statt chip_l."""
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb_dict = {
+        "playbook_type": "open_play",
+        "home_team": "koeln",
+        "away_team": "rb_leipzig",
+        "attacking_team": "rb_leipzig",
+        "defending_team": "koeln",
+        "view": "side_view",
+        "target_goal_side": "away",
+        "cast": {"striker": "orban", "goalkeeper": "schwaebe", "passer": "raum"},
+        "steps": [
+            {"step_type": "flank", "actor": "raum", "secondary_actor": "orban", "start_pos": {"goal_dist_m": 22.0, "lateral_m": 20.0}, "target_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}},
+            {"step_type": "finish", "actor": "orban", "start_pos": {"goal_dist_m": 10.5, "lateral_m": -2.0}, "finish_type": "header", "action_override": "header", "finish_target": "goal_left_corner", "outcome": "goal"},
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb_dict)
+    raum_ent = next(e for e in tl["entities"] if e.get("player_id") == "raum")
+    raum_acts = [a["action_id"] for a in raum_ent.get("actions", [])]
+    assert "pass_l" in raum_acts, f"Expected pass_l for half-space standing flank, got {raum_acts}"
+    assert "chip_l" not in raum_acts and "chip_r" not in raum_acts, f"Unexpected chip action: {raum_acts}"
 
 
 def test_open_play_ball_spawn_and_tackle_counter_spacing():
