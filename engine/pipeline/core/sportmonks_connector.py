@@ -1368,9 +1368,13 @@ def _build_team_lineup(
             player_name=_extract_lineup_player_name(gk_entry),
             is_gk=True,
         )
+        if not gk_sprite:
+            gk_sprite, gk_ov = mapper.pick_starting_gk()
     else:
         gk_sprite, gk_ov = mapper.pick_starting_gk()
-    if gk_ov:
+    if not gk_sprite:
+        gk_sprite = "default_gk"
+    if gk_ov and gk_sprite:
         overrides[gk_sprite] = gk_ov
 
     used_field: set[str] = set()
@@ -1382,6 +1386,8 @@ def _build_team_lineup(
             is_gk=False,
             exclude_sprites=used_field,
         )
+        if not sp:
+            continue
         used_field.add(sp)
         field_sprites.append(sp)
         if ov:
@@ -1389,6 +1395,9 @@ def _build_team_lineup(
 
     while len(field_sprites) < 10:
         sp, ov = mapper.pick_default_outfielder(exclude_sprites=used_field)
+        if not sp:
+            sp = f"default_outfield_{len(field_sprites) + 1}"
+            ov = None
         used_field.add(sp)
         field_sprites.append(sp)
         if ov and sp not in overrides:

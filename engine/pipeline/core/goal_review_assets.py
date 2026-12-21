@@ -33,11 +33,11 @@ def _hex_to_rgb01(hex_str: str, fallback: Tuple[float, float, float]) -> Tuple[f
 
 def _find_club_json(club_id: str, project_root: Path) -> Optional[Path]:
     cid = str(club_id or "").strip().lower()
-    if not cid:
+    if not cid or ".." in cid or "/" in cid or "\\" in cid:
         return None
     leagues_dir = project_root / "leagues"
     if leagues_dir.is_dir():
-        for cand in leagues_dir.glob(f"*/{cid}/club.json"):
+        for cand in sorted(leagues_dir.glob(f"*/{cid}/configs/club.json")):
             if cand.is_file():
                 return cand
     legacy = project_root / "config" / "clubs" / f"{cid}.json"

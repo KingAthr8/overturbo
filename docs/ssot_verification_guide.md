@@ -20,3 +20,4 @@ Dieses Dokument beschreibt, wie die funktionale, physikalische, visuelle und Ass
 
 # 4. Frischen Read-Only Code-Snapshot erzeugen (aktualisiert docs/ai_tech_briefing.md)
 .\.venv\Scripts\python.exe tools/export_arch_briefing.py
+```

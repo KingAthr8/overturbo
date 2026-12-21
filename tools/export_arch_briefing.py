@@ -456,7 +456,8 @@ def benchmark_compositor(comp_trace: Dict[str, Any], skip_render: bool = False) 
     webp_seq = sum(1 for x in inputs if "%04d.webp" in x.lower())
     png_seq = sum(1 for x in inputs if "%04d.png" in x.lower())
     static_imgs = len(inputs) - webp_seq - png_seq
-    shadow_inputs = sum(1 for L in comp_job.get("layers", []) if "shadow_input_idx" in L)
+    split_shadow_branches = fc_cmd.count("_sh_src]")
+    shadow_dup_inputs = sum(1 for L in comp_job.get("layers", []) if "shadow_input_idx" in L)
 
     metrics: Dict[str, Any] = {
         "ingest_ms": round((t1 - t0) * 1000.0, 2),
@@ -469,7 +470,8 @@ def benchmark_compositor(comp_trace: Dict[str, Any], skip_render: bool = False) 
         "canvas": f"{comp_job['canvas']['w']}x{comp_job['canvas']['h']}",
         "camera_out": f"{comp_job['camera']['w']}x{comp_job['camera']['h']}",
         "layer_count": len(comp_job.get("layers", [])),
-        "shadow_dup_inputs": shadow_inputs,
+        "shadow_split_branches": split_shadow_branches,
+        "shadow_dup_inputs": shadow_dup_inputs,
         "total_ffmpeg_inputs": len(inputs),
         "webp_seqs": webp_seq,
         "png_seqs": png_seq,
@@ -804,9 +806,9 @@ def _generate_legacy_briefing_markdown(skip_render_bench: bool = True, probe_hw:
     else:
         w("| 2.–5. FFmpeg Render-Phasen | *(übersprungen via `--skip-render-bench`)* | — | — |")
     w("")
-    w("### 4.3 Die 4 echten Flaschenhälse im Compositor (`worker_composite_layers.py`)")
-    w("1. **Doppeltes WebP-Decoding für jeden Schatten (`worker_composite_layers.py:1091-1106`):**")
-    w(f"   - Für jeden der `{bench['shadow_dup_inputs']}` Spieler-/Ball-Layer öffnet `build()` **dieselbe `.webp`-Bildsequenz zweimal als separaten `-i` Input** (`input_idx` + `shadow_input_idx`), statt einmal zu decodieren und im Filtergraph per `split=2[spr][sh_src]` zu verzweigen. Das verdoppelt die `libwebp`-Decodierlast auf `{bench['webp_seqs']}` Sequenzen (`{bench['total_ffmpeg_inputs']}` Inputs gesamt) bei globalem `-threads 1` (`L853`)!")
+    w("### 4.3 Aktuelle Flaschenhälse & optimierte Pfade im Compositor (`worker_composite_layers.py`)")
+    w("1. **Single-Decode-Schattenpfad per `split=2` (umgesetzt — `0` doppelte Schatten-`-i`-Inputs):**")
+    w(f"   - Spieler- und Ball-Layer werden nur noch **einmal** als `-i`-Stream decodiert und im Filtergraph über `split=2[spr][sh_src]` für Sprite + Kontaktschatten verzweigt (`{bench.get('shadow_split_branches', 0)}` Split-Branches, `{bench['shadow_dup_inputs']}` Legacy-Duplikate, `{bench['total_ffmpeg_inputs']}` Inputs gesamt).")
     w("2. **Gigantischer Dynamischer Kamera-Upscale auf bis zu 70 Megapixel pro Frame (`worker_composite_layers.py:785-797`):**")
     w("   - Bei zeitabhängigem Zoom skaliert `_build_camera_filter_node()` das **komplette `2560x1440` Canvas** vor dem Crop auf `w * raw_zoom * base_zoom` (`base_zoom = 2560/1440 = 1.7778`):")
     w("   - Im Live-Spiel (`zoom = 1.70`): **`7738 × 4352` (`33.7 MP/Frame`)**; im Celebration-Close-Up (`zoom = 2.45`): **`11150 × 6272` (`69.9 MP/Frame`)** per Software-`scale=...:eval=frame`, nur um danach `1440×2560` (`3.68 MP`) auszuschneiden (> 94 % verworfene Pixel!).")

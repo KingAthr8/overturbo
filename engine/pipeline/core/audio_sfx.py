@@ -47,6 +47,7 @@ CUE_TO_CUSTOM_SLOT: Dict[str, Tuple[str, ...]] = {
     "crowd_sigh": ("crowd_sigh",),
     "miss_sigh": ("crowd_sigh",),
     "gk_catch": ("gk_catch", "save"),
+    "gk_glove_catch": ("gk_catch", "save"),
     "gk_deflect": ("gk_deflect", "save"),
     "save": ("gk_catch", "gk_deflect", "save"),
     "crowd_base": ("crowd_ambient",),

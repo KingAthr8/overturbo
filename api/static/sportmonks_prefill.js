@@ -539,8 +539,16 @@
         if (celCloseEl && pb.celebration_closeup !== undefined) {
             celCloseEl.checked = Boolean(pb.celebration_closeup);
         }
+        if (typeof window !== 'undefined' && pb.celebration_closeup !== undefined) {
+            window._hydratedCelebrationCloseup = Boolean(pb.celebration_closeup);
+        }
         if (pb.celebration_transition) {
-            setSelectValue('f_celebration_transition', pb.celebration_transition);
+            if (document.getElementById('f_celebration_transition')) {
+                setSelectValue('f_celebration_transition', pb.celebration_transition);
+            }
+            if (typeof window !== 'undefined') {
+                window._hydratedCelebrationTransition = String(pb.celebration_transition);
+            }
         }
         const defModelEl = document.getElementById('f_defense_behavior_model');
         if (defModelEl && !defModelEl.dataset?.userEdited) {

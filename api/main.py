@@ -1,5 +1,7 @@
 import copy
+import contextlib
 import json
+import re
 import subprocess
 import os
 import time
@@ -11,7 +13,6 @@ import sqlite3
 import platform
 import traceback
 import importlib
-import time
 from pathlib import Path
 from typing import Optional, List, Dict, Any, Union
 
@@ -149,32 +150,55 @@ def resolve_colab_input_dir(explicit_dir: Optional[str] = None) -> Path:
     return Path(r"G:\Meine Ablage\Overturbo_Input")
 
 
+def _sanitize_filename_token(raw: Any, default: str = "item") -> str:
+    """Sanitizes a single path/filename stem token against traversal and shell/path characters."""
+    cleaned = re.sub(r"[^A-Za-z0-9_-]", "_", str(raw or "").strip()).strip("_")
+    return cleaned or default
+
+
+def _validate_safe_id(raw: Any, field_name: str) -> str:
+    """Validates an identifier used in filenames/paths and rejects traversal characters."""
+    val = str(raw or "").strip()
+    if not val or ".." in val or "/" in val or "\\" in val or not re.fullmatch(r"[A-Za-z0-9_-]+", val):
+        raise HTTPException(status_code=400, detail=f"Ungueltiger Wert fuer '{field_name}': {val!r}")
+    return val
+
+
 class SQLiteJobStore:
     """Persistenter Speicher für Job-Zustände (Hebel 1)"""
     def __init__(self, db_path: Path):
         self.db_path = db_path
         # Stelle sicher, dass der Ordner für die Datenbank existiert
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self._lock = threading.Lock()
         self._init_db()
 
+    def _connect(self) -> sqlite3.Connection:
+        conn = sqlite3.connect(self.db_path, timeout=15.0)
+        conn.execute("PRAGMA busy_timeout = 5000")
+        return conn
+
     def _init_db(self):
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute("""
-                CREATE TABLE IF NOT EXISTS jobs (
-                    id TEXT PRIMARY KEY,
-                    data TEXT
-                )
-            """)
+        with self._lock, contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute("PRAGMA journal_mode = WAL")
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS jobs (
+                        id TEXT PRIMARY KEY,
+                        data TEXT
+                    )
+                """)
 
     def __setitem__(self, job_id: str, data: dict):
-        with sqlite3.connect(self.db_path) as conn:
-            conn.execute(
-                "INSERT OR REPLACE INTO jobs (id, data) VALUES (?, ?)",
-                (job_id, json.dumps(data))
-            )
+        with self._lock, contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    "INSERT OR REPLACE INTO jobs (id, data) VALUES (?, ?)",
+                    (job_id, json.dumps(data))
+                )
 
     def __getitem__(self, job_id: str) -> dict:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._lock, contextlib.closing(self._connect()) as conn:
             cursor = conn.execute("SELECT data FROM jobs WHERE id = ?", (job_id,))
             row = cursor.fetchone()
             if row:
@@ -182,7 +206,7 @@ class SQLiteJobStore:
             raise KeyError(job_id)
 
     def __contains__(self, job_id: str) -> bool:
-        with sqlite3.connect(self.db_path) as conn:
+        with self._lock, contextlib.closing(self._connect()) as conn:
             cursor = conn.execute("SELECT 1 FROM jobs WHERE id = ?", (job_id,))
             return cursor.fetchone() is not None
             
@@ -555,7 +579,9 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
 
     ts_tag = time.strftime("%Y%m%d_%H%M%S")
     uniq_ms = int((time.time() % 1) * 1000)
-    safe_ev = f"{pb_dict.get('playbook_type', req.event_type)}_{shooter_id}".replace(" ", "_").lower()
+    safe_shooter = _sanitize_filename_token(shooter_id, "shooter").lower()
+    safe_pb = _sanitize_filename_token(pb_dict.get("playbook_type", req.event_type), "spotter").lower()
+    safe_ev = f"{safe_pb}_{safe_shooter}"
     stem = f"spotter_{ts_tag}_{uniq_ms:03d}_{safe_ev}"
     pb_dict["out_name"] = stem
 
@@ -820,8 +846,8 @@ async def run_build_pipeline(
                     except Exception:
                         pass
             eff_kit = _effective_kit_for_cache(kit_id, action_id, player_role=player_role)
-            if is_cached:
-                expected_min_frames = 1
+            expected_min_frames = 1
+            if not force_blender and bool(player_id and action_id):
                 try:
                     from engine.pipeline.core.common import resolve_action_path
                     act_cfg_path = resolve_action_path(BASE_DIR / "config" / "actions", action_id)
@@ -834,7 +860,9 @@ async def run_build_pipeline(
                 except Exception:
                     expected_min_frames = 1
 
-                found_all_views = True
+            def _check_action_cached() -> bool:
+                if force_blender or not (player_id and action_id):
+                    return False
                 for v in views:
                     cam_found = False
                     candidates = []
@@ -858,11 +886,10 @@ async def run_build_pipeline(
                                 cam_found = True
                                 break
                     if not cam_found:
-                        found_all_views = False
-                        break
-                is_cached = found_all_views
+                        return False
+                return True
 
-            if is_cached:
+            if _check_action_cached():
                 print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) bereits im Cache ({eff_face_mode}) – Blender übersprungen!", flush=True)
                 continue
                 
@@ -871,6 +898,10 @@ async def run_build_pipeline(
             
             # Hole den Lock für DIESE Action. Andere Actions können parallel laufen.
             async with await ACTION_LOCK_MANAGER.get_lock(action_key):
+                # TOCTOU-Guard: Cache nach Lock-Erwerb erneut prüfen (falls paralleler Job gerade fertig wurde)
+                if _check_action_cached():
+                    print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) nach Lock im Cache – Blender übersprungen!", flush=True)
+                    continue
                 step_msg = f"Blender rendert {action_job_path.stem} ({i}/{len(action_files)})..."
                 print(f"   ⏳ [{job_id}] {step_msg}", flush=True)
                 JOB_STORE[track_id] = {"status": "processing", "step": step_msg}
@@ -996,7 +1027,7 @@ async def run_build_pipeline(
         traceback.print_exc()
         JOB_STORE[track_id] = {"status": "error", "detail": f"Fehler/Abbruch: {str(e) or type(e).__name__}"}
         
-        if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
+        if parent_job_id or isinstance(e, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
             raise
 
 def resolve_team_cast(playbook_data: dict) -> None:
@@ -1087,6 +1118,8 @@ async def run_batch_build_pipeline(
             
             JOB_STORE[job_id] = {"status": "processing", "step": f"Starte Render {i+1}/{total} ({view_id})..."}
             await run_build_pipeline(timeline, sub_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=face_mode)
+            if JOB_STORE.get(job_id, {}).get("status") == "error":
+                raise RuntimeError(JOB_STORE[job_id].get("detail") or f"Teil-Render {sub_job_id} fehlgeschlagen")
             
             last_video_url = JOB_STORE[job_id].get("video_url", last_video_url)
             
@@ -1096,9 +1129,11 @@ async def run_batch_build_pipeline(
             "video_url": last_video_url,
             "step": f"Alle {total} Ansichten erfolgreich gerendert!"
         }
-    except Exception as e:
+    except BaseException as e:
         print(f"   . [{job_id}] BATCH ERROR: {e}")
-        JOB_STORE[job_id] = {"status": "error", "detail": f"Fehler im Batch: {str(e)}"}
+        JOB_STORE[job_id] = {"status": "error", "detail": f"Fehler im Batch: {str(e) or type(e).__name__}"}
+        if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
+            raise
 
 def build_highlight_stitch_ffmpeg_cmd(
     ffmpeg_exe: str,
@@ -1164,6 +1199,8 @@ async def run_highlight_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 1/2: Live Side-View..."}
         seg1_job_id = f"{job_id}_seg1"
         await run_build_pipeline(tl_seg1, seg1_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        if JOB_STORE.get(job_id, {}).get("status") == "error":
+            raise RuntimeError(JOB_STORE[job_id].get("detail") or "Highlight Segment 1 fehlgeschlagen")
 
         paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", BASE_DIR / "output" / "videos")))
@@ -1180,6 +1217,8 @@ async def run_highlight_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 2/2: Front-View Replay..."}
         seg2_job_id = f"{job_id}_seg2"
         await run_build_pipeline(tl_seg2, seg2_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        if JOB_STORE.get(job_id, {}).get("status") == "error":
+            raise RuntimeError(JOB_STORE[job_id].get("detail") or "Highlight Segment 2 fehlgeschlagen")
 
         seg2_out_name = tl_seg2.get("render", {}).get("out_name", f"{base_out_name}_seg2")
         seg2_mp4 = target_dir / f"{seg2_out_name}.mp4"
@@ -1254,9 +1293,11 @@ async def run_highlight_pipeline(
             "step": "Highlight-Video erfolgreich fertiggestellt!",
             "face_mode": eff_face_mode,
         }
-    except Exception as e:
+    except BaseException as e:
         traceback.print_exc()
-        JOB_STORE[job_id] = {"status": "error", "detail": f"Highlight-Fehler: {str(e)}"}
+        JOB_STORE[job_id] = {"status": "error", "detail": f"Highlight-Fehler: {str(e) or type(e).__name__}"}
+        if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
+            raise
 
 async def run_deadball_3act_pipeline(
     tl_act12: dict,
@@ -1281,6 +1322,8 @@ async def run_deadball_3act_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (1/3): Front Live + Close-Up Jubel..."}
         seg12_job_id = f"{job_id}_act12"
         await run_build_pipeline(tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        if JOB_STORE.get(job_id, {}).get("status") == "error":
+            raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment 1+2 fehlgeschlagen")
 
         paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", BASE_DIR / "output" / "videos")))
@@ -1295,6 +1338,8 @@ async def run_deadball_3act_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (2/3): Goal-Review Torkamera Replay..."}
         seg3_job_id = f"{job_id}_act3"
         await run_build_pipeline(tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        if JOB_STORE.get(job_id, {}).get("status") == "error":
+            raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment 3 fehlgeschlagen")
 
         act3_mp4 = target_dir / f"{tl_act3.get('render', {}).get('out_name', base_out_name + '_act3_goal_review')}.mp4"
 
@@ -1418,17 +1463,18 @@ async def run_deadball_3act_pipeline(
             "step": "3-Akt Deadball Goal-Replay erfolgreich fertiggestellt!",
             "face_mode": eff_face_mode,
         }
-    except Exception as e:
+    except BaseException as e:
         traceback.print_exc()
-        JOB_STORE[job_id] = {"status": "error", "detail": f"3-Akt-Replay-Fehler: {str(e)}"}
+        JOB_STORE[job_id] = {"status": "error", "detail": f"3-Akt-Replay-Fehler: {str(e) or type(e).__name__}"}
+        if isinstance(e, (KeyboardInterrupt, asyncio.CancelledError, SystemExit)):
+            raise
 
 
 def resolve_output_stem(base_out_name: str, target_dir: Path, overwrite_existing: bool = False) -> str:
     """Resolve output filename stem without creating _2/_3 duplicates when overwrite_existing=True."""
-    import re as _re
-    stem = str(base_out_name or "output").strip()
+    stem = _sanitize_filename_token(base_out_name, "output")
     if overwrite_existing:
-        stem = _re.sub(r"_\d+$", "", stem) or stem
+        stem = re.sub(r"_\d+$", "", stem) or stem
         return stem
     candidate = stem
     idx = 2
@@ -1807,6 +1853,10 @@ async def export_playbook_to_colab(req: dict):
         raise HTTPException(status_code=400, detail="JSON-Objekt erwartet.")
 
     target_dir_override = req.get("_colab_input_dir") or req.get("target_dir")
+    if target_dir_override is not None:
+        raw_td = str(target_dir_override).strip()
+        if ".." in Path(raw_td).parts:
+            raise HTTPException(status_code=400, detail="Path-Traversal ('..') in target_dir ist nicht erlaubt.")
     custom_filename = req.get("_filename")
 
     # Payload sauber kopieren und interne Steuerfelder entfernen
@@ -1834,6 +1884,9 @@ async def export_playbook_to_colab(req: dict):
                 status_code=400,
                 detail="Pre-Render Colab-Export benoetigt 'club_id' und mindestens einen Spieler in 'player_ids'.",
             )
+        club_id = _validate_safe_id(club_id, "club_id")
+        player_ids = [_validate_safe_id(p, "player_ids") for p in player_ids]
+        action_ids = [_validate_safe_id(a, "action_ids") for a in action_ids]
 
         target_dir = resolve_colab_input_dir(target_dir_override)
         if not target_dir.is_dir():
@@ -1852,9 +1905,10 @@ async def export_playbook_to_colab(req: dict):
         exported_players: List[str] = []
         exported_actions: List[str] = []
         actions_cfg_dir = BASE_DIR / "config" / "actions"
+        ssot_players_dir = _resolve_ssot_players_dir(club_id, BASE_DIR)
 
         for pid in player_ids:
-            ssot_player_path = BASE_DIR / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{pid}.json"
+            ssot_player_path = (ssot_players_dir / f"{pid}.json") if ssot_players_dir else (BASE_DIR / "leagues" / "bundesliga" / club_id / "configs" / "players" / f"{pid}.json")
             if ssot_player_path.is_file():
                 p_cfg = json.loads(ssot_player_path.read_text(encoding="utf-8-sig"))
             else:
@@ -1870,7 +1924,9 @@ async def export_playbook_to_colab(req: dict):
             p_cfg["club_id"] = club_id
             p_cfg["kit_id"] = eff_kit
 
-            dest_p = target_dir / f"{pid}.json"
+            dest_p = (target_dir / f"{pid}.json").resolve()
+            if target_dir.resolve() not in dest_p.parents:
+                raise HTTPException(status_code=400, detail=f"Ungueltiger Zielpfad fuer Spieler '{pid}'.")
             tmp_p = target_dir / f".{pid}.json.tmp"
             try:
                 tmp_p.write_text(json.dumps(p_cfg, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -2261,12 +2317,14 @@ async def get_clubs(face_mode: Optional[str] = None):
 
 @app.get("/api/v1/actions")
 async def get_actions():
-    """Returns all available blender actions for pre-rendering."""
+    """Returns all available blender actions for pre-rendering (excluding _archived)."""
     actions_dir = BASE_DIR / "config" / "actions"
     actions = []
     categorized = {}
     if actions_dir.exists():
         for f in sorted(actions_dir.rglob("*.json")):
+            if "_archived" in f.parts:
+                continue
             stem = f.stem
             actions.append(stem)
             category = f.parent.name
@@ -2701,42 +2759,46 @@ async def run_prerender_pipeline(
                         "progress": f"{completed_batches}/{total_batches}",
                     }
 
-                async with ACTION_LOCK_MANAGER.acquire_many(lock_keys):
-                    await run_and_stream(
-                        [
-                            str(blender_exe),
-                            str(blend_file),
-                            "--background",
-                            "--factory-startup",
-                            "--python",
-                            str(run_job_py),
-                            "--",
-                            "--job",
-                            str(batch_job_path),
-                            "--paths",
-                            str(PATHS_JSON),
-                            "--scene",
-                            str(scene_map),
-                        ],
-                        job_id,
-                        f"Blender-{pid}",
-                        face_mode=eff_face_mode,
-                    )
-
-                async with progress_lock:
-                    active_players.discard(pid)
-                    completed_batches += 1
-                    active_str = ", ".join(sorted(active_players)) if active_players else "keine"
-                    done_msg = (
-                        f"✅ {pid} fertig! ({completed_batches}/{total_batches} Spieler fertig) | "
-                        f"Aktiv: {active_str}"
-                    )
-                    print(f"   🎉 [{job_id}] {done_msg}")
-                    JOB_STORE[job_id] = {
-                        "status": "processing",
-                        "step": done_msg,
-                        "progress": f"{completed_batches}/{total_batches}",
-                    }
+                render_ok = False
+                try:
+                    async with ACTION_LOCK_MANAGER.acquire_many(lock_keys):
+                        await run_and_stream(
+                            [
+                                str(blender_exe),
+                                str(blend_file),
+                                "--background",
+                                "--factory-startup",
+                                "--python",
+                                str(run_job_py),
+                                "--",
+                                "--job",
+                                str(batch_job_path),
+                                "--paths",
+                                str(PATHS_JSON),
+                                "--scene",
+                                str(scene_map),
+                            ],
+                            job_id,
+                            f"Blender-{pid}",
+                            face_mode=eff_face_mode,
+                        )
+                    render_ok = True
+                finally:
+                    async with progress_lock:
+                        active_players.discard(pid)
+                        if render_ok:
+                            completed_batches += 1
+                            active_str = ", ".join(sorted(active_players)) if active_players else "keine"
+                            done_msg = (
+                                f"✅ {pid} fertig! ({completed_batches}/{total_batches} Spieler fertig) | "
+                                f"Aktiv: {active_str}"
+                            )
+                            print(f"   🎉 [{job_id}] {done_msg}")
+                            JOB_STORE[job_id] = {
+                                "status": "processing",
+                                "step": done_msg,
+                                "progress": f"{completed_batches}/{total_batches}",
+                            }
 
         # Alle Spieler parallel über den Semaphore-Pool backen
         await asyncio.gather(*[_render_player_batch(entry, idx) for idx, entry in enumerate(batch_entries, 1)])

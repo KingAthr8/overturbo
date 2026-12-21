@@ -36,10 +36,23 @@ def _resolve_project_root(project_root: Optional[Path | str] = None) -> Path:
     return Path(__file__).resolve().parent.parent.parent.parent
 
 
+def _sanitize_path_segment(value: Any) -> str:
+    """Strips path separators, traversal sequences, and glob wildcards from ID segments."""
+    raw = str(value or "").strip()
+    if not raw or ".." in raw or "/" in raw or "\\" in raw:
+        return ""
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", raw):
+        return ""
+    return raw
+
+
 def _load_club_roster_dict(team_id: str, project_root: Path) -> Dict[str, Any]:
     """Loads club config preferring SSOT `leagues/*/<team_id>/configs/club.json` over `config/clubs/<team_id>.json`."""
+    safe_team = _sanitize_path_segment(team_id)
+    if not safe_team:
+        return {}
     merged: Dict[str, Any] = {}
-    legacy_path = project_root / "config" / "clubs" / f"{team_id}.json"
+    legacy_path = project_root / "config" / "clubs" / f"{safe_team}.json"
     if legacy_path.is_file():
         try:
             with legacy_path.open("r", encoding="utf-8-sig") as f:
@@ -51,7 +64,7 @@ def _load_club_roster_dict(team_id: str, project_root: Path) -> Dict[str, Any]:
 
     leagues_dir = project_root / "leagues"
     if leagues_dir.is_dir():
-        for ssot_path in sorted(leagues_dir.glob(f"*/{team_id}/configs/club.json")):
+        for ssot_path in sorted(leagues_dir.glob(f"*/{safe_team}/configs/club.json")):
             if ssot_path.is_file():
                 try:
                     with ssot_path.open("r", encoding="utf-8-sig") as f:
@@ -76,11 +89,22 @@ def _discover_ready_team_players(
     """
     import os as _os
 
+    safe_team = _sanitize_path_segment(team_id)
+    if not safe_team:
+        return {
+            "outfield": [],
+            "wall_ready": [],
+            "gk": [],
+            "outfield_kits": {},
+            "gk_kits": {},
+            "has_rendered_pool": False,
+        }
+
     eff_face = str(face_mode or _os.environ.get("OVERTURBO_FACE_MODE", "stylized")).strip().lower()
     primary_root = project_root / "assets" / ("actions_stylized" if eff_face == "stylized" else "actions")
     fallback_root = project_root / "assets" / ("actions" if eff_face == "stylized" else "actions_stylized")
-    actions_root = primary_root if (primary_root / str(team_id)).is_dir() else (
-        fallback_root if (fallback_root / str(team_id)).is_dir() else primary_root
+    actions_root = primary_root if (primary_root / safe_team).is_dir() else (
+        fallback_root if (fallback_root / safe_team).is_dir() else primary_root
     )
 
     outfield: List[str] = []
@@ -89,7 +113,7 @@ def _discover_ready_team_players(
     outfield_kits: Dict[str, str] = {}
     gk_kits: Dict[str, str] = {}
 
-    team_dir = actions_root / str(team_id)
+    team_dir = actions_root / safe_team
     if team_dir.is_dir():
         for kit_dir in sorted(team_dir.iterdir()):
             if not kit_dir.is_dir() or kit_dir.name == "preview":
@@ -130,10 +154,11 @@ def _is_core15_player(
     club_data: Optional[Dict[str, Any]] = None,
 ) -> bool:
     """Returns True if the player belongs to the club's Core-15 pool (`render_tier == 'core_15'`)."""
-    pid = str(player_id or "").strip().lower()
-    if not pid:
+    pid = _sanitize_path_segment(player_id).lower()
+    safe_team = _sanitize_path_segment(team_id)
+    if not pid or not safe_team:
         return False
-    cdata = club_data if isinstance(club_data, dict) else _load_club_roster_dict(team_id, project_root)
+    cdata = club_data if isinstance(club_data, dict) else _load_club_roster_dict(safe_team, project_root)
     core15_list = cdata.get("core_15_players") if isinstance(cdata, dict) else None
     if isinstance(core15_list, list) and core15_list:
         if pid in {str(x).strip().lower() for x in core15_list}:
@@ -142,8 +167,8 @@ def _is_core15_player(
     candidates: List[Path] = []
     leagues_dir = project_root / "leagues"
     if leagues_dir.is_dir():
-        candidates.extend(sorted(leagues_dir.glob(f"*/{team_id}/configs/players/{pid}.json")))
-    candidates.append(project_root / "config" / "players" / team_id / f"{pid}.json")
+        candidates.extend(sorted(leagues_dir.glob(f"*/{safe_team}/configs/players/{pid}.json")))
+    candidates.append(project_root / "config" / "players" / safe_team / f"{pid}.json")
     for p_path in candidates:
         if p_path.is_file():
             try:
@@ -1965,7 +1990,7 @@ def convert_match_event_to_playbook(
             secondary_actor=passer,
             start_pos=[round(lx + step_dir * 1.5, 2), round(ly + 1.0, 2)],
             target_pos=[lx, ly],
-            action_override="slide_tackle_r",
+            action_override="slide_tackle",
             tackle_style="slide",
             victim_behavior="ground_freeze",
             outcome="won",

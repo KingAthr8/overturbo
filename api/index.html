@@ -15172,10 +15172,10 @@ async function refreshActionLibraryAudit() {
         if (typeof window !== 'undefined' && atkTeamVal && defTeamVal) {
             window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal };
         }
-        if (pb.home_kit) setVal('f_home_kit', pb.home_kit);
-        if (pb.away_kit) setVal('f_away_kit', pb.away_kit);
-        if (pb.home_gk_kit) setVal('f_home_gk_kit', pb.home_gk_kit);
-        if (pb.away_gk_kit) setVal('f_away_gk_kit', pb.away_gk_kit);
+        if (pb.home_kit) { setVal('global_home_kit', pb.home_kit); setVal('f_home_kit', pb.home_kit); }
+        if (pb.away_kit) { setVal('global_away_kit', pb.away_kit); setVal('f_away_kit', pb.away_kit); }
+        if (pb.home_gk_kit) { setVal('global_home_gk_kit', pb.home_gk_kit); setVal('f_home_gk_kit', pb.home_gk_kit); }
+        if (pb.away_gk_kit) { setVal('global_away_gk_kit', pb.away_gk_kit); setVal('f_away_gk_kit', pb.away_gk_kit); }
         if (pb.goal_side) setVal('f_goal_side', pb.goal_side);
         if (pb.playbook_type) setVal('playbookType', pb.playbook_type);
 
@@ -15187,7 +15187,16 @@ async function refreshActionLibraryAudit() {
         // 3. Hydrate form inputs inside #dynamicForm
         setVal('mc_home_team', mc.home_team || renderMc.home_team || homeTeamVal);
         setVal('mc_away_team', mc.away_team || renderMc.away_team || awayTeamVal);
-        if (pb.view || pb.view_id) setVal('c_view', pb.view || pb.view_id);
+        if (pb.view || pb.view_id) {
+            const rawV = String(pb.view || pb.view_id);
+            const cViewEl = document.getElementById('c_view');
+            const sideCand = (pb.goal_side && !rawV.includes(':')) ? `${rawV}:${pb.goal_side}` : null;
+            if (cViewEl && sideCand && Array.from(cViewEl.options || []).some(o => o.value === sideCand)) {
+                setVal('c_view', sideCand);
+            } else {
+                setVal('c_view', rawV);
+            }
+        }
         if (pb.aspect_ratio) setVal('c_aspect', pb.aspect_ratio);
         if (pb.defense_behavior_model) {
             const defEl = document.getElementById('f_defense_behavior_model');
@@ -15235,6 +15244,10 @@ async function refreshActionLibraryAudit() {
 
         const celEl = document.getElementById('f_celebration_closeup');
         if (celEl && pb.celebration_closeup !== undefined) celEl.checked = Boolean(pb.celebration_closeup);
+        if (typeof window !== 'undefined' && pb.celebration_closeup !== undefined) {
+            window._hydratedCelebrationCloseup = Boolean(pb.celebration_closeup);
+            if (pb.celebration_transition) window._hydratedCelebrationTransition = String(pb.celebration_transition);
+        }
 
         // Normalize all pixel coordinates from JSON's true source_view into canonical FIFA world meters
         // (goal_dist_m, lateral_m) independent of whichever UI camera tab was active before import.

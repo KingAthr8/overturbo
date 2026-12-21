@@ -11,9 +11,9 @@ Dieses Dokument beschreibt die mathematischen und physikalischen Modelle der **O
    - Inset-Ziele `side_view` (`15 %` Einzug in die Toröffnung, Stand `2026-10-17`):
      - Home: `left_corner (386.5, 752.5)`, `right_corner (440.5, 713.5)`, `left_down (386.5, 866.5)`, `right_down (440.5, 814.5)`, `middle (413.5, 840.5)`, `middle_high (413.5, 733.0)`.
      - Away: `left_corner (2118.5, 713.5)`, `right_corner (2172.5, 752.5)`, `left_down (2118.5, 814.5)`, `right_down (2172.5, 866.5)`, `middle (2145.5, 840.5)`, `middle_high (2145.5, 733.0)`.
-2. **`config/gk/gk_physics.json`:** Spawn-Anker, Lande-Anker, Sprungweiten (`catch_block_jump_distance_px = 170.3 px`), Goal-Dive Ratio (`0.50`), Save-Modulation (`0.35`).
+2. **`config/gk/gk_physics.json`:** Spawn-Anker, Lande-Anker sowie unter `"jump"` die Sprungweiten (`catch_block_jump_distance_px = 170.3 px`), Goal-Dive Ratio (`goal_dive_ratio = 0.50`) und Save-Modulation (`far_corner_save_inward_ratio = 0.35`).
 3. **`config/engine/ball_and_shots.json`:**
-   - `ball_render_defaults`: Basis-Skalierung (`scale_mul: 0.1302`), Schattenwurf, Tiefenprojektion.
+   - `ball_render_defaults`: Basis-Skalierung (`scale_mul: 0.0732`), Schattenwurf, Tiefenprojektion.
    - `trajectories`: Flugkurven (`curveshoot`, `power`, `chip` / `lob`, `dipper`, `header`, `scissor_kick`).
    - `post_goal_bounce`: 4-Phasen Netzeinschlag- und Rasen-Rebound-Parameter.
    - `block_out_of_bounds`: Parabelbogen und Banden-Aufprall für Paraden ins Toraus.
@@ -27,8 +27,8 @@ Dieses Dokument beschreibt die mathematischen und physikalischen Modelle der **O
 Die perspektivische Skalierung des Balls richtet sich ausschließlich nach der **Spielfeldtiefenkoordinate (`ground_y`)**:
 - Die vertikale Flughöhe `Z` beeinflusst nur die sichtbare Y-Bildschirmposition (`y_screen = y_pitch - max(0, z) * scale_z`), verändert aber nicht die Ballgröße `scale`.
 - Der FFmpeg-Größenausdruck `build_scale_from_y_expr` (`engine/ffmpeg_expr.py`) wertet allein `ground_y` aus; der Kontaktschatten gleitet auf `(x_pitch, ground_y)`.
-- Kalibrierter Basis-Durchmesser:
-  $$\text{scale\_mul} = \frac{132.0\,\text{px (Blender-Ball)}}{1014.0\,\text{px (Sprite)}} = 0.1302$$
+- Kalibrierter Basis-Durchmesser (`ball_render_defaults.scale_mul` in `config/engine/ball_and_shots.json`):
+  $$\text{scale\_mul} = \frac{74.25\,\text{px (Blender-Ball)}}{1014.0\,\text{px (Sprite)}} = 0.0732$$
 
 ---
 
@@ -38,7 +38,7 @@ Die perspektivische Skalierung des Balls richtet sich ausschließlich nach der *
 |---|---:|---|---:|---|
 | `free_kick_l` / `free_kick_r` | 30 | `1..46` | 23 | Anlauf `runup_start_frame = 5` → `23`, `1.8 m` |
 | `volley_l` / `volley_r` | 30.0 | `1..32` | 15 | 8-Wege-`contact_anchor` (Luftkontakt) |
-| `header` | 30.0 | `1..72` | 30 | Kopfkontakt |
+| `header` | 30.0 | `1..35` | 20 | Kopfkontakt (`config/actions/shoots/header.json`) |
 | `slide_tackle` | 30 | `1..54` | 18 | `HUB_RUN → HUB_RUN`, Aufstehen ab Frame 35 |
 | `get_tackled` | 30 | `1..49` | — | `HUB_RUN → GROUND_FIELD` (Ground-Freeze oder `bind_ground_to_*`) |
 | `wall_jump` | 30.0 | `1..40` | — | Freeze Frame 1 bis Absprung, danach Freeze Frame 40 |

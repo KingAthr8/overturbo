@@ -34,7 +34,7 @@ flowchart LR
     subgraph AOT["1. Offline AOT 3D Asset Factory (O(1) pro Spieler)"]
         BLEND["Blender 5.0.1 Headless (player.blend + Auto-Rig Pro)"]
         SHADER["HRN_Master_MASK + MAT_shirt + 26 3D-Hair Archetypes"]
-        WEBP["RGBA-WebP Asset Store (lokaler Katalog: 38 Outfield / 20 GK Actions x 8 bzw. 4 Cams)"]
+        WEBP["RGBA-WebP Asset Store (lokaler Katalog: 38 Outfield + 6 CAM_front Celebrations / 22 GK Actions)"]
         BLEND --> SHADER --> WEBP
     end
 
@@ -65,8 +65,8 @@ Die folgende Tabelle fasst die verifizierten Produktions-Metriken aus Konfigurat
 | Architektur-Dimension | Verifizierter Systemwert / Metrik | Technische Referenz in der Codebase |
 | :--- | :--- | :--- |
 | **Broadcast- & Social-Output** | **1080p @ 25 fps** Broadcast-Baseline (internes Master-Canvas `2560×1440` @ `25/30 fps`; Export in `16:9` HD/QHD & `9:16` Vertical `1080×1920` / `1440×2560`, H.264 `yuv420p`) | [`worker_composite_layers.py`](../engine/worker_composite_layers.py), [`timeline_to_composite.py`](../engine/pipeline/timeline_to_composite.py) |
-| **Kanonischer Action-Katalog** | **66 aktive JSONs** in `config/actions/` (**72** rekursiv inklusive `_archived`). Lokal: `action_library.json` mit **38 Outfield-** und **20 GK-Actions**; Colab-Remote **41** Outfield; volles Away-Referenzset **44**, inklusive 6 `celebrate_*`. | [`action_library.json`](../config/engine/action_library.json), [`action_factory.py`](../engine/blender_core/action_factory.py), [`project_action_anchors.py`](../engine/scripts/project_action_anchors.py) |
-| **Strikte Rollen-Partitionierung** | Lokaler SSOT: **38 Outfield-** und **20 GK-Actions**. Die Werte **41** (Colab-Remote) und **44** (voller Away-Katalog) sind getrennt zu bewerten und nicht still als lokale Anzahl zu verwenden. | [`action_library.py`](../engine/pipeline/core/action_library.py) |
+| **Kanonischer Action-Katalog** | **66 aktive JSONs** in `config/actions/` (**72** rekursiv inklusive `_archived`). Lokal: `action_library.json` mit **38 Outfield-** (plus **6** `CAM_front`-Celebrations = **44** volle Outfield-Render-Actions) und **22 GK-Actions** (inkl. `gk_jump_short_catch_l/r`). | [`action_library.json`](../config/engine/action_library.json), [`action_factory.py`](../engine/blender_core/action_factory.py), [`project_action_anchors.py`](../engine/scripts/project_action_anchors.py) |
+| **Strikte Rollen-Partitionierung** | Lokaler SSOT: **38 Outfield-** (+ 6 1-Cam-Celebrations) und **22 GK-Actions**. Historische Zwischenstände (**37** / **41** Outfield bzw. **20** GK) sind abgelöst. | [`action_library.py`](../engine/pipeline/core/action_library.py) |
 | **Frame-Speicherreduktion (WebP)** | **96,08 % Ersparnis** durch natives RGBA-WebP (`quality=90`, `method=4`): von **~767,3 KB** (RGBA-PNG) auf **~30,1 KB** pro `1920×1080`-Frame (Live-Messung über `1.012` Frames: Ø `30,49 KB`) | [`asset_format.json`](../config/engine/asset_format.json), [`action_optimizer.py`](../engine/pipeline/core/action_optimizer.py) |
 | **Bodenanker** | `config/pitch_anchors.json`: **16** Anker in `front_view`, **14** in `side_view` | [`pitch_anchors.json`](../config/pitch_anchors.json) |
 | **Bundesliga- & Legacy-Clubs** | **18** Clubs in `leagues/bundesliga/` und **18** Legacy-Club-JSONs in `config/clubs/` | [`leagues/bundesliga/`](../leagues/bundesliga), [`config/clubs/`](../config/clubs) |
@@ -103,14 +103,14 @@ Betrachten wir einen typischen **12-Sekunden-Highlight-Clip** (`300 Frames @ 25 
   * **Gesamtdauer pro 12s-Video:** **$300 \times 0,8\text{ s} \approx 240\text{ s}$ (`4 bis 7 Minuten` teurer GPU-Rechenzeit pro Clip)**. Bei 50 parallelen Clips an einem Samstagnachmittag um 17:15 Uhr wäre ein massiver Cluster dedizierter Cloud-GPUs (z. B. AWS `g5.xlarge` / `g6.2xlarge` für hunderte `\$` pro Spieltag) erforderlich — inklusive unkalkulierbarer GPU-Treiber- und Speicher-Engpässe im Headless-Betrieb.
 * **OverTurbo „Render Once, Reference Forever“ (AOT Sprite-Caching):**
   * Die gesamte 3D-Licht-, Skelett-, Haar- und Shader-Berechnung hat die Laufzeitkomplexität **$O(1)$ pro Spieler und Saison/Trikot** statt $O(\text{Videos} \times \text{Frames})$.
-  * **Single-Session Player Batching ([`cmd_action.py`](../engine/commands/cmd_action.py) & [`api/main.py`](../api/main.py)):** Anstatt Blender für jede einzelne Action separat zu starten (was bei 37 Feldspieler- oder 20 Torwart-Aktionen jeweils Prozess-Kaltstart, 3D-Mesh-Laden und Depsgraph-Evaluation bedeuten würde), bündelt die Engine Aktionen in **Single-Session Player Batches** via `action_ids: list[str]`:
+  * **Single-Session Player Batching ([`cmd_action.py`](../engine/commands/cmd_action.py) & [`api/main.py`](../api/main.py)):** Anstatt Blender für jede einzelne Action separat zu starten (was bei 38 Feldspieler- bzw. 22 Torwart-Aktionen jeweils Prozess-Kaltstart, 3D-Mesh-Laden und Depsgraph-Evaluation bedeuten würde), bündelt die Engine Aktionen in **Single-Session Player Batches** via `action_ids: list[str]`:
     - *Phase 1 (Pre-Flight Delta Check):* Vor dem Laden der Szene prüft der Worker bei `force=False` in Millisekunden, welche Aktionen bereits vollständig und valide vorliegen. Sind alle aktuell, terminiert der Job sofort ohne Blender-Overhead (`[SKIP] Alle angeforderten Actions sind bereits aktuell`).
     - *Phase 2 (1x In-Memory Setup im RAM):* Lädt `player.blend`, initialisiert das Auto-Rig Pro Master-Rig, aktiviert den gewünschten 3D-Haar-Archetyp, bindet den `HRN_Master_MASK`-Gesichtsshader, das prozedurale Trikot (`_apply_kit_materials`) und die Kapitänsbinde (`MAT_armband`).
     - *Phase 3 (In-Memory Action Loop):* Iteriert im selben geladenen RAM-Zustand über alle ausstehenden `action_ids`, bindet die Slotted-Action, schaltet Ball-Constraints via `_configure_action_balls` und rendert die Frames direkt als RGBA-WebP. Concurrency-Safe abgesichert im API-Server über [`ActionLockManager.acquire_many`](../api/main.py#L142-L152).
   * **Content-Addressable Face Caching (`face_sha256`):**
     - Um Cache-Invalidierungen robust gegen Git-Checkouts, Cloud-Deployments (z. B. Shadow PC / Docker) und geänderte Dateisystem-Zeitstempel zu machen, ersetzt OverTurbo die fragile `face_mtime`-Prüfung durch einen inhaltsbasierten 12-stelligen SHA-256-Hash ([`compute_file_sha256_short`](../engine/blender_core/color_utils.py) bzw. `compute_face_sha256` in [`cache_metadata.json`](../engine/commands/cmd_action.py#L511)). Bestandsdaten ohne Hash greifen nahtlos auf `face_mtime` zurück.
   * **Plattform- & Laufwerks-Portabilität:**
-    - Durch dynamische Pfadauflösung über `"project_root": "."` in [`paths_config.json`](../config/paths_config.json) und [`path_resolver.py`](../engine/pipeline/core/path_resolver.py) existieren im gesamten System 0 hartcodierte Laufwerksbuchstaben oder absolute Pfadabhängigkeiten (`C:/overturbo`). Die gesamte Engine läuft out-of-the-box portabel auf lokalen Entwicklungsrechnern, CI/CD-Pipelines und Cloud-GPU-Instanzen.
+    - Durch dynamische Pfadauflösung über `"project_root": "."` in [`paths_config.json`](../config/paths_config.json) und [`path_resolver.py`](../config/path_resolver.py) existieren im gesamten System 0 hartcodierte Laufwerksbuchstaben oder absolute Pfadabhängigkeiten (`C:/overturbo`). Die gesamte Engine läuft out-of-the-box portabel auf lokalen Entwicklungsrechnern, CI/CD-Pipelines und Cloud-GPU-Instanzen.
   * **Laufzeit-Ergebnis pro 12s-Video:** **0 % 3D-GPU-Last**. Die Vektor- und Physik-Auflösung dauert **`< 50 ms`**, das FFmpeg-Compositing auf einer regulären Multi-Core-CPU (oder per dedizierter Hardware-Media-Engine NVENC/QSV) nur **wenige Sekunden**.
 
 | Bewertungskriterium | Live-3D-Rendering (Headless Blender zur Laufzeit) | OverTurbo AOT Baking + 2.5D Vector Compositing |
@@ -184,7 +184,7 @@ Die Individualisierung des Gesichts aus einem einfachen freigestellten `1024×10
 4. **JSON-Parameter-Overrides pro Spieler:** Über `param_map` in [`apply_face.py`](../engine/blender_core/apply_face.py#L180-L203) können in jeder Spieler-JSON (`config/players/<club>/<player>.json`) optionale Feinjustierungen (`face_scale_x`, `face_scale_y`, `face_offset_y`, `face_rx`, `face_ry`, `face_fade_start`, `face_fade_end`) hinterlegt werden, die zur Renderzeit direkt die `ShaderNodeValue`-Inputs überschreiben.
 
 #### Prozedurales Trikot- & Material-System (`MAT_shirt`, `MAT_shorts`, `MAT_socks` via `_apply_kit_materials`)
-Für alle **23 Vereine** in [`config/clubs/*.json`](../config/clubs) generiert der Trikot-Shader [`_apply_kit_materials`](../engine/commands/cmd_action.py) authentische Spielkleidung direkt in Blender über die Node-Group `Kit_Pattern_Generator` (mit physikalisch kalibrierter PBR-Textil-Roughness $\approx 0.80$):
+Für alle **18 Vereine** in [`leagues/bundesliga/*/configs/club.json`](../leagues/bundesliga) (Legacy-Spiegel: [`config/clubs/*.json`](../config/clubs)) generiert der Trikot-Shader [`_apply_kit_materials`](../engine/commands/cmd_action.py) authentische Spielkleidung direkt in Blender über die Node-Group `Kit_Pattern_Generator` (mit physikalisch kalibrierter PBR-Textil-Roughness $\approx 0.80$):
 * **Muster-Bibliothek:** `solid` (Einfarbig), `chest_ring` (Brustring, z. B. VfB Stuttgart mit parametrisierbarem `ring_y` und `ring_height`), `vertical_stripes` (Längsstreifen, z. B. Gladbach), `hoops` (Querstreifen), `contrast_sleeves` (Abgesetzte Ärmel, z. B. Arsenal), `sash` (Diagonalschärpe), `center_band` (Mittelbalken, z. B. PSG).
 * **Farb- & DFL-Nummern-Kontrolle:** Volle Unterstützung von `trim_color`, `sleeve_color` und DFL-konformer Rumpf-Freifläche für Rückennummern (`back_number_patch: 1.0`).
 * **Kapitänsbinden-System (`MAT_armband`):** Material-Slot 10 auf dem linken Oberarm von `Player_01`. Jeder Club definiert in seiner JSON `captain_player_id` (z. B. Marco Friedl bei Werder Bremen) sowie kit-spezifische Bindenfarben (`armband_color` für Home und Away). Für Nicht-Kapitäne schaltet der Shader die Binde unsichtbar bzw. synchronisiert sie farblich auf den Ärmel.
@@ -212,8 +212,8 @@ Um den I/O-Durchsatz beim Compositing zu maximieren und den Speicherfußabdruck 
   * Der **Read-Only Asset Guard** ([`assert_action_assets_available`](../engine/pipeline/core/action_library.py#L135-L171)) garantiert eine unüberwindbare Mauer zwischen Laufzeit-Compositing und Blender: Fehlt ein benötigtes Kamera-Verzeichnis oder enthält es keine validen Frames, wirft der Resolver sofort deterministisch `ActionAssetMissingError`, anstatt im Webserver-Prozess heimlich Blender nachzustarten.
 * **Strikte Rollen-Partitionierung (Outfield vs. Goalkeeper):**
   * In [`config/engine/action_library.json`](../config/engine/action_library.json#L46-L186) sind sämtliche Actions strikt rollenspezifisch partitioniert und auf ihre aktiven Trim-Grenzen (`[frame_start..frame_end]`) zugeschnitten:
-    * **Outfield (`37` Actions):** `celebration` (1), `defense` (4), `locomotion` (17), `passive` (4), `shoots` (11) $\implies$ exakt **`1.460` Frames pro Kamera (`5.840` Frames bei 4 Cams bzw. `11.680` Frames bei 8 Cams)**. Ein Feldspieler rendert niemals einen Torwart-Hechtsprung.
-    * **Goalkeeper (`19` exklusive `gk_*`-Actions + `1` geteilter `fast_run` = `20` Rollen-Actions):** Exakt **`1.097` bzw. `1.114` Frames pro Kamera (`4.388` bzw. `4.456` Frames bei 4 Cams bzw. `8.776` bzw. `8.912` Frames bei 8 Cams; `fast_run` ermöglicht das Herausstürmen als Sweeper-Keeper)**. Ein Torwart rendert niemals Grätschen, Übersteiger oder Fallrückzieher.
+    * **Outfield (`38` 8-Wege-Actions + `6` `CAM_front`-Celebrations):** `celebration` (1 + 6 1-Cam), `defense` (4), `locomotion` (16), `passive` (4), `shoots` (13) $\implies$ exakt **`1.425` Frames pro Kamera (`5.700` Frames bei 4 Cams bzw. `11.400` Frames bei 8 Cams)** zzgl. der 6 1-Kamera-Jubelclips. Ein Feldspieler rendert niemals einen Torwart-Hechtsprung.
+    * **Goalkeeper (`21` exklusive `gk_*`-Actions inkl. `gk_jump_short_catch_l/r` + `1` geteilter `fast_run` = `22` Rollen-Actions):** Exakt **`1.270` Frames pro Kamera (`5.080` Frames bei 4 Cams bzw. `10.160` Frames bei 8 Cams; `fast_run` ermöglicht das Herausstürmen als Sweeper-Keeper)**. Ein Torwart rendert niemals Grätschen, Übersteiger oder Fallrückzieher.
   * Gegenüber einem unpartitionierten Render aller 57 Katalog-Actions halbiert allein diese Partitionierung die Renderdauer und Speichermenge pro Kader um **46,4 % (Feldspieler)** bzw. **59,1 % (Torhüter)**.
   * **Bundesliga-Gesamtspeicher (18 Clubs à 22 Spieler in RGBA-WebP bei ~30,1 KB/Frame):**
     * **4-Way Legacy:** `~54–67 GB`
@@ -263,7 +263,7 @@ Um für jeden Bewegungsschritt deterministisch den optimalen 3D-Kamerawinkel aus
 
 ### 4.3 Analytisches Lead-Passing ([`compute_lead_pass_target`](../engine/pipeline/core/vector_math.py#L135-L192))
 
-Bei Steilpässen (`through_ball`), scharfen Querlegern (`square_pass`) und Rückpässen in den Rückraum (`cutback`) darf der Passempfänger nicht unnatürlich am Zielpunkt stehenbleiben und auf den Ball warten (`idle_dur > 0`). Stattdessen löst [`compute_lead_pass_target`](../engine/pipeline/core/vector_math.py#L135-L192) (eingebunden in [`open_play_steps.py`](../engine/pipeline/resolvers/open_play_steps.py#L1123-L1153)) das kinematische Abfangproblem zwischen dem mit konstanter Sprintgeschwindigkeit $\mathbf{v}_{\text{rec}}$ (`195.0 px/s` im `fast_run`) durchstartenden Empfänger $\mathbf{P}_{\text{rec}}(t) = \mathbf{P}_{\text{rec},0} + \mathbf{v}_{\text{rec}} \cdot t$ und dem mit Geschwindigkeit $S_{\text{ball}}$ (`420.0 px/s`) gespielten Ball in **geschlossener Form**:
+Bei Steilpässen (`through_ball`), scharfen Querlegern (`square_pass`) und Rückpässen in den Rückraum (`cutback`) darf der Passempfänger nicht unnatürlich am Zielpunkt stehenbleiben und auf den Ball warten (`idle_dur > 0`). Stattdessen löst [`compute_lead_pass_target`](../engine/pipeline/core/vector_math.py#L135-L192) (eingebunden in [`open_play/passing.py`](../engine/pipeline/resolvers/open_play/passing.py#L157)) das kinematische Abfangproblem zwischen dem mit konstanter Sprintgeschwindigkeit $\mathbf{v}_{\text{rec}}$ (`195.0 px/s` im `fast_run`) durchstartenden Empfänger $\mathbf{P}_{\text{rec}}(t) = \mathbf{P}_{\text{rec},0} + \mathbf{v}_{\text{rec}} \cdot t$ und dem mit Geschwindigkeit $S_{\text{ball}}$ (`420.0 px/s`) gespielten Ball in **geschlossener Form**:
 
 Mit dem initialen Differenzvektor $\Delta \mathbf{P}_0 = \mathbf{P}_{\text{rec},0} - \mathbf{P}_{\text{passer}}$ fordert die Bedingung $\|\Delta \mathbf{P}_0 + \mathbf{v}_{\text{rec}} \cdot t\|^2 = (S_{\text{ball}} \cdot t)^2$ die Lösung der quadratischen Gleichung:
 
@@ -328,7 +328,7 @@ Die Übersetzung deklarativer Spielzug-Beschreibungen in sekundengenaue Spieler-
 
 ### 5.1 Deklarative Pydantic-Modelle & SSOT-Kopplung
 
-[`engine/pipeline/playbook_models.py`](../engine/pipeline/playbook_models.py) definiert über Pydantic v2 Discriminated Unions (`AnyPlaybook` diskriminiert nach `scene_type`: `open_play`, `corner`, `freekick`, `penalty`, `lineup`, `goal_celebration`) den strikten Eingabevertrag. Die Resolver kombinieren dieses Playbook mit den physikalischen SSOT-Tabellen ([`ball_and_shots.json`](../config/engine/ball_and_shots.json) für Flugzeiten, Ballgeschwindigkeiten und Parabelscheitelpunkte sowie [`action_library.json`](../config/engine/action_library.json) für exakte `contact_frame`-Offsets) und erzeugen einen 100 % reproduzierbaren `timeline.json`-Output.
+[`engine/pipeline/playbook_models.py`](../engine/pipeline/playbook_models.py) definiert über Pydantic v2 Discriminated Unions (`AnyPlaybook` diskriminiert nach `playbook_type`: `open_play`, `corner`, `freekick`, `penalty`, `lineup`, `goal_celebration`) den strikten Eingabevertrag. Die Resolver kombinieren dieses Playbook mit den physikalischen SSOT-Tabellen ([`ball_and_shots.json`](../config/engine/ball_and_shots.json) für Flugzeiten, Ballgeschwindigkeiten und Parabelscheitelpunkte sowie [`action_library.json`](../config/engine/action_library.json) für exakte `contact_frame`-Offsets) und erzeugen einen 100 % reproduzierbaren `timeline.json`-Output.
 
 ### 5.2 Mehrstufige Spielzug- & Torwart-Choreographien
 
@@ -352,7 +352,7 @@ Die Übersetzung deklarativer Spielzug-Beschreibungen in sekundengenaue Spieler-
 
 ---
 
-### 5.4 Modulares Deadball-System & 3-Act Cross-View-SSOT
+### 5.3 Modulares Deadball-System & 3-Act Cross-View-SSOT
 
 Der `open_play`-Sequencer löst Deadballs modular über [`open_play_steps.py`](../engine/pipeline/resolvers/open_play_steps.py), [`deadball_wall.py`](../engine/pipeline/resolvers/deadball_wall.py), [`attack_support.py`](../engine/pipeline/resolvers/attack_support.py) und [`defense_behavior.py`](../engine/pipeline/resolvers/defense_behavior.py) auf. Freistöße und Ecken verwenden einen gemeinsamen Anlaufplan (`frame 5 → 23`, `1.8 m`), eine 9,15-m-Mauer mit Abstands-/Sprungschutz, Restverteidigung und Support-Bots sowie Inline-GK-Outcomes.
 
@@ -360,7 +360,7 @@ StatsBomb 360 wird über [`statsbomb_connector.py`](../engine/pipeline/core/stat
 
 Broadcast-Szenen verwenden [`goal_review_replay.py`](../engine/pipeline/core/goal_review_replay.py), [`celebration_closeup.py`](../engine/pipeline/core/celebration_closeup.py) und [`broadcast_camera.py`](../engine/pipeline/broadcast_camera.py): Act 1 endet bei `t_goal + 1.40 s`, Act 2 rendert das Close-Up für `2.00 s` nur bei echtem Tor, Act 3 nutzt Goal-Review-Slow-Mo `0.55×`, Push-in `1.15×` und `fadewhite`. `_sync_passive_entities_cross_view` erhält Verteidiger, Support- und Ambient-Entities über die Views. Loop-Grenzen bleiben in [`action_playback.json`](../config/engine/action_playback.json) SSOT.
 
-### 5.3 Harte Physik-Invarianten: Die „Keeper Freeze Rule“ & Action-Hub State Machine
+### 5.4 Harte Physik-Invarianten: Die „Keeper Freeze Rule“ & Action-Hub State Machine
 
 Zwei systemweite Invarianten garantieren, dass in keiner Kameraeinstellung und bei keinem Spielausgang visuelle Glitches auftreten:
 
@@ -453,7 +453,7 @@ Die folgenden fünf Antworten sind präzise für CTO-Pitches, technische Due-Dil
 > **Antwort:** Nein, weil wir eine klare Rollen-Partitionierung im SSOT-Katalog und eine native **RGBA-WebP-Pipeline** (`quality=90`, `method=4`) kombinieren. Die historischen Zahlen **`~54–67 GB`** für 4 Kameras bzw. **`~108–135 GB`** für 8 Kameras stammen aus einer älteren 57-Action-Basisrechnung und sind nicht als aktueller lokaler Vollkatalog zu lesen.
 
 ### Frage 3: *„Wie verhindert ihr in einer 2.5D-Sprite-Engine typische Artefakte wie ‚Moonwalking‘, harte Animations-Sprünge oder falsche Spieler-Verdeckungen im Zweikampf?“*
-> **Antwort:** Erstens backt unsere Blender-`ActionFactory` den aktuellen SSOT-Action-Katalog mit Euler-Discontinuity-Filterung, **4-Frame Cosine-Pose-Blending** und vermessenen 2D-Knochenankern über das **8-Kamera-Ring-Layout**. Zweitens schneidet die **Action-Hub State Machine** Brückenclips dauer-invariant aus elastischen Segmenten heraus, während Torhüter dynamisch über den jeweiligen `frame_end` einfrieren. Drittens löst der Compositor Überholmanöver durch Y-Crossing-Splitting und verwendet keinen festen alten `dynamisches frame_end`.
+> **Antwort:** Erstens backt unsere Blender-`ActionFactory` den aktuellen SSOT-Action-Katalog mit Euler-Discontinuity-Filterung, **4-Frame Cosine-Pose-Blending** und vermessenen 2D-Knochenankern über das **8-Kamera-Ring-Layout**. Zweitens schneidet die **Action-Hub State Machine** Brückenclips dauer-invariant aus elastischen Segmenten heraus, während Torhüter dynamisch über den jeweiligen `frame_end` einfrieren. Drittens löst der Compositor Überholmanöver durch Y-Crossing-Splitting und nutzt keine hartcodierten alten Frame-Grenzen mehr (stattdessen dynamisches `frame_end`).
 
 ### Frage 4: *„Wie kann ein 2D-Layer-Compositor echte dreidimensionale Ballphysik wie hohe Flanken, Panenka-Heber oder Tornetz-Abpraller perspektivisch fehlerfrei darstellen?“*
 > **Antwort:** Wir projizieren das 105×68m-Spielfeld über eine kalibrierte **planare 3D-Homographie** (`< 2.5 px` Reprojektionsfehler) und trennen optische Bildschirmhöhe von der physikalischen Bodenprojektion. Ball-Skalierung und der **Single-Decode-Kontaktschatten** (`split=2`, `shadow_squash = 0.38`) referenzieren ausschließlich `ground_y`. Die Trajektorien-Ausdrücke werden in [`engine/ffmpeg_expr.py`](../engine/ffmpeg_expr.py) als balancierte binäre Expression-Trees kompiliert.

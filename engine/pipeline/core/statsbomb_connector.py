@@ -238,7 +238,9 @@ class StatsBombConnector:
         Merges 360 freeze_frame onto events via event["id"] == frame["event_uuid"].
         Returns (merged_events, three_sixty_map).
         """
-        m_id = str(match_id)
+        m_id = str(match_id).strip()
+        if not m_id or not re.fullmatch(r"[A-Za-z0-9_-]+", m_id):
+            raise ValueError(f"Invalid StatsBomb match_id: {match_id!r}")
         events_raw = self.fetch_open_data(f"events/{m_id}.json", force_refresh=force_refresh)
         try:
             ts_raw = self.fetch_open_data(f"three-sixty/{m_id}.json", force_refresh=force_refresh)
@@ -562,7 +564,7 @@ class StatsBombConnector:
             elif "goal kick" in play_pattern_name.lower():
                 pattern_name = "from_goal_kick"
             elif "counter" in play_pattern_name.lower():
-                pattern_name = "counter_attack"
+                pattern_name = "from_counter"
             else:
                 pattern_name = "regular_play"
 
@@ -590,7 +592,7 @@ class StatsBombConnector:
                 "target_slot": target_slot,
                 "mouth_y": mouth_y,
                 "mouth_z": mouth_z,
-                "body_part": "left_foot" if "left" in body_part_name else "right_foot",
+                "body_part": "head" if "head" in body_part_name else ("left_foot" if "left" in body_part_name else "right_foot"),
                 "event_type": ev_type,
                 "shot_modifier": mod,
                 "play_pattern": pattern_name,
@@ -681,7 +683,9 @@ class StatsBombConnector:
         """
         payload = self.build_match_event_payload(goal_seq)
         data = payload.model_dump()
-        data["scenario_id"] = f"real_bundesliga_{goal_seq['match_id']}_g{goal_seq['goal_index']}"
+        safe_match_id = re.sub(r"[^A-Za-z0-9_-]", "_", str(goal_seq["match_id"])).strip("_") or "match"
+        safe_goal_idx = re.sub(r"[^A-Za-z0-9_-]", "_", str(goal_seq["goal_index"])).strip("_") or "0"
+        data["scenario_id"] = f"real_bundesliga_{safe_match_id}_g{safe_goal_idx}"
         data["title"] = f"Bundesliga Replay: {goal_seq['real_scorer']} ({goal_seq['real_team']} {goal_seq['time_str']})"
         data["description"] = (
             f"Echtes Bundesliga-Tor aus StatsBomb 360 Open Data. "
@@ -689,7 +693,13 @@ class StatsBombConnector:
             f"Abschluss von {goal_seq['real_scorer']} ({goal_seq['shot_location']}) -> Torwinkel ({goal_seq['target_slot']})."
         )
 
-        dest = Path(out_path) if out_path else self.project_root / "config" / "scenarios" / f"{data['scenario_id']}.json"
+        if out_path:
+            dest = Path(out_path)
+        else:
+            scenarios_dir = (self.project_root / "config" / "scenarios").resolve()
+            dest = (scenarios_dir / f"{data['scenario_id']}.json").resolve()
+            if scenarios_dir not in dest.parents:
+                raise ValueError(f"Unsafe scenario export path: {dest}")
         dest.parent.mkdir(parents=True, exist_ok=True)
         with dest.open("w", encoding="utf-8") as f:
             json.dump(data, f, indent=2, ensure_ascii=False)

@@ -40,7 +40,7 @@ Stabiler Composite-Job (`composite.json`) zwischen Brain und Worker.
 ### 1.2 Optional (nur wenn vorhanden)
 | Feld | Bedingung | Inhalt |
 | :--- | :--- | :--- |
-| `home_club` | auflösbar aus `render` / `world` / `match_context` / `cast` | Vereins-ID (snake_case) für Wappen/Crowd. |
+| `home_club` | auflösbar aus `render` / `world` / `match_context` / `cast` | Vereins-ID (snake_case) für 3D-Stadion-/Tribünen-Skinning *(Crowd-Wappen/Flags seit `7f4ca50` deaktiviert)*. |
 | `bg` | `bg_ctx.bg_src` gesetzt | `{ "src": "<pfad>", "loop": bool }` (`loop` aus `bg_ctx.bg_loop`). |
 | `stadium_mode`, `stadium_loop`, `stadium_colors` | im Render/World-Kontext gesetzt | Stadion-Variante und Teamfarben. |
 | `camera` | `timeline.camera_track` vorhanden oder Celebration-Zoom aktiv | siehe [Kap. 4](#4-camera-regisseur). |
@@ -81,7 +81,7 @@ Jeder Layer ist ein Element mit Zeitfenster und Platzierung. Pflicht:
 | :--- | :--- | :--- |
 | **WebP-Sequenz** (Standard) | `"png": ".../<action>/<CAM_*>/%04d.webp"` + `start_number` | 8-Wege-Spieler-Sprites aus `assets/actions_stylized/<club>/<kit>/<player>/<action>/<CAM_*>/`. `player_segments.py` wählt `%04d.webp`, falls WebP-Frames existieren, sonst `%04d.png`. |
 | PNG-Sequenz | `"src": { "type": "png_seq", "pattern": ".../%04d.png", "start_number": 1, "loop": true }` | Legacy-Sprites, Wetter-Overlay (`assets/weather/rain`). |
-| **`png_single`** | `"src": { "type": "png_single", "png": "<file>" }` | Einzelbilder, vom Worker per `-loop 1` wiederholt: Freeze-Frames (Mauer-Schutzpose, GK-Freeze, Ground-Freeze), Tor/Netz/Torrahmen, Crowd-Flags, statischer Hintergrund. |
+| **`png_single`** | `"src": { "type": "png_single", "png": "<file>" }` | Einzelbilder, vom Worker per `-loop 1` wiederholt: Freeze-Frames (Mauer-Schutzpose, GK-Freeze, Ground-Freeze), Tor/Netz/Torrahmen, statischer Hintergrund *(optional/Legacy: Crowd-Flags, seit `7f4ca50` deaktiviert)*. |
 
 Weitere Spieler-Layer-Felder aus `player_segments.py`: `player_id`, `club_id`, `kit_id`, `entity_id`, `action_id`, `view`, `loop`, optional `phase_offset` (deterministischer Loop-Desync) und `flip_x` (gespiegelte Seitenansicht).
 
@@ -102,10 +102,10 @@ Weitere Spieler-Layer-Felder aus `player_segments.py`: `player_id`, `club_id`, `
 ```
 | Feld | Bedeutung |
 | :--- | :--- |
-| `kind` | `player_*` (aus `_resolve_placement_kind`), `prop_bg` (Props/Ball), `fullscreen` (Hintergrund, Tor, Netz, Wetter), `absolute` (Crowd-Flags mit `width`/`height`/`anchor`). |
+| `kind` | `player_*` (aus `_resolve_placement_kind`), `prop_bg` (Props/Ball), `fullscreen` (Hintergrund, Tor, Netz, Wetter), `absolute` *(optional/Legacy: Crowd-Flags mit `width`/`height`/`anchor`, seit `7f4ca50` deaktiviert)*. |
 | `scale_mul` | Basisskalierung. |
 | `use_projection_scale` / `scale_from_y` | Perspektivische Tiefenskalierung über `ground_y`. |
-| `scale_y` | Vertikale Zusatzskalierung (z. B. Crowd-Flags). |
+| `scale_y` | Vertikale Zusatzskalierung *(optional/Legacy, ehem. Crowd-Flags; seit `7f4ca50` deaktiviert)*. |
 | `colorchannelmixer` | FFmpeg-Farbmatrix-String, z. B. `"aa=0.85"` (Alpha). |
 | `alpha` | Deckkraft als Zahl (redundant zu `colorchannelmixer`). |
 | `z_index` | Render-Reihenfolge, siehe [Kap. 3](#3-z-index-ssot). |
@@ -113,7 +113,7 @@ Weitere Spieler-Layer-Felder aus `player_segments.py`: `player_id`, `club_id`, `
 ### 2.3 `anim`
 - `pos`: Keyframes `{ "t", "x", "y", "ground_y"? }` — `y` ist die sichtbare Bildposition (inkl. Flughöhe), `ground_y` der Rasenkontakt für Skalierung und Schatten. Zwischen Keys interpoliert der Worker linear.
 - `scale`, `rot`: optionale Keyframes (Ball).
-- `wobble`: `{ "amplitude": 6.0, "freq_hz": float, "offset": 0.0 }` — sinusförmiges Wackeln (Crowd-Flags).
+- `wobble`: `{ "amplitude": 6.0, "freq_hz": float, "offset": 0.0 }` — sinusförmiges Wackeln *(optional/Legacy für Crowd-Flags; Crowd-Wappen/Flags sind seit `7f4ca50` deaktiviert)*.
 
 ### 2.4 Schatten (`shadow_squash`)
 Schatten werden im Worker aus der Alphamaske der Sprites erzeugt (`colorchannelmixer` + vertikales `scale` mit `shadow_squash`), am `ground_y` auf den Rasen gesetzt und mit dem Layer zusammen überlagert. Globale Defaults stehen in `shadow_defaults`.
