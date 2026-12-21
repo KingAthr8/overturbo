@@ -563,10 +563,28 @@ def build_unified_ambient_world_plan(
     occupied_world: List[Tuple[float, float]] = list(hero_pts)
     resolved_slots: List[Dict[str, Any]] = []
 
+    _view_id = str(getattr(pitch, "view_id", "") or "").lower()
+    _is_front_view = ("front" in _view_id) or ("goal_review" in _view_id) or (pitch is None)
+    _cam_depth_sign = 1.0
+    if not _is_front_view and pitch is not None and shot_l is not None:
+        try:
+            _, _sy_p = pitch.logical_to_screen(shot_l[0], shot_l[1] + 1.0)
+            _, _sy_m = pitch.logical_to_screen(shot_l[0], shot_l[1] - 1.0)
+            _cam_depth_sign = 1.0 if _sy_p >= _sy_m else -1.0
+        except Exception:
+            _cam_depth_sign = 1.0
+
     def _sightline_ok(px: float, py: float) -> bool:
-        if playbook_type != "open_play":
+        if playbook_type != "open_play" or is_deflected:
             return True
-        return not is_in_shooter_sightline(px, py, shot_l, direction, half_width_m=0.95, depth_m=3.5)
+        if _is_front_view:
+            return not is_in_shooter_sightline(
+                px, py, shot_l, direction, half_width_m=0.95, depth_m=3.5, is_front=True,
+            )
+        return not is_in_shooter_sightline(
+            px, py, shot_l, direction,
+            half_width_m=2.05, depth_m=6.5, is_front=False, cam_depth_sign=_cam_depth_sign,
+        )
 
     for sl in raw_slots:
         is_challenger = bool(sl.get("is_aerial_challenger", False))
@@ -582,7 +600,7 @@ def build_unified_ambient_world_plan(
             direction=direction,
             min_player_dist_m=slot_p_sep,
             min_corridor_dist_m=slot_c_sep,
-            extra_validator=_sightline_ok if playbook_type == "open_play" else None,
+            extra_validator=_sightline_ok if (playbook_type == "open_play" and not is_deflected) else None,
             min_goal_dist_m=slot_min_gd,
         )
         occupied_world.append((safe_lx, safe_ly))
