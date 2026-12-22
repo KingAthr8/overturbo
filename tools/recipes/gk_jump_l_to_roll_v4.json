@@ -1,0 +1,36 @@
+{
+  "output_action": "gk_jump_l_to_roll_v4",
+  "root_bone": "c_root_master.x",
+  "ground_clamp_z": 0.0,
+  "preview": true,
+  "preview_hide_ball": true,
+  "output_blend": "%TEMP%\\overturbo_stitch_test\\player_stitch_test_v4.blend",
+  "output_preview_mp4": "%TEMP%\\overturbo_stitch_test\\preview_stitch_v4.mp4",
+  "analyze": {
+    "from_action": "gk_jump_l",
+    "from_range": [50, 64],
+    "to_action": "roll_to_sit_left",
+    "compare_actions": ["roll_to_sit_left"],
+    "to_range": [50, 60],
+    "top_k": 8,
+    "align_yaw_for_score": true
+  },
+  "segments": [
+    {
+      "action": "gk_jump_l",
+      "frame_start": 1,
+      "frame_end": 55,
+      "blend_in": 0,
+      "align_root_xy": false,
+      "align_root_yaw": false
+    },
+    {
+      "action": "roll_to_sit_left",
+      "frame_start": 55,
+      "frame_end": 86,
+      "blend_in": 14,
+      "align_root_xy": true,
+      "align_root_yaw": true
+    }
+  ]
+}
