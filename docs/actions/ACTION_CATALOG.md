@@ -36,14 +36,14 @@
 | `gk_jump_short_goal_r` | `gk/gk` | `1..76` | `27` | `HUB_GK → GROUND_SIT` | `N / N / -` | `8way (default)` | `-` |
 | `gk_jump_short_l` | `gk/gk` | `1..83` | `27` | `HUB_GK → GROUND_GK` | `N / N / -` | `8way (default)` | `-` |
 | `gk_jump_short_r` | `gk/gk` | `1..83` | `27` | `HUB_GK → GROUND_GK` | `N / N / -` | `8way (default)` | `-` |
-| `gk_sidestep_l` | `gk/gk` | `1..17` | `-` | `HUB_GK → HUB_GK` | `N / N / -` | `8way (default)` | `-` |
+| `gk_sidestep_l` | `gk/gk` | `1..17` | `-` | `HUB_GK → HUB_GK` | `N / N / -` | `8way (default)` | `start=1, end=14, loop(pingpong)` |
 | `gk_sidestep_r` | `gk/gk` | `1..17` | `-` | `HUB_GK → HUB_GK` | `N / N / -` | `8way (default)` | `-` |
 | `roll_to_sit_left` | `gk/gk` | `35..85 (sub)` | `-` | `GROUND_GK → GROUND_SIT` | `N / N / -` | `8way (default)` | `-` |
 | `roll_to_sit_right` | `gk/gk` | `35..85 (sub)` | `-` | `GROUND_GK → GROUND_SIT` | `N / N / -` | `8way (default)` | `-` |
 | `jockey_defend` | `outfield/defense` | `1..20` | `-` | `HUB_IDLE → HUB_IDLE` | `N / N / -` | `8way (default)` | `start=1, end=17, loop(pingpong)` |
 | `jump_block` | `outfield/defense` | `1..30 (sub)` | `-` | `HUB_RUN → HUB_RUN` | `N / N / -` | `8way (default)` | `-` |
 | `slide_tackle` | `outfield/defense` | `1..54` | `-` | `HUB_RUN → HUB_RUN` | `N / N / -` | `CAM_front, CAM_back, CAM_side_left, CAM_side_right` | `-` |
-| `wall_jump` | `outfield/defense` | `1..40` | `-` | `HUB_IDLE → HUB_IDLE` | `N / N / -` | `8way (default)` | `-` |
+| `wall_jump` | `outfield/defense` | `4..37 (sub)` | `-` | `HUB_IDLE → HUB_IDLE` | `N / N / -` | `8way (default)` | `-` |
 | `bind_ground_to_run` | `outfield/locomotion` | `1..12` | `-` | `GROUND_FIELD → HUB_RUN` | `N / N / -` | `CAM_front, CAM_back, CAM_side_left, CAM_side_right` | `start=1, hold_last` |
 | `bind_idle_to_run` | `outfield/locomotion` | `1..8` | `-` | `HUB_IDLE → HUB_RUN` | `N / N / -` | `CAM_front, CAM_back, CAM_side_left, CAM_side_right` | `start=1, hold_last` |
 | `bind_run_to_idle` | `outfield/locomotion` | `1..8` | `-` | `HUB_RUN → HUB_IDLE` | `N / N / -` | `CAM_front, CAM_back, CAM_side_left, CAM_side_right` | `start=1, hold_last` |
@@ -52,7 +52,7 @@
 | `fast_turn_180` | `outfield/locomotion` | `1..21` | `-` | `HUB_RUN → HUB_RUN` | `N / N / -` | `8way (default)` | `-` |
 | `get_tackled` | `outfield/locomotion` | `1..49` | `-` | `HUB_RUN → GROUND_FIELD` | `N / N / -` | `CAM_front, CAM_back, CAM_side_left, CAM_side_right` | `-` |
 | `jog` | `outfield/locomotion` | `1..26` | `7` | `HUB_RUN → HUB_RUN` | `N / N / -` | `8way (default)` | `start=1, end=25, loop(forward)` |
-| `raise_arms` | `outfield/locomotion` | `1..90 (sub)` | `-` | `HUB_RUN → HUB_IDLE` | `N / N / -` | `8way (default)` | `start=32, hold_last` |
+| `raise_arms` | `outfield/locomotion` | `32..90 (sub)` | `-` | `HUB_IDLE → HUB_IDLE` | `N / N / -` | `8way (default)` | `hold_last` |
 | `receive_l` | `outfield/locomotion` | `1..30 (sub)` | `15` | `HUB_RUN → HUB_RUN` | `Y / Y / -` | `8way (default)` | `-` |
 | `receive_r` | `outfield/locomotion` | `1..30 (sub)` | `15` | `HUB_RUN → HUB_RUN` | `Y / Y / -` | `8way (default)` | `-` |
 | `turn_to_run_l` | `outfield/locomotion` | `1..30 (sub)` | `-` | `HUB_IDLE → HUB_RUN` | `N / N / -` | `8way (default)` | `-` |
@@ -98,10 +98,10 @@ stateDiagram-v2
     HUB_GK --> HUB_GK_BALL : "5 active action(s)"
     HUB_GK_BALL --> HUB_GK : "1 active action(s)"
     HUB_GK_BALL --> HUB_GK_BALL : "1 active action(s)"
-    HUB_IDLE --> HUB_IDLE : "17 active action(s)"
+    HUB_IDLE --> HUB_IDLE : "18 active action(s)"
     HUB_IDLE --> HUB_RUN : "3 active action(s)"
     HUB_RUN --> GROUND_FIELD : "1 active action(s)"
-    HUB_RUN --> HUB_IDLE : "4 active action(s)"
+    HUB_RUN --> HUB_IDLE : "3 active action(s)"
     HUB_RUN --> HUB_RUN : "15 active action(s)"
 ```
 
@@ -114,7 +114,7 @@ stateDiagram-v2
 
 | `action_id` | JSON-Frames | `start_hub → end_hub` | Verbliebene Fundstellen (`engine/` & `tests/`) |
 |---|---:|---|---|
-| `bind_ground_to_idle` | `1..12` | `GROUND_FIELD → HUB_IDLE` | `engine/scripts/batch_prerender_squad.py`, `tests/test_action_library_and_factory.py`, `tests/test_arp_hubs_and_bridges.py`, `tests/test_open_play_tackle_and_ground_freeze.py`, `tests/test_ui_api_director_panel.py` |
+| `bind_ground_to_idle` | `1..12` | `GROUND_FIELD → HUB_IDLE` | `engine/scripts/batch_prerender_squad.py`, `tests/test_action_library_and_factory.py`, `tests/test_open_play_tackle_and_ground_freeze.py`, `tests/test_ui_api_director_panel.py` |
 | `block_chest_turn_l` | `1..43` | `HUB_IDLE → HUB_IDLE` | `engine/pipeline/core/action_library.py`, `engine/pipeline/resolvers/ambient_actors.py`, `engine/pipeline/resolvers/open_play/shooting.py`, `engine/scripts/batch_prerender_squad.py`, `tests/test_action_library_and_factory.py`, `tests/test_paket_f1_mixamo_actions.py` |
 | `block_chest_turn_r` | `1..43` | `HUB_IDLE → HUB_IDLE` | `engine/pipeline/resolvers/ambient_actors.py`, `engine/pipeline/resolvers/open_play/shooting.py`, `engine/scripts/batch_prerender_squad.py`, `tests/test_action_library_and_factory.py`, `tests/test_paket_f1_mixamo_actions.py` |
 | `celebrate` | `1..90` | `HUB_RUN → HUB_IDLE` | `engine/pipeline/core/celebration_closeup.py`, `engine/pipeline/core/tactical_ambient.py`, `engine/pipeline/playbook_helpers.py`, `engine/pipeline/resolvers/ambient_actors.py`, `engine/pipeline/timeline_to_composite.py`, `engine/scripts/batch_prerender_squad.py`, `tests/test_action_library_and_factory.py`, `tests/test_ambient_squad_patterns.py`, `tests/test_batch_preflight_guards.py`, `tests/test_deadball_closeup_director_cut.py`, `tests/test_live_matchday_workflow.py`, `tests/test_multi_actor_isolation.py`, `tests/test_open_play_paket2.py`, `tests/test_paket_e1_celebration_closeup.py`, `tests/test_paket_f1_mixamo_actions.py` |

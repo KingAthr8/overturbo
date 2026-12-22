@@ -5,7 +5,8 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 32,
-    "frame_end": 90, "allow_subrange": true
+    "frame_end": 90,
+    "allow_subrange": true
   },
   "motion_class": "celebration",
   "semantic_role": "celebration",
@@ -16,10 +17,10 @@
   "anchors_by_view": {
     "CAM_front": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 520.5,
-        "y": 731.1,
+        "x": 514.9,
+        "y": 740.9,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -34,10 +35,10 @@
     },
     "CAM_back": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 503.3,
-        "y": 765.0,
+        "x": 509.1,
+        "y": 754.8,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -52,10 +53,10 @@
     },
     "CAM_side_left": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 553.7,
-        "y": 751.3,
+        "x": 529.0,
+        "y": 749.0,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -70,10 +71,10 @@
     },
     "CAM_side_right": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 470.5,
-        "y": 744.3,
+        "x": 495.0,
+        "y": 746.6,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -88,10 +89,10 @@
     },
     "CAM_front_left": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 547.2,
-        "y": 738.4,
+        "x": 526.0,
+        "y": 743.7,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -106,10 +107,10 @@
     },
     "CAM_front_right": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 488.9,
-        "y": 733.5,
+        "x": 502.0,
+        "y": 742.1,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -124,10 +125,10 @@
     },
     "CAM_back_left": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 535.6,
-        "y": 762.4,
+        "x": 522.0,
+        "y": 753.6,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -142,10 +143,10 @@
     },
     "CAM_back_right": {
       "start_anchor": {
-        "frame": 1,
+        "frame": 32,
         "anchor": "sole_center",
-        "x": 476.3,
-        "y": 757.4,
+        "x": 497.9,
+        "y": 751.9,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
