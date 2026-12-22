@@ -1131,7 +1131,7 @@ def test_parse_action_formula_numbers_and_names():
     assert pb_f["steps"][3]["actor"] == "gomis"
 
 
-def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(tmp_path):
+def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(tmp_path):
     from pipeline.core.action_hubs import CLOSEUP_ONLY_CELEBRATION_ACTIONS, get_action_hubs
     from pipeline.core.celebration_closeup import (
         CELEBRATION_CLOSEUP_POOL,
@@ -1141,7 +1141,7 @@ def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(t
         resolve_scorer_closeup_sprite,
     )
 
-    expected = (
+    closeup_only_six = (
         "celebrate_salute",
         "celebrate_sweet",
         "celebrate_muskle",
@@ -1149,6 +1149,7 @@ def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(t
         "celebrate_boxing",
         "celebrate_bow",
     )
+    expected = (*closeup_only_six, "silly_jump_celebrate")
     assert NEW_CELEBRATION_ACTIONS == expected
     assert CLOSEUP_ONLY_CELEBRATION_ACTIONS == expected
     assert "celebrate_thankful" not in CELEBRATION_CLOSEUP_POOL
@@ -1164,7 +1165,7 @@ def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(t
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_breakdance"]["loop_mode"] == "loop"
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["closeup_duration_sec"] == 3.0
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_sweet"]["loop_mode"] == "loop"
-    for act in expected:
+    for act in closeup_only_six:
         assert CLOSEUP_ACTION_OVERRIDES[act]["skip_sec"] == 0.0
 
     f_base = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_bow", stand_bbox=(350, 260, 680, 780))
@@ -1178,11 +1179,16 @@ def test_six_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback(t
         assert jf.is_file(), f"Missing action JSON: {jf}"
         data = json.loads(jf.read_text(encoding="utf-8-sig"))
         assert data["action_id"] == act
-        assert data["loop"] is False
-        assert data["views"] == ["CAM_front"]
         assert data["timing"]["frame_start"] == 1
         assert int(data["timing"]["frame_end"]) >= 2
-        assert float(data["timing"]["duration_sec"]) > 0.0
+        if act in closeup_only_six:
+            assert data["loop"] is False
+            assert data["views"] == ["CAM_front"]
+            assert float(data["timing"]["duration_sec"]) > 0.0
+        else:
+            # silly_jump_celebrate ist ältere 8-Cam-Celebration (ohne loop/views/duration_sec)
+            assert data["motion_class"] == "celebration"
+            assert "CAM_front" in (data.get("anchors_by_view") or {})
         assert get_action_hubs(act) == ("HUB_IDLE", "HUB_IDLE")
 
     # Fallback-Check: Wenn ein Spieler nur raise_arms gerendert hat, greift der Fallback sauber
