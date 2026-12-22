@@ -2979,6 +2979,7 @@ def resolve_goalkeeper(
                 raw_delay = flight_dur - t_target
                 if raw_delay < min_allowed_delay and use_step_dive:
                     # Drop pre-dive sidestep if it would force a jump before t_kick / t < 0
+                    print(f"[GK_STEP_DIVE] Cancelled by C-11 guard: raw_delay={raw_delay:.3f} < min_allowed_delay={min_allowed_delay:.3f}", flush=True)
                     use_step_dive = False
                     step_action_name = "gk_sidestep_l"
                     step_x_val = 0.0

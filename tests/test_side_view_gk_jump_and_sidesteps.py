@@ -113,15 +113,14 @@ def test_side_view_away_catch_dive_direction():
     assert contact_pt["x"] != 0.0 or contact_pt["y"] != 0.0
 
 
-def test_step_and_dive_in_side_view():
+def test_step_and_dive_cancelled_by_c11_short_freekick():
     """
-    Prüft, dass Step-and-Dive (Sidestep vor weitem Sprung) in side_view (Home & Away)
-    korrekt ausgelöst wird und saubere 2D-Trajektorien entlang der diagonalen Torlinie aufweist.
+    Kurzer Freistoß (Save/Catch, is_goal=False): C-11 Guard verwirft den Pre-Dive-Sidestep,
+    wenn er einen Absprung vor t_kick erzwingen würde (raw_delay < 0.02s).
     """
-    # 1. Away Goal: Save in weite Ecke (right corner)
     pb_away = {
         "playbook_type": "freekick",
-        "out_name": "test_away_step_dive",
+        "out_name": "test_away_step_dive_c11",
         "view": "side_view",
         "view_id": "side_view",
         "goal_side": "away",
@@ -135,6 +134,54 @@ def test_step_and_dive_in_side_view():
     tl_away = generate_timeline_from_playbook(pb_away)
     gk_away = next(e for e in tl_away["entities"] if e["entity_id"] == "player_gk")
     actions_away = [a["action_id"] for a in gk_away["actions"]]
+    assert actions_away == ["gk_idle", "gk_jump_catch_l"], f"Expected C-11 guard to drop sidestep, got {actions_away}"
+
+
+def test_step_and_dive_in_side_view():
+    """
+    Prüft, dass Step-and-Dive (Sidestep vor weitem Sprung) in side_view (Home & Away)
+    bei ausreichend langer Flugzeit (kein C-11-Abbruch) korrekt ausgelöst wird und
+    saubere 2D-Trajektorien entlang der diagonalen Torlinie aufweist.
+    """
+    from pathlib import Path
+    from config.path_resolver import load_paths_config
+    from pipeline.core.background import resolve_background
+    from pipeline.core.pitch import Pitch
+    from pipeline.resolvers.gk_resolver import resolve_goalkeeper
+
+    paths_cfg = load_paths_config(Path("config/paths_config.json"))
+
+    # 1. Away Goal: Save in weite Ecke (right corner) mit genügend Flugzeit (1.8s)
+    bg_away = resolve_background({"view_id": "side_view", "goal_side": "away"}, paths_cfg)
+    pitch_away = Pitch(bg_ctx=bg_away)
+    gk_away, _ = resolve_goalkeeper(
+        playbook=SimpleNamespace(
+            playbook_type="freekick",
+            is_goal=False,
+            outcome="gk_catch",
+            target="goal_right_corner",
+            gk_behavior="catch",
+            gk_dive="auto",
+            cast=SimpleNamespace(gk="bredlow"),
+        ),
+        shot_context={
+            "t_kick": 1.0,
+            "flight_duration": 1.8,
+            "target_side": "right",
+            "target": "goal_right_corner",
+            "is_high": True,
+            "is_goal": False,
+            "gk_behavior": "catch",
+            "total_duration": 5.0,
+            "is_front": False,
+            "is_away": True,
+            "ball_tx": 2172.8,
+            "ball_ty": 803.1,
+        },
+        pitch=pitch_away,
+        bg_ctx=bg_away,
+    )
+    actions_away = [a["action_id"] for a in gk_away["actions"]]
     
     assert "gk_sidestep_l" in actions_away, f"Expected gk_sidestep_l in {actions_away}"
     step_act_away = next(a for a in gk_away["actions"] if a["action_id"] == "gk_sidestep_l")
@@ -143,22 +190,36 @@ def test_step_and_dive_in_side_view():
     assert r_step_away["y"] > 0.0, "Away goalline slope dy/dx = +1.0, so dy must be > 0 (near post)"
     assert abs(r_step_away["y"] - r_step_away["x"]) < 0.1, "Step must lie on the diagonal goal line (dy = dx)"
 
-    # 2. Home Goal: Save in weite Ecke (left corner)
-    pb_home = {
-        "playbook_type": "freekick",
-        "out_name": "test_home_step_dive",
-        "view": "side_view",
-        "view_id": "side_view",
-        "goal_side": "home",
-        "is_away_goal": False,
-        "target": "goal_left_corner",
-        "outcome": "gk_catch",
-        "is_goal": False,
-        "gk_behavior": "catch",
-        "cast": {"shooter": "fullkrug", "gk": "bredlow", "wall": ["default_germany"]}
-    }
-    tl_home = generate_timeline_from_playbook(pb_home)
-    gk_home = next(e for e in tl_home["entities"] if e["entity_id"] == "player_gk")
+    # 2. Home Goal: Save in weite Ecke (left corner) mit genügend Flugzeit (1.8s)
+    bg_home = resolve_background({"view_id": "side_view", "goal_side": "home"}, paths_cfg)
+    pitch_home = Pitch(bg_ctx=bg_home)
+    gk_home, _ = resolve_goalkeeper(
+        playbook=SimpleNamespace(
+            playbook_type="freekick",
+            is_goal=False,
+            outcome="gk_catch",
+            target="goal_left_corner",
+            gk_behavior="catch",
+            gk_dive="auto",
+            cast=SimpleNamespace(gk="bredlow"),
+        ),
+        shot_context={
+            "t_kick": 1.0,
+            "flight_duration": 1.8,
+            "target_side": "left",
+            "target": "goal_left_corner",
+            "is_high": True,
+            "is_goal": False,
+            "gk_behavior": "catch",
+            "total_duration": 5.0,
+            "is_front": False,
+            "is_away": False,
+            "ball_tx": 370.0,
+            "ball_ty": 803.1,
+        },
+        pitch=pitch_home,
+        bg_ctx=bg_home,
+    )
     actions_home = [a["action_id"] for a in gk_home["actions"]]
     
     assert "gk_sidestep_r" in actions_home, f"Expected gk_sidestep_r in {actions_home}"
