@@ -1535,6 +1535,49 @@ def test_colab_delta_archive_plan_packs_only_requested_players(tmp_path):
     assert plan_ghost["is_partial"] is True
 
 
+def test_archive_plan_skips_legacy_dirs_without_blocking_preflight(tmp_path):
+    from engine.scripts.batch_prerender_squad import resolve_kit_archive_plan, run_batch_preflight
+
+    # Simuliere union_berlin/away mit gueltigen Outfield-Actions + Legacy-Ordnern (Disk & explizite Liste)
+    for act in ("idle", "preview_pose", "turn_to_l", "turn_to_r"):
+        d = tmp_path / "union_berlin" / "away" / "khedira" / act / "CAM_front"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "0001.webp").write_bytes(b"RIFF")
+
+    plan_disk = resolve_kit_archive_plan(tmp_path, "union_berlin", "away", archive_tag="delta")
+    assert plan_disk is not None
+    assert plan_disk["actions"] == ["idle"]
+    res_disk = run_batch_preflight(archive_plan=plan_disk, archive_kit="away")
+    assert res_disk["ok"] is True
+
+    plan_explicit = resolve_kit_archive_plan(
+        tmp_path,
+        "union_berlin",
+        "away",
+        actions=["idle", "preview_pose", "turn_to_l", "turn_to_r"],
+        archive_tag="delta",
+    )
+    assert plan_explicit is not None
+    assert plan_explicit["actions"] == ["idle"]
+    res_explicit = run_batch_preflight(archive_plan=plan_explicit, archive_kit="away")
+    assert res_explicit["ok"] is True
+
+
+def test_archive_plan_preflight_still_rejects_gk_action_in_away_kit(tmp_path):
+    from engine.scripts.batch_prerender_squad import resolve_kit_archive_plan, run_batch_preflight
+
+    for act in ("idle", "gk_idle"):
+        d = tmp_path / "union_berlin" / "away" / "khedira" / act / "CAM_front"
+        d.mkdir(parents=True, exist_ok=True)
+        (d / "0001.webp").write_bytes(b"RIFF")
+
+    plan = resolve_kit_archive_plan(tmp_path, "union_berlin", "away", archive_tag="delta")
+    assert plan is not None
+    assert "gk_idle" in plan["actions"]
+    with pytest.raises(ValueError, match="Rollen-Verstoß im Archiv-Plan"):
+        run_batch_preflight(archive_plan=plan, archive_kit="away")
+
+
 def test_rightward_cross_uses_left_foot_chip_l():
     """Aussenbahn-Flanke aus dem Lauf (lateral_m: 24 -> -2) nutzt chip_l ohne vorherige Drehung."""
     from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook

@@ -1760,7 +1760,33 @@ def resolve_archive_filename(
     return f"{cid}__{kit}.tar"
 
 
-NON_ARCHIVE_ACTION_DIRS = frozenset({"celebrate", "celebrate_thankful", "jump", "preview_pose", "tpose", "turn_to_l", "turn_to_r"})
+NON_ARCHIVE_ACTION_DIRS = frozenset({
+    "bind_ground_to_idle",
+    "block_chest_turn_l",
+    "block_chest_turn_r",
+    "celebrate",
+    "celebrate_thankful",
+    "jump",
+    "preview_pose",
+    "run_to_idle",
+    "spin_to_l",
+    "spin_to_r",
+    "tpose",
+    "turn_to_l",
+    "turn_to_r",
+})
+
+
+def _get_non_archive_action_dirs(project_root: Optional[Path] = None) -> Set[str]:
+    """Union aus festen Legacy-Hygiene-Namen und `config/actions/_archived/*.json`."""
+    excludes: Set[str] = set(NON_ARCHIVE_ACTION_DIRS)
+    root = Path(project_root) if project_root is not None else PROJECT_ROOT
+    archived_dir = root / "config" / "actions" / "_archived"
+    if archived_dir.is_dir():
+        for p in archived_dir.glob("*.json"):
+            if p.is_file() and not p.name.startswith("."):
+                excludes.add(p.stem)
+    return excludes
 
 
 def resolve_kit_archive_plan(
@@ -1815,17 +1841,31 @@ def resolve_kit_archive_plan(
         is_ghost_only = False
         partial = False
 
-    eff_actions = list(actions) if actions else sorted({
-        a_dir.name
-        for pid in packed_players
-        for a_dir in (kit_dir / pid).iterdir()
-        if (
-            a_dir.is_dir()
-            and a_dir.name != ".ipynb_checkpoints"
-            and not a_dir.name.startswith("._")
-            and a_dir.name not in NON_ARCHIVE_ACTION_DIRS
+    legacy_excludes = _get_non_archive_action_dirs(project_root=project_root)
+    if actions:
+        req_actions = [str(a).strip() for a in actions if str(a).strip()]
+        skipped_legacy = sorted({a for a in req_actions if a in legacy_excludes})
+        eff_actions = [a for a in req_actions if a not in legacy_excludes]
+    else:
+        skipped_set: Set[str] = set()
+        found_set: Set[str] = set()
+        for pid in packed_players:
+            for a_dir in (kit_dir / pid).iterdir():
+                if not a_dir.is_dir() or a_dir.name == ".ipynb_checkpoints" or a_dir.name.startswith("._"):
+                    continue
+                if a_dir.name in legacy_excludes:
+                    skipped_set.add(a_dir.name)
+                    continue
+                found_set.add(a_dir.name)
+        skipped_legacy = sorted(skipped_set)
+        eff_actions = sorted(found_set)
+
+    if skipped_legacy:
+        print(
+            f"[SKIP][LEGACY] Ignoriere archivierte/excludierte Actions im Archiv-Plan "
+            f"'{cid}/{kit}': {skipped_legacy}",
+            flush=True,
         )
-    })
 
     eff_tag = str(archive_tag or "").strip()
     if not eff_tag and partial and not is_ghost_only:
