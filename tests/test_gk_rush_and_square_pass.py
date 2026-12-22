@@ -127,12 +127,12 @@ def test_gk_rush_advances_and_keeper_freeze_rule(test_pitch_context):
 
     # Action 2: 1v1 dive/block
     dive_act = actions[1]
-    assert dive_act["action_id"] in ("gk_block_short_l", "gk_block_short_r", "gk_falling")
+    assert dive_act["action_id"] in ("gk_block_short_l", "gk_block_short_r", "gk_jump_short_goal_l", "gk_jump_short_goal_r")
 
     # Action 3: Freeze at advanced coordinates
     freeze_act = actions[-1]
     assert freeze_act.get("freeze") is True, "Last action must be freeze"
-    assert freeze_act.get("freeze_frame") in (60, 69)
+    assert freeze_act.get("freeze_frame") in (60, 76)
 
     # Keeper Freeze Rule: zero movement/drift during freeze
     routes = freeze_act.get("routes", [])
@@ -233,7 +233,7 @@ def test_1v1_chip_over_rushing_gk_height_clearance():
     # Check GK action: dive is flat
     gk_ent = next((e for e in tl.get("entities", []) if "gk" in str(e.get("entity_id", "")).lower()), None)
     assert gk_ent is not None
-    dive_acts = [a for a in gk_ent.get("actions", []) if a.get("action_id") in ("gk_block_short_l", "gk_block_short_r", "gk_falling")]
+    dive_acts = [a for a in gk_ent.get("actions", []) if a.get("action_id") in ("gk_block_short_l", "gk_block_short_r", "gk_jump_short_goal_l", "gk_jump_short_goal_r")]
     assert len(dive_acts) >= 1, "Keeper must drop low in flat block or falling action"
 
 
@@ -426,14 +426,14 @@ def test_chip_rush_gk_idle_until_pass_and_targets_shooter():
     assert rush_act["action_id"] == "fast_run"
     assert rush_act["routes"][-1]["y"] > 20.0, "GK must rush forward towards shooter"
 
-    # Action 2: gk_falling when chipped
+    # Action 2: gk_jump_short_goal_r when chipped
     dive_act = gk_actions[2]
-    assert dive_act["action_id"] == "gk_falling", f"GK must fall backward/down on chip, got: {dive_act['action_id']}"
+    assert dive_act["action_id"] in ("gk_jump_short_goal_l", "gk_jump_short_goal_r"), f"GK must fall backward/down on chip, got: {dive_act['action_id']}"
 
     # Action 3: Freeze on grass with 0.0px drift
     freeze_act = gk_actions[-1]
     assert freeze_act.get("freeze") is True
-    assert freeze_act.get("freeze_frame") == 69
+    assert freeze_act.get("freeze_frame") == 76
     assert freeze_act["routes"][0]["x"] == freeze_act["routes"][-1]["x"]
     assert freeze_act["routes"][0]["y"] == freeze_act["routes"][-1]["y"]
 

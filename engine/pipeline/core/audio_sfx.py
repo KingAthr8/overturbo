@@ -999,7 +999,7 @@ def extract_audio_cues_from_timeline(
             # Goalkeeper saves / deflections (only if not a pure post impact)
             if is_gk_ent and (not is_goal or timeline.get("goal_event", {}).get("is_rebound")):
                 t_post_ev = timeline.get("metadata", {}).get("t_post") or timeline.get("goal_event", {}).get("t_post")
-                if t_post_ev is None and any(k in aid for k in ["gk_block", "gk_jump", "gk_catch", "gk_falling", "gk_grab"]):
+                if t_post_ev is None and any(k in aid for k in ["gk_block", "gk_jump", "gk_catch", "gk_grab"]):
                     contact_f = int(cfg.get("timing", {}).get("contact_frame", 34))
                     t_gk_contact = act_t_start + max(0, contact_f - f_start) / fps
                     cue_name = "gk_glove_catch" if "catch" in aid else "gk_deflect"
