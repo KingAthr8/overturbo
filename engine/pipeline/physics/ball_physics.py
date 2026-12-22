@@ -312,6 +312,25 @@ def get_dribble_step_state(
 BALL_SPRITE_VISIBLE_PX = 932.0  # Visible round ball diameter inside 1024x1024 sprite (assets/props/ball/)
 
 
+def get_visible_ball_diameter_px(y_ground: float, bg_ctx: Dict[str, Any]) -> float:
+    """Returns the exact rendered visible ball diameter (px) matching worker_composite_layers.py."""
+    if not bg_ctx or y_ground is None:
+        return 0.0
+    view_id = str(bg_ctx.get("view_id", "")).lower()
+    is_front = ("front" in view_id or "back" in view_id or "goal" in view_id)
+    proj = bg_ctx.get("prop_projection") or {}
+    if not proj:
+        def_proj = (
+            (_load_ball_cfg().get("ball_render_defaults") or {}).get("default_projection") or {}
+            if "_load_ball_cfg" in globals()
+            else {}
+        )
+        proj = def_proj.get("front_view" if is_front else "side_view", {})
+    scale_near = float(proj.get("scale_near", 0.387 if is_front else 0.266))
+    scale_mul = float(bg_ctx.get("scale_mul_front", 0.0798))
+    return BALL_SPRITE_VISIBLE_PX * scale_mul * get_ball_scale(y_ground, bg_ctx) * scale_near
+
+
 def get_ball_scale(y_ground: float, bg_ctx: Dict[str, Any], target_y_far: float = None) -> float:
     """
     Returns the base perspective scale multiplier for the ball based on pitch depth (y_ground).
@@ -432,10 +451,11 @@ def generate_ball_dribble_keys(
         s = get_ball_scale(ys_base, bg_ctx)
 
         # ── Ping-Pong Bounce ─────────────────────────────────────────────────
-        # phase=0 → Kontakt (grounded), phase=0.5 → maximaler Lift
+        # phase=0 → Kontakt (grounded: Unterkante auf ys_base), phase=0.5 → maximaler Lift
         phase = ((t_clamped - contact_phase_offset) % hop_period) / max(1e-6, hop_period)
         y_bounce = -bounce_px * math.sin(phase * math.pi)
-        ys = ys_base + y_bounce
+        ball_r_px = 0.5 * get_visible_ball_diameter_px(ys_base, bg_ctx)
+        ys = ys_base + y_bounce - ball_r_px
 
         # ── Rollrotation ─────────────────────────────────────────────────────
         # 180° pro Hop (halbe Umdrehung zwischen je zwei Kontakten), gespiegelt bei Bewegung nach -X
@@ -930,11 +950,13 @@ def generate_ball_approach_keys(
                         if is_flat:
                             if last_end_ball_pos is not None and math.hypot(x0 - last_end_ball_pos[0], y0 - last_end_ball_pos[1]) <= 120.0:
                                 xs = last_end_ball_pos[0] + (x1 - last_end_ball_pos[0]) * p
-                                ys = last_end_ball_pos[1] + (y1 - last_end_ball_pos[1]) * p
+                                ys_raw = last_end_ball_pos[1] + (y1 - last_end_ball_pos[1]) * p
                             else:
                                 xs = xs_base
-                                ys = ys_base
-                            ground_y_pt = ys
+                                ys_raw = ys_base
+                            ground_y_pt = ys_raw
+                            # Lift ball center by +radius (-y) so bottom edge touches ground_y/feet
+                            ys = ys_raw - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                         else:
                             p_sc = get_player_scale(ground_y_pt, bg_ctx)
                             xs = xs_base + raw_x_off * p_sc
@@ -1144,20 +1166,22 @@ def generate_ball_approach_keys(
 
                         if is_flat:
                             if profile_name == "flat_dribble":
-                                ys = ys_base + ny * fwd_amp + seg_y_off_s
-                                ground_y_pt = ys
-                                if last_end_ball_pos is not None and t_rel < 0.15 and math.hypot(xs - last_end_ball_pos[0], ys - last_end_ball_pos[1]) > 1.0:
+                                ys_raw = ys_base + ny * fwd_amp + seg_y_off_s
+                                ground_y_pt = ys_raw
+                                if last_end_ball_pos is not None and t_rel < 0.15 and math.hypot(xs - last_end_ball_pos[0], ys_raw - last_end_ball_pos[1]) > 1.0:
                                     blend = min(1.0, t_rel / 0.15)
                                     xs = (1.0 - blend) * last_end_ball_pos[0] + blend * xs
-                                    ys = (1.0 - blend) * last_end_ball_pos[1] + blend * ys
-                                    ground_y_pt = ys
+                                    ys_raw = (1.0 - blend) * last_end_ball_pos[1] + blend * ys_raw
+                                    ground_y_pt = ys_raw
+                                ys = ys_raw - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                             elif last_end_ball_pos is not None and t_rel < 0.20 and math.hypot(x0 - last_end_ball_pos[0], y0 - last_end_ball_pos[1]) > 1.0:
                                 blend = min(1.0, t_rel / 0.20)
                                 xs = (1.0 - blend) * last_end_ball_pos[0] + blend * xs
-                                ys = (1.0 - blend) * last_end_ball_pos[1] + blend * ys
-                                ground_y_pt = ys
+                                ys_raw = (1.0 - blend) * last_end_ball_pos[1] + blend * ys
+                                ground_y_pt = ys_raw
+                                ys = ys_raw - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                             else:
-                                ys = ground_y_pt
+                                ys = ground_y_pt - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                         elif last_end_ball_pos is not None and t_rel < 0.20:
                             blend = min(1.0, t_rel / 0.20)
                             xs = (1.0 - blend) * last_end_ball_pos[0] + blend * xs
