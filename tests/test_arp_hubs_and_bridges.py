@@ -12,8 +12,8 @@ from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
 def test_action_json_trims_and_hubs_present():
     base = Path(__file__).resolve().parents[1] / "config" / "actions"
-    files = list(base.rglob("*.json"))
-    assert len(files) >= 56, f"Expected at least 56 action JSONs (incl. 6 bridges), found {len(files)}"
+    files = [p for p in base.rglob("*.json") if "_archived" not in p.parts]
+    assert len(files) >= 56, f"Expected at least 56 active action JSONs (incl. 5 bridges), found {len(files)}"
 
     expected_trims = {
         "receive_l": (1, 30, "HUB_RUN", "HUB_RUN"),
@@ -35,7 +35,6 @@ def test_action_json_trims_and_hubs_present():
         "bind_idle_to_run": (1, 8, "HUB_IDLE", "HUB_RUN"),
         "bind_run_to_idle": (1, 8, "HUB_RUN", "HUB_IDLE"),
         "bind_ground_to_run": (1, 12, "GROUND_FIELD", "HUB_RUN"),
-        "bind_ground_to_idle": (1, 12, "GROUND_FIELD", "HUB_IDLE"),
         "bind_gk_ball_to_idle": (1, 8, "HUB_GK_BALL", "HUB_GK"),
         "bind_gk_idle_to_ball": (1, 8, "HUB_GK", "HUB_GK_BALL"),
     }

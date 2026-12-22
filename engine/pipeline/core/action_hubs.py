@@ -48,12 +48,12 @@ _HUB_CACHE: Dict[str, Tuple[Optional[str], Optional[str]]] = {}
 def _load_hubs_from_disk() -> None:
     if _HUB_CACHE:
         return
-    for _ca in CLOSEUP_ONLY_CELEBRATION_ACTIONS:
-        _HUB_CACHE[_ca] = ("HUB_IDLE", "HUB_IDLE")
     base_dir = Path(__file__).resolve().parents[3] / "config" / "actions"
     if not base_dir.exists():
         return
     for p in base_dir.rglob("*.json"):
+        if "_archived" in p.parts:
+            continue
         try:
             data = json.loads(p.read_text(encoding="utf-8-sig"))
             aid = str(data.get("action_id") or data.get("id") or data.get("action") or p.stem)

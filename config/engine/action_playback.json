@@ -40,11 +40,6 @@
       "loop": false,
       "hold_last": true
     },
-    "bind_ground_to_idle": {
-      "start_frame": 1,
-      "loop": false,
-      "hold_last": true
-    },
     "bind_ground_to_run": {
       "start_frame": 1,
       "loop": false,
