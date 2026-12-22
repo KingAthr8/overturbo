@@ -9549,7 +9549,6 @@ function drawMarker(rawX, rawY) {
                                 <label>Getackelter Spieler</label>
                                 <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'victim_behavior', this.value)">
                                     <option value="ground_freeze" ${(!act.victim_behavior || act.victim_behavior === 'ground_freeze') ? 'selected' : ''}>❄️ Bleibt am Boden (Ground-Freeze)</option>
-                                    <option value="get_up" ${act.victim_behavior === 'get_up' ? 'selected' : ''}>🏃 Steht auf & spielt weiter</option>
                                 </select>
                             </div>
                         </div>

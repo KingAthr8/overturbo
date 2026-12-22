@@ -122,18 +122,15 @@ def test_freekick_layoff_custom_offsets_and_audio_settings(pitch_and_bg):
 
 
 # ==============================================================================
-# 3. OPEN PLAY TACKLE (C1) VICTIM BEHAVIOR: GROUND FREEZE VS GET UP
+# 3. OPEN PLAY TACKLE (C1) VICTIM BEHAVIOR: GROUND FREEZE ONLY
 # ==============================================================================
 
-def test_open_play_tackle_victim_ground_freeze_vs_get_up(pitch_and_bg):
+def test_open_play_tackle_victim_ground_freeze_only(pitch_and_bg):
     """
-    Prüft die beiden Pfade von victim_behavior im UI / Resolver:
-    - ground_freeze: Verlierer friert am Boden ein (freeze: True, frame 49, keine Bridge)
-    - get_up: Verlierer steht auf (idle wird angehängt -> bind_ground_to_idle)
+    Prüft, dass Tackle-Opfer immer im Ground-Freeze bleiben (`freeze: True`, Frame 49, keine Bridge).
     """
     pitch, bg_ctx = pitch_and_bg
 
-    # Fall 1: Ground Freeze (Standard)
     pb_freeze = OpenPlayPlaybook(
         playbook_type="open_play",
         view="front_view",
@@ -159,40 +156,11 @@ def test_open_play_tackle_victim_ground_freeze_vs_get_up(pitch_and_bg):
     assert last_act_freeze["action_id"] == "get_tackled"
     assert last_act_freeze.get("freeze") is True
     assert last_act_freeze.get("start_frame") == 49
-    # Keine unpassende Bridge nach Ground Freeze
     assert not any(a["action_id"] == "bind_ground_to_idle" for a in str_ent_freeze["actions"])
-
-    # Fall 2: Get Up (Steht auf & spielt weiter)
-    pb_get_up = OpenPlayPlaybook(
-        playbook_type="open_play",
-        view="front_view",
-        cast=OpenPlayCast(striker="fullkrug", defender="chabot", gk="bredlow"),
-        steps=[
-            PlayStep(
-                step_type="tackle",
-                actor="chabot",
-                secondary_actor="fullkrug",
-                victim_behavior="get_up",
-                target_pos={"x": 1280.0, "y": 900.0}
-            ),
-            PlayStep(
-                step_type="carry",
-                actor="chabot",
-                target_pos={"x": 1380.0, "y": 900.0}
-            )
-        ]
-    )
-    tl_get_up = build_open_play_timeline(pb_get_up, pitch, "front_view", bg_ctx)
-    str_ent_get_up = next(e for e in tl_get_up["entities"] if e["player_id"] == "fullkrug")
-    act_ids_get_up = [a["action_id"] for a in str_ent_get_up["actions"]]
-
-    assert "get_tackled" in act_ids_get_up
-    assert "bind_ground_to_idle" in act_ids_get_up, f"Expected bind_ground_to_idle bridge, got: {act_ids_get_up}"
-    assert "idle" in act_ids_get_up
 
 
 def test_player_tracks_conversion_preserves_tackle_victim_behavior(pitch_and_bg):
-    """Prüft, dass convert_player_tracks_to_steps das victim_behavior der PlayerAction übernimmt."""
+    """Prüft, dass convert_player_tracks_to_steps `ground_freeze` übernimmt."""
     pitch, _ = pitch_and_bg
     tracks = {
         "p_def": PlayerTrack(
@@ -203,7 +171,7 @@ def test_player_tracks_conversion_preserves_tackle_victim_behavior(pitch_and_bg)
                 PlayerAction(
                     action_type="tackle",
                     secondary_actor="p_atk",
-                    victim_behavior="get_up",
+                    victim_behavior="ground_freeze",
                     target_pos={"x": 1240.0, "y": 900.0}
                 )
             ]
@@ -219,7 +187,7 @@ def test_player_tracks_conversion_preserves_tackle_victim_behavior(pitch_and_bg)
     assert len(steps) >= 1
     tackle_step = steps[0]
     assert tackle_step.step_type == "tackle"
-    assert tackle_step.victim_behavior == "get_up"
+    assert tackle_step.victim_behavior == "ground_freeze"
 
 
 # ==============================================================================

@@ -81,10 +81,10 @@ def test_action_hubs_bridges_ground_to_run_when_playing_on():
     assert bridged[2]["action_id"] == "fast_run"
 
 
-def test_action_hubs_bridges_ground_to_idle_when_getting_up_to_stand():
+def test_action_hubs_does_not_inject_archived_ground_to_idle_bridge():
     """
-    Fall B2 (Aufstehen in den Stand):
-    get_tackled gefolgt von idle schaltet bind_ground_to_idle ein.
+    `bind_ground_to_idle` ist archiviert (`get_up` am 2026-12-22 entfernt):
+    Zwischen `get_tackled` und `idle` wird keine Bridge mehr eingefügt.
     """
     actions_idle = [
         {"action_id": "get_tackled", "duration_sec": 1.633, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.633, "x": 0.0, "y": 0.0}]},
@@ -92,10 +92,7 @@ def test_action_hubs_bridges_ground_to_idle_when_getting_up_to_stand():
     ]
 
     bridged = insert_hub_bridges_into_actions(actions_idle)
-    assert len(bridged) == 3, f"Expected 3 actions with bridge, got: {[a['action_id'] for a in bridged]}"
-    assert bridged[0]["action_id"] == "get_tackled"
-    assert bridged[1]["action_id"] == "bind_ground_to_idle"
-    assert bridged[2]["action_id"] == "idle"
+    assert [a["action_id"] for a in bridged] == ["get_tackled", "idle"]
 
 
 def test_open_play_tackle_step_execution_and_padding_freeze(pitch_and_bg):

@@ -779,7 +779,7 @@ class PlayStep(BaseModel):
     outcome: Optional[str] = "goal"        # 'goal', 'gk_catch', 'gk_block', 'won', 'missed', 'foul', etc.
     block_direction: Optional[str] = "ins_feld"
     tackle_style: Literal["stand", "slide"] = "stand"
-    victim_behavior: Optional[Literal["ground_freeze", "get_up"]] = "ground_freeze"
+    victim_behavior: Optional[Literal["ground_freeze"]] = "ground_freeze"
     gk_behavior: Optional[Literal["stay_on_line", "rush_out", "catch", "block", "claim_cross"]] = "stay_on_line"
     shot_modifier: Optional[str] = None
     deflect_style: Optional[Literal["body_block", "slide_tackle", "chest_block"]] = None
@@ -836,7 +836,7 @@ class PlayerAction(BaseModel):
     rebound_apex_px: Optional[float] = None
     gk_behavior: Optional[str] = None
     secondary_actor: Optional[str] = None
-    victim_behavior: Optional[Literal["ground_freeze", "get_up"]] = "ground_freeze"
+    victim_behavior: Optional[Literal["ground_freeze"]] = "ground_freeze"
     pass_style: Optional[str] = "flat"
     pass_foot: Optional[str] = "auto"
     flight_dur: Optional[float] = None

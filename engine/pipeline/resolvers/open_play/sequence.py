@@ -750,29 +750,14 @@ def _pad_actor_tail_actions(
                             if last_ra.get("routes"):
                                 last_ra["routes"][-1]["t"] = new_rd
         elif actions and actions[-1].get("action_id") == "get_tackled":
-            v_behavior = state.victim_behaviors.get(actor_id, "ground_freeze")
-            if v_behavior == "get_up":
-                # Fall B: Steht auf & spielt weiter -> Idle anfügen.
-                # action_hubs.py fügt automatisch bind_ground_to_idle dazwischen ein!
-                actions.append({
-                    "action_id": "idle",
-                    "duration_sec": pad_dur,
-                    "view": last_view,
-                    "loop_allowed": True,
-                    "routes": [
-                        {"t": 0.0, "x": 0.0, "y": 0.0},
-                        {"t": pad_dur, "x": 0.0, "y": 0.0}
-                    ]
-                })
-            else:
-                # Fall A: Spieler scheidet nach dem Tackling aus / bleibt am Boden liegen -> Ground Freeze
-                actions.append({
-                    "action_id": "get_tackled",
-                    "duration_sec": pad_dur,
-                    "view": last_view,
-                    "freeze": True,
-                    "freeze_frame": 49,
-                    "start_frame": 49,
+            # Tackle-Opfer bleiben im Highlight-Tool immer am Boden liegen (Ground-Freeze auf Frame 49).
+            actions.append({
+                "action_id": "get_tackled",
+                "duration_sec": pad_dur,
+                "view": last_view,
+                "freeze": True,
+                "freeze_frame": 49,
+                "start_frame": 49,
                     "routes": [
                         {"t": 0.0, "x": 0.0, "y": 0.0},
                         {"t": pad_dur, "x": 0.0, "y": 0.0}
