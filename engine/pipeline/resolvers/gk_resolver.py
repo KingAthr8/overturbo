@@ -1047,7 +1047,10 @@ def _resolve_cross_goalkeeper(
     z_apex = round(lift_px, 2) if (is_side_view and 'lift_px' in locals()) else 0.0
     z_mid = round(z_apex * 0.5, 2)
 
-    if is_catch:
+    if is_catch or not is_goal_scored:
+        # Catch (gk_jump_catch_r/l) & Block (gk_jump_r/l, ballfrei!):
+        # Action komplett bis jump_end_frame (98, inkl. Aufsteh-Phase) durchlaufen lassen
+        # und dort ohne roll_to_sit einfrieren (Keeper Freeze Rule).
         gk_actions.append({
             "action_id": dive_action,
             "duration_sec": jump_total_dur,
@@ -1072,7 +1075,7 @@ def _resolve_cross_goalkeeper(
             ]
         })
     else:
-        # Bei Tor / Gegentreffer / Block:
+        # Bei Tor / Gegentreffer (is_goal_scored=True):
         # Der Sprung gk_jump_* taucht bis zum contact_frame (Apex / Scheitelpunkt t_contact_rel) ab.
         # Exakt am contact_frame übernimmt roll_to_sit_right (bzw. roll_to_sit_left) ab frame_start=35!
         # Frame 35 schließt nahtlos an Frame 34 an, führt den Abstieg zum Rasen (Frame 35..45)
@@ -2123,27 +2126,36 @@ def resolve_goalkeeper(
         _mid_x_offset = float(_GK_PHYSICS.get("jump", {}).get("middle_high_x_offset", 10.0))
         t_goal = t_kick + flight_dur
 
-        # Timings aus Action-JSON (gk_jump_short_r)
-        _jump_action = "gk_jump_short_r"
-        _jump_dur_full = get_action_duration(_jump_action, 1.6)
-        _fall_action  = "gk_falling"
-        _fall_dur     = get_action_duration(_fall_action, 0.5)
-        _land_action  = "gk_landing"
-        _land_dur     = get_action_duration(_land_action, 0.6)
-        
+        # Deterministische Seitenwahl: Zielseite (ball_tx) -> Tie-Breaker Schuss-Startseite (ball_sx) -> Fallback "l"
+        _dx_target = float(ball_tx) - float(gk_base_x)
+        if abs(_dx_target) >= 5.0:
+            _mh_side = "l" if _dx_target > 0.0 else "r"
+        else:
+            _sx_raw = shot_context.get("ball_sx", shot_context.get("striker_pos", {}).get("x", gk_base_x))
+            _dx_origin = float(_sx_raw) - float(gk_base_x)
+            if abs(_dx_origin) >= 5.0:
+                _mh_side = "l" if _dx_origin > 0.0 else "r"
+            else:
+                _mh_side = "l"
+
+        _jump_action = f"gk_jump_short_{_mh_side}"
+        _jump_goal_action = f"gk_jump_short_goal_{_mh_side}"
+        _jump_catch_action = f"gk_jump_short_catch_{_mh_side}"
+        _jump_dur_full = get_action_duration(_jump_action, 2.767)
+        _jump_goal_dur = get_action_duration(_jump_goal_action, round(76.0 / 30.0, 3))
+
         _is_side_mh = "side" in str(bg_ctx.get("view_id", "")).lower()
         is_catch = (gk_behavior == "catch" and not is_goal_scored)
         _route_y = 0.0 if _is_side_mh else round(GK_LANDING_Y - GK_SPAWN_Y, 1)
-        
+
         if is_catch:
-            _jump_action_catch = "gk_jump_short_catch_l"
-            _jump_dur_full_catch = get_action_duration(_jump_action_catch, 1.6)
+            _jump_dur_full_catch = get_action_duration(_jump_catch_action, _jump_dur_full)
             _jump_dur = round(max(0.2, total_duration - t_kick), 3)
             gk_actions_mh = [
                 {"action_id": "gk_idle", "duration_sec": round(t_kick, 2), "loop_allowed": True,
                  "start_frame": 0,
                  "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_kick, 2), "x": 0.0, "y": 0.0}]},
-                {"action_id": _jump_action_catch, "duration_sec": _jump_dur, "loop_allowed": False,
+                {"action_id": _jump_catch_action, "duration_sec": _jump_dur, "loop_allowed": False,
                  "routes": [
                      {"t": 0.0,                             "x": 0.0,   "y": 0.0},
                      {"t": round(t_goal - t_kick, 3),       "x": -10.0, "y": 0.0},
@@ -2153,66 +2165,45 @@ def resolve_goalkeeper(
             ]
         elif is_goal_scored:
             # Zentral hohe Tore (middle_high / top_center / goal_middle_high):
-            # Kein vorgelagerter gk_jump_short (verhindert Griff in den Ball + Snap beim
-            # Wechsel auf stehendes gk_falling). Stattdessen direkter Übergang gk_idle -> gk_falling
-            # synchron auf den Torlinien-Durchgang (t_goal) + Keeper Freeze Rule am Ende.
-            t_fall_start = round(max(0.0, min(t_goal, max(t_kick + 0.05, t_goal - 0.18))), 3)
-            _fall_route_end = round(16.0 / 30.0, 3)  # Frame 26 of gk_falling (which starts at 10)
-            _freeze_dur = round(max(0.1, total_duration - t_fall_start - _fall_dur), 2)
+            # Sauber gebackene Übergangs-Action gk_jump_short_goal_l/r (1..76) + Freeze auf Frame 76
+            _contact_lead = round(27.0 / 30.0, 3)
+            t_dive_start = round(max(0.0, min(t_goal, max(t_kick, t_goal - _contact_lead))), 3)
+            _freeze_dur = round(max(0.1, total_duration - t_dive_start - _jump_goal_dur), 2)
             gk_actions_mh = []
-            if t_fall_start > 0.01:
+            if t_dive_start > 0.01:
                 gk_actions_mh.append(
-                    {"action_id": "gk_idle", "duration_sec": t_fall_start, "loop_allowed": True,
+                    {"action_id": "gk_idle", "duration_sec": t_dive_start, "loop_allowed": True,
                      "start_frame": 0,
-                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_fall_start, "x": 0.0, "y": 0.0}]}
+                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_dive_start, "x": 0.0, "y": 0.0}]}
                 )
             gk_actions_mh.append(
-                {"action_id": _fall_action, "duration_sec": _fall_dur, "loop_allowed": False,
+                {"action_id": _jump_goal_action, "duration_sec": _jump_goal_dur, "loop_allowed": False,
                  "routes": [
                      {"t": 0.0, "x": 0.0, "y": 0.0},
-                     {"t": _fall_route_end, "x": 0.0, "y": _route_y},
-                     {"t": _fall_dur, "x": 0.0, "y": _route_y}
+                     {"t": round(min(_jump_goal_dur, max(0.2, t_goal - t_dive_start)), 3), "x": 0.0, "y": _route_y},
+                     {"t": _jump_goal_dur, "x": 0.0, "y": _route_y}
                  ]}
             )
             if _freeze_dur > 0.05:
                 gk_actions_mh.append(
-                    {"action_id": _fall_action, "duration_sec": _freeze_dur, "loop_allowed": False,
-                     "freeze": True, "freeze_frame": 69, "start_frame": 69,
+                    {"action_id": _jump_goal_action, "duration_sec": _freeze_dur, "loop_allowed": False,
+                     "freeze": True, "freeze_frame": 76, "start_frame": 76,
                      "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _freeze_dur, "x": 0.0, "y": 0.0}]}
                 )
         else:
-            # Gehaltene hohe zentrale Schüsse (is_goal=False, Parade): gk_jump_short_r bleibt aktiv
-            _jump_dur = round(max(0.2, t_goal - t_kick), 3)
-            _land_dur_actual = _land_dur
-            _idle_dur = round(max(0.1, total_duration - t_kick - _jump_dur - _fall_dur - _land_dur), 2)
-            
+            # Gehaltene hohe zentrale Schüsse (is_goal=False, Parade): gk_jump_short_l/r komplett (1..83), stehend & ballfrei
+            _jump_dur = round(max(0.2, total_duration - t_kick), 3)
             gk_actions_mh = [
                 {"action_id": "gk_idle", "duration_sec": round(t_kick, 2), "loop_allowed": True,
                  "start_frame": 0,
                  "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_kick, 2), "x": 0.0, "y": 0.0}]},
                 {"action_id": _jump_action, "duration_sec": _jump_dur, "loop_allowed": False,
                  "routes": [
-                     {"t": 0.0,        "x": 0.0, "y": 0.0},
-                     {"t": _jump_dur,  "x": 0.0, "y": 0.0}
+                     {"t": 0.0,                             "x": 0.0, "y": 0.0},
+                     {"t": round(min(_jump_dur, max(0.2, t_goal - t_kick)), 3), "x": 0.0, "y": 0.0},
+                     {"t": _jump_dur,                       "x": 0.0, "y": 0.0}
                  ]}
             ]
-            _fall_route_end = round(16.0 / 30.0, 3) # Frame 26 of gk_falling (which starts at 10)
-            _freeze_dur = round(max(0.1, total_duration - t_kick - _jump_dur - _fall_dur), 2)
-            
-            gk_actions_mh.append(
-                {"action_id": _fall_action,  "duration_sec": _fall_dur, "loop_allowed": False,
-                 "routes": [
-                     {"t": 0.0, "x": 0.0, "y": 0.0}, 
-                     {"t": _fall_route_end, "x": 0.0, "y": _route_y},
-                     {"t": _fall_dur, "x": 0.0, "y": _route_y}
-                 ]}
-            )
-            if _freeze_dur > 0.05:
-                gk_actions_mh.append(
-                    {"action_id": _fall_action,  "duration_sec": _freeze_dur, "loop_allowed": False,
-                     "freeze": True, "freeze_frame": 69, "start_frame": 69,
-                     "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _freeze_dur, "x": 0.0, "y": 0.0}]}
-                )
 
         gk_id = getattr(getattr(playbook, "cast", None), "gk", "none") if hasattr(playbook, "cast") else (playbook.get("cast", {}).get("gk", "none") if isinstance(playbook, dict) else "none")
         gk_cfg = load_player_config(gk_id)
@@ -2250,9 +2241,9 @@ def resolve_goalkeeper(
             "roll_target_y": gk_base_y if _is_side_mh else float(_bimp.get("center", {}).get("roll_target", {}).get("y", 767.9)),
         }
         if is_goal_scored and not is_catch:
-            print(f"[GK_MIDDLE_HIGH] direct gk_falling at t={t_fall_start:.2f} (t_goal={t_goal:.2f})", flush=True)
+            print(f"[GK_MIDDLE_HIGH] {_jump_goal_action} at t={t_dive_start:.2f} (t_goal={t_goal:.2f})", flush=True)
         else:
-            print(f"[GK_MIDDLE_HIGH] short_r jump +{_mid_x_offset}px, contact at t={t_goal:.2f}", flush=True)
+            print(f"[GK_MIDDLE_HIGH] {_jump_action if not is_catch else _jump_catch_action} (side={_mh_side}), contact at t={t_goal:.2f}", flush=True)
         return gk_entity, ball_impact
 
     import math

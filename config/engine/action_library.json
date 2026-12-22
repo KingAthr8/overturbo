@@ -100,8 +100,8 @@
       ]
     },
     "gk": {
-      "description": "Actions specific to goalkeepers. Contains 22 goalkeeper actions including rush locomotion, short dive catches, and roll transitions.",
-      "action_count": 22,
+      "description": "Actions specific to goalkeepers. Contains 24 goalkeeper actions including rush locomotion, short dive catches, middle-high goal fall transitions, and roll transitions.",
+      "action_count": 24,
       "actions": [
         "bind_gk_ball_to_idle",
         "bind_gk_idle_to_ball",
@@ -119,6 +119,8 @@
         "gk_jump_r",
         "gk_jump_short_catch_l",
         "gk_jump_short_catch_r",
+        "gk_jump_short_goal_l",
+        "gk_jump_short_goal_r",
         "gk_jump_short_l",
         "gk_jump_short_r",
         "gk_sidestep_l",
@@ -160,6 +162,8 @@
       "gk_jump_r",
       "gk_jump_short_catch_l",
       "gk_jump_short_catch_r",
+      "gk_jump_short_goal_l",
+      "gk_jump_short_goal_r",
       "gk_jump_short_l",
       "gk_jump_short_r",
       "gk_sidestep_l",

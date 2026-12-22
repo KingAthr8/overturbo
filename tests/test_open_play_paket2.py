@@ -392,7 +392,7 @@ def test_event_ingest_regular_play_cross_keeps_passer():
         assert pb["finish_type"] == expected_ft
 
 
-def test_top_center_goal_uses_direct_gk_falling_and_save_keeps_jump_short():
+def test_top_center_goal_uses_jump_short_goal_and_save_keeps_jump_short():
     from config.path_resolver import load_paths_config
     from pipeline.core.director_overrides import (
         DirectorOverrideRequest,
@@ -447,19 +447,30 @@ def test_top_center_goal_uses_direct_gk_falling_and_save_keeps_jump_short():
         act_ids = [a.get("action_id") for a in acts]
         assert "gk_jump_short_r" not in act_ids, f"{label} must NOT emit gk_jump_short_r on top_center goal: {act_ids}"
         assert "gk_jump_short_l" not in act_ids, f"{label} must NOT emit gk_jump_short_l on top_center goal: {act_ids}"
-        assert act_ids[:2] == ["gk_idle", "gk_falling"], f"{label} expected direct gk_idle -> gk_falling, got {act_ids}"
-        # Synchronized to t_goal: gk_falling begins right around ball crossing the goal line
-        t_fall_start = float(acts[0]["duration_sec"])
+        assert "gk_falling" not in act_ids, f"{label} must NOT emit direct gk_falling on top_center goal: {act_ids}"
+        assert act_ids[0] == "gk_idle" and act_ids[1] in ("gk_jump_short_goal_l", "gk_jump_short_goal_r"), (
+            f"{label} expected gk_idle -> gk_jump_short_goal_<side>, got {act_ids}"
+        )
+        goal_act = act_ids[1]
+        if len(act_ids) >= 3:
+            assert act_ids[2] == goal_act
+            assert acts[2].get("freeze") is True
+            assert acts[2].get("start_frame") == 76
+            assert acts[2].get("freeze_frame") == 76
+        # Synchronized to t_goal: gk_jump_short_goal starts ~27f (0.90s) before goal line crossing
+        t_dive_start = float(acts[0]["duration_sec"])
         t_goal_val = float((tl.get("goal_event") or {}).get("t_goal", 0.0))
         if t_goal_val > 0.0:
-            assert t_fall_start <= t_goal_val + 0.05, f"{label} gk_falling starts after t_goal ({t_fall_start} > {t_goal_val})"
-            assert (t_goal_val - t_fall_start) <= 0.30, f"{label} gk_falling starts too early ({t_fall_start} vs {t_goal_val})"
+            assert t_dive_start <= t_goal_val + 0.05, f"{label} {goal_act} starts after t_goal ({t_dive_start} > {t_goal_val})"
+            assert (t_goal_val - t_dive_start) <= 1.00, f"{label} {goal_act} starts too early ({t_dive_start} vs {t_goal_val})"
         if label == "Act1 side_view":
             freeze_acts = [a for a in acts if a.get("freeze") is True]
-            assert freeze_acts, f"{label} expected Keeper Freeze action after gk_falling"
-            assert freeze_acts[-1].get("freeze_frame") == 69
+            assert freeze_acts, f"{label} expected Keeper Freeze action after {goal_act}"
+            assert freeze_acts[-1].get("start_frame") == 76
+            assert freeze_acts[-1].get("freeze_frame") == 76
 
-    # Verify saved/blocked high central shots (is_goal=False) STILL keep gk_jump_short_r
+    # Verify saved/blocked high central shots (is_goal=False) keep standing gk_jump_short_<side> without gk_falling
+    # Here ball_tx=1280.0 == gk_base_x=1280.0 and no ball_sx -> deterministic fallback side is "l".
     paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
     bg_ctx_gv = resolve_background({"view_id": "goal_review", "goal_side": "home"}, paths_cfg)
     pitch_gv = Pitch(bg_ctx=bg_ctx_gv)
@@ -494,7 +505,7 @@ def test_top_center_goal_uses_direct_gk_falling_and_save_keeps_jump_short():
         bg_ctx=bg_ctx_gv,
     )
     save_act_ids = [a.get("action_id") for a in gk_save_ent.get("actions", [])]
-    assert "gk_jump_short_r" in save_act_ids, f"Saved top_center shot must keep gk_jump_short_r, got {save_act_ids}"
+    assert save_act_ids == ["gk_idle", "gk_jump_short_l"], f"Saved top_center shot must keep standing gk_jump_short_l without gk_falling, got {save_act_ids}"
 
     # Verify Act-3 shot impact Y sits cleanly below crossbar (337px) at ~411px (~1.88m)
     # and the subsequent in-net drop segment sits at z_index=1900.0 (behind bg_goal_frame z=1950.0).

@@ -1,0 +1,41 @@
+{
+  "id": "gk_jump_short_goal_l",
+  "action_id": "gk_jump_short_goal_l",
+  "description": "Goalkeeper short dive to HIS left (screen right) blended into falling after conceded middle-high goal.",
+  "blender_action": "gk_jump_short_goal_l",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 1,
+    "frame_end": 76,
+    "allow_subrange": false,
+    "jump_start_frame": 17,
+    "jump_mid_frame": 22,
+    "contact_frame": 27,
+    "jump_end_frame": 76
+  },
+  "dribble": {
+    "foot": "none"
+  },
+  "motion_class": "dive",
+  "semantic_role": "gk_goal_conceded",
+  "tags": [
+    "gk",
+    "dive",
+    "goal",
+    "short_dive",
+    "falling"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "goalkeeper",
+      "keeper"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "anchors_by_view": {},
+  "hubs": {
+    "start_hub": "HUB_GK",
+    "end_hub": "GROUND_SIT"
+  }
+}

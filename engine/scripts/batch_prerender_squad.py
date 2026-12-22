@@ -716,7 +716,7 @@ def compute_catalog_sha256(project_root: Optional[Path] = None) -> str:
     cat_path = root / "config" / "engine" / "action_library.json"
     if not cat_path.is_file():
         raise FileNotFoundError(f"Action-Katalog nicht gefunden: {cat_path}")
-    return hashlib.sha256(cat_path.read_bytes()).hexdigest()
+    return hashlib.sha256(cat_path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def get_current_git_branch(project_root: Optional[Path] = None) -> str:

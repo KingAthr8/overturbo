@@ -254,6 +254,6 @@
   },
   "hubs": {
     "start_hub": "HUB_GK",
-    "end_hub": "GROUND_GK"
+    "end_hub": "HUB_GK_BALL"
   }
 }
