@@ -92,3 +92,43 @@ def test_volley_hides_ball_even_when_supports_ball_true(monkeypatch):
     assert ball.hide_render is True
     assert ball.hide_viewport is True
     assert ball.constraints[0].influence == 0.0
+
+
+def test_fakeshoot_without_contact_frame_hides_gk_ball(monkeypatch):
+    class FakeConstraint:
+        def __init__(self):
+            self.type = "CHILD_OF"
+            self.influence = 1.0
+
+    class FakeBall:
+        def __init__(self):
+            self.hide_render = False
+            self.hide_viewport = False
+            self.animation_data = None
+            self.constraints = [FakeConstraint()]
+            self.keyframes = []
+
+        def animation_data_clear(self):
+            self.animation_data = None
+
+        def keyframe_insert(self, data_path, frame):
+            self.keyframes.append((data_path, frame, getattr(self, data_path)))
+
+    ball = FakeBall()
+    fake_bpy = SimpleNamespace(
+        data=SimpleNamespace(
+            collections=SimpleNamespace(get=lambda name: None),
+            objects=SimpleNamespace(get=lambda name: ball if name == "ball" else None),
+        )
+    )
+    monkeypatch.setattr(cmd_action_mod, "bpy", fake_bpy)
+
+    fakeshoot_cfg = {
+        "timing": {"fps": 30.0, "frame_start": 1, "frame_end": 70, "peak_fake_frame": 15},
+        "usage": {"allowed_roles": ["field_player"], "ball_required": True, "supports_ball": True},
+    }
+    _configure_action_balls("fakeshoot_l", fakeshoot_cfg, debug=False)
+
+    assert ball.hide_render is True
+    assert ball.hide_viewport is True
+    assert ball.constraints[0].influence == 0.0
