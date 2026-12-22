@@ -3,9 +3,9 @@
   "ball_render_defaults": {
     "_comment": "Steuert die optische Darstellung und Skalierung des Balls im Bild",
     "placement_kind": "prop_bg",
-    "scale_mul": 0.0732,
-    "scale_mul_front": 0.0732,
-    "_comment_scale_mul": "Basis-Skalierungsfaktor relativ zur Bildgroesse: 74.25px (Blender-Ball in 1024x1080 gk_catch) / 1014px (Ball-Sprite) = 0.0732, synchron zur Spielerperspektive",
+    "scale_mul": 0.0798,
+    "scale_mul_front": 0.0798,
+    "_comment_scale_mul": "Basis-Skalierungsfaktor fuer den runden 932px-Ball-Sprite (1024x1024, Edge=0/0/0/0): 28.8px front / 49.9px goal_review / 19.8px side (13.5% Spielerhoehe, synchron zur 3D-Kamera ppm).",
     "approach_scale": 1.0,
     "_comment_approach_scale": "Groesse des Balls waehrend der Anlauf-Phase",
     "use_projection_scale": true,

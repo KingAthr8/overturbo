@@ -309,6 +309,9 @@ def get_dribble_step_state(
 
 
 
+BALL_SPRITE_VISIBLE_PX = 932.0  # Visible round ball diameter inside 1024x1024 sprite (assets/props/ball/)
+
+
 def get_ball_scale(y_ground: float, bg_ctx: Dict[str, Any], target_y_far: float = None) -> float:
     """
     Returns the base perspective scale multiplier for the ball based on pitch depth (y_ground).
@@ -333,7 +336,9 @@ def get_ball_scale(y_ground: float, bg_ctx: Dict[str, Any], target_y_far: float 
         try:
             from pipeline.core.pitch import get_camera_px_per_meter_at_screen_y
             ppm = get_camera_px_per_meter_at_screen_y(norm_v, float(y_ground))
-            ppm_near = get_camera_px_per_meter_at_screen_y(norm_v, float(y_near))
+            # Always normalize to front_view's y_near ppm so goal_review scales proportionally
+            # to its zoomed 3D camera ppm (matching player_physics.py PLAYER_SCALE_PER_PPM).
+            ppm_near = get_camera_px_per_meter_at_screen_y("front_view", float(y_near))
             if ppm is not None and ppm_near is not None and ppm_near > 1e-5:
                 return round(max(0.20, min(2.50, float(ppm) / float(ppm_near))), 4)
         except Exception:
@@ -1128,7 +1133,7 @@ def generate_ball_approach_keys(
                             # Universeller Boden-Bounce: Exakt an sichtbare Ballgroesse gekoppelt!
                             # Dadurch bleibt die Sprunghoehe relativ zum Ball ueberall auf dem Platz 100% konstant (ca. 8-10% des Balldurchmessers).
                             cur_ball_scale = get_ball_scale(ground_y_pt, bg_ctx)
-                            effective_ball_dia = 1080.0 * float(bg_ctx.get("scale_mul_front", 0.1302)) * cur_ball_scale
+                            effective_ball_dia = BALL_SPRITE_VISIBLE_PX * float(bg_ctx.get("scale_mul_front", 0.0798)) * cur_ball_scale
                             bounce_ratio = float(phys.get("bounce_ratio", 0.09)) if "bounce_ratio" in phys else min(0.12, cfg_bounce_px / 80.0)
                             effective_bounce = effective_ball_dia * bounce_ratio
 
@@ -1261,10 +1266,10 @@ def generate_ball_windup_transition(
         nx = dx / dist
         ny = dy / dist
         speed_dir = nx if abs(nx) > 0.3 else ny
-    scale_mul = float(bg_ctx.get("scale_mul_front", 0.1302))
+    scale_mul = float(bg_ctx.get("scale_mul_front", 0.0798))
     mid_gy = 0.5 * (gy0 + gy1)
     bs = get_ball_scale(mid_gy, bg_ctx)
-    effective_dia = max(10.0, 1080.0 * scale_mul * bs)
+    effective_dia = max(10.0, BALL_SPRITE_VISIBLE_PX * scale_mul * bs)
     circumference = math.pi * effective_dia
     rot_total = (dist / circumference) * 360.0 * speed_dir
 

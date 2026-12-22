@@ -86,7 +86,11 @@ def resolve_background(world, paths_cfg):
         "anchors": anchors,
         "player_projection": player_proj,
         "prop_projection": prop_proj,
-        "scale_mul_front": 0.0732,
+        "scale_mul_front": (lambda: (
+            float(__import__("json").loads((Path(__file__).resolve().parents[3] / "config" / "engine" / "ball_and_shots.json").read_text(encoding="utf-8-sig")).get("ball_render_defaults", {}).get("scale_mul_front", 0.0798))
+            if (Path(__file__).resolve().parents[3] / "config" / "engine" / "ball_and_shots.json").is_file()
+            else 0.0798
+        ))(),
         "bg_src": next((str(p).replace("\\", "/") for p in [
             Path(paths_cfg.get("assets_root", Path(__file__).resolve().parents[3] / "assets")) / "backgrounds" / view_id / ("away_side" if world.get("goal_side") == "away" else "home_side") / f"field_{'away_side' if world.get('goal_side') == 'away' else 'home_side'}.png",
             Path(paths_cfg.get("assets_root", Path(__file__).resolve().parents[3] / "assets")) / "backgrounds" / view_id / ("away_side" if world.get("goal_side") == "away" else "home_side") / f"pitch_{'away_side' if world.get('goal_side') == 'away' else 'home_side'}.png",

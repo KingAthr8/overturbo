@@ -63,18 +63,26 @@ if mat_black and mat_black.node_tree:
         elif 'Specular' in bsdf.inputs:
             bsdf.inputs['Specular'].default_value = 0.55
 
-# 3. Setup Orthographic Camera calibrated to 1014px diameter on 1024x1024 canvas
-# Ball mesh diameter is 0.3432m
-# Desired diameter: 1014 / 1024 * ortho_scale = 0.3432 -> ortho_scale = 0.3432 * 1024 / 1014 = 0.34658m
+# 3. Setup Orthographic Camera calibrated dynamically from the real ball mesh diameter
+#    (ball bounding box diameter is ~0.6864 m, radius ~0.3432 m) with ~5% clean margin per side.
+import mathutils
+bpy.context.view_layer.update()
+bb_pts = [ball.matrix_world @ mathutils.Vector(c) for c in ball.bound_box]
+ball_diam_m = max(
+    max(p.x for p in bb_pts) - min(p.x for p in bb_pts),
+    max(p.y for p in bb_pts) - min(p.y for p in bb_pts),
+    max(p.z for p in bb_pts) - min(p.z for p in bb_pts),
+)
 cam_data = bpy.data.cameras.new("BallOrthoCam")
 cam_data.type = 'ORTHO'
-cam_data.ortho_scale = 0.3432 * (1024.0 / 1014.0)
+cam_data.ortho_scale = ball_diam_m * 1.10  # ~5% transparent margin on every side
 cam_obj = bpy.data.objects.new("BallOrthoCamObj", cam_data)
 scene.collection.objects.link(cam_obj)
 
-# Front view with authentic stadium broadcast elevation pitch (~20-24 deg down from zenith)
-cam_obj.location = (0.0, -2.0, 1.7)
-cam_obj.rotation_euler = (math.radians(70.0), 0.0, 0.0)
+# Front view with authentic stadium broadcast elevation pitch (~20 deg down), aimed exactly at ball center
+cam_obj.location = mathutils.Vector((0.0, -2.0, 1.7))
+direction = mathutils.Vector(ball.location) - cam_obj.location
+cam_obj.rotation_euler = direction.to_track_quat('-Z', 'Y').to_euler()
 scene.camera = cam_obj
 
 # 4. Render Settings
@@ -90,7 +98,7 @@ if hasattr(scene, "eevee"):
     if hasattr(scene.eevee, "taa_render_samples"):
         scene.eevee.taa_render_samples = 32
 
-out_dir = os.path.abspath("assets/props/ball/anim")
+out_dir = os.path.abspath(os.environ.get("OVERTURBO_BALL_OUT_DIR", "assets/props/ball/anim"))
 os.makedirs(out_dir, exist_ok=True)
 
 # 5. Render 30 Frames (1 to 30) for seamless 360 degree loop
