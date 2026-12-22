@@ -68,6 +68,25 @@
       },
       "end_frame": 17,
       "_note": "3-phase playback (intro 1..3, pingpong loop 4..17 period 26, soft-exit outro 18..20) resolved via action_playback.resolve_phase_frames and hardlink remap in worker_composite_layers.py."
+    },
+    "gk_sidestep_l": {
+      "start_frame": 1,
+      "loop": true,
+      "loop_mode": "pingpong",
+      "intro": {
+        "start": 1,
+        "end": 2
+      },
+      "loop_range": {
+        "start": 3,
+        "end": 14
+      },
+      "outro": {
+        "start": 15,
+        "end": 17
+      },
+      "end_frame": 14,
+      "_note": "3-phase playback (intro 1..2, pingpong loop 3..14 period 22, soft-exit outro 15..17 or reversed intro 2..1 via action_playback.resolve_phase_frames). Vermeidet den harten forward-Sprung F14->F3 (40.86 deg)."
     }
   }
 }
