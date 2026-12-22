@@ -51,3 +51,16 @@ Da `blender/player.blend` über `.gitignore` nicht im Git-Repository versioniert
   - Vorher: `C:\overturbo_backups\player_after_short_l_fix_2026-12-22.blend` (`227.358.018 Bytes`)
   - Nachher: `C:\overturbo_backups\player_after_short_goal_lr_2026-12-22.blend` (`238.598.856 Bytes`, byte-identisch zu `blender/player.blend`)
 - **Re-Render nötig:** **`gk_jump_short_l`**, **`gk_jump_short_goal_l`**, **`gk_jump_short_goal_r`** (je 18 GK-Kits).
+
+## 2026-12-22 — Polish-Fix `gk_jump_short_goal_l/r` (`F1..F6` Smooth-In & `F30..F39` Glättung)
+
+- **Was:**
+  - `gk_jump_short_goal_r` `F1..F6`: per Smoothstep weich von `gk_idle F1` (`t=0`) zu `gk_jump_short_goal_r F7` (`t=1`) eingeblendet (`goal_l F1` unverändert).
+  - `gk_jump_short_goal_l` & `gk_jump_short_goal_r` `F30..F39`: endpunkt-fixierte iterative Quaternion-/Vektor-Glättung (`10` Durchgänge, `F29` & `F40` fest, `contact_frame=27` und `F40..F76` unberührt).
+- **Vorher/Nachher:**
+  - `goal_r F1` vs. `gk_idle F1`: `c_hand_fk.l/r = 0.000000 m / 0.0000°`, `max_pos = 0.003587 m` (`c_middle3.r`).
+  - Max. Bone-Sprung `F30..F39` (identisch/gespiegelt für `_l` & `_r`): **`27.38° @ F31 → 17.39°`**, **`24.16° @ F36 → 16.42°`**, alle Frames in `F30..F39` jetzt **`≤ 17.92°`**.
+  - `Player_01` `min_z`: `goal_l = -0.0000 m @ F46`, `goal_r = -0.0000 m @ F62` (kein Nach-Clamp nötig).
+- **Rig-Zustand:** **`71` Actions**, aktive Action **`gk_idle_ball`**.
+- **Backup vorher:** `C:\overturbo_backups\player_before_goal_lr_polish_2026-12-22.blend` (`238.598.856 Bytes`).
+- **Re-Render nötig:** `gk_jump_short_goal_l`, `gk_jump_short_goal_r` (und weiterhin `gk_jump_short_l`).
