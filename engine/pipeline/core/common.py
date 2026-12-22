@@ -1,6 +1,10 @@
 import json
+import logging
 import re
 from pathlib import Path
+from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 VIEW_ID_ALIASES = {
     "side_left": "side_view",
@@ -276,3 +280,72 @@ Z_GK      = 2000.0   # GK immer hinter Shooter
 Z_WALL    = 2500.0   # Mauerspieler zwischen GK und Shooter
 Z_SHOOTER = 4000.0   # Schütze immer vorne
 Z_BALL    = 2900.0   # Ball hinter Shooter aber vor anderen
+
+
+def resolve_player_preferred_foot(
+    project_root: Path | str,
+    player_id: str,
+    club_id: Optional[str] = None,
+    players_dir: Optional[Path | str] = None,
+) -> str:
+    """Resolves a player's preferred foot ('left' or 'right') from player JSONs.
+
+    Lookup order:
+      1. `<players_dir>/<club_id>/<player_id>.json` (if club_id given)
+      2. `<players_dir>/<player_id>.json`
+      3. `glob("*/<player_id>.json")` (logs warning if >1 match)
+
+    Field priority: `preferred_foot` -> `strong_foot` -> `"right"` (with warning).
+    """
+    pid = str(player_id or "").strip()
+    if not pid:
+        logger.warning("[preferred_foot] Empty player_id; falling back to 'right'.")
+        return "right"
+
+    root = Path(project_root) if project_root else Path(__file__).resolve().parents[3]
+    p_dir = Path(players_dir) if players_dir else (root / "config" / "players")
+
+    cfg_path: Optional[Path] = None
+    if club_id:
+        cand = p_dir / str(club_id).strip() / f"{pid}.json"
+        if cand.is_file():
+            cfg_path = cand
+    if cfg_path is None:
+        direct = p_dir / f"{pid}.json"
+        if direct.is_file():
+            cfg_path = direct
+    if cfg_path is None and p_dir.is_dir():
+        matches = sorted(p_dir.glob(f"*/{pid}.json"))
+        if len(matches) > 1:
+            logger.warning(
+                "[preferred_foot] Multiple profiles found for '%s': %s; using '%s'.",
+                pid,
+                [str(m) for m in matches],
+                matches[0],
+            )
+        if matches:
+            cfg_path = matches[0]
+
+    if cfg_path is None or not cfg_path.is_file():
+        logger.warning("[preferred_foot] No profile found for '%s' under '%s'; falling back to 'right'.", pid, p_dir)
+        return "right"
+
+    try:
+        data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+    except Exception as exc:
+        logger.warning("[preferred_foot] Failed to read '%s' (%s); falling back to 'right'.", cfg_path, exc)
+        return "right"
+
+    raw_val = data.get("preferred_foot") or data.get("strong_foot") or ""
+    norm = str(raw_val).strip().lower()
+    if norm in ("left", "l"):
+        return "left"
+    if norm in ("right", "r"):
+        return "right"
+
+    logger.warning(
+        "[preferred_foot] Missing/invalid preferred_foot/strong_foot (%r) in '%s'; falling back to 'right'.",
+        raw_val,
+        cfg_path,
+    )
+    return "right"
