@@ -107,8 +107,14 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             pass
 
     f_type = (step.finish_type or "power").lower()
-    f_foot = getattr(step, "finish_foot", None) or "right"
-    f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
+    raw_finish_foot = str(getattr(step, "finish_foot", "") or "").strip().lower()
+    if raw_finish_foot in ("left", "l", "right", "r"):
+        f_foot = "left" if raw_finish_foot in ("left", "l") else "right"
+    else:
+        from pipeline.core.common import resolve_player_preferred_foot
+        _club_hint = getattr(ctx.playbook, "attacking_team", None) if hasattr(ctx, "playbook") else None
+        f_foot = resolve_player_preferred_foot(ctx.project_root, shooter, club_id=_club_hint)
+    f_action = "powershot_l" if f_foot == "left" else "powershot_r"
     if step.action_override:
         f_action = step.action_override
 
@@ -383,7 +389,13 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     is_rebound_direct = bool(rebound_direct and rebound_direct.get("shooter") == shooter)
 
     f_type = (step.finish_type or "powershot").lower()
-    f_foot = getattr(step, "finish_foot", None) or "right"
+    raw_finish_foot = str(getattr(step, "finish_foot", "") or "").strip().lower()
+    if raw_finish_foot in ("left", "l", "right", "r"):
+        f_foot = "left" if raw_finish_foot in ("left", "l") else "right"
+    else:
+        from pipeline.core.common import resolve_player_preferred_foot
+        _club_hint = getattr(ctx.playbook, "attacking_team", None) if hasattr(ctx, "playbook") else None
+        f_foot = resolve_player_preferred_foot(ctx.project_root, shooter, club_id=_club_hint)
     if is_direct_flank and direct_flank and direct_flank.get("finish_action"):
         f_action = direct_flank["finish_action"]
     elif f_type in ("lob", "lob_finish") or str(getattr(step, "step_type", "")).lower() == "lob_finish" or str(getattr(step, "finish_trajectory", "")).lower() == "lob":
