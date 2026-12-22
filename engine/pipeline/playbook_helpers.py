@@ -583,24 +583,28 @@ def build_wall_entities(
     base_y = start_offset["y"] - (total_w_y / 2.0)
     
     w_jump_dur = 0.5
+    w_jump_start_frame = 1
+    w_jump_end_frame = 40
     w_jump_routes = []
-    if jump:
-        try:
-            base_dir = Path(__file__).resolve().parent.parent.parent
-            from pipeline.core.common import resolve_action_path
-            actions_dir = base_dir / "config" / "actions"
-            wall_file = resolve_action_path(actions_dir, "wall_jump")
-            if wall_file.exists():
-                import json
-                with open(wall_file, "r", encoding="utf-8-sig") as f:
-                    w_cfg = json.load(f)
-                t_cfg = w_cfg.get("timing", {})
-                fps = float(t_cfg.get("fps", 30.0))
-                f_start = float(t_cfg.get("frame_start", 20.0))
-                f_end = float(t_cfg.get("frame_end", 105.0))
+    try:
+        base_dir = Path(__file__).resolve().parent.parent.parent
+        from pipeline.core.common import resolve_action_path
+        actions_dir = base_dir / "config" / "actions"
+        wall_file = resolve_action_path(actions_dir, "wall_jump")
+        if wall_file.exists():
+            import json
+            with open(wall_file, "r", encoding="utf-8-sig") as f:
+                w_cfg = json.load(f)
+            t_cfg = w_cfg.get("timing", {})
+            fps = float(t_cfg.get("fps", 30.0))
+            f_start = int(t_cfg.get("frame_start", 1))
+            f_end = int(t_cfg.get("frame_end", 40))
+            w_jump_start_frame = f_start
+            w_jump_end_frame = f_end
+            if jump:
                 w_jump_dur = round((f_end - f_start) / fps, 3)
-        except Exception:
-            pass
+    except Exception:
+        pass
             
     y_coords = [base_y + (idx * step["y"]) for idx in range(num_players)]
     # Spieler mit größerem Y (näher zur Kamera / Vordergrund) müssen einen höheren z_index haben
@@ -621,16 +625,16 @@ def build_wall_entities(
                     "action_id": "wall_jump",
                     "duration_sec": pre_jump_dur,
                     "freeze": True,
-                    "freeze_frame": 1,
-                    "start_frame": 1,
+                    "freeze_frame": w_jump_start_frame,
+                    "start_frame": w_jump_start_frame,
                 })
         else:
             actions.append({
                 "action_id": "wall_jump",
                 "until_event": "wall_jump_start",
                 "freeze": True,
-                "freeze_frame": 1,
-                "start_frame": 1,
+                "freeze_frame": w_jump_start_frame,
+                "start_frame": w_jump_start_frame,
             })
             
         if jump:
@@ -646,8 +650,8 @@ def build_wall_entities(
                     "action_id": "wall_jump",
                     "duration_sec": post_dur,
                     "freeze": True,
-                    "freeze_frame": 40,
-                    "start_frame": 40,
+                    "freeze_frame": w_jump_end_frame,
+                    "start_frame": w_jump_end_frame,
                 }
             ])
         else:
@@ -657,8 +661,8 @@ def build_wall_entities(
                 "action_id": "wall_jump",
                 "duration_sec": rem_dur,
                 "freeze": True,
-                "freeze_frame": 1,
-                "start_frame": 1,
+                "freeze_frame": w_jump_start_frame,
+                "start_frame": w_jump_start_frame,
             })
         
         depth_rank = sorted_indices.index(i)

@@ -414,7 +414,7 @@ class _BehaviourTrack:
     Baut eine lueckenlose, physikalisch plausible Action-Kette fuer einen Ambient-Spieler.
     - Laeufe enden IMMER mit run_to_idle (Auslauf) statt abruptem Stopp -> kein Moonwalk/Rutschen.
     - Laufrichtung & Kamera-View stammen aus demselben logischen Vektor -> kein Rueckwaertslaufen.
-    - Jubel (raise_arms ab Frame 28 im Stand bzw. direkt aus dem Lauf) -> kein kollektives
+    - Jubel (raise_arms ab Frame 32 im Stand bzw. direkt aus dem Lauf) -> kein kollektives
       'Anlauf-Zucken' durch bind_idle_to_run-Bridges.
     """
 
@@ -571,7 +571,7 @@ class _BehaviourTrack:
         self.running = True
 
     def finish(self, action_id: str, t_start: float, total: float, look_target: Optional[Tuple[float, float]] = None) -> None:
-        """Abschluss-Reaktion (raise_arms ab Frame 28 direkt aus dem Stand, disappointed/idle)."""
+        """Abschluss-Reaktion (raise_arms ab frame_start=32 direkt aus dem Stand, disappointed/idle)."""
         if self.running:
             self.stop()
         self.hold_until(t_start)
@@ -579,7 +579,7 @@ class _BehaviourTrack:
             self.look_at(look_target)
         if total - self.t > 0.05:
             if action_id == "raise_arms":
-                self._append("raise_arms", total - self.t, self.view, loop=False, start_frame=28)
+                self._append("raise_arms", total - self.t, self.view, loop=False)
             elif action_id == "celebrate":
                 # Deduplicated alias: celebrate.json is byte-identical to raise_arms (archived to save 720F/player).
                 self._append("raise_arms", total - self.t, self.view, loop=True)
@@ -649,7 +649,7 @@ def inject_ambient_actors(
         Kette (inkl. Manndecker des Strikers) laeuft mit dem Flankenball Richtung eigenes Tor zurueck.
         Genau ein Angreifer (cross_runner) startet in den Strafraum.
       * Nach dem Tor: zeitlich gestaffelte Reaktionen aus dem Stand. Angreifer jubeln ohne
-        kollektives Anlauf-Zucken (raise_arms ab Frame 28); Verteidiger zeigen Enttaeuschung.
+        kollektives Anlauf-Zucken (raise_arms ab Frame 32); Verteidiger zeigen Enttaeuschung.
     """
     ambient_setting = getattr(playbook, "ambient_crowd", "off")
     if ambient_setting == "off" or str(ambient_setting).lower() in ("off", "none", "false", ""):

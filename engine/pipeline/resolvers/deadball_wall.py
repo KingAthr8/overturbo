@@ -53,9 +53,9 @@ def compute_wall_jump_timing(
     flight_dur: float,
     dist_m: float,
 ) -> Tuple[float, float]:
-    """Computes `(t_wall, t_jump_start)` so `wall_jump` peaks (~frame 16-17 @ 30fps) as the ball crosses 9.15 m."""
+    """Computes `(t_wall, t_jump_start)` so `wall_jump` peaks (~frame 16-17 @ 30fps, 13f after frame_start=4) as the ball crosses 9.15 m."""
     t_wall = round(float(t_kick) + (9.15 / max(1.0, float(dist_m))) * float(flight_dur), 3)
-    t_jump_start = max(0.0, min(round(float(t_kick) - 0.12, 3), round(t_wall - (16.0 / 30.0), 3)))
+    t_jump_start = max(0.0, min(round(float(t_kick) - 0.12, 3), round(t_wall - (13.0 / 30.0), 3)))
     return t_wall, t_jump_start
 
 

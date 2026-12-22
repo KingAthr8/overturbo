@@ -123,15 +123,15 @@ def test_indirect_freekick_layoff_front_view(base_context):
     ball = next((p for p in props if "ball" in str(p.get("id", "")) or "ball" in str(p.get("prop_id", "")) or "ball" in str(p.get("prop_entity_id", ""))), None)
     assert ball is not None, f"Ball prop missing from timeline props: {[p.get('id') or p.get('prop_id') for p in props]}"
 
-    # 5. Mauer bleibt während des Layoff-Passes strikt im wall_jump Freeze Frame 1
+    # 5. Mauer bleibt während des Layoff-Passes strikt im wall_jump Freeze Frame 4
     wall_entities = [e for e in tl["entities"] if "player_wall" in e["entity_id"]]
     assert len(wall_entities) == 3
     for w in wall_entities:
         pre_jump = w["actions"][0]
         assert pre_jump["action_id"] == "wall_jump"
         assert pre_jump.get("freeze") is True
-        assert pre_jump.get("freeze_frame") == 1
-        assert pre_jump.get("start_frame") == 1
+        assert pre_jump.get("freeze_frame") == 4
+        assert pre_jump.get("start_frame") == 4
         # Dauer des Freezes muss mindestens die Vorlagen-Ablage abdecken
         assert pre_jump["duration_sec"] >= 1.5, f"Wall jump freeze too short: {pre_jump['duration_sec']}"
 

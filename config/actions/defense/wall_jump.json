@@ -4,8 +4,9 @@
   "description": "Mauer-Sprung zur Freisto\u00df-Abwehr.",
   "timing": {
     "fps": 30.0,
-    "frame_start": 1,
-    "frame_end": 40
+    "frame_start": 4,
+    "frame_end": 37,
+    "allow_subrange": true
   },
   "motion_class": "defense",
   "semantic_role": "wall_block",

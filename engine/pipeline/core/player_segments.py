@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import zlib
 from pathlib import Path
 from typing import Any
 
 from .common import require
+
+logger = logging.getLogger(__name__)
 
 
 DESYNC_LOOP_ACTIONS = frozenset({"idle", "jockey_defend", "gk_idle"})
@@ -585,6 +588,11 @@ def build_player_layers(
                             ):
                                 f_start = first_f + ((f_start - first_f) % max(1, last_f - first_f + 1))
                             else:
+                                logger.warning(
+                                    "player_segments: clamping out-of-range start_frame for action='%s' "
+                                    "(f_start=%s > last_f=%s, disk_range=%s..%s) -> fallback to last_f=%s",
+                                    actual_act_id, f_start, last_f, first_f, last_f, last_f,
+                                )
                                 f_start = last_f
                 except ValueError:
                     pass
