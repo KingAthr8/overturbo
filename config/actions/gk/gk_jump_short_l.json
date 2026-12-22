@@ -38,8 +38,8 @@
     "CAM_front": {
       "contact_anchor": {
         "frame": 27,
-        "x": 542.0,
-        "y": 289.1,
+        "x": 569.0,
+        "y": 270.4,
         "canvas_w": 1024,
         "canvas_h": 1080,
         "anchor": "hand_center"
@@ -64,8 +64,8 @@
     "CAM_back": {
       "contact_anchor": {
         "frame": 27,
-        "x": 481.2,
-        "y": 310.7,
+        "x": 456.4,
+        "y": 250.4,
         "canvas_w": 1024,
         "canvas_h": 1080,
         "anchor": "hand_center"
@@ -90,8 +90,8 @@
     "CAM_side_right": {
       "contact_anchor": {
         "frame": 27,
-        "x": 471.7,
-        "y": 291.7,
+        "x": 550.6,
+        "y": 246.2,
         "canvas_w": 1024,
         "canvas_h": 1080,
         "anchor": "hand_center"
@@ -116,8 +116,8 @@
     "CAM_side_left": {
       "contact_anchor": {
         "frame": 27,
-        "x": 553.0,
-        "y": 307.9,
+        "x": 472.0,
+        "y": 274.8,
         "canvas_w": 1024,
         "canvas_h": 1080,
         "anchor": "hand_center"
@@ -143,8 +143,8 @@
       "contact_anchor": {
         "frame": 27,
         "anchor": "hand_center",
-        "x": 562.1,
-        "y": 297.8,
+        "x": 524.3,
+        "y": 277.8,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -169,8 +169,8 @@
       "contact_anchor": {
         "frame": 27,
         "anchor": "hand_center",
-        "x": 504.9,
-        "y": 286.6,
+        "x": 579.3,
+        "y": 257.2,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -195,8 +195,8 @@
       "contact_anchor": {
         "frame": 27,
         "anchor": "hand_center",
-        "x": 519.4,
-        "y": 313.4,
+        "x": 444.2,
+        "y": 263.3,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
@@ -221,8 +221,8 @@
       "contact_anchor": {
         "frame": 27,
         "anchor": "hand_center",
-        "x": 461.7,
-        "y": 301.7,
+        "x": 500.2,
+        "y": 243.4,
         "canvas_w": 1024,
         "canvas_h": 1080
       },
