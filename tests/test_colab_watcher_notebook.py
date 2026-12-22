@@ -166,7 +166,7 @@ def _load_watcher_functions(names: Set[str], extra_ns: Dict[str, Any]) -> Dict[s
     }
     ns.update(extra_ns)
 
-    wanted_assigns = {"_KIT_TO_CLI_MODE", "_FALLBACK_44_OUTFIELD_ACTIONS", "TAR_HYGIENE_EXCLUDES"}
+    wanted_assigns = {"TAR_HYGIENE_EXCLUDES", "TMP_TAR_DIR", "FORCE_OVERWRITE_SMALLER_TAR", "TAR_NAME"}
     for node in tree.body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
             mod = ast.Module(body=[node], type_ignores=[])
@@ -198,9 +198,9 @@ def test_colab_watcher_notebook_has_no_undefined_symbols():
         assert not undef, f"Undefined symbol(s) in cell {idx} ({cell.get('id')}): {undef}"
 
 
-def test_colab_watcher_kits_for_modes_and_delta_tar_hydration(tmp_path):
+def test_colab_watcher_delta_tar_hydration(tmp_path):
     """
-    Verifies `_kits_for_modes`, `resolve_kit_modes_from_batches`, `skip_hydrate=True`,
+    Verifies `_hydrate_club_kit` with `skip_hydrate=True`,
     and REAL base+delta `.tar` hydration order: base tar uses `--skip-old-files`,
     delta tar runs AFTER base WITHOUT `--skip-old-files` so updated delta files overwrite old base files!
     """
@@ -245,27 +245,23 @@ def test_colab_watcher_kits_for_modes_and_delta_tar_hydration(tmp_path):
         return SimpleNamespace(returncode=0)
 
     ns = _load_watcher_functions(
-        {"_local_actions_root", "_kits_for_modes", "resolve_kit_modes_from_batches", "hydrate_club_cache_from_drive"},
+        {"_local_actions_root", "_hydrate_club_kit"},
         {
             "subprocess": SimpleNamespace(run=_fake_run),
             "REPO_DIR": repo_dir,
             "FACE_MODE": "stylized",
             "DRIVE_ARCHIVES": drive_archives,
             "DRIVE_ACTIONS": tmp_path / "drive_actions",
-            "_HYDRATED_CLUBS": set(),
+            "_HYDRATED_KEYS": set(),
         },
     )
 
-    assert ns["_kits_for_modes"](["home_plus_gk"]) == {"home", "gk_home"}
-    assert ns["_kits_for_modes"](["away_plus_gk"]) == {"away", "gk_away"}
-    assert ns["_kits_for_modes"](["all"]) == {"home", "away", "gk_home", "gk_away"}
-
     # skip_hydrate=True must not extract anything
-    ns["hydrate_club_cache_from_drive"]("fc_demo", ["away"], players_filter=["striker1"], skip_hydrate=True)
+    ns["_hydrate_club_kit"]("fc_demo", {"away"}, skip_hydrate=True)
     assert tar_calls == []
 
     # Normal hydration extracts base tar with --skip-old-files FIRST, then delta tar WITHOUT --skip-old-files!
-    ns["hydrate_club_cache_from_drive"]("fc_demo", ["away"], players_filter=["striker1"], skip_hydrate=False)
+    ns["_hydrate_club_kit"]("fc_demo", {"away"}, skip_hydrate=False)
     assert len(tar_calls) == 2
     assert tar_calls[0][1] == "--skip-old-files" and tar_calls[0][3].endswith("fc_demo__away.tar")
     assert "--skip-old-files" not in tar_calls[1] and tar_calls[1][2].endswith("fc_demo__away_delta.tar")
@@ -274,17 +270,16 @@ def test_colab_watcher_kits_for_modes_and_delta_tar_hydration(tmp_path):
     assert restored.read_bytes() == b"NEW_DELTA_V2"
 
 
-def test_sync_club_archives_hardening_excludes_pack_only_and_size_guard(tmp_path):
+def test_archive_job_hardening_excludes_pack_only_and_size_guard(tmp_path):
     """
-    Verifies `sync_club_archives_to_drive`:
-      - Uses real `resolve_kit_archive_plan` + `run_batch_preflight` via `ensure_repo_on_syspath()`.
+    Verifies `_archive_job`:
+      - Uses real `resolve_kit_archive_plan` + `run_batch_preflight`.
       - Always passes `--exclude=.ipynb_checkpoints` & `--exclude=._*` to `tar`.
-      - `pack_only_actions=True` packs ONLY `<club>/<kit>/<player>/<action>` into a delta tar.
-      - Preflight blocks partial action batches from overwriting a FULL archive.
+      - `pack_only=True` packs ONLY `<club>/<kit>/<player>/<action>` into a delta tar.
+      - Blocks partial batches from overwriting the master archive.
       - Size-regression guard blocks overwriting a larger master `.tar` with a <50% archive.
     """
     local_repo = tmp_path / "repo"
-    # Minimal valid action_library.json for preflight
     manifest = {
         "version": "1.0.0",
         "default_cameras": ["CAM_front"],
@@ -309,6 +304,8 @@ def test_sync_club_archives_hardening_excludes_pack_only_and_size_guard(tmp_path
 
     drive_archives = tmp_path / "drive_archives"
     drive_archives.mkdir()
+    tmp_tar_dir = tmp_path / "tmp_tar"
+    tmp_tar_dir.mkdir()
     tar_cmds: List[List[str]] = []
 
     def _fake_tar_run(cmd, check=False, **kwargs):
@@ -318,26 +315,27 @@ def test_sync_club_archives_hardening_excludes_pack_only_and_size_guard(tmp_path
         return SimpleNamespace(returncode=0)
 
     ns = _load_watcher_functions(
-        {"ensure_repo_on_syspath", "_local_actions_root", "_kits_for_modes", "sync_club_archives_to_drive"},
+        {"_local_actions_root", "_archive_job"},
         {
             "subprocess": SimpleNamespace(run=_fake_tar_run),
             "REPO_DIR": local_repo,
             "FACE_MODE": "stylized",
             "DRIVE_ARCHIVES": drive_archives,
-            "TMP_TAR_DIR": tmp_path / "tmp_tar",
+            "TMP_TAR_DIR": tmp_tar_dir,
             "FORCE_OVERWRITE_SMALLER_TAR": False,
         },
     )
 
-    # 1. pack_only_actions=True packs ONLY striker1/idle into *_part2.tar with hygiene excludes
-    ns["sync_club_archives_to_drive"](
-        "fc_demo",
-        ["away"],
-        actions=["idle"],
-        archive_tag="part2",
-        players_rendered=["striker1"],
-        pack_only_actions=True,
-    )
+    # 1. pack_only=True packs ONLY striker1/idle into *_part2.tar with hygiene excludes
+    ns["_archive_job"]({
+        "club": "fc_demo",
+        "kit": "away",
+        "players": ["striker1"],
+        "actions": ["idle"],
+        "is_partial": True,
+        "pack_only": True,
+        "archive_name": "fc_demo__away_part2.tar",
+    })
     assert len(tar_cmds) == 1
     cmd0 = tar_cmds[0]
     assert "--exclude=.ipynb_checkpoints" in cmd0
@@ -346,143 +344,84 @@ def test_sync_club_archives_hardening_excludes_pack_only_and_size_guard(tmp_path
     assert "fc_demo/away/striker1/fast_run" not in cmd0
     assert (drive_archives / "fc_demo__away_part2.tar").is_file()
 
-    # 2. Partial action batch WITHOUT tag/pack_only_actions -> preflight MUST block FULL overwrite!
-    with pytest.raises(ValueError, match="Überschreib-Risiko"):
-        ns["sync_club_archives_to_drive"](
-            "fc_demo",
-            ["away"],
-            actions=["idle"],  # missing fast_run!
-            archive_tag="",
-            players_rendered=["striker1"],
-            pack_only_actions=False,
-        )
+    # 2. Partial batch targeting master archive name -> MUST be blocked!
+    with pytest.raises(RuntimeError, match="Archiv-Schutz"):
+        ns["_archive_job"]({
+            "club": "fc_demo",
+            "kit": "away",
+            "players": ["striker1"],
+            "actions": ["idle"],
+            "is_partial": True,
+            "pack_only": True,
+            "archive_name": "fc_demo__away.tar",
+        })
 
-    # 3. Full batch against a much larger existing master archive -> size-regression guard blocks overwrite!
+    # 3. Partial action batch with is_partial=False -> preflight MUST block FULL overwrite!
+    with pytest.raises(ValueError, match="Überschreib-Risiko"):
+        ns["_archive_job"]({
+            "club": "fc_demo",
+            "kit": "away",
+            "players": ["striker1"],
+            "actions": ["idle"],  # missing fast_run!
+            "is_partial": False,
+            "pack_only": False,
+            "archive_name": "fc_demo__away.tar",
+        })
+
+    # 4. Full batch against a much larger existing master archive -> size-regression guard blocks overwrite!
     master_tar = drive_archives / "fc_demo__away.tar"
     master_tar.write_bytes(b"X" * 10000)  # 10 KB old master vs 200 B new tar
-    with pytest.raises(RuntimeError, match="Archiv-Groessen-Guard"):
-        ns["sync_club_archives_to_drive"](
-            "fc_demo",
-            ["away"],
-            actions=["fast_run", "idle"],
-            archive_tag="",
-            players_rendered=["striker1"],
-            pack_only_actions=False,
-        )
+    with pytest.raises(RuntimeError, match="Groessen-Guard"):
+        ns["_archive_job"]({
+            "club": "fc_demo",
+            "kit": "away",
+            "players": ["striker1"],
+            "actions": ["fast_run", "idle"],
+            "is_partial": False,
+            "pack_only": False,
+            "archive_name": "fc_demo__away.tar",
+        })
     assert master_tar.stat().st_size == 10000  # Master untouched!
 
 
-def test_full_away_mode_enforces_44_actions_outfield_role_kit_check_and_locks(tmp_path):
-    """
-    Verifies `RUN_MODE = "FULL_AWAY"` in `process_unified_player_batches`:
-      - Loads all 44 outfield actions (38 x 8-cam + 6 x CAM_front).
-      - Skips GK player JSONs via GK-guard.
-      - Fails fast if an outfield input JSON has `kit_id="home"` instead of `"away"`.
-      - Invokes `batch_prerender_squad.py` with `--role outfield`, `--kit away`, `--expect-branch`, `--expect-catalog-sha`.
-    """
-    # Use real repo config for action_library.json & branch
-    from engine.scripts.batch_prerender_squad import compute_catalog_sha256, get_current_git_branch
+def test_resolve_tar_name_and_no_duplicate_cell5():
+    """Verifies `_resolve_tar_name` formatting, path-traversal guard, and absence of legacy Cell 5."""
+    nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
+    cell_ids = [c.get("id") for c in nb.get("cells", [])]
+    assert "ot-volley-delta-05" not in cell_ids
+    assert cell_ids.count("ot-watch-03") == 1
 
-    cur_branch = get_current_git_branch(ROOT)
-    cur_sha = compute_catalog_sha256(ROOT)[:12]
+    ns = _load_watcher_functions({"_resolve_tar_name"}, {"TAR_NAME": ""})
+    assert ns["_resolve_tar_name"]("union_berlin", "away", is_partial=False) == "union_berlin__away.tar"
+    assert ns["_resolve_tar_name"]("union_berlin", "away", is_partial=True) == "union_berlin__away_delta.tar"
 
-    in_dir = tmp_path / "input"
-    in_dir.mkdir()
-    p_bad_kit = in_dir / "fuehrich.json"
-    bad_data = {"player_id": "fuehrich", "club_id": "vfb_stuttgart", "role": "outfield", "kit_id": "home"}
-    p_bad_kit.write_text(json.dumps(bad_data), encoding="utf-8")
+    ns["TAR_NAME"] = "{club}__{kit}_fakeshoot_delta.tar"
+    assert ns["_resolve_tar_name"]("vfb_stuttgart", "home", is_partial=True) == "vfb_stuttgart__home_fakeshoot_delta.tar"
 
-    p_gk = in_dir / "bredlow.json"
-    gk_data = {"player_id": "bredlow", "club_id": "vfb_stuttgart", "role": "gk", "kit_id": "gk_away"}
-    p_gk.write_text(json.dumps(gk_data), encoding="utf-8")
-
-    captured_cmds: List[List[str]] = []
-    synced_calls: List[Tuple[str, List[str], List[str]]] = []
-
-    ns = _load_watcher_functions(
-        {
-            "ensure_repo_on_syspath",
-            "get_all_44_outfield_actions",
-            "_resolve_input_actions_dir",
-            "_local_actions_root",
-            "_kits_for_modes",
-            "resolve_kit_modes_from_batches",
-            "process_unified_player_batches",
-        },
-        {
-            "REPO_DIR": ROOT,
-            "INPUT_BASE": in_dir,
-            "INPUT_ACTIONS": in_dir / "actions",
-            "DRIVE_PREVIEWS": tmp_path / "previews",
-            "TARGET_BRANCH": cur_branch,
-            "EXPECT_CATALOG_SHA": cur_sha,
-            "RUN_MODE": "FULL_AWAY",
-            "ARCHIVE_TAG": "",
-            "PACK_ONLY_ACTIONS": False,
-            "SKIP_HYDRATE": True,
-            "FACE_MODE": "stylized",
-            "CAMERAS": "8way",
-            "GPU_BACKEND": "opengl",
-            "WORKERS": 6,
-            "CHUNK_SIZE": 6,
-            "KIT_MODES": ["away"],
-            "RENDER_PREVIEWS_FIRST": False,
-            "FORCE_RERENDER": False,
-            "hydrate_club_cache_from_drive": lambda *a, **kw: None,
-            "sync_club_archives_to_drive": lambda cid, kms, actions=None, **kw: synced_calls.append((cid, kms, list(actions or []))),
-            "run_live": lambda cmd, env, cwd, log_lines: captured_cmds.append(list(cmd)),
-            "_rsync_dir": lambda *a, **kw: None,
-        },
-    )
-
-    all_44 = ns["get_all_44_outfield_actions"](ROOT)
-    assert len(all_44) == 44
-    assert "celebrate_bow" in all_44 and "powershot_r" in all_44 and "gk_idle" not in all_44
-
-    # 1. Input JSON with kit_id="home" MUST fail fast BEFORE Blender/run_live!
-    with pytest.raises(ValueError, match="kit_id-Abweichung"):
-        ns["process_unified_player_batches"](
-            {"vfb_stuttgart": [(p_bad_kit, bad_data), (p_gk, gk_data)]},
-            {"OVERTURBO_PYTHON_EXE": "python3"},
-        )
-    assert captured_cmds == []
-
-    # 2. Corrected kit_id="away" (on isolated tmp REPO_DIR so we never touch real leagues/ files)
-    fake_repo = tmp_path / "fake_repo"
-    (fake_repo / "config" / "engine").mkdir(parents=True)
-    (fake_repo / "config" / "engine" / "action_library.json").write_text(
-        (ROOT / "config" / "engine" / "action_library.json").read_text(encoding="utf-8"),
-        encoding="utf-8",
-    )
-    # Init tiny git branch in fake_repo? No — just test with EXPECT_BRANCH disabled on fake_repo? Wait:
-    # `run_batch_preflight` uses `git -C fake_repo`, so let's monkeypatch `shutil.copy2` to a no-op and use real ROOT!
-    good_data = {"player_id": "fuehrich", "club_id": "vfb_stuttgart", "role": "outfield", "kit_id": "away"}
-    p_good = in_dir / "fuehrich_good.json"
-    p_good.write_text(json.dumps(good_data), encoding="utf-8")
-    ns["shutil"] = SimpleNamespace(copy2=lambda src, dst: None)
-
-    ns["process_unified_player_batches"](
-        {"vfb_stuttgart": [(p_good, good_data), (p_gk, gk_data)]},
-        {"OVERTURBO_PYTHON_EXE": "python3"},
-    )
-    assert len(captured_cmds) == 1
-    cmd = captured_cmds[0]
-    assert "--role" in cmd and cmd[cmd.index("--role") + 1] == "outfield"
-    assert "--kit" in cmd and cmd[cmd.index("--kit") + 1] == "away"
-    assert "--expect-branch" in cmd and cmd[cmd.index("--expect-branch") + 1] == cur_branch
-    assert "--expect-catalog-sha" in cmd and cmd[cmd.index("--expect-catalog-sha") + 1] == cur_sha
-    assert cmd[cmd.index("--player") + 1] == "fuehrich"  # GK `bredlow` was skipped!
-    acts_passed = cmd[cmd.index("--action") + 1].split(",")
-    assert len(acts_passed) == 44
-    assert len(synced_calls) == 1 and synced_calls[0][0] == "vfb_stuttgart" and len(synced_calls[0][2]) == 44
+    ns["TAR_NAME"] = "../evil.tar"
+    with pytest.raises(ValueError, match="Pfad"):
+        ns["_resolve_tar_name"]("vfb_stuttgart", "home", is_partial=True)
 
 
-def test_cell5_volley_delta_hardening_markers():
-    """Verifies Cell 5 (`ot-volley-delta-05`) includes role/branch/SHA guards, hygiene excludes, and subrange frame math."""
-    src = _extract_cell_source("ot-volley-delta-05")
-    assert '"--role", "outfield"' in src
+def test_all_purpose_cell_hardening_markers():
+    """Verifies `ot-watch-03` includes role/branch/SHA guards, DRY_RUN early-return, and SSOT TAR hygiene excludes."""
+    from engine.scripts.batch_prerender_squad import _get_non_archive_action_dirs
+
+    src = _extract_cell_source("ot-watch-03")
+    assert '"--role", role' in src
     assert '"--expect-branch", TARGET_BRANCH' in src
     assert '"--expect-catalog-sha", EXPECT_CATALOG_SHA' in src
+    render_src = src.split("def run_render_mode", 1)[1]
+    assert "if DRY_RUN:" in render_src
+    assert "return" in render_src.split("if DRY_RUN:", 1)[1].split("shutil.copy2", 1)[0]
     assert "--exclude=.ipynb_checkpoints" in src
     assert "--exclude=._*" in src
-    assert 'int(timing.get("frame_start", 1)) + 1' in src
+
+    ns = _load_watcher_functions(set(), {})
+    exclude_names = {
+        v.replace("--exclude=", "")
+        for v in ns["TAR_HYGIENE_EXCLUDES"]
+        if not v.startswith("--exclude=.")
+    }
+    ssot = _get_non_archive_action_dirs(ROOT)
+    assert ssot.issubset(exclude_names), f"Missing in TAR_HYGIENE_EXCLUDES: {sorted(ssot - exclude_names)}"
