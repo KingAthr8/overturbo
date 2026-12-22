@@ -387,10 +387,11 @@ def build_gk_dive_actions(is_goal: bool,
             gk_jump_cut_duration = min(gk_jump_dur, round(gk_jump_cut_frame / fps, 3))
     elif not is_goal and gk_behavior == "catch":
         # Catch: Führt den Sprung komplett durch (mit Ball in den Händen)
+        gk_jump_cut_frame = gk_contact_f
         gk_jump_cut_duration = gk_jump_dur
     else:
         # Tor ODER Block/Save:
-        # Exakt am/vor contact_frame wird auf die Folge-Action (roll_to_sit bzw. gk_falling) gewechselt!
+        # Exakt am/vor contact_frame wird auf die Folge-Action (roll_to_sit bzw. gk_jump_short_goal_*) gewechselt!
         # Bei Tor vor contact_frame (damit der Ball im Sprite nicht aufblitzt); bei Block am contact_frame.
         if is_goal:
             gk_jump_cut_frame = max(1, gk_contact_f - 2 if is_short_jump else gk_contact_f - 1)
@@ -423,8 +424,12 @@ def build_gk_dive_actions(is_goal: bool,
         gk_route_x += slope_dx_dy * gk_route_y
 
     if not is_block_short and (use_short_jump or gk_jump_action.startswith("gk_jump_short")):
-        follow_up_action = "gk_falling"
-        roll_action_id = "gk_falling"
+        if is_goal:
+            follow_up_action = "gk_jump_short_goal_r" if "_r" in gk_jump_action else "gk_jump_short_goal_l"
+        else:
+            # Non-goal saves/blocks stay on gk_jump_short_l/r seamlessly (never switch to a goal clip)
+            follow_up_action = gk_jump_action
+        roll_action_id = follow_up_action
     else:
         base_action = gk_jump_action.replace("_catch", "").replace("_short", "").replace("_block", "")
         roll_action_id = "roll_to_sit_right" if "_r" in base_action else "roll_to_sit_left"
@@ -447,9 +452,20 @@ def build_gk_dive_actions(is_goal: bool,
     ))
         
     jump_end_f = 98  # fallback
-    roll_start_f = 10 if is_short_jump else 35 # fallback
-    roll_end_f = 68 if is_short_jump else 84  # fallback
-    roll_dur = round(((69.0 - 10.0) / fps) if is_short_jump else (50.0 / fps), 3) # fallback
+    is_goal_follow_up = follow_up_action.startswith("gk_jump_short_goal")
+    is_same_jump_follow_up = (follow_up_action == gk_jump_action)
+    if is_goal_follow_up:
+        roll_start_f = min(76, max(1, gk_jump_cut_frame + 1))
+        roll_end_f = 75
+        roll_dur = round(max(1, 76 - roll_start_f) / fps, 3)
+    elif is_same_jump_follow_up:
+        roll_start_f = min(83, max(1, gk_jump_cut_frame + 1))
+        roll_end_f = 82
+        roll_dur = round(max(1, 83 - roll_start_f) / fps, 3)
+    else:
+        roll_start_f = 35 # fallback
+        roll_end_f = 84  # fallback
+        roll_dur = round(50.0 / fps, 3) # fallback
     
     if actions_dir:
         try:
@@ -463,14 +479,15 @@ def build_gk_dive_actions(is_goal: bool,
             if r_path and r_path.exists():
                 with open(r_path, "r", encoding="utf-8-sig") as f:
                     r_cfg = json.load(f)
-                    if is_short_jump and not is_block_short:
-                        roll_start_f = 10
+                    if is_goal_follow_up or is_same_jump_follow_up:
+                        r_end = int(r_cfg.get("timing", {}).get("frame_end", 76 if is_goal_follow_up else 83))
+                        roll_start_f = min(r_end, max(1, gk_jump_cut_frame + 1))
                     else:
                         roll_start_f = int(r_cfg.get("timing", {}).get("frame_start", 35))
+                        r_end = int(r_cfg.get("timing", {}).get("frame_end", 85))
                     r_start = roll_start_f
-                    r_end = int(r_cfg.get("timing", {}).get("frame_end", 69 if (is_short_jump and not is_block_short) else 85))
                     roll_end_f = r_end - 1
-                    roll_dur = round((r_end - r_start) / fps, 3)
+                    roll_dur = round(max(1, r_end - r_start) / fps, 3)
         except Exception as e:
             print(f"[GK_RESOLVER] Warning loading action timing: {e}", flush=True)
 
@@ -624,7 +641,7 @@ def build_gk_dive_actions(is_goal: bool,
     # Falling Action / Follow-Up Landing:
     # Berechne den vertikalen Abstieg vom Apex (jump_y_contact_val) bis zur einheitlichen Boden-Landeposition (target_final_y):
     if use_short_jump or gk_jump_action.startswith("gk_jump_short"):
-        # gk_falling: erreicht bei Frame 28 den Boden:
+        # gk_jump_short_goal_*: landet sauber in GROUND_SIT:
         t_fall_land_val = round(max(0.05, (28 - roll_start_f) / fps), 3)
         fall_y_land_val = round(target_final_y - jump_y_contact_val, 2)
     elif not is_block_short:
@@ -657,7 +674,7 @@ def build_gk_dive_actions(is_goal: bool,
         fall_x_land_val = round(delta_x, 2)
         fall_x_end_val = round(fall_x_land_val + (fall_sign * ground_slide_px * 0.5), 2)
     elif use_short_jump or gk_jump_action.startswith("gk_jump_short"):
-        # Kurzer Hechtsprung (gk_falling):
+        # Kurzer Hechtsprung (gk_jump_short_goal_*):
         fall_x_land_val = round(jump_x_contact_val * 0.35 + (fall_sign * 15.0), 2)
         fall_x_end_val = round(fall_x_land_val + (fall_sign * 10.0), 2)
     elif not is_block_short:
@@ -1093,9 +1110,9 @@ def _resolve_cross_goalkeeper(
             ]
         })
 
-        if roll_action == "gk_falling":
-            roll_start_frame = 10
-            roll_end_frame = 68
+        if roll_action.startswith("gk_jump_short_goal"):
+            roll_start_frame = min(76, max(1, int(jump_start_frame) + int(round(dive_dur * fps))))
+            roll_end_frame = 76
         else:
             roll_start_frame = 35  # SSOT frame_start von roll_to_sit_right/left
             roll_end_frame = 85
@@ -1191,7 +1208,7 @@ def _resolve_chip_goalkeeper(
 ) -> Tuple[Dict[str, Any], Dict[str, Any]]:
     """
     Torwart-Reaktion für das Überlupfen (Chip / Lupfer ins Tor):
-    - Flaches Abtauchen / Spekulieren mit gk_block_short_l/r (1..60) oder gk_falling (1..69)
+    - Flaches Abtauchen / Spekulieren mit gk_block_short_l/r (1..60) oder gk_jump_short_goal_r (1..76)
     - Striktes Einhalten der Keeper Freeze Rule: Am Ende friert der GK regungslos am Boden (GROUND_GK)
       im letzten Frame (frame_end: 60 bzw. 69) ein (freeze: True, freeze_frame=frame_end, start_frame=frame_end).
     - Während des Freeze-Frames bleibt die Position absolut konstant auf dem Landing-Wert (kein Drift).
@@ -1237,8 +1254,8 @@ def _resolve_chip_goalkeeper(
         route_dx = 50.0 if not is_side_view else (25.0 if not is_away else -25.0)
         route_dy = 15.0 if not is_side_view else 35.0
     else:
-        dive_action = "gk_falling"
-        frame_end = 69
+        dive_action = "gk_jump_short_goal_r"
+        frame_end = 76
         route_dx = 0.0
         route_dy = 18.0 if not is_side_view else 25.0
 
@@ -1341,7 +1358,7 @@ def _resolve_rush_out_goalkeeper(
        - Der GK wartet zunaechst auf der Linie (gk_idle) und laeuft erst los, wenn der Pass zum Schuetzen
          gespielt wird (t_pass_release).
        - Ziel des Torwarts ist direkt der Schuetze (striker_sx, striker_sy), NICHT der Passer!
-       - Beim Lupfer wirft der GK die Arme hoch und stuerzt nach hinten/unten (gk_falling).
+       - Beim Lupfer wirft der GK die Arme hoch und stuerzt nach hinten/unten (gk_jump_short_goal_r).
     2. Querpass / 2v1 Cutback (Schweinchen in der Mitte):
        - Phase 1: Der GK laeuft zunaechst auf den Ballfuehrenden (passer_pos) zu, um den kurzen Winkel zuzumachen (CAM_front_right/left).
        - Phase 2: Sobald der Querpass gespielt wird (t_pass_release), passt der GK dynamisch seine Route an
@@ -1437,8 +1454,8 @@ def _resolve_rush_out_goalkeeper(
             dive_dx = 55.0 if not is_side_view else (25.0 if not is_away else -25.0)
             dive_dy = 15.0 if not is_side_view else 20.0
         else:
-            dive_action = "gk_falling"
-            frame_end = 69
+            dive_action = "gk_block_short_r"
+            frame_end = 60
             dive_dx = 0.0
             dive_dy = 20.0
 
@@ -1540,9 +1557,9 @@ def _resolve_rush_out_goalkeeper(
             ]
         })
 
-        # Phase 3: Beim Schuss / Lupfer stürzt der GK nach hinten/unten (gk_falling)
-        dive_action = "gk_falling"
-        frame_end = 69
+        # Phase 3: Beim Schuss / Lupfer stürzt der GK nach hinten/unten (gk_jump_short_goal_r)
+        dive_action = "gk_jump_short_goal_r"
+        frame_end = 76
         route_dx = 0.0
         route_dy = 15.0 if not is_side_view else 20.0
         action_dur = round(frame_end / 30.0, 3)
@@ -1660,7 +1677,7 @@ def _resolve_claim_cross_goalkeeper(
       vor dem Stuermer ab und landet im Keeper Freeze.
     - Fall B (outcome == "goal" / "Fliegenfaenger"):
       GK sprintet an, springt dynamisch ins Luftduell ab (start_frame 16), unterlaeuft den Ball,
-      stuerzt per gk_falling zu Boden und friert an der vorgerueckten Position auf dem Rasen ein
+      stuerzt per gk_jump_short_goal_r zu Boden und friert an der vorgerueckten Position auf dem Rasen ein
       (Keeper Freeze Rule, 0.0px Drift).
     """
     t_kick = float(shot_context.get("t_kick", 1.8))
@@ -1803,7 +1820,7 @@ def _resolve_claim_cross_goalkeeper(
         # 1. Absprung direkt aus vollem Lauf bei Frame 16 (start_frame=16) mit gk_jump_short_r/l (ball-free!)
         # 2. Steigflug zum Apex bei Frame 26 (Flanke segelt ueber den Keeper zum Stuermer am 2. Pfosten)
         # 3. Sinkflug & Touchdown auf dem Rasen (Frames 27..37)
-        # 4. Ausgleiten auf dem Rasen bis Frame 83 (kein Haltungsbruch, kein kuenstlicher Schnitt auf gk_falling!)
+        # 4. Ausgleiten auf dem Rasen bis Frame 83 (kein Haltungsbruch, kein kuenstlicher Schnitt!)
         # 5. Keeper Freeze Rule: Regungsloses Einfrieren auf dem Rasen bei Frame 83 mit strikt 0.0px Drift!
         if is_side_view:
             jump_action = "gk_jump_short_r" if dir_sign > 0 else "gk_jump_short_l"

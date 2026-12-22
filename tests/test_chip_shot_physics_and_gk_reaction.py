@@ -101,14 +101,14 @@ def test_chip_shot_gk_flat_dive_and_keeper_freeze_rule_front_view(test_context):
 
         # Zweite Aktion ist das flache Abtauchen / Fallen
         dive_act = gk_actions[1]
-        assert dive_act["action_id"] in ("gk_block_short_l", "gk_block_short_r", "gk_falling"), \
+        assert dive_act["action_id"] in ("gk_block_short_l", "gk_block_short_r", "gk_jump_short_goal_l", "gk_jump_short_goal_r"), \
             f"Unexpected dive action: {dive_act['action_id']}"
 
         # Letzte Aktion ist der Keeper Freeze
         freeze_act = gk_actions[-1]
         assert freeze_act.get("freeze") is True, f"Freeze flag missing in {freeze_act}"
-        assert freeze_act.get("start_frame") in (60, 69), f"Invalid start_frame: {freeze_act.get('start_frame')}"
-        assert freeze_act.get("freeze_frame") in (60, 69), f"Invalid freeze_frame: {freeze_act.get('freeze_frame')}"
+        assert freeze_act.get("start_frame") in (60, 76), f"Invalid start_frame: {freeze_act.get('start_frame')}"
+        assert freeze_act.get("freeze_frame") in (60, 76), f"Invalid freeze_frame: {freeze_act.get('freeze_frame')}"
 
         # Keeper Freeze Rule: Keine Verschiebung auf X oder Y während des Freezes
         routes = freeze_act.get("routes", [])
