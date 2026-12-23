@@ -162,7 +162,7 @@ def _configure_action_balls(action_id: str, action_cfg: Dict[str, Any], debug: b
         BALL_HOLD_ACTIONS = ("gk_idle_ball", "gk_grab_down_l", "gk_grab_down_r", "gk_jump_short_catch_l", "gk_jump_short_catch_r")
 
         is_holding_action = (action_id == "gk_idle_ball")
-        is_gk_ball_action = action_id.startswith("gk_") or action_id == "bind_gk_idle_to_ball"
+        is_gk_ball_action = action_id.startswith("gk_")
         is_active_ball_action = is_gk_ball_action and (supports_ball or action_id in BALL_HOLD_ACTIONS)
 
         if not is_active_ball_action:

@@ -42,11 +42,13 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 33 active 8-view outfield actions (+ 7 CAM_front celebrations, + fakeshoot_l/r; archived: bind_ground_to_idle, block_chest_turn_l/r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l/r, tpose, turn_to_l/r) + 24 gk
+    # 33 active 8-view outfield actions (+ 7 CAM_front celebrations, + fakeshoot_l/r; archived: bind_ground_to_idle, block_chest_turn_l/r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l/r, tpose, turn_to_l/r) + 22 gk (archived: bind_gk_idle_to_ball, gk_falling)
     assert len(outfield_actions) == 33, f"Expected 33 outfield actions, got {len(outfield_actions)}"
     assert "volley_l" in outfield_actions and "volley_r" in outfield_actions
     assert "fakeshoot_l" in outfield_actions and "fakeshoot_r" in outfield_actions
-    assert len(gk_actions) == 24, f"Expected 24 goalkeeper actions, got {len(gk_actions)}"
+    assert len(gk_actions) == 22, f"Expected 22 goalkeeper actions, got {len(gk_actions)}"
+    assert "gk_falling" not in gk_actions
+    assert "bind_gk_idle_to_ball" not in gk_actions
     assert "gk_jump_short_catch_l" in gk_actions and "gk_jump_short_catch_r" in gk_actions
     assert "gk_jump_short_goal_l" in gk_actions and "gk_jump_short_goal_r" in gk_actions
     for archived_act in (

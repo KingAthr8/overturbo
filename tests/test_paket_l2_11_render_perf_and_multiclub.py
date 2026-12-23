@@ -556,7 +556,7 @@ def test_run_multi_club_prerender_with_chunk_size_and_player_guard(tmp_path: Pat
         kit_mode="home_plus_gk",
         tier_filter="core_15",
         action_filter=[
-            "gk_idle", "gk_jump_l", "gk_jump_r", "gk_falling", "gk_sidestep_l",
+            "gk_idle", "gk_jump_l", "gk_jump_r", "gk_jump_short_goal_l", "gk_sidestep_l",
             "gk_sidestep_r", "gk_grab_down_l", "gk_grab_down_r",
             "idle", "fast_run", "pass_l", "pass_r", "powershot_l", "powershot_r",
             "celebrate_salute", "raise_arms",

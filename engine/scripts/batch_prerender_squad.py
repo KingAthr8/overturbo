@@ -1761,11 +1761,13 @@ def resolve_archive_filename(
 
 
 NON_ARCHIVE_ACTION_DIRS = frozenset({
+    "bind_gk_idle_to_ball",
     "bind_ground_to_idle",
     "block_chest_turn_l",
     "block_chest_turn_r",
     "celebrate",
     "celebrate_thankful",
+    "gk_falling",
     "jump",
     "preview_pose",
     "run_to_idle",
