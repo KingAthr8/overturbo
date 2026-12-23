@@ -2072,7 +2072,7 @@ def resolve_goalkeeper(
                 {"action_id": "gk_idle_ball", "duration_sec": _freeze_dur, "loop_allowed": False,
                  "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _freeze_dur, "x": 0.0, "y": 0.0}]}
             ]
-            # Exakte Handposition für gk_idle_ball / bind_gk_idle_to_ball berechnen
+            # Exakte Handposition für gk_idle_ball berechnen
             gk_scale_mid = get_player_scale(gk_base_y, bg_ctx, player_cfg=gk_cfg)
             if _is_side_early:
                 is_away = bool(shot_context.get("is_away", False))

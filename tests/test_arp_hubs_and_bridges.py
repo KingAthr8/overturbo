@@ -36,7 +36,6 @@ def test_action_json_trims_and_hubs_present():
         "bind_run_to_idle": (1, 8, "HUB_RUN", "HUB_IDLE"),
         "bind_ground_to_run": (1, 12, "GROUND_FIELD", "HUB_RUN"),
         "bind_gk_ball_to_idle": (1, 8, "HUB_GK_BALL", "HUB_GK"),
-        "bind_gk_idle_to_ball": (1, 8, "HUB_GK", "HUB_GK_BALL"),
     }
 
     by_stem = {p.stem: json.loads(p.read_text(encoding="utf-8-sig")) for p in files}
@@ -83,13 +82,21 @@ def test_ground_to_run_and_gk_bridges():
     bridged_field = insert_hub_bridges_into_actions(field_acts, is_goalkeeper=False)
     assert [a["action_id"] for a in bridged_field] == ["get_tackled", "bind_ground_to_run", "fast_run"]
 
-    # Goalkeeper standing transition: gk_idle (HUB_GK) -> gk_idle_ball (HUB_GK_BALL)
+    # Goalkeeper standing transition: gk_idle_ball (HUB_GK_BALL) -> gk_idle (HUB_GK)
     gk_acts = [
+        {"action_id": "gk_idle_ball", "duration_sec": 2.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 2.0, "x": 0.0, "y": 0.0}]},
+        {"action_id": "gk_idle", "duration_sec": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 0.0, "y": 0.0}]},
+    ]
+    bridged_gk = insert_hub_bridges_into_actions(gk_acts, is_goalkeeper=True)
+    assert [a["action_id"] for a in bridged_gk] == ["gk_idle_ball", "bind_gk_ball_to_idle", "gk_idle"]
+
+    # Archived bind_gk_idle_to_ball must not be auto-injected for HUB_GK -> HUB_GK_BALL
+    gk_idle_to_ball = [
         {"action_id": "gk_idle", "duration_sec": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 0.0, "y": 0.0}]},
         {"action_id": "gk_idle_ball", "duration_sec": 2.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 2.0, "x": 0.0, "y": 0.0}]},
     ]
-    bridged_gk = insert_hub_bridges_into_actions(gk_acts, is_goalkeeper=True)
-    assert [a["action_id"] for a in bridged_gk] == ["gk_idle", "bind_gk_idle_to_ball", "gk_idle_ball"]
+    bridged_no_idle_to_ball = insert_hub_bridges_into_actions(gk_idle_to_ball, is_goalkeeper=True)
+    assert [a["action_id"] for a in bridged_no_idle_to_ball] == ["gk_idle", "gk_idle_ball"]
 
 
 def test_open_play_and_keeper_freeze_rule_with_bridges():

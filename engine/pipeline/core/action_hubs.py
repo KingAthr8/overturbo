@@ -7,7 +7,6 @@ BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
     ("HUB_IDLE", "HUB_RUN"):      ("bind_idle_to_run",     round(8.0 / 30.0, 3),  8),
     ("HUB_RUN",  "HUB_IDLE"):     ("bind_run_to_idle",     round(8.0 / 30.0, 3),  8),
     ("GROUND_FIELD", "HUB_RUN"):  ("bind_ground_to_run",  round(12.0 / 30.0, 3), 12),
-    ("HUB_GK", "HUB_GK_BALL"):    ("bind_gk_idle_to_ball", round(8.0 / 30.0, 3),  8),
     ("HUB_GK_BALL", "HUB_GK"):    ("bind_gk_ball_to_idle", round(8.0 / 30.0, 3),  8),
 }
 
@@ -20,7 +19,6 @@ NATIVE_TRANSITION_ACTIONS = {
     "bind_run_to_idle",
     "bind_ground_to_run",
     "bind_gk_ball_to_idle",
-    "bind_gk_idle_to_ball",
 }
 
 FLEXIBLE_CARVE_ACTIONS = {
