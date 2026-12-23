@@ -309,19 +309,46 @@ def test_archive_job_hardening_excludes_pack_only_and_size_guard(tmp_path):
     tar_cmds: List[List[str]] = []
 
     def _fake_tar_run(cmd, check=False, **kwargs):
+        import tarfile
+
         tar_cmds.append(list(cmd))
         out_tar = Path(cmd[cmd.index("-cf") + 1])
-        out_tar.write_bytes(b"TAR_BYTES_" * 20)  # 200 bytes
+        c_root = Path(cmd[cmd.index("-C") + 1])
+        targets = cmd[cmd.index("-C") + 2 :]
+        with tarfile.open(out_tar, "w") as tf:
+            for tgt in targets:
+                tgt_path = c_root / tgt
+                if tgt_path.is_file():
+                    tf.add(tgt_path, arcname=tgt)
+                elif tgt_path.is_dir():
+                    for f in sorted(tgt_path.rglob("*.webp")):
+                        tf.add(f, arcname=f.relative_to(c_root).as_posix())
         return SimpleNamespace(returncode=0)
 
+    import tarfile as _tarfile
+    from datetime import datetime as _datetime, timezone as _timezone
+
     ns = _load_watcher_functions(
-        {"_local_actions_root", "_archive_job"},
+        {
+            "_local_actions_root",
+            "_slugify_part",
+            "_derive_action_tag",
+            "_derive_scope_slug",
+            "_verify_tar_sanity",
+            "_safe_copy_archive_to_drive",
+            "_archive_job",
+        },
         {
             "subprocess": SimpleNamespace(run=_fake_tar_run),
+            "tarfile": _tarfile,
+            "datetime": _datetime,
+            "timezone": _timezone,
             "REPO_DIR": local_repo,
             "FACE_MODE": "stylized",
             "DRIVE_ARCHIVES": drive_archives,
             "TMP_TAR_DIR": tmp_tar_dir,
+            "PLAYERS": (),
+            "FORCE_OVERWRITE_ARCHIVE": False,
             "FORCE_OVERWRITE_SMALLER_TAR": False,
         },
     )
@@ -368,9 +395,23 @@ def test_archive_job_hardening_excludes_pack_only_and_size_guard(tmp_path):
             "archive_name": "fc_demo__away.tar",
         })
 
-    # 4. Full batch against a much larger existing master archive -> size-regression guard blocks overwrite!
+    # 4a. Full batch with FORCE_OVERWRITE_ARCHIVE=False -> timestamp fallback leaves master untouched!
     master_tar = drive_archives / "fc_demo__away.tar"
-    master_tar.write_bytes(b"X" * 10000)  # 10 KB old master vs 200 B new tar
+    master_tar.write_bytes(b"X" * 50000)  # 50 KB old master vs 10 KB new tar
+    ns["_archive_job"]({
+        "club": "fc_demo",
+        "kit": "away",
+        "players": ["striker1"],
+        "actions": ["fast_run", "idle"],
+        "is_partial": False,
+        "pack_only": False,
+        "archive_name": "fc_demo__away.tar",
+    })
+    assert master_tar.stat().st_size == 50000  # Master untouched!
+    assert len(list(drive_archives.glob("fc_demo__away__*.tar"))) == 1
+
+    # 4b. Full batch with FORCE_OVERWRITE_ARCHIVE=True against larger master -> size-regression guard blocks overwrite!
+    ns["FORCE_OVERWRITE_ARCHIVE"] = True
     with pytest.raises(RuntimeError, match="Groessen-Guard"):
         ns["_archive_job"]({
             "club": "fc_demo",
@@ -381,26 +422,110 @@ def test_archive_job_hardening_excludes_pack_only_and_size_guard(tmp_path):
             "pack_only": False,
             "archive_name": "fc_demo__away.tar",
         })
-    assert master_tar.stat().st_size == 10000  # Master untouched!
+    assert master_tar.stat().st_size == 50000  # Master untouched!
 
 
 def test_resolve_tar_name_and_no_duplicate_cell5():
-    """Verifies `_resolve_tar_name` formatting, path-traversal guard, and absence of legacy Cell 5."""
+    """Verifies `_resolve_tar_name` formatting, scope/action injection, path-traversal guard, and absence of legacy Cell 5."""
     nb = json.loads(NOTEBOOK_PATH.read_text(encoding="utf-8"))
     cell_ids = [c.get("id") for c in nb.get("cells", [])]
     assert "ot-volley-delta-05" not in cell_ids
     assert cell_ids.count("ot-watch-03") == 1
 
-    ns = _load_watcher_functions({"_resolve_tar_name"}, {"TAR_NAME": ""})
+    ns = _load_watcher_functions(
+        {"_slugify_part", "_derive_action_tag", "_derive_scope_slug", "_resolve_tar_name"},
+        {"TAR_NAME": ""},
+    )
     assert ns["_resolve_tar_name"]("union_berlin", "away", is_partial=False) == "union_berlin__away.tar"
-    assert ns["_resolve_tar_name"]("union_berlin", "away", is_partial=True) == "union_berlin__away_delta.tar"
+    assert (
+        ns["_resolve_tar_name"](
+            "union_berlin", "away", is_partial=True, actions=["fakeshoot_l", "fakeshoot_r"]
+        )
+        == "union_berlin__away__core_15_fakeshoot_delta.tar"
+    )
+    assert (
+        ns["_resolve_tar_name"](
+            "union_berlin",
+            "away",
+            is_partial=True,
+            players=["ghost_player"],
+            players_filter=("ghost_player",),
+            actions=["fakeshoot_l", "fakeshoot_r"],
+        )
+        == "union_berlin__away__ghost_player_fakeshoot_delta.tar"
+    )
 
     ns["TAR_NAME"] = "{club}__{kit}_fakeshoot_delta.tar"
-    assert ns["_resolve_tar_name"]("vfb_stuttgart", "home", is_partial=True) == "vfb_stuttgart__home_fakeshoot_delta.tar"
+    assert (
+        ns["_resolve_tar_name"](
+            "vfb_stuttgart", "home", is_partial=True, actions=["fakeshoot_l", "fakeshoot_r"]
+        )
+        == "vfb_stuttgart__home_fakeshoot__core_15_delta.tar"
+    )
+    with pytest.raises(ValueError, match="passt nicht"):
+        ns["_resolve_tar_name"](
+            "bayer_leverkusen",
+            "gk_home",
+            is_partial=True,
+            role="gk",
+            players=["flekken"],
+            players_filter=("flekken",),
+            actions=["gk_jump_short_l"],
+        )
 
     ns["TAR_NAME"] = "../evil.tar"
     with pytest.raises(ValueError, match="Pfad"):
         ns["_resolve_tar_name"]("vfb_stuttgart", "home", is_partial=True)
+
+
+def test_archive_sanity_guards_master_and_delta_scopes(tmp_path: Path):
+    """Verifies `_verify_tar_sanity` allows ghost_player in full master and rejects scope leaks in deltas."""
+    import tarfile as _tarfile
+
+    ns = _load_watcher_functions(
+        {"_verify_tar_sanity"},
+        {"tarfile": _tarfile},
+    )
+    f_real = tmp_path / "real.webp"
+    f_ghost = tmp_path / "ghost.webp"
+    f_real.write_bytes(b"RIFF" + b"\x00" * 16)
+    f_ghost.write_bytes(b"RIFF" + b"\x00" * 16)
+
+    # 1. Full master incl. ghost_player/ -> PASS
+    full_tar = tmp_path / "bayer_leverkusen__home.tar"
+    with _tarfile.open(full_tar, "w") as tf:
+        tf.add(f_real, arcname="bayer_leverkusen/home/bade/idle/CAM_front/0001.webp")
+        tf.add(f_ghost, arcname="bayer_leverkusen/home/ghost_player/idle/CAM_front/0001.webp")
+    fc, pls = ns["_verify_tar_sanity"](
+        full_tar, "bayer_leverkusen__home.tar", is_partial=False, expected_scope="core_15"
+    )
+    assert fc == 2 and pls == {"bade", "ghost_player"}
+
+    # 2. ghost_player delta with foreign player -> FAIL
+    ghost_bad_tar = tmp_path / "ghost_bad.tar"
+    with _tarfile.open(ghost_bad_tar, "w") as tf:
+        tf.add(f_ghost, arcname="bayer_leverkusen/home/ghost_player/fakeshoot_l/CAM_front/0001.webp")
+        tf.add(f_real, arcname="bayer_leverkusen/home/bade/fakeshoot_l/CAM_front/0001.webp")
+    with pytest.raises(RuntimeError, match="fremde Spieler"):
+        ns["_verify_tar_sanity"](
+            ghost_bad_tar,
+            "bayer_leverkusen__home__ghost_player_fakeshoot_delta.tar",
+            is_partial=True,
+            expected_scope="ghost_player",
+        )
+
+    # 3. core_15 delta with ghost_player -> FAIL
+    core_bad_tar = tmp_path / "core_bad.tar"
+    with _tarfile.open(core_bad_tar, "w") as tf:
+        tf.add(f_real, arcname="bayer_leverkusen/home/bade/fakeshoot_l/CAM_front/0001.webp")
+        tf.add(f_ghost, arcname="bayer_leverkusen/home/ghost_player/fakeshoot_l/CAM_front/0001.webp")
+    with pytest.raises(RuntimeError, match="ghost_player"):
+        ns["_verify_tar_sanity"](
+            core_bad_tar,
+            "bayer_leverkusen__home__core_15_fakeshoot_delta.tar",
+            is_partial=True,
+            expected_scope="core_15",
+        )
 
 
 def test_all_purpose_cell_hardening_markers():
