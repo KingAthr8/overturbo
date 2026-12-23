@@ -5,8 +5,9 @@
   "timing": {
     "fps": 30.0,
     "frame_start": 1,
-    "frame_end": 70,
-    "peak_fake_frame": 15
+    "frame_end": 40,
+    "peak_fake_frame": 15,
+    "allow_subrange": true
   },
   "motion_class": "dribble",
   "semantic_role": "shot_feint",
