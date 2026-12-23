@@ -77,20 +77,32 @@ def get_actions_for_role(role: str, manifest: Optional[Dict[str, Any]] = None) -
 def get_action_metadata(action_id: str, project_root: Optional[Path | str] = None) -> Dict[str, Any]:
     """
     Finds and loads the SSOT action config JSON for action_id from config/actions/**.
+    Transparently follows playback aliases (e.g. bind_run_to_idle -> reversed bind_idle_to_run)
+    and swaps start_anchor <-> end_anchor / hubs accordingly.
     """
+    from .action_playback import apply_playback_anchor_swap, resolve_source_action
+
     root = _resolve_project_root(project_root)
     actions_dir = root / "config" / "actions"
-    
+    source_action_id = resolve_source_action(action_id)
+
     # Check directly by globbing; prefer active (non-_archived) configs first,
     # while still allowing fallback to _archived/ so legacy home caches stay readable.
     matches = sorted(
-        actions_dir.rglob(f"{action_id}.json"),
+        actions_dir.rglob(f"{source_action_id}.json"),
         key=lambda p: ("_archived" in p.parts, str(p)),
     )
+    if not matches and source_action_id != action_id:
+        matches = sorted(
+            actions_dir.rglob(f"{action_id}.json"),
+            key=lambda p: ("_archived" in p.parts, str(p)),
+        )
     if not matches:
         raise FileNotFoundError(f"Action JSON for '{action_id}' not found in {actions_dir}")
     with matches[0].open("r", encoding="utf-8-sig") as f:
         meta = json.load(f)
+    if source_action_id != action_id:
+        meta = apply_playback_anchor_swap(meta, action_id)
 
     # Enforce CAM_front-only contract for registered front_cam_celebrations
     try:
@@ -218,19 +230,21 @@ def assert_action_assets_available(
     Returns the resolved camera directory containing the frame sequence.
     """
     from config.path_resolver import resolve_actions_output_dir
+    from .action_playback import resolve_source_action
 
     root = _resolve_project_root(project_root)
     assets_actions = resolve_actions_output_dir(root, face_mode=face_mode)
+    eff_action_id = resolve_source_action(action_id)
 
     # Candidate directories to inspect in priority order
     candidates: List[Path] = [
-        assets_actions / club_id / kit_id / player_id / action_id / view,
-        assets_actions / club_id / player_id / action_id / view,
-        assets_actions / player_id / action_id / view,
+        assets_actions / club_id / kit_id / player_id / eff_action_id / view,
+        assets_actions / club_id / player_id / eff_action_id / view,
+        assets_actions / player_id / eff_action_id / view,
     ]
     # Kit fallbacks (e.g. gk_home / gk_away / home / away)
     for sub in ("home", "away", "gk_home", "gk_away", "gk"):
-        candidates.append(assets_actions / club_id / sub / player_id / action_id / view)
+        candidates.append(assets_actions / club_id / sub / player_id / eff_action_id / view)
 
     for cand in candidates:
         if cand.is_dir():
@@ -267,13 +281,14 @@ def has_rendered_action_sprite(
     block_chest_turn_l/r) only when sprites exist, falling back cleanly otherwise.
     """
     from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+    from .action_playback import resolve_source_action
 
     root = _resolve_project_root(project_root)
     eff_face_mode = normalize_face_mode(face_mode)
     c_id = str(club_id or "").strip()
     k_id = str(kit_id or "").strip()
     p_id = str(player_id or "").strip()
-    a_id = str(action_id or "").strip()
+    a_id = resolve_source_action(str(action_id or "").strip())
     v_id = str(view or "").strip()
     if not p_id or not a_id:
         return False

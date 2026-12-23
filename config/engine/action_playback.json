@@ -35,14 +35,14 @@
       "hold_last": true
     },
     "bind_run_to_idle": {
+      "source_action": "bind_idle_to_run",
+      "reverse": true,
+      "swap_anchors": true,
       "start_frame": 1,
+      "end_frame": 8,
       "loop": false,
-      "hold_last": true
-    },
-    "bind_ground_to_run": {
-      "start_frame": 1,
-      "loop": false,
-      "hold_last": true
+      "hold_last": true,
+      "_note": "Reverse-Alias auf bind_idle_to_run (F08..F01); tauscht start_anchor <-> end_anchor (F08 <-> F01) sowie start_hub <-> end_hub."
     },
     "jockey_defend": {
       "start_frame": 1,

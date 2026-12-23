@@ -6,7 +6,6 @@ from typing import Any, Dict, List, Optional, Tuple
 BRIDGE_MAP: Dict[Tuple[str, str], Tuple[str, float, int]] = {
     ("HUB_IDLE", "HUB_RUN"):      ("bind_idle_to_run",     round(8.0 / 30.0, 3),  8),
     ("HUB_RUN",  "HUB_IDLE"):     ("bind_run_to_idle",     round(8.0 / 30.0, 3),  8),
-    ("GROUND_FIELD", "HUB_RUN"):  ("bind_ground_to_run",  round(12.0 / 30.0, 3), 12),
     ("HUB_GK_BALL", "HUB_GK"):    ("bind_gk_ball_to_idle", round(8.0 / 30.0, 3),  8),
 }
 
@@ -17,7 +16,6 @@ NATIVE_TRANSITION_ACTIONS = {
     "turn_to_run_r",
     "bind_idle_to_run",
     "bind_run_to_idle",
-    "bind_ground_to_run",
     "bind_gk_ball_to_idle",
 }
 
@@ -62,6 +60,23 @@ def _load_hubs_from_disk() -> None:
             _HUB_CACHE[p.stem] = (sh, eh)
         except Exception:
             pass
+
+    # Register logical reverse/playback aliases (e.g. bind_run_to_idle -> reversed bind_idle_to_run)
+    try:
+        from .action_playback import load_playback_cfg
+        pb_actions = (load_playback_cfg().get("actions") or {})
+        for alias_id, cfg in pb_actions.items():
+            if not isinstance(cfg, dict):
+                continue
+            src = str(cfg.get("source_action") or "").strip()
+            if src and src in _HUB_CACHE and alias_id not in _HUB_CACHE:
+                src_sh, src_eh = _HUB_CACHE[src]
+                if cfg.get("reverse") or cfg.get("swap_anchors"):
+                    _HUB_CACHE[alias_id] = (src_eh, src_sh)
+                else:
+                    _HUB_CACHE[alias_id] = (src_sh, src_eh)
+    except Exception:
+        pass
 
 
 def get_action_hubs(action_id: str) -> Tuple[Optional[str], Optional[str]]:
