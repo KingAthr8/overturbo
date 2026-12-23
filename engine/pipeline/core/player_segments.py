@@ -420,7 +420,10 @@ def build_player_layers(
             resolved_rot = action_cfg.get("rot_deg")
 
         actual_view = step_view
-        actual_act_id = action_id
+        from .action_playback import resolve_source_action
+        source_act_id = resolve_source_action(action_id)
+        actual_act_id = source_act_id
+        fallback_used = False
 
         def _get_valid_dir(act: str, vw: str) -> Path | None:
             project_root = action_out_dir.parent.parent if action_out_dir.name == "actions" else Path(__file__).resolve().parents[3]
@@ -522,6 +525,7 @@ def build_player_layers(
                         if avail:
                             orig_act = actual_act_id
                             actual_act_id = alt_act
+                            fallback_used = True
                             actual_view = _pick_best_view(actual_view, avail)
                             valid_dir = _get_valid_dir(actual_act_id, actual_view) or (base_alt / actual_view)
                             if orig_act != actual_act_id:
@@ -560,6 +564,7 @@ def build_player_layers(
                         avail = [d.name for d in safe_dir.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                         if avail:
                             actual_act_id = safe_act
+                            fallback_used = True
                             actual_view = _pick_best_view(actual_view, avail)
                             valid_dir = safe_dir / actual_view
                             break
@@ -619,7 +624,7 @@ def build_player_layers(
             "club_id": club_id,
             "kit_id": kit_id,
             "entity_id": entity_id,
-            "action_id": actual_act_id,
+            "action_id": actual_act_id if fallback_used else action_id,
             "view": actual_view,
             "t_start": round(t_start, 4),
             "t_end": round(t_end, 4),

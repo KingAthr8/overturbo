@@ -42,8 +42,8 @@ def test_action_library_role_partitioning_and_isolation():
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
     gk_actions = get_actions_for_role("gk", manifest=manifest)
 
-    # 33 active 8-view outfield actions (+ 7 CAM_front celebrations, + fakeshoot_l/r; archived: bind_ground_to_idle, block_chest_turn_l/r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l/r, tpose, turn_to_l/r) + 22 gk (archived: bind_gk_idle_to_ball, gk_falling)
-    assert len(outfield_actions) == 33, f"Expected 33 outfield actions, got {len(outfield_actions)}"
+    # 31 active 8-view outfield actions (+ 7 CAM_front celebrations, + fakeshoot_l/r; bind_run_to_idle is reverse alias of bind_idle_to_run; archived: bind_ground_to_idle, bind_ground_to_run, bind_run_to_idle, block_chest_turn_l/r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l/r, tpose, turn_to_l/r) + 22 gk (archived: bind_gk_idle_to_ball, gk_falling)
+    assert len(outfield_actions) == 31, f"Expected 31 outfield actions, got {len(outfield_actions)}"
     assert "volley_l" in outfield_actions and "volley_r" in outfield_actions
     assert "fakeshoot_l" in outfield_actions and "fakeshoot_r" in outfield_actions
     assert len(gk_actions) == 22, f"Expected 22 goalkeeper actions, got {len(gk_actions)}"
@@ -54,7 +54,7 @@ def test_action_library_role_partitioning_and_isolation():
     for archived_act in (
         "celebrate", "celebrate_thankful", "jump", "tpose", "turn_to_l", "turn_to_r",
         "block_chest_turn_l", "block_chest_turn_r", "spin_to_l", "spin_to_r",
-        "run_to_idle", "bind_ground_to_idle",
+        "run_to_idle", "bind_ground_to_idle", "bind_ground_to_run", "bind_run_to_idle",
     ):
         assert archived_act not in outfield_actions, f"Archived action {archived_act} must not be in outfield manifest"
 
@@ -447,7 +447,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
     assert registered == expected_celebrations
 
     outfield_actions = get_actions_for_role("outfield", manifest=manifest)
-    assert len(outfield_actions) == 33
+    assert len(outfield_actions) == 31
 
     cat_celebs = manifest.get("categories", {}).get("celebration", [])
     for aid in expected_celebrations:
@@ -481,9 +481,74 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         timeout=30,
     )
     assert proc.returncode == 0, proc.stderr
-    assert "33 Actions" in proc.stdout, proc.stdout
+    assert "31 Actions" in proc.stdout, proc.stdout
     for aid in expected_celebrations:
         assert aid not in proc.stdout, f"1-cam celebration {aid} leaked into standard away dry-run!"
+
+
+def test_bind_run_to_idle_reverse_alias_assets_and_layer(tmp_path):
+    """
+    Verifies that bind_run_to_idle resolves transparently to bind_idle_to_run sprites on disk
+    (without requiring a bind_run_to_idle directory), swaps anchors/hubs, and builds a layer
+    whose png points to bind_idle_to_run while preserving action_id='bind_run_to_idle' for
+    reverse playback (F08..F01) in worker_composite_layers.
+    """
+    from engine.pipeline.core.action_library import (
+        clear_rendered_action_cache,
+        get_action_metadata,
+        has_rendered_action_sprite,
+    )
+    from engine.pipeline.core.player_segments import build_player_layers
+
+    # Minimal fake stylized cache with ONLY bind_idle_to_run (no bind_run_to_idle folder!)
+    actions_root = tmp_path / "assets" / "actions_stylized"
+    cam_dir = actions_root / "test_club" / "home" / "test_player" / "bind_idle_to_run" / "CAM_front"
+    cam_dir.mkdir(parents=True)
+    webp_stub = b"RIFF\x24\x00\x00\x00WEBP" + b"\x00" * 32
+    for f in range(1, 9):
+        (cam_dir / f"{f:04d}.webp").write_bytes(webp_stub)
+
+    clear_rendered_action_cache()
+    resolved_dir = assert_action_assets_available(
+        "test_club", "home", "test_player", "bind_run_to_idle", "CAM_front",
+        project_root=tmp_path, face_mode="stylized",
+    )
+    assert resolved_dir == cam_dir
+    assert has_rendered_action_sprite(
+        tmp_path, "test_club", "home", "test_player", "bind_run_to_idle",
+        view="CAM_front", face_mode="stylized",
+    ) is True
+
+    rev_meta = get_action_metadata("bind_run_to_idle")
+    entity = {
+        "entity_id": "p1",
+        "player_id": "test_player",
+        "club_id": "test_club",
+        "kit_id": "home",
+        "view": "CAM_front",
+        "scale_mul": 1.0,
+        "use_projection_scale": False,
+    }
+    seq = [{
+        "action_id": "bind_run_to_idle",
+        "action_cfg": rev_meta,
+        "duration_sec": round(8.0 / 30.0, 3),
+        "loop": False,
+        "view": "CAM_front",
+        "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(8.0 / 30.0, 3), "x": 10.0, "y": 0.0}],
+    }]
+    layers, _ = build_player_layers(
+        entity=entity,
+        sequence=seq,
+        initial_pos=(500.0, 700.0),
+        anchors={},
+        bg_ctx={"view_id": "front_view", "canvas": {"w": 1920, "h": 1080}},
+        action_out_dir=actions_root,
+        player_cfg={},
+    )
+    assert len(layers) == 1
+    assert layers[0]["action_id"] == "bind_run_to_idle"
+    assert "/bind_idle_to_run/CAM_front/%04d.webp" in layers[0]["png"]
 
 
 def test_ghost_players_all_18_clubs_and_empty_number_texture():

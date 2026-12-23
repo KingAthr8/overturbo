@@ -1737,6 +1737,8 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         _orig_start = start
         _pb_loop_override = None
         _pb_act: Dict[str, Any] = {}
+        _pb_cfg: Dict[str, Any] = {}
+        _aid = ""
         _loop_len = None
         _norm_png = png.replace("\\", "/")
         _explicit_aid = str(L.get("action_id") or "").strip()
@@ -1750,14 +1752,18 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                     build._action_playback_cfg = {}
             _pb_cfg = build._action_playback_cfg
             _norm_parts = _norm_png.split("/")
-            _aid = ""
-            if len(_norm_parts) >= 3 and _norm_parts[-2].startswith("CAM_"):
-                _aid = _norm_parts[-3]
-            elif _explicit_aid:
-                _aid = _explicit_aid
+            _path_aid = _norm_parts[-3] if (len(_norm_parts) >= 3 and _norm_parts[-2].startswith("CAM_")) else ""
+            # Prefer explicit action_id so reverse aliases (e.g. action_id='bind_run_to_idle' reading
+            # frames from .../bind_idle_to_run/CAM_*/) resolve their own playback entry.
+            _aid = _explicit_aid or _path_aid
             if _aid:
                 _pb_def = _pb_cfg.get("defaults") or {}
                 _pb_act = (_pb_cfg.get("actions") or {}).get(_aid) or {}
+                _src_aid = str(_pb_act.get("source_action") or "").strip()
+                if _src_aid and _src_aid != _aid and _path_aid == _aid and len(_norm_parts) >= 3:
+                    _norm_parts[-3] = _src_aid
+                    png = "/".join(_norm_parts)
+                    _norm_png = png
                 _cfg_start = int(_pb_act.get("start_frame", _pb_def.get("start_frame", start)))
                 if start < _cfg_start:
                     start = _cfg_start
@@ -1900,7 +1906,16 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             test = png.replace("%04d", f"{start:04d}") if "%04d" in png else png
             meta["test_path"] = test
 
-        # --- Frame-exakte Wiedergabe: 3-Phasen (intro/loop/outro) & has_rot-Loops via Remap-Sequenz ---
+        # --- Frame-exakte Wiedergabe: 3-Phasen (intro/loop/outro), Reverse-Alias & has_rot-Loops via Remap-Sequenz ---
+        if "%04d" in png and preview_png and not meta["is_static_single"] and _pb_act and _action_playback.is_reverse_action(_aid, _pb_cfg):
+            _rev_c = _action_playback.apply_playback_bounds(_list_seq_frames(png), _pb_act)
+            if _rev_c:
+                _pbk = L.get("playback") or {}
+                _off = int(_pbk.get("offset", max(0, _orig_start - 1)))
+                _rev_f = _action_playback.resolve_reverse_frames(_rev_c, _off, 1, hold_last=True)
+                if _rev_f:
+                    start = _rev_f[0]
+                    meta["test_path"] = png.replace("%04d", f"{start:04d}")
         if "%04d" in png and not preview_png and not meta["is_static_single"] and _pb_act:
             _remap = None
             _ts_l = float(meta["ts"])
@@ -1913,6 +1928,14 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 _fr = _action_playback.resolve_phase_frames(_pb_act, _off, _n_tot, _hs)
                 _remap = _fr[:_n_need]
                 _tag = f"3phase off={_off} outro={_hs} n={_n_tot}"
+            elif _action_playback.is_reverse_action(_aid, _pb_cfg):
+                _c = _action_playback.apply_playback_bounds(_list_seq_frames(png), _pb_act)
+                if _c:
+                    _pbk = L.get("playback") or {}
+                    _off = int(_pbk.get("offset", max(0, _orig_start - 1)))
+                    _hold = bool(_pb_act.get("hold_last", True))
+                    _remap = _action_playback.resolve_reverse_frames(_c, _off, _n_need, hold_last=_hold)
+                    _tag = f"reverse src={_pb_act.get('source_action', _aid)} off={_off}"
             elif is_loop and meta.get("has_rot") and _pb_bounded:
                 _c = _action_playback.apply_playback_bounds(_list_seq_frames(png), _pb_act)
                 if len(_c) > 1:

@@ -13,7 +13,7 @@ from pipeline.playbook_to_timeline import generate_timeline_from_playbook
 def test_action_json_trims_and_hubs_present():
     base = Path(__file__).resolve().parents[1] / "config" / "actions"
     files = [p for p in base.rglob("*.json") if "_archived" not in p.parts]
-    assert len(files) >= 56, f"Expected at least 56 active action JSONs (incl. 5 bridges), found {len(files)}"
+    assert len(files) >= 54, f"Expected at least 54 active action JSONs, found {len(files)}"
 
     expected_trims = {
         "receive_l": (1, 30, "HUB_RUN", "HUB_RUN"),
@@ -33,12 +33,12 @@ def test_action_json_trims_and_hubs_present():
         "gk_block_short_l": (1, 60, "HUB_GK", "GROUND_GK"),
         "gk_block_short_r": (1, 60, "HUB_GK", "GROUND_GK"),
         "bind_idle_to_run": (1, 8, "HUB_IDLE", "HUB_RUN"),
-        "bind_run_to_idle": (1, 8, "HUB_RUN", "HUB_IDLE"),
-        "bind_ground_to_run": (1, 12, "GROUND_FIELD", "HUB_RUN"),
         "bind_gk_ball_to_idle": (1, 8, "HUB_GK_BALL", "HUB_GK"),
     }
 
     by_stem = {p.stem: json.loads(p.read_text(encoding="utf-8-sig")) for p in files}
+    assert "bind_ground_to_run" not in by_stem
+    assert "bind_run_to_idle" not in by_stem
     for stem, (exp_s, exp_e, exp_sh, exp_eh) in expected_trims.items():
         assert stem in by_stem, f"Missing action JSON for {stem}"
         cfg = by_stem[stem]
@@ -48,6 +48,22 @@ def test_action_json_trims_and_hubs_present():
         hubs = cfg.get("hubs", {})
         assert hubs.get("start_hub") == exp_sh, f"{stem}: expected start_hub={exp_sh}, got {hubs.get('start_hub')}"
         assert hubs.get("end_hub") == exp_eh, f"{stem}: expected end_hub={exp_eh}, got {hubs.get('end_hub')}"
+
+    # Reverse-alias check: bind_run_to_idle resolves via bind_idle_to_run with swapped hubs & anchors (F08 <-> F01)
+    from pipeline.core.action_library import get_action_metadata
+    from pipeline.core.action_playback import is_reverse_action, resolve_reverse_frames, resolve_source_action
+
+    assert resolve_source_action("bind_run_to_idle") == "bind_idle_to_run"
+    assert is_reverse_action("bind_run_to_idle") is True
+    assert get_action_hubs("bind_run_to_idle") == ("HUB_RUN", "HUB_IDLE")
+    assert resolve_reverse_frames(list(range(1, 9)), 0, 10, hold_last=True) == [8, 7, 6, 5, 4, 3, 2, 1, 1, 1]
+
+    rev_meta = get_action_metadata("bind_run_to_idle")
+    src_meta = get_action_metadata("bind_idle_to_run")
+    assert rev_meta["hubs"]["start_hub"] == "HUB_RUN"
+    assert rev_meta["hubs"]["end_hub"] == "HUB_IDLE"
+    assert rev_meta["anchors_by_view"]["CAM_front"]["start_anchor"] == src_meta["anchors_by_view"]["CAM_front"]["end_anchor"]
+    assert rev_meta["anchors_by_view"]["CAM_front"]["end_anchor"] == src_meta["anchors_by_view"]["CAM_front"]["start_anchor"]
 
 
 def test_hub_bridge_insertion_and_duration_invariance():
@@ -74,13 +90,13 @@ def test_hub_bridge_insertion_and_duration_invariance():
 
 
 def test_ground_to_run_and_gk_bridges():
-    # Field ground recovery: get_tackled (GROUND_FIELD) -> fast_run (HUB_RUN)
+    # Archived bind_ground_to_run must not be auto-injected for GROUND_FIELD -> HUB_RUN
     field_acts = [
         {"action_id": "get_tackled", "duration_sec": 1.6, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.6, "x": 30.0, "y": 0.0}]},
         {"action_id": "fast_run", "duration_sec": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 150.0, "y": 0.0}]},
     ]
     bridged_field = insert_hub_bridges_into_actions(field_acts, is_goalkeeper=False)
-    assert [a["action_id"] for a in bridged_field] == ["get_tackled", "bind_ground_to_run", "fast_run"]
+    assert [a["action_id"] for a in bridged_field] == ["get_tackled", "fast_run"]
 
     # Goalkeeper standing transition: gk_idle_ball (HUB_GK_BALL) -> gk_idle (HUB_GK)
     gk_acts = [

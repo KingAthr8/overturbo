@@ -1,6 +1,9 @@
-"""Helpers for config/engine/action_playback.json (per-action playback bounds).
+"""Helpers for config/engine/action_playback.json (per-action playback bounds & reverse aliases).
 
 Schema per action (all optional):
+  source_action: str             render asset action_id to read frames/config from (e.g. reverse alias)
+  reverse: bool                  play resolved frames in reverse order (e.g. F08..F01)
+  swap_anchors: bool             swap start_anchor <-> end_anchor (and start_hub <-> end_hub) on source metadata
   end_frame: int                 last playable frame (drops Blender's duplicate closing frame)
   drop_duplicate_last: bool      drop the last frame found on disk
   loop_mode: "forward"|"pingpong"
@@ -8,6 +11,7 @@ Schema per action (all optional):
 """
 from __future__ import annotations
 
+import copy
 import json
 import os
 from typing import Any, Dict, List, Optional
@@ -26,6 +30,106 @@ def load_playback_cfg() -> Dict[str, Any]:
         except Exception:
             _CFG = {}
     return _CFG
+
+
+def get_action_playback_cfg(action_id: str, cfg: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """Returns the per-action playback entry from action_playback.json, or {}."""
+    if not action_id:
+        return {}
+    pb = cfg if isinstance(cfg, dict) else load_playback_cfg()
+    act = (pb.get("actions") or {}).get(str(action_id).strip())
+    return act if isinstance(act, dict) else {}
+
+
+def resolve_source_action(action_id: str, cfg: Optional[Dict[str, Any]] = None) -> str:
+    """Returns the underlying rendered sprite action_id (follows `source_action` alias if set)."""
+    aid = str(action_id or "").strip()
+    if not aid:
+        return aid
+    act = get_action_playback_cfg(aid, cfg=cfg)
+    src = str(act.get("source_action") or "").strip()
+    return src or aid
+
+
+def is_reverse_action(action_id: str, cfg: Optional[Dict[str, Any]] = None) -> bool:
+    """Returns True if action_id is configured for reverse playback."""
+    return bool(get_action_playback_cfg(action_id, cfg=cfg).get("reverse", False))
+
+
+def apply_playback_anchor_swap(
+    meta: Dict[str, Any],
+    action_id: str,
+    cfg: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """
+    Returns a copy of `meta` adapted for a reverse/aliased playback action:
+      - sets `id` and `action_id` to `action_id`
+      - when `reverse` or `swap_anchors` is set, swaps `hubs.start_hub <-> hubs.end_hub`
+        and swaps `start_anchor <-> end_anchor` for every view in `anchors_by_view`
+        (so e.g. F08 becomes start_anchor and F01 becomes end_anchor).
+    """
+    act = get_action_playback_cfg(action_id, cfg=cfg)
+    if not act:
+        return meta
+    src = str(act.get("source_action") or "").strip()
+    do_swap = bool(act.get("reverse", False) or act.get("swap_anchors", False))
+    if not src and not do_swap:
+        return meta
+
+    out = copy.deepcopy(meta)
+    out["id"] = action_id
+    out["action_id"] = action_id
+    if src:
+        out["source_action"] = src
+    if act.get("reverse"):
+        out["playback_reverse"] = True
+
+    if do_swap:
+        hubs = out.get("hubs")
+        if isinstance(hubs, dict):
+            sh, eh = hubs.get("start_hub"), hubs.get("end_hub")
+            if sh is not None or eh is not None:
+                hubs["start_hub"] = eh
+                hubs["end_hub"] = sh
+        abv = out.get("anchors_by_view")
+        if isinstance(abv, dict):
+            for view_cfg in abv.values():
+                if not isinstance(view_cfg, dict):
+                    continue
+                has_s = "start_anchor" in view_cfg
+                has_e = "end_anchor" in view_cfg
+                if has_s or has_e:
+                    s_anc = view_cfg.get("start_anchor")
+                    e_anc = view_cfg.get("end_anchor")
+                    if has_e:
+                        view_cfg["start_anchor"] = e_anc
+                    else:
+                        view_cfg.pop("start_anchor", None)
+                    if has_s:
+                        view_cfg["end_anchor"] = s_anc
+                    else:
+                        view_cfg.pop("end_anchor", None)
+    return out
+
+
+def resolve_reverse_frames(
+    frames: List[int],
+    start_offset: int,
+    num_frames: int,
+    hold_last: bool = True,
+) -> List[int]:
+    """Returns exact 1-based source frame numbers played in reverse (e.g. [8, 7, ..., 1])."""
+    if not frames or num_frames <= 0:
+        return []
+    rev = list(reversed(frames))
+    off = max(0, int(start_offset))
+    n = max(0, int(num_frames))
+    if off >= len(rev):
+        return [rev[-1]] * n if hold_last else []
+    seq = rev[off : off + n]
+    if hold_last and len(seq) < n:
+        seq.extend([rev[-1]] * (n - len(seq)))
+    return seq
 
 
 def playback_last_frame(act: Dict[str, Any]) -> Optional[int]:

@@ -61,16 +61,14 @@
   },
   "roles": {
     "outfield": {
-      "description": "Actions applicable to outfield players (field players). Contains 33 active 8-view actions across defense, locomotion, passive, and shoots (plus 7 CAM_front celebrations in front_cam_celebrations; archived: bind_ground_to_idle, block_chest_turn_l, block_chest_turn_r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l, spin_to_r, tpose, turn_to_l, turn_to_r).",
-      "action_count": 33,
+      "description": "Actions applicable to outfield players (field players). Contains 31 active 8-view actions across defense, locomotion, passive, and shoots (plus 7 CAM_front celebrations in front_cam_celebrations; bind_run_to_idle is resolved as a reverse playback alias of bind_idle_to_run; archived: bind_ground_to_idle, bind_ground_to_run, bind_run_to_idle, block_chest_turn_l, block_chest_turn_r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l, spin_to_r, tpose, turn_to_l, turn_to_r).",
+      "action_count": 31,
       "actions": [
         "jockey_defend",
         "jump_block",
         "slide_tackle",
         "wall_jump",
-        "bind_ground_to_run",
         "bind_idle_to_run",
-        "bind_run_to_idle",
         "fakeshoot_l",
         "fakeshoot_r",
         "fast_run",
@@ -168,9 +166,7 @@
       "roll_to_sit_right"
     ],
     "locomotion": [
-      "bind_ground_to_run",
       "bind_idle_to_run",
-      "bind_run_to_idle",
       "fakeshoot_l",
       "fakeshoot_r",
       "fast_run",

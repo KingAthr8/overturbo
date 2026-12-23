@@ -39,21 +39,27 @@ def _layer_sort_key(layer: dict[str, Any]) -> tuple[int, float]:
 
 
 def _build_inline_sequence(entity: dict[str, Any], actions_dir: Path) -> list[dict[str, Any]]:
+    from core.action_playback import apply_playback_anchor_swap, resolve_source_action
     seq = []
     for act in entity.get("actions", []):
         act_id = act["action_id"]
-        
-        cfg_path = resolve_action_path(actions_dir, act_id)
+        src_act_id = resolve_source_action(act_id)
+        cfg_path = resolve_action_path(actions_dir, src_act_id)
+        if not cfg_path.exists() and src_act_id != act_id:
+            cfg_path = resolve_action_path(actions_dir, act_id)
         if not cfg_path.exists():
             raise FileNotFoundError(f"Action config missing: {cfg_path}")
-        
+        action_cfg = load_json(cfg_path)
+        if src_act_id != act_id:
+            action_cfg = apply_playback_anchor_swap(action_cfg, act_id)
+
         routes_arr = act.get("routes") or act.get("route") or []
         step = {
             "action_id": act_id,
             "until_event": act.get("until_event"),
             "loop": bool(act.get("loop", act.get("loop_allowed", False))),
             "loop_allowed": bool(act.get("loop_allowed", act.get("loop", False))),
-            "action_cfg": load_json(cfg_path),
+            "action_cfg": action_cfg,
             "events": act.get("events", []),
             "route": routes_arr,
             "routes": routes_arr,
@@ -1304,16 +1310,23 @@ def _split_player_layer(
                     sub2_start = min(max_f, eff_f0 + frames1)
     sub2["start_number"] = sub2_start
 
-    # 3-phase actions (intro/loop/outro): intro only at real start (offset 0), outro only on last chunk
+    # 3-phase & reverse-alias actions: propagate playback offset cleanly across z-split sub-layers
     try:
-        from core.action_playback import load_playback_cfg, is_three_phase
-        _act_cfg = (load_playback_cfg().get("actions") or {}).get(str(layer.get("action_id", "")))
+        from core.action_playback import load_playback_cfg, is_three_phase, is_reverse_action
+        _pb_all = load_playback_cfg()
+        _act_id_str = str(layer.get("action_id", ""))
+        _act_cfg = (_pb_all.get("actions") or {}).get(_act_id_str)
         if _act_cfg and is_three_phase(_act_cfg):
             _pbk = layer.get("playback") or {}
             _off0 = int(_pbk.get("offset", max(0, f_start - 1)))
             _outro0 = bool(_pbk.get("has_outro", layer.get("is_action_end", True)))
             sub1["playback"] = {"offset": _off0, "has_outro": False}
             sub2["playback"] = {"offset": _off0 + frames1, "has_outro": _outro0}
+        elif _act_cfg and is_reverse_action(_act_id_str, _pb_all):
+            _pbk = layer.get("playback") or {}
+            _off0 = int(_pbk.get("offset", max(0, f_start - 1)))
+            sub1["playback"] = {"offset": _off0}
+            sub2["playback"] = {"offset": _off0 + frames1}
     except Exception:
         pass
 

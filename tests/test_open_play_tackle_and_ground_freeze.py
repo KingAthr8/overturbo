@@ -63,11 +63,10 @@ def test_action_hubs_ground_freeze_guard_never_bridges():
     assert bridged[1].get("start_frame") == 49
 
 
-def test_action_hubs_bridges_ground_to_run_when_playing_on():
+def test_action_hubs_does_not_inject_archived_ground_to_run_bridge():
     """
-    Fall B (Weiterspielen):
-    Hat der getackelte Spieler einen echten Folgestep (z. B. fast_run), schaltet action_hubs
-    automatisch bind_ground_to_run (1..12) ein.
+    `bind_ground_to_run` ist archiviert:
+    Zwischen `get_tackled` und `fast_run` wird keine Bridge mehr eingefügt (analog zu `bind_ground_to_idle`).
     """
     actions_run = [
         {"action_id": "get_tackled", "duration_sec": 1.633, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.633, "x": 0.0, "y": 0.0}]},
@@ -75,10 +74,7 @@ def test_action_hubs_bridges_ground_to_run_when_playing_on():
     ]
 
     bridged = insert_hub_bridges_into_actions(actions_run)
-    assert len(bridged) == 3, f"Expected 3 actions with bridge, got: {[a['action_id'] for a in bridged]}"
-    assert bridged[0]["action_id"] == "get_tackled"
-    assert bridged[1]["action_id"] == "bind_ground_to_run"
-    assert bridged[2]["action_id"] == "fast_run"
+    assert [a["action_id"] for a in bridged] == ["get_tackled", "fast_run"]
 
 
 def test_action_hubs_does_not_inject_archived_ground_to_idle_bridge():
