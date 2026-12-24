@@ -542,4 +542,35 @@ def test_ball_depth_rank_splitter_across_two_players_and_goal_line():
     assert float(res_side[0]["placement"]["z_index"]) < 3290.0
 
 
+def test_short_cut_inside_corner_pacing_and_smooth_camera_lead():
+    """R3 Fix 2: short_cut_inside must not crawl at 35 px/s or snap > 480 px in 0.55 s to goal."""
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+
+    raw = json.loads((ROOT / "config" / "scenarios" / "deadball_07_corner_short_finesse.json").read_text(encoding="utf-8-sig"))
+    raw["away_kit"] = "away"
+    raw["commentary_enabled"] = False
+    pb = convert_match_event_to_playbook(MatchEventPayload(**raw), project_root=ROOT)
+    pb["face_mode"] = "stylized"
+    tl = generate_timeline_from_playbook(pb)
+
+    srec = next(e for e in tl["entities"] if e.get("entity_id") == "player_short_receiver")
+    run_acts = [a for a in srec["actions"] if a.get("action_id") == "fast_run"]
+    assert run_acts, "Expected fast_run legs in short_cut_inside"
+    for a in run_acts:
+        dur = float(a["duration_sec"])
+        rt = a.get("routes") or [{}]
+        dist_px = math.hypot(float(rt[-1].get("x", 0.0)), float(rt[-1].get("y", 0.0)))
+        speed_px_s = dist_px / max(1e-3, dur)
+        assert speed_px_s >= 100.0, f"short_cut_inside crawling at {speed_px_s:.1f} px/s ({dist_px:.1f}px / {dur:.2f}s)"
+
+    cam = tl.get("camera_track") or []
+    t_goal = float((tl.get("goal_event") or {}).get("t_goal") or 5.0)
+    shot_pan_jumps = [
+        abs(float(b["x"]) - float(a["x"]))
+        for a, b in zip(cam, cam[1:])
+        if float(b["t"]) <= t_goal + 0.05 and (float(b["t"]) - float(a["t"])) <= 0.60
+    ]
+    assert max(shot_pan_jumps, default=0.0) <= 460.0, f"Abrupt shot camera jump: {max(shot_pan_jumps):.1f} px"
+
+
 

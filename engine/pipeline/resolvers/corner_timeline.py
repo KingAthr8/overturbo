@@ -381,32 +381,27 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             turn_dur = get_action_duration(turn_action, 0.70)
             t_leg1_start = round(t_turn_start + turn_dur, 3)
 
-            # Leg 1: Dribbling von der Annahme zum Turn-Anchor
+            # Leg 1: Dribbling von der Annahme zum Turn-Anchor (realistisches Tempo ~145-185 px/s, kein Kriechen)
             leg1_dist = math.hypot(ci_turn_x - srec_x, ci_turn_y - srec_y)
             if leg1_dist >= 8.0:
-                leg1_speed = max(110.0, min(160.0, run_speed * 1.5)) if is_front else max(35.0, run_speed)
-                leg1_dur = max(0.60, min(3.00, round(leg1_dist / leg1_speed, 2)))
+                leg1_speed = max(145.0, min(185.0, run_speed * 2.2))
+                leg1_dur = max(0.45, min(1.65, round(leg1_dist / leg1_speed, 2)))
             else:
                 leg1_dur = 0.0
                 ci_turn_x, ci_turn_y = srec_x, srec_y
             t_leg1_end = round(t_leg1_start + leg1_dur, 3)
 
-            # 2. Dynamischer turn_to_run am Turn-Anchor (Anchor 2a)
-            pre_shot_turn_start_frame = 10
-            pre_shot_turn_dur = round((30 - pre_shot_turn_start_frame + 1) / fps, 3)  # 0.70s (Frames 10..30)
+            # 2. Dynamischer turn_to_run am Turn-Anchor (Anchor 2a) — kompakt ohne unnötiges Stehenbleiben
+            pre_shot_turn_start_frame = 18
+            pre_shot_turn_dur = round((30 - pre_shot_turn_start_frame + 1) / fps, 3)  # 0.433s (Frames 18..30)
             t_pre_shot_turn_start = t_leg1_end
             t_cut_turn_end = round(t_pre_shot_turn_start + pre_shot_turn_dur, 3)
 
             # Leg 2: Nach innen ziehen vom Turn-Anchor bis zum Spot des Abschlusses (Anchor 2b)
             leg2_dist = math.hypot(shot_origin_x - ci_turn_x, shot_origin_y - ci_turn_y)
             if leg2_dist >= 8.0:
-                # Natürliches Dribbeltempo: min 1.20s verhindert überhasteten Abschluss direkt nach der Drehung
-                if is_front:
-                    leg2_speed = max(110.0, min(160.0, run_speed * 1.5))
-                    leg2_dur = max(1.20, min(3.00, round(leg2_dist / leg2_speed, 2)))
-                else:
-                    leg2_speed = max(35.0, run_speed)
-                    leg2_dur = max(0.90, min(2.60, round(leg2_dist / leg2_speed, 2)))
+                leg2_speed = max(135.0, min(175.0, run_speed * 2.0))
+                leg2_dur = max(0.45, min(1.30, round(leg2_dist / leg2_speed, 2)))
             else:
                 leg2_dur = 0.0
                 shot_origin_x, shot_origin_y = ci_turn_x, ci_turn_y
@@ -2333,6 +2328,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             flag_cam_y = max(0.0, min(ch, kicker_cam_y))
 
         if is_cut_inside:
+            # Weiches Voraus-Mitführen beim Cut-in-Abschluss (35% Richtung Tor, Schütze bleibt im 9:16-Frame)
+            _shot_lead_x = max(0.0, min(cw, round(shot_origin_x + 0.35 * (impact_cam_x - shot_origin_x), 2)))
+            _shot_lead_y = max(0.0, min(ch, round((shot_origin_y - 40.0) + 0.25 * (impact_cam_y - (shot_origin_y - 40.0)), 2)))
             cam_track = [
                 # Phase 1: Fokus auf Kurzpass-Duo an der Eckfahne
                 {"t": 0.0, "x": flag_cam_x, "y": flag_cam_y, "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
@@ -2341,15 +2339,15 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 {"t": round(t_short_receive, 3), "x": max(0.0, min(cw, round(srec_x, 2))), "y": max(0.0, min(ch, round(srec_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 3a: Dribbling zum Turn-Anchor & turn_to_run nach innen
                 {"t": round(t_cut_turn_end, 3), "x": max(0.0, min(cw, round(ci_turn_x, 2))), "y": max(0.0, min(ch, round(ci_turn_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
-                # Phase 3b: Cut-Inside-Lauf zum Spot des Abschlusses
+                # Phase 3b: Cut-Inside-Lauf zum Spot des Abschlusses (mit frühem Lead-in Richtung Tor)
                 *(
                     [{"t": round(t_dribble_end, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True}]
                     if t_shot_contact > t_dribble_end + 0.1
                     else []
                 ),
-                {"t": round(t_shot_contact, 3), "x": max(0.0, min(cw, round(shot_origin_x, 2))), "y": max(0.0, min(ch, round(shot_origin_y - 40.0, 2))), "zoom": zoom_strength, "ease": "linear", "pin_camera": True},
+                {"t": round(t_shot_contact, 3), "x": _shot_lead_x, "y": _shot_lead_y, "zoom": zoom_strength, "ease": "ease_in_out", "pin_camera": True},
                 # Phase 4: Schuss zum Tor / Einschlag
-                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "linear", "pin_camera": True},
+                {"t": round(t_goal, 3), "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True},
                 # Impact Hold beim Einschlag
                 {"t": t_impact_end, "x": max(0.0, min(cw, impact_cam_x)), "y": max(0.0, min(ch, impact_cam_y)), "zoom": impact_zoom, "ease": "ease_in_out", "pin_camera": True}
             ]
