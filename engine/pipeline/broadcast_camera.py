@@ -176,14 +176,16 @@ def build_broadcast_camera(
                 if not goal:
                     raise ValueError("Für den Kamera-Torblick fehlt der Toranker.")
                 step_t = float(step.get("t", 0.0))
-                if _is_side_bc and t_goal > 0.0 and t >= max(step_t, t_goal - 1.15):
-                    # Side-View 9:16 Early-Arrive Tor-Framing: weich auf sicheren Tor-+Netz-Ausschnitt
-                    # einschwenken, damit Torlinie & Netz schon bei t_goal - 0.15s voll im Bild sind.
+                t_shot_bc = float((timeline.get("goal_event") or {}).get("t_shot") or 0.0)
+                t_pan_start = max(step_t, t_shot_bc - 0.05) if t_shot_bc > 0.0 else max(step_t, t_goal - 0.70)
+                if _is_side_bc and t_goal > 0.0 and t >= t_pan_start:
+                    # Side-View 9:16 Early-Arrive Tor-Framing erst ab t_shot (niemals vor Schussabgabe
+                    # aufs leere Tor springen!), mit weichem tau=0.22 statt hartem 0.09-Sprung.
                     side_framing = compute_side_view_9_16_goal_framing(
                         goal_x_side=float(goal["x"]),
                         goal_y_side=float(goal["y"]),
                         kick_bx=float(ball_pos[0]),
-                        t_kick=step_t,
+                        t_kick=t_pan_start,
                         t_goal=t_goal,
                         user_zoom=target_zoom,
                         is_away_cam=float(goal["x"]) > 1280.0,
@@ -191,7 +193,7 @@ def build_broadcast_camera(
                     target_x = float(side_framing["impact_cam_x"])
                     target_y = float(side_framing["impact_cam_y"])
                     target_zoom = max(1.0, min(10.0, float(side_framing["impact_zoom"]) * float(zoom_multiplier)))
-                    tau = 0.09
+                    tau = 0.22
                     pin_side_goal_kf = (t >= t_goal - 0.25)
                 else:
                     target_x += 0.25 * (float(goal["x"]) - target_x)

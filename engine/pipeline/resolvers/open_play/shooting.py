@@ -1323,10 +1323,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                                     break
                     break
                 t_cur_gk += float(_ga.get("duration_sec", 0.0))
-        # SSOT GK Catch/Block Timing Alignment on dead-ball direct free kicks:
+        # SSOT GK Catch/Block Timing Alignment (Deadball & Open Play Saves):
         # Ensure GK dive NEVER starts before t_kick + reaction_time while keeping peak contact_frame
         # synchronized to t_save (t_goal) within ±0.05s by trimming excess pre-jump crouch frames.
-        if gk_entity and is_dead_ball_fk and canon_outcome in ("gk_catch", "gk_block"):
+        if gk_entity and canon_outcome in ("gk_catch", "gk_block"):
             _gk_acts = gk_entity.get("actions") or []
             _t_cur = 0.0
             for _di, _da in enumerate(_gk_acts):

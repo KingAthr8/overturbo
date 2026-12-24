@@ -1172,9 +1172,9 @@ def build_creator_broadcast_elements(
             t_lt_start = 0.0
             t_lt_end = round(min(duration_sec, 3.5), 3)
         else:
-            # Phase A (0.0s bis t_goal + 1.1s): Bilddrittel komplett clean für Torschuss & Torwart-Parade
-            # Phase B (t_goal + 1.1s bis Clip-Ende): Hero Celebration Close-Up MIT Bauchbinde
-            t_lt_start = round(t_goal + 1.1, 3)
+            # Phase A (0.0s bis t_goal + 1.55s): Tor-Flash (bis t_goal + 1.50s) sauber auslaufen lassen
+            # Phase B (t_goal + 1.55s bis Clip-Ende): Hero Celebration MIT Bauchbinde ohne Flash-Überlapp
+            t_lt_start = round(t_goal + 1.55, 3)
             t_lt_end = round(min(duration_sec, t_lt_start + 3.5), 3)
 
         if t_lt_end > t_lt_start + 0.2:

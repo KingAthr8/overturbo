@@ -163,6 +163,9 @@ def normalize_playbook_payload(playbook_data: dict) -> dict:
     if "defense_line_offset_m" in data and data["defense_line_offset_m"] is not None:
         data["defense_line_offset_m"] = clamp_defense_line_offset(data["defense_line_offset_m"])
 
+    from pipeline.playbook_helpers import resolve_kit_clash
+    data = resolve_kit_clash(data, _PROJECT_ROOT)
+
     return data
 
 

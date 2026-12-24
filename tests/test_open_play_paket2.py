@@ -1407,3 +1407,143 @@ def test_post_rebound_second_finish_timing_no_early_raise_arms():
     assert t_raise is not None and t_raise > float(ge["t_goal"]), (
         f"raise_arms ({t_raise}) must never start before t_goal ({ge['t_goal']})"
     )
+
+
+def test_r3_side_view_away_camera_no_pre_shot_jump_and_flash_lt_separated():
+    """R3 Fix 3: side_view away camera must not jump > 150 px/0.1s before t_shot, and lower_third starts after goal_flash."""
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from pipeline.timeline_to_composite import generate_composite_job
+    from config.path_resolver import load_paths_config
+
+    ev = MatchEventPayload(
+        event_type="open_play",
+        shot_modifier="through_ball",
+        coord_system="statsbomb_120_80",
+        start_x=86.0,
+        start_y=34.0,
+        end_x=101.0,
+        end_y=42.0,
+        target="goal_right_corner",
+        finish_type="finesse",
+        outcome="goal",
+        passer_id="baku",
+        shooter_id="gomis",
+        goalkeeper_id="atubolu",
+        defender_id="collins",
+        home_team="eintracht_frankfurt",
+        away_team="rb_leipzig",
+        attacking_team="rb_leipzig",
+        defending_team="eintracht_frankfurt",
+        home_kit="home",
+        away_kit="away",
+        view="side_view",
+        aspect_ratio="9:16",
+        ambient_crowd="light",
+        broadcast_overlay_style="bundesliga_creator",
+        commentary_enabled=False,
+    )
+    pb = convert_match_event_to_playbook(ev, project_root=ROOT)
+    pb["face_mode"] = "stylized"
+    pb["goal_side"] = "away"
+    pb["is_away_goal"] = True
+    tl = generate_timeline_from_playbook(pb)
+    t_shot = float((tl.get("goal_event") or {}).get("t_shot") or 1.9)
+    cam = tl.get("camera_track") or []
+    for a, b in zip(cam, cam[1:]):
+        dt = float(b["t"]) - float(a["t"])
+        if float(b["t"]) < t_shot - 0.05 and 0.0 < dt <= 0.15:
+            dx = abs(float(b["x"]) - float(a["x"]))
+            assert dx <= 150.0, f"Pre-shot camera jump {dx:.1f} px in {dt:.2f}s at t={a['t']}->{b['t']} (t_shot={t_shot})"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+    comp = generate_composite_job(tl, paths_cfg)
+    ui = comp.get("ui_elements") or []
+    gf = next((u for u in ui if u.get("sub_type") == "creator_goal_flash"), None)
+    lt = next((u for u in ui if u.get("sub_type") == "goal_lower_third"), None)
+    assert gf is not None and lt is not None
+    t_goal = float((tl.get("goal_event") or {}).get("t_goal") or 2.5)
+    gf_end = float(gf.get("t_end") or (float(gf.get("t_start", t_goal)) + 1.5))
+    assert float(lt["t_start"]) >= gf_end, f"goal_lower_third ({lt['t_start']}) overlaps creator_goal_flash end ({gf_end})"
+
+
+def test_r3_open_play_gk_save_never_jumps_before_t_shot():
+    """R3 Fix 4: Open Play GK save dive must never start before t_shot."""
+    from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    ev = MatchEventPayload(
+        event_type="open_play",
+        shot_modifier="long_shot",
+        coord_system="statsbomb_120_80",
+        start_x=88.0,
+        start_y=36.0,
+        end_x=97.0,
+        end_y=40.0,
+        target="goal_left_corner",
+        finish_type="power",
+        outcome="save",
+        passer_id="chaibi",
+        shooter_id="burkardt",
+        goalkeeper_id="vandevoordt",
+        defender_id="esteve",
+        home_team="eintracht_frankfurt",
+        away_team="rb_leipzig",
+        attacking_team="eintracht_frankfurt",
+        defending_team="rb_leipzig",
+        home_kit="home",
+        away_kit="away",
+        aspect_ratio="9:16",
+        ambient_crowd="light",
+        commentary_enabled=False,
+    )
+    pb = convert_match_event_to_playbook(ev, project_root=ROOT)
+    pb["face_mode"] = "stylized"
+    tl = generate_timeline_from_playbook(pb)
+    # Find shot start from shooter action or ball flight
+    shooter = next(e for e in tl["entities"] if e.get("player_id") == "burkardt")
+    t_acc = 0.0
+    t_shot = None
+    for a in shooter["actions"]:
+        if "powershot" in str(a.get("action_id", "")):
+            ev_c = next((ev_i for ev_i in (a.get("events") or []) if "contact" in str(ev_i.get("event_id", ""))), None)
+            t_shot = t_acc + (float(ev_c["frame"]) / 30.0 if ev_c else 0.433)
+            break
+        t_acc += float(a.get("duration_sec", 0.0))
+    assert t_shot is not None
+    gk = next(e for e in tl["entities"] if e.get("entity_id") == "player_gk")
+    t_gk = 0.0
+    t_jump = None
+    for a in gk["actions"]:
+        if str(a.get("action_id", "")).startswith(("gk_jump_", "gk_block_")):
+            t_jump = t_gk
+            break
+        t_gk += float(a.get("duration_sec", 0.0))
+    assert t_jump is not None
+    assert t_jump >= t_shot - 0.01, f"GK jumped before t_shot: t_jump={t_jump:.3f} < t_shot={t_shot:.3f}"
+
+
+def test_r3_kit_clash_auto_resolves_sge_vs_rbl_and_keeps_fcb_vs_svw():
+    """R3 Fix 5: SGE:home (#E1000F) vs RBL:away (#DD0741) switches away_kit to white 'home'; FCB:home vs SVW:away stays unchanged."""
+    from pipeline.playbook_helpers import resolve_kit_clash
+
+    clash_pb = {
+        "home_team": "eintracht_frankfurt",
+        "away_team": "rb_leipzig",
+        "home_kit": "home",
+        "away_kit": "away",
+        "face_mode": "stylized",
+    }
+    res_clash = resolve_kit_clash(clash_pb, ROOT)
+    assert res_clash["home_kit"] == "home"
+    assert res_clash["away_kit"] == "home", f"Expected RBL to switch to white 'home' kit, got {res_clash}"
+
+    ok_pb = {
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "face_mode": "stylized",
+    }
+    res_ok = resolve_kit_clash(ok_pb, ROOT)
+    assert res_ok["home_kit"] == "home" and res_ok["away_kit"] == "away"

@@ -1,5 +1,7 @@
+import json
 import random
 import math
+from pathlib import Path
 from typing import List, Tuple, Any, Optional, Dict
 from pipeline.core.common import Z_WALL
 from pipeline.core.pitch import (
@@ -7,6 +9,115 @@ from pipeline.core.pitch import (
     transform_cam_between_views,
     transform_playbook_between_views,
 )
+
+def _parse_hex_rgb(hex_col: str) -> Optional[Tuple[int, int, int]]:
+    s = str(hex_col or "").strip().lstrip("#")
+    if len(s) != 6:
+        return None
+    try:
+        return int(s[0:2], 16), int(s[2:4], 16), int(s[4:6], 16)
+    except ValueError:
+        return None
+
+
+def _kit_color_distance(c1: Tuple[int, int, int], c2: Tuple[int, int, int]) -> float:
+    rmean = 0.5 * (c1[0] + c2[0])
+    dr = c1[0] - c2[0]
+    dg = c1[1] - c2[1]
+    db = c1[2] - c2[2]
+    return math.sqrt(((2.0 + rmean / 256.0) * dr * dr) + (4.0 * dg * dg) + ((2.0 + (255.0 - rmean) / 256.0) * db * db))
+
+
+def _load_club_kit_colors(club_id: str, project_root: Path) -> Dict[str, Tuple[int, int, int]]:
+    out: Dict[str, Tuple[int, int, int]] = {}
+    cid = str(club_id or "").strip().lower()
+    if not cid:
+        return out
+    cands = [project_root / "config" / "clubs" / f"{cid}.json"]
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.is_dir():
+        cands.extend(sorted(leagues_dir.glob(f"*/{cid}/club.json")))
+    for p in cands:
+        if not p.is_file():
+            continue
+        try:
+            data = json.loads(p.read_text(encoding="utf-8-sig"))
+            kits = data.get("kits") if isinstance(data, dict) else None
+            if isinstance(kits, dict):
+                for k_name, k_cfg in kits.items():
+                    if k_name.startswith("gk") or not isinstance(k_cfg, dict):
+                        continue
+                    rgb = _parse_hex_rgb(k_cfg.get("shirt") or "")
+                    if rgb is not None:
+                        out[k_name] = rgb
+            if out:
+                break
+        except Exception:
+            continue
+    return out
+
+
+def resolve_kit_clash(
+    playbook_data: Dict[str, Any],
+    project_root: Path,
+    clash_threshold: float = 165.0,
+) -> Dict[str, Any]:
+    """
+    Erkennt Trikot-Farbkonflikte (z. B. SGE:home #E1000F vs. RBL:away #DD0741) anhand von
+    `config/clubs/<club>.json` und wechselt automatisch auf die kontrastreichste Alternative,
+    sofern im aktiven `face_mode`-Cache Sprites für diesen Ausweich-Kit vorhanden sind.
+    """
+    if not isinstance(playbook_data, dict) or playbook_data.get("lock_kits"):
+        return playbook_data
+    home_team = str(playbook_data.get("home_team") or "").strip().lower()
+    away_team = str(playbook_data.get("away_team") or "").strip().lower()
+    if not home_team or not away_team or home_team == away_team:
+        return playbook_data
+
+    home_kit = str(playbook_data.get("home_kit") or "home").strip().lower() or "home"
+    away_kit = str(playbook_data.get("away_kit") or "away").strip().lower() or "away"
+    h_cols = _load_club_kit_colors(home_team, project_root)
+    a_cols = _load_club_kit_colors(away_team, project_root)
+    if home_kit not in h_cols or away_kit not in a_cols:
+        return playbook_data
+
+    cur_dist = _kit_color_distance(h_cols[home_kit], a_cols[away_kit])
+    if cur_dist >= clash_threshold:
+        return playbook_data
+
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+    eff_fm = normalize_face_mode(playbook_data.get("face_mode"))
+    actions_root = resolve_actions_output_dir(project_root, face_mode=eff_fm)
+
+    def _has_kit_sprites(club: str, kit: str) -> bool:
+        d = actions_root / club / kit
+        return d.is_dir() and any(d.iterdir())
+
+    # Bevorzugt Auswärtsteam wechseln (Fußball-Standard), sonst Heimteam
+    best_pair = (home_kit, away_kit)
+    best_dist = cur_dist
+    for cand_a, rgb_a in a_cols.items():
+        if cand_a == away_kit or not _has_kit_sprites(away_team, cand_a):
+            continue
+        d = _kit_color_distance(h_cols[home_kit], rgb_a)
+        if d > best_dist + 25.0:
+            best_dist = d
+            best_pair = (home_kit, cand_a)
+    if best_dist < clash_threshold:
+        for cand_h, rgb_h in h_cols.items():
+            if cand_h == home_kit or not _has_kit_sprites(home_team, cand_h):
+                continue
+            d = _kit_color_distance(rgb_h, a_cols[away_kit])
+            if d > best_dist + 25.0:
+                best_dist = d
+                best_pair = (cand_h, away_kit)
+
+    if best_pair != (home_kit, away_kit):
+        playbook_data = dict(playbook_data)
+        playbook_data["home_kit"] = best_pair[0]
+        playbook_data["away_kit"] = best_pair[1]
+    return playbook_data
+
 
 def resolve_team_kit(playbook: Any, role: str = "attacking") -> str:
     """Resolve kit_id ('home'/'away'/...) consistently for attacking or defending team."""
