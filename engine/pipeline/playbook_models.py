@@ -916,6 +916,14 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
                 target_pos=p_target,
             ))
         elif setup in ("through_ball", "square_pass", "cutback"):
+            if setup == "square_pass" and p_start is None and p_target is None:
+                _v_str = str(getattr(playbook, "view_id", None) or getattr(playbook, "view", "side_view")).lower()
+                if "side" in _v_str:
+                    _is_away_pb = bool(getattr(playbook, "is_away_goal", False) or getattr(playbook, "goal_side", "home") == "away")
+                    _gx = 52.5 if _is_away_pb else -52.5
+                    _out = -1.0 if _is_away_pb else 1.0
+                    p_start = [round(_gx + _out * 17.5, 2), -6.0]
+                    p_target = [round(_gx + _out * 19.5, 2), 2.5]
             steps.append(PlayStep(
                 step_type="pass",
                 actor=passer_id,

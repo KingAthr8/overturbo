@@ -225,9 +225,18 @@ def test_flying_ball_clears_overhead_obstacle_due_to_gedachte_z_axis():
     res = _resolve_dynamic_ball_z_sorting([ball_layer], [obstacle_player], bg_ctx, duration_sec=6.0)
 
     assert len(res) == 1
-    # Modern depth-rank contract (timeline_to_composite.py): depth strictly follows ground_y
-    # (b_gy=720 < p_gy=760 -> z_ball < z_player; no faulty altitude foreground override).
-    assert res[0]["z"] < obstacle_player["z"]
+    # Ball clears foreground obstacle player's head in front_view (by=550 < p_gy - 480*0.28 = 625.6) -> in front!
+    assert res[0]["z"] > obstacle_player["z"]
+    assert res[0]["z"] >= obstacle_player["z"] + 1.0
+
+    # Counter-check: same ground_y=720, but waist-height ball (by=690 >= 625.6) stays occluded behind player!
+    low_ball = {
+        **ball_layer,
+        "anim": {"pos": [{"t": 0.8, "x": 1280.0, "y": 690.0, "ground_y": 720.0}]},
+    }
+    res_low = _resolve_dynamic_ball_z_sorting([low_ball], [obstacle_player], bg_ctx, duration_sec=6.0)
+    assert len(res_low) == 1
+    assert res_low[0]["z"] < obstacle_player["z"]
 
 
 def test_low_ball_occluded_by_foreground_obstacle():

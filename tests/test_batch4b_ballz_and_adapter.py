@@ -152,3 +152,10 @@ def test_legacy_adapter_to_sequence_parity(case_id: str, overrides: dict):
     exp_goal = (overrides.get("outcome", "goal") == "goal")
     assert bool((tl_legacy.get("goal_event") or {}).get("is_goal", False)) is exp_goal
     assert bool((tl_adapted.get("goal_event") or {}).get("is_goal", False)) is exp_goal
+
+    if case_id == "gk_rush_square":
+        dist_m = float((tl_adapted.get("goal_event") or {}).get("distance_m", 999.0))
+        assert dist_m < 26.0, f"Expected realistic box distance (< 26m) for gk_rush_square, got {dist_m}m"
+        gk_ent = next(e for e in tl_adapted["entities"] if e.get("entity_id") == "player_gk")
+        gk_acts = [a.get("action_id") for a in gk_ent.get("actions", [])]
+        assert "gk_block_short_l" in gk_acts, f"Expected gk_block_short_l in adapted GK actions, got {gk_acts}"
