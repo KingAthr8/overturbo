@@ -262,7 +262,7 @@ def _extract_corridor_segments(
                 is_deflected_tl
                 and not is_gk
                 and not is_scorer
-                and act_id in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r", "disappointed")
+                and act_id in ("receive_l", "receive_r", "disappointed")
             )
             skip_for_time = (not is_scorer and not is_block_act and max_hero_t is not None and t0 is not None and float(t0) >= max_hero_t)
 
@@ -283,11 +283,11 @@ def _extract_corridor_segments(
                 end_x, end_y = cur_x, cur_y
 
             # Volle Silhouetten-Exklusion fuer Grätschen (slide_tackle ~170px horizontal)
-            # und Deflection-Verteidiger (body_block / receive_l/r / block_chest_turn_l/r ~135px horizontal)
+            # und Deflection-Verteidiger (body_block / receive_l/r ~135px horizontal)
             # (einzelnes horizontales Segment ohne Kreuz-Sattelpunkt!)
             if "slide_tackle" in act_id:
                 segments.append((end_x - 170.0, end_y, end_x + 170.0, end_y))
-            elif is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r"):
+            elif is_deflected_tl and not is_gk and not is_scorer and act_id in ("receive_l", "receive_r"):
                 segments.append((end_x - 135.0, end_y, end_x + 135.0, end_y))
 
             cur_x, cur_y = end_x, end_y
@@ -925,7 +925,7 @@ def inject_ambient_actors(
                         cy += float(rts[-1].get("y", 0.0))
                     if "slide_tackle" in aid_l:
                         block_exclusion_zones.append((cx, cy, 175.0))
-                    elif is_deflected_scene and not is_gk_ent and not is_sc_ent and aid_l in ("receive_l", "receive_r", "block_chest_turn_l", "block_chest_turn_r"):
+                    elif is_deflected_scene and not is_gk_ent and not is_sc_ent and aid_l in ("receive_l", "receive_r"):
                         block_exclusion_zones.append((cx, cy, 135.0))
                 if math.hypot(cx - ex_x, cy - ex_y) > 5.0:
                     existing_spawn_positions.append((cx, cy))

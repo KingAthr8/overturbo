@@ -38,7 +38,12 @@ DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 DEFAULT_STANDARD_CELEBRATION = "raise_arms"
 MIN_ANIMATED_CLOSEUP_FRAMES = 10
 
-NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = tuple(get_front_cam_celebrations())
+EXCLUDED_CLOSEUP_POOL_ACTIONS: Tuple[str, ...] = ("celebrate_sweet",)
+
+NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = tuple(
+    act for act in get_front_cam_celebrations()
+    if act not in EXCLUDED_CLOSEUP_POOL_ACTIONS
+)
 
 CELEBRATION_CLOSEUP_POOL: Tuple[str, ...] = (
     *NEW_CELEBRATION_ACTIONS,

@@ -706,7 +706,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     is_left_foot = raw_foot in ["left", "l"]
     if raw_finish == "volley":
         finish_action = "volley_l" if is_left_foot else "volley_r"
-    elif raw_finish == "power":
+    elif raw_finish in ("power", "finesse"):
+        # Übergangs-Alias für "finesse" auf powershot_l/r statt stillem Fallback auf header
         finish_action = "powershot_l" if is_left_foot else "powershot_r"
     elif raw_finish in ["scissor_kick", "scissor", "overhead_kick", "bicycle_kick"]:
         finish_action = "scissor_kick_l" if is_left_foot else "scissor_kick_r"

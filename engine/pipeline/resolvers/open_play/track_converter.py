@@ -568,7 +568,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 step_type="skill",
                 **camera_fields(act),
                 actor=p_actor,
-                skill_type=get_val(act, "skill_type", "finesse_spin"),
+                skill_type=get_val(act, "skill_type", "turn_to_run_r"),
                 view_override=get_val(act, "view_override", "auto"),
                 start_pos=cur_pos[cur_k],
                 target_pos=t_pos

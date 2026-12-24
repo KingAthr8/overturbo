@@ -189,6 +189,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
     if explicit_action:
         shooter_action_id = explicit_action
     else:
+        # TODO(Korb B): eigene panenka_l/r Action für geraden Lupfer-Anlauf
         is_left = (shooter_foot == "left")
         shooter_action_id = "free_kick_l" if is_left else "free_kick_r"
 

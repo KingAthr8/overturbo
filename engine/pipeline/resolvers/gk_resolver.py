@@ -2006,10 +2006,19 @@ def resolve_goalkeeper(
 
     gk_behavior = shot_context.get("gk_behavior", getattr(playbook, "gk_behavior", "catch" if getattr(playbook, "outcome", "") == "gk_catch" else "stay_on_line"))
     gk_dive = getattr(playbook, "gk_dive", "auto")
+    gk_dive_norm = str(gk_dive or "auto").strip().lower()
     gk_fake_side_step = bool(shot_context.get("gk_fake_side_step", getattr(playbook, "gk_fake_side_step", True)))
     gk_speculate_side = str(shot_context.get("gk_speculate_side", getattr(playbook, "gk_speculate_side", "auto")) or "auto").lower()
     is_goal_scored = shot_context.get("is_goal", getattr(playbook, 'is_goal', False if getattr(playbook, 'outcome', '') in ('gk_catch', 'miss') else True))
-    has_explicit_dive = is_goal_scored and gk_dive in ("left", "right", "left_high", "right_high")
+    _explicit_dir_dives = (
+        "left", "right", "left_high", "right_high",
+        "left_low", "right_low", "low_left", "low_right",
+        "high_left", "high_right",
+        "unten_links", "unten_rechts", "hoch_links", "hoch_rechts",
+        "idle",
+    )
+    has_explicit_dive = is_goal_scored and gk_dive_norm in _explicit_dir_dives
+    has_explicit_center_dive = is_goal_scored and gk_dive_norm in ("middle", "middle_high")
 
     # 🚀 EARLY EXIT: GK Rush / Sweeper Keeper 🚀
     if gk_behavior == "rush_out":
@@ -2040,7 +2049,7 @@ def resolve_goalkeeper(
         or shot_context.get("is_chip", False)
         or is_panenka
     )
-    if is_chip and is_goal_scored and not has_explicit_dive:
+    if is_chip and is_goal_scored and not has_explicit_dive and not has_explicit_center_dive:
         return _resolve_chip_goalkeeper(playbook, shot_context, pitch, bg_ctx, gk_base_x, gk_base_y, gk_view)
 
     # Hohe zentrale Schüsse (goal_middle_high / top_center / goal_mouth_z >= 1.55)
@@ -2057,6 +2066,9 @@ def resolve_goalkeeper(
         _gm_z_val = float(_gm_z) if _gm_z is not None else 0.0
     except (TypeError, ValueError):
         _gm_z_val = 0.0
+    if has_explicit_center_dive:
+        target_side = gk_dive_norm
+
     if target_side in ("middle", "center") and (
         bool(is_high)
         or any(tok in _pb_target_str for tok in ("high", "top_center", "top_middle", "crossbar"))

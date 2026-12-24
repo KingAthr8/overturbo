@@ -315,12 +315,12 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
 
     t_pass_release = t_idle_pre + 0.5
 
-    # Spin-Aktion & Blickrichtungen im Voraus aus der Config auflösen
-    raw_spin_id = "spin_to_l" if is_left_foot else "spin_to_r"
+    # Spin-Aktion & Blickrichtungen im Voraus aus der Config auflösen (aktives turn_to_run_l/r statt archiviertem spin_to_*)
+    raw_spin_id = "turn_to_run_l" if is_left_foot else "turn_to_run_r"
     spin_action_id, spin_view = resolve_available_action_view(
         project_root, striker_id, raw_spin_id, approach_view
     )
-    if "spin_to_r" in spin_action_id or raw_spin_id == "spin_to_r":
+    if "turn_to_run_r" in spin_action_id or raw_spin_id == "turn_to_run_r":
         spin_target_view = rotate_cam_view("CAM_side_right", view_id_str)
     else:
         spin_target_view = rotate_cam_view("CAM_side_left", view_id_str)

@@ -884,6 +884,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         is_direct_flank
         or "header" in str(f_action).lower()
         or "scissor" in str(f_action).lower()
+        or "volley" in str(f_action).lower()
     )
     eff_ball_sy_ground = shot_pos[1] if is_aerial_finish else ball_sy
     shot_ground_pos = (float(shot_pos[0]), float(shot_pos[1]))
@@ -1076,20 +1077,11 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 start_block_x = deflect_x - 35.0 if bt["target_side"] == "right" else deflect_x + 35.0
                 start_block_y = deflect_ground_y - 15.0 if ctx.is_front else deflect_ground_y
             elif use_chest_block:
-                # Paket F1: Halbhoher/hoher Oberkörper-Abdrehblock (block_chest_turn_r / _l, contact_frame=12 -> 0.40s)
-                # mit sicherem Fallback auf receive_r/l, falls Sprite noch nicht gerendert vorliegt.
-                cand_chest_act = "block_chest_turn_r" if bt["target_side"] == "right" else "block_chest_turn_l"
-                if has_rendered_action_sprite(ctx.project_root, def_club, def_kit, def_actor, cand_chest_act, view=def_view):
-                    block_action = cand_chest_act
-                    block_contact_sec = 12.0 / 30.0
-                    t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
-                    t_block_dur = get_action_duration(block_action, 43.0 / 30.0)
-                    deflect_y = round(deflect_ground_y - 46.0, 1)  # Brust-/Oberkörperhöhe
-                else:
-                    block_action = "receive_r" if bt["target_side"] == "right" else "receive_l"
-                    block_contact_sec = 15.0 / 30.0
-                    t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
-                    t_block_dur = get_action_duration(block_action, 1.00)
+                # Übergangs-Fallback auf aktives receive_r/l (archiviertes block_chest_turn_* entfernt)
+                block_action = "receive_r" if bt["target_side"] == "right" else "receive_l"
+                block_contact_sec = 15.0 / 30.0
+                t_block_start = round(max(0.0, t_deflect - block_contact_sec), 3)
+                t_block_dur = get_action_duration(block_action, 1.00)
                 start_block_x = deflect_x - 18.0 if bt["target_side"] == "right" else deflect_x + 18.0
                 start_block_y = deflect_ground_y - 6.0 if ctx.is_front else deflect_ground_y
             else:

@@ -1731,7 +1731,8 @@ def _pick_parry_shot_action(step: PlayStep, shot_pos: Tuple[float, float], ctx: 
     if f_type in ("volley",):
         return "volley_l" if is_left else "volley_r"
     if f_type in ("finesse",):
-        return "finesse_shot_l" if is_left else "finesse_shot_r"
+        # Übergangs-Alias auf powershot_l/r bis Korb B eine echte Schlenzer-Action liefert
+        return "powershot_l" if is_left else "powershot_r"
     if f_type in ("lob", "lob_finish", "chip", "tap_in", "tapin"):
         return "pass_l" if is_left else "pass_r"
     return "powershot_l" if is_left else "powershot_r"
