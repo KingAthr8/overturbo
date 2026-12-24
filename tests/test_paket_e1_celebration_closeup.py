@@ -315,3 +315,24 @@ def test_resolve_scorer_closeup_sprite_skips_short_stub_sequences(tmp_path):
         assert res is not None
         assert res["action_id"] == "celebrate_muskle"
         assert int(res["frame_count"]) >= 10
+
+
+def test_wcl_cli_face_mode_propagates_to_job_for_closeup():
+    """R3 Fix 1: worker_composite_layers CLI must write resolved eff_face_mode into job['face_mode'] before postpasses."""
+    wcl_src = (PROJECT_ROOT / "engine" / "worker_composite_layers.py").read_text(encoding="utf-8")
+    assert 'job["face_mode"] = eff_face_mode' in wcl_src
+
+    ar = PROJECT_ROOT / "assets" / "actions_stylized"
+    if (ar / "bayern_muenchen" / "home" / "musiala").is_dir():
+        sp = resolve_scorer_closeup_sprite(
+            PROJECT_ROOT / "assets",
+            "bayern_muenchen",
+            "home",
+            "musiala",
+            actions_root=ar,
+            celebration_style="auto",
+            seed="bayern_muenchen:musiala:74:00",
+            face_mode="stylized",
+        )
+        assert sp is not None
+        assert int(sp["frame_count"]) >= 10

@@ -2871,6 +2871,7 @@ def main() -> None:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from config.path_resolver import load_paths_config, normalize_face_mode
     eff_face_mode = normalize_face_mode(a.face_mode if a.face_mode is not None else job.get("face_mode"))
+    job["face_mode"] = eff_face_mode
     paths = load_paths_config(a.paths, face_mode=eff_face_mode)
 
     import shutil
