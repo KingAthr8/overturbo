@@ -352,3 +352,64 @@ def test_corner_9_16_visual_qa_fixes_act1_cam_act3_replay_overlap_header_and_kic
             )
 
 
+def test_goal_review_receding_header_ball_z_behind_striker_before_t_goal():
+    """In goal_review/front_view after header contact toward the goal, ball z_index must be < striker z_index before t_goal."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.timeline_to_composite import generate_composite_job
+    from config.path_resolver import load_paths_config
+
+    pb_dict = {
+        "playbook_type": "corner",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "corner_side": "left",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "target": "goal_left_down",
+        "view": "front_to_closeup_to_goal_replay",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "cast": {"kicker": "olise", "striker": "upamecano", "gk": "hein"},
+        "defender_matchups": [{"defender_id": "friedl", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "ambient_crowd": "full",
+        "defense_behavior_model": "corner_box_defense",
+    }
+    _tl12, tl3, _meta = build_deadball_3act_timelines(pb_dict, base_out_name="test_z_order_header")
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+    comp3 = generate_composite_job(tl3, paths_cfg)
+
+    t_shot = float((tl3.get("goal_event") or {}).get("t_shot") or 0.35)
+    t_goal = float((tl3.get("goal_event") or {}).get("t_goal") or 0.85)
+
+    striker_layer = next(
+        L for L in comp3["layers"]
+        if L.get("entity_id") == "player_striker" and float(L.get("t_start", 0.0)) <= t_shot <= float(L.get("t_end", 0.0))
+    )
+    gk_layer = next(
+        L for L in comp3["layers"]
+        if L.get("entity_id") == "player_gk" and float(L.get("t_start", 0.0)) <= t_shot <= float(L.get("t_end", 0.0))
+    )
+    ball_shot_layer = next(
+        L for L in comp3["layers"]
+        if L.get("entity_id") == "ball"
+        and abs(float(L.get("t_start", 0.0)) - t_shot) <= 0.05
+        and abs(float(L.get("t_end", 0.0)) - t_goal) <= 0.05
+    )
+    ball_net_layer = next(
+        L for L in comp3["layers"]
+        if L.get("entity_id") == "ball" and float(L.get("t_start", 0.0)) >= t_goal - 0.02
+    )
+
+    z_striker = float(striker_layer["placement"]["z_index"])
+    z_gk = float(gk_layer["placement"]["z_index"])
+    z_ball_shot = float(ball_shot_layer["placement"]["z_index"])
+    z_ball_net = float(ball_net_layer["placement"]["z_index"])
+
+    assert z_ball_net < z_gk < z_ball_shot < z_striker, (
+        f"Expected net_ball({z_ball_net}) < gk({z_gk}) < shot_ball({z_ball_shot}) < striker({z_striker})"
+    )
+
+
+

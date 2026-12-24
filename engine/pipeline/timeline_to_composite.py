@@ -1568,9 +1568,13 @@ def _resolve_dynamic_ball_z_sorting(
                 pz = float(P.get("placement", {}).get("z_index", P.get("z", 0.0)))
                 # Prüfe, ob der Spieler auf dem Rasen näher an der Kamera steht als der Ball-Bodenschatten
                 if p_gy > b_ground_y + 8.0:
+                    # Nach Schuss-/Kopfballkontakt in front_view/goal_review fliegt der Ball weg von der Kamera
+                    # hinter dem Schützen ins Tor: niemals über die Rücken-Silhouette des Schützen ziehen!
+                    if _is_ball_behind_back_shooter(P, p_gy):
+                        final_z = min(final_z, pz - 1.0)
                     # Gedachte Z-Achse: Nur bei echter Flughöhe über Kopfhöhe (altitude >= 85px)
                     # und by <= p_gy - 135.0 überfliegt der Ball den Vordergrundspieler!
-                    if by <= p_gy - 135.0 and altitude >= 85.0:
+                    elif by <= p_gy - 135.0 and altitude >= 85.0:
                         # Ball fliegt über den Kopf des Spielers hinweg -> sichtbar im Vordergrund!
                         final_z = max(final_z, pz + 1.0)
                     elif by <= p_gy + 25.0:
