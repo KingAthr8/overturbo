@@ -441,6 +441,15 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
     tl["render"]["attacking_team"] = getattr(pb, "attacking_team", "")
     if "goal_event" in tl:
         tl["render"]["goal_event"] = tl["goal_event"]
+        _ge_ast = tl["goal_event"]
+        if (
+            isinstance(_ge_ast, dict)
+            and bool(_ge_ast.get("is_goal", False))
+            and not bool(_ge_ast.get("is_own_goal", False))
+            and _ge_ast.get("assist_name")
+            and not tl["render"].get("assist_name")
+        ):
+            tl["render"]["assist_name"] = _ge_ast["assist_name"]
     tl["render"]["playbook_type"] = playbook_type
     if playbook_type == "lineup":
         tl["render"]["home_formation"] = pb.cast.home_team.formation
@@ -520,6 +529,39 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
             "commentary_enabled": getattr(pb, "commentary_enabled", False),
             "commentary_volume": getattr(pb, "commentary_volume", 0.85),
         }
+
+    # Canonical events[] mirror (Liveticker / Multi-Event preparation; leaves goal_event 100% intact)
+    if isinstance(tl.get("goal_event"), dict) and tl["goal_event"] and not tl.get("events"):
+        _ge = tl["goal_event"]
+        _is_g = bool(_ge.get("is_goal", False))
+        _is_og = bool(_ge.get("is_own_goal", False) or tl["render"].get("is_own_goal", False))
+        _out = str(_ge.get("outcome") or tl["render"].get("outcome") or ("goal" if _is_g else "non_goal")).strip().lower()
+        if _is_og and _is_g:
+            _ev_type = "own_goal"
+        elif _is_g:
+            _ev_type = "goal"
+        elif _out in ("gk_catch", "gk_block", "saved", "save"):
+            _ev_type = "save"
+        elif _out == "defender_block":
+            _ev_type = "block"
+        else:
+            _ev_type = "miss"
+        _ast_name = "" if (_is_og or not _is_g) else str(_ge.get("assist_name") or tl["render"].get("assist_name") or "").strip()
+        _ast_id = "" if (_is_og or not _is_g) else str(_ge.get("assist_id") or _ast_name).strip()
+        tl["events"] = [
+            {
+                "type": _ev_type,
+                "t_event": round(float(_ge.get("t_goal") or _ge.get("t_event") or 0.0), 3),
+                "t_shot": round(float(_ge.get("t_shot") or _ge.get("t_kick") or 0.0), 3),
+                "outcome": _out,
+                "is_goal": _is_g,
+                "team": str(_ge.get("scoring_team") or tl["render"].get("attacking_team") or ""),
+                "scorer_id": str(_ge.get("scoring_player") or _ge.get("scorer_id") or ""),
+                "assist_id": _ast_id,
+                "assist_name": _ast_name,
+                "source": "goal_event",
+            }
+        ]
 
     return tl
 

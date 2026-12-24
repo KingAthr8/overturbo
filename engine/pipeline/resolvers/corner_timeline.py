@@ -2671,9 +2671,10 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             finish_lbl = "DIREKTABNAHME"
         dist_m = round(math.hypot(target_gx - header_lx, 0.0 - header_ly), 1)
 
-        tl["goal_event"] = {
+        _cor_ge = {
             "is_goal": True,
             "t_goal": round(t_goal, 3),
+            "t_shot": round(t_header_contact, 3),
             "target": getattr(playbook, "target", "goal_middle"),
             "scoring_team": scoring_team or "home",
             "scorer_id": scorer_pid,
@@ -2681,6 +2682,10 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "distance_m": dist_m,
             "finish_label": finish_lbl,
         }
+        if has_relay and relay_actor_id and relay_actor_id != scorer_pid:
+            _cor_ge["assist_id"] = relay_actor_id
+            _cor_ge["assist_name"] = relay_actor_id
+        tl["goal_event"] = _cor_ge
         tl["render"]["goal_event"] = tl["goal_event"]
     elif is_followup_goal:
         scoring_team = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "")

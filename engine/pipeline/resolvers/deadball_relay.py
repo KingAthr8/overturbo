@@ -106,13 +106,17 @@ def resolve_deadball_relay_touch(
         else:
             relay_lx, relay_ly = pitch.screen_to_logical(_rx, _ry)
     else:
-        # Auto-Default: 1. Pfosten nie näher am Tor als der Vollstrecker (sonst rückwärts weg vom Tor!)
-        # -> Weiterleitung geht immer quer/vorwärts Richtung 2. Pfosten & Tor!
+        # Auto-Default: klares 1.->2.-Pfosten-Spacing (~3.5m in X, >= 5.0m seitlich in Y),
+        # home/away-symmetrisch und nie näher am Tor als der Vollstrecker -> gut lesbare Ablage!
         if is_pos_x_goal:
-            relay_lx = round(min(46.5, max(36.0, header_lx - 1.5)), 2)
+            relay_lx = round(min(45.5, max(35.0, header_lx - 3.5)), 2)
         else:
-            relay_lx = round(max(-46.5, min(-36.0, header_lx + 1.5)), 2)
-        relay_ly = default_near_post_ly
+            relay_lx = round(max(-45.5, min(-35.0, header_lx + 3.5)), 2)
+        _lat_sign = 1.0 if default_near_post_ly >= 0.0 else -1.0
+        _cand_ly = default_near_post_ly
+        if abs(_cand_ly - header_ly) < 5.0:
+            _cand_ly = header_ly + _lat_sign * 5.5
+        relay_ly = round(max(-16.0, min(16.0, _cand_ly)), 2)
 
     relay_px_x, relay_px_y = pitch.logical_to_screen(relay_lx, relay_ly)
     _r_act_kind = str(relay_cfg.get("action") or "header").strip().lower()

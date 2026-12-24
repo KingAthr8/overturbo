@@ -2490,10 +2490,11 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             eff_t_goal = round(t_goal, 3)
             eff_target = getattr(playbook, "target", "goal_left_corner")
 
-        timeline["goal_event"] = {
+        _fk_ge = {
             "is_goal": True,
             "is_rebound": is_followup_goal,
             "t_goal": eff_t_goal,
+            "t_shot": round(t_header_contact if is_cross else t_kick, 3),
             "target": eff_target,
             "scoring_team": scoring_team,
             "scorer_id": scorer_entity_id,
@@ -2501,6 +2502,12 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "distance_m": dist_m,
             "finish_label": finish_lbl,
         }
+        if is_cross and bool(locals().get("has_fk_relay", False)) and locals().get("fk_relay_info"):
+            _rel_aid = str(fk_relay_info.get("relay_actor_id") or "").strip()
+            if _rel_aid and _rel_aid != scoring_pid:
+                _fk_ge["assist_id"] = _rel_aid
+                _fk_ge["assist_name"] = _rel_aid
+        timeline["goal_event"] = _fk_ge
         if "render" in timeline:
             timeline["render"]["goal_event"] = timeline["goal_event"]
     elif _fk_is_miss_outcome:
