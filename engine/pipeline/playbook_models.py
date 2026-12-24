@@ -55,8 +55,6 @@ class AudioConfig(BaseModel):
     commentary_enabled: bool = False
     commentary_volume: float = 0.85
     is_muted: bool = False
-    commentary_enabled: bool = False
-    commentary_volume: float = 0.85
 
 class CommentaryMetadata(BaseModel):
     commentary_note: Optional[str] = None
@@ -137,91 +135,6 @@ class LineupPlaybook(CommentaryMetadata):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
 
-class FinesseCast(BaseModel):
-    shooter: str
-    gk: str
-    defender: str = ""
-
-class FinessePlaybook(CommentaryMetadata):
-    playbook_type: Literal["finesse_shot"]
-    match_folder: str = ""
-    out_name: str = "finesse_demo"
-    view: ViewType = "side_view"
-    view_id: Optional[Union[ViewType, str]] = None
-    is_away_goal: bool = False
-    goal_side: Literal["home", "away"] = "home"
-    weather: Literal["clear", "rain"] = "clear"
-    camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "action"
-    camera_mode: Literal["follow", "static"] = "follow"
-    camera_target: str = "player_shooter"
-    aspect_ratio: Literal["16:9", "9:16"] = "16:9"
-    view_durations: Optional[Dict[str, Any]] = None
-    beat_windows: Optional[Dict[str, Dict[str, float]]] = None
-    match_context: Union[MatchContext, None] = None
-    cast: FinesseCast
-    entry_side: Literal["left", "right"] = "left"   # Einstiegsseite (linke/rechte Strafraumkante)
-    # 4 optionale Screen-Koordinaten-Anchors (gesetzt per UI-Anchor-Tool)
-    finesse_anchor_start:      Union[dict, None] = None   # {"x": .., "y": ..} Startpos (Ballaufnahme)
-    finesse_anchor_checkpoint: Union[dict, None] = None   # {"x": .., "y": ..} Spinpunkt
-    finesse_anchor_shot:       Union[dict, None] = None   # {"x": .., "y": ..} Schussposition
-    tackle_anchor_defender:    Union[dict, None] = None   # {"x": .., "y": ..} Defender-Startposition
-    defender_behavior: Literal["none", "miss", "clean_tackle", "foul"] = "none"
-    target: Literal[
-        "goal_left_corner", "goal_right_corner", "goal_middle",
-        "goal_left_down",   "goal_right_down",   "goal_middle_high"
-    ] = "goal_left_corner"
-    ball_trajectory: Literal["curveshoot", "power", "chip", "dipper"] = "curveshoot"
-    is_goal: bool = True
-    gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "block"
-    gk_dive: Literal["auto", "left", "right", "left_high", "right_high", "hoch_links", "hoch_rechts", "unten_links", "unten_rechts", "high_left", "high_right", "low_left", "low_right", "correct", "idle", "middle", "middle_high"] = "auto"
-    zoom_multiplier: float = 1.0
-    player_scale: float = 1.0
-    preview_png: bool = False
-    preview_sec: float = 0.0
-    overlay: Union[OverlayConfig, None] = None
-    audio: Optional[AudioConfig] = None
-    audio_enabled: bool = True
-    ambient_volume: float = 0.22
-    ambient_crowd: Literal["off", "light", "full"] = "off"
-    defense_mode: Literal["auto", "pro"] = "auto"
-    defense_directives: Optional[List[Dict[str, Any]]] = None
-    defense_behavior_model: Optional[str] = None
-    defense_line_offset_m: float = 0.0
-    defender_matchups: List[Dict[str, Any]] = Field(default_factory=list)
-    broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
-    freeze_frame: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t1: Optional[List[Dict[str, Any]]] = None
-    freeze_frames: Optional[List[Dict[str, Any]]] = None
-    creator_brand_tag: Optional[str] = None
-    creator_logo_path: Optional[str] = None
-    show_goal_distance: bool = True
-    sfx_volume: float = 0.8
-    commentary_enabled: bool = False
-    use_eight_way: bool = True
-    commentary_volume: float = 0.85
-    attacking_team: str = ""
-    defending_team: str = ""
-    shooter_name: str = ""
-    gk_name: str = ""
-    # TTS Commentary
-    tts_enabled: bool = False
-    tts_voice_id: str = "h3nWLtnyp5JkWNEyr02G"
-    tts_intro_text: str = ""
-    tts_outcome_text: str = ""
-    match_minute: str = "45"
-    score: str = "0:0"
-    celebration_closeup: bool = False
-    celebration_transition: Literal["wipe", "hard_cut"] = "wipe"
-    player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
-    team_display_overrides: Optional[Dict[str, str]] = None
-    play_pattern: Optional[str] = None
-    shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
-    shared_shot_target_world: Optional[List[float]] = None
-    shared_gk_jump_action: Optional[str] = None
-    shared_shot_seed: Optional[str] = None
-    face_mode: Optional[str] = None
-
 class FreekickCast(BaseModel):
     shooter: str
     gk: str
@@ -275,6 +188,7 @@ class FreekickPlaybook(CommentaryMetadata):
         "goal_left_high",   "goal_right_high",   # legacy compat
         "goal_middle_high"
     ] = "goal_left_corner"
+    # Hinweis: Nur für TTS-Intro-Text verwendet; die reale Freistoß-Geometrie nutzt spot_pos / click_x,y.
     distance: float = Field(24.0, description="Distanz des Freistoßes in Metern")
     ball_trajectory: Literal["curveshoot", "chip", "power", "dipper"] = "curveshoot"
     camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "action"
@@ -296,27 +210,6 @@ class FreekickPlaybook(CommentaryMetadata):
     preview_png: bool = False
     preview_sec: float = 0.0
     overlay: Union[OverlayConfig, None] = None
-    audio: Optional[AudioConfig] = None
-    audio_enabled: bool = True
-    ambient_volume: float = 0.22
-    ambient_crowd: Literal["off", "light", "full"] = "off"
-    defense_mode: Literal["auto", "pro"] = "auto"
-    defense_directives: Optional[List[Dict[str, Any]]] = None
-    defense_behavior_model: Optional[str] = None
-    defense_line_offset_m: float = 0.0
-    defender_matchups: List[Dict[str, Any]] = Field(default_factory=list)
-    broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
-    freeze_frame: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t1: Optional[List[Dict[str, Any]]] = None
-    freeze_frames: Optional[List[Dict[str, Any]]] = None
-    creator_brand_tag: Optional[str] = None
-    creator_logo_path: Optional[str] = None
-    show_goal_distance: bool = True
-    sfx_volume: float = 0.8
-    commentary_enabled: bool = False
-    use_eight_way: bool = True
-    commentary_volume: float = 0.85
     wall_jump: bool = True
     gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "block"
     gk_fake_side_step: bool = True
@@ -434,27 +327,6 @@ class PenaltyPlaybook(CommentaryMetadata):
     use_eight_way: bool = True
     commentary_volume: float = 0.85
     overlay: Union[OverlayConfig, None] = None
-    audio: Optional[AudioConfig] = None
-    audio_enabled: bool = True
-    ambient_volume: float = 0.22
-    ambient_crowd: Literal["off", "light", "full"] = "off"
-    defense_mode: Literal["auto", "pro"] = "auto"
-    defense_directives: Optional[List[Dict[str, Any]]] = None
-    defense_behavior_model: Optional[str] = None
-    defense_line_offset_m: float = 0.0
-    defender_matchups: List[Dict[str, Any]] = Field(default_factory=list)
-    broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
-    freeze_frame: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t1: Optional[List[Dict[str, Any]]] = None
-    freeze_frames: Optional[List[Dict[str, Any]]] = None
-    creator_brand_tag: Optional[str] = None
-    creator_logo_path: Optional[str] = None
-    show_goal_distance: bool = True
-    sfx_volume: float = 0.8
-    commentary_enabled: bool = False
-    use_eight_way: bool = True
-    commentary_volume: float = 0.85
     # ── Teams & Kits ────────────────────────────────────────────────────────────────────────
     home_team: str = "werder_bremen"
     away_team: str = "portugal"
@@ -494,77 +366,6 @@ class PenaltyPlaybook(CommentaryMetadata):
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
     face_mode: Optional[str] = None
-
-class GoalCelebrationCast(BaseModel):
-    player: str
-    action: str
-
-class GoalCelebrationOverlay(BaseModel):
-    player_name: str
-    info_text: str
-    club: str
-
-class GoalCelebrationPlaybook(CommentaryMetadata):
-    playbook_type: Literal["goal_celebration"]
-    out_name: str = "goal_celebration"
-    view: str = "closeup_view"
-    view_id: Optional[Union[ViewType, str]] = None
-    is_away_goal: bool = False
-    goal_side: Literal["home", "away"] = "home"
-    match_folder: str = ""
-    aspect_ratio: Literal["16:9", "9:16"] = "16:9"
-    weather: Literal["clear", "rain"] = "clear"
-    cast: GoalCelebrationCast
-    overlay: Union[GoalCelebrationOverlay, None] = None
-    zoom_multiplier: float = 1.0
-    player_scale: float = 1.0
-    preview_png: bool = False
-    preview_sec: float = 0.0
-
-class CrossCast(BaseModel):
-    striker: str
-    passer: str
-    gk: str = ""
-
-class CrossPlaybook(CommentaryMetadata):
-    playbook_type: Literal["cross"]
-    match_folder: str = ""
-    out_name: str = "cross_demo"
-    view: ViewType = "home_goal_view"
-    view_id: Optional[Union[ViewType, str]] = None
-    is_away_goal: bool = False
-    goal_side: Literal["home", "away"] = "home"
-    weather: Literal["clear", "rain"] = "clear"
-    camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "action"
-    camera_mode: Literal["follow", "static"] = "follow"
-    camera_target: str = "player_striker"
-    aspect_ratio: Literal["16:9", "9:16"] = "16:9"
-    view_durations: Optional[Dict[str, Any]] = None
-    beat_windows: Optional[Dict[str, Dict[str, float]]] = None
-    match_context: Union[MatchContext, None] = None
-    cast: CrossCast
-    receive_foot: Literal["l", "r"] = "r"
-    cross_foot: Literal["l", "r"] = "r"
-    pass_foot: Literal["l", "r"] = "r"
-    cross_side: Literal["left", "right"] = "left"
-    cross_anchor_pass_target: Union[dict, None] = None
-    cross_anchor_cross: Union[dict, None] = None
-    target: str = "goal_left_down"
-    is_goal: bool = True
-    gk_behavior: Literal["catch", "block", "stay_on_line", "rush_out", "claim_cross"] = "stay_on_line"
-    zoom_multiplier: float = 1.0
-    player_scale: float = 1.0
-    preview_png: bool = False
-    preview_sec: float = 0.0
-    home_team: str = "werder_bremen"
-    away_team: str = "portugal"
-    attacking_team: str = "werder_bremen"
-    defending_team: str = "portugal"
-    home_kit: str = "home"
-    away_kit: str = "away"
-    home_gk_kit: str = "gk"
-    away_gk_kit: str = "gk_away"
-    gk_kit: str = "gk"
 
 class RelayTouchConfig(BaseModel):
     """Optionaler Zwischenkontakt (z. B. 1. Pfosten Kopfball-Verlängerung -> 2. Pfosten Abschluss)."""
@@ -963,12 +764,6 @@ class OpenPlayPlaybook(CommentaryMetadata):
     player_tracks: Optional[Dict[str, PlayerTrack]] = None
     ball_spawn: Optional[BallSpawn] = None
 
-    # ── StatsBomb 360 Freeze Frame Real-Position Resolver (Playmobil SSOT) ────
-    freeze_frame: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t1: Optional[List[Dict[str, Any]]] = None
-    freeze_frames: Optional[List[Dict[str, Any]]] = None
-
     # ── Sequenz-Schritte (Flache Kette / Abwärtskompatibilität) ───────────────
     steps: Optional[List[PlayStep]] = None
 
@@ -1009,27 +804,6 @@ class OpenPlayPlaybook(CommentaryMetadata):
     preview_png: bool = False
     preview_sec: float = 0.0
     overlay: Union[OverlayConfig, None] = None
-    audio: Optional[AudioConfig] = None
-    audio_enabled: bool = True
-    ambient_volume: float = 0.22
-    ambient_crowd: Literal["off", "light", "full"] = "off"
-    defense_mode: Literal["auto", "pro"] = "auto"
-    defense_directives: Optional[List[Dict[str, Any]]] = None
-    defense_behavior_model: Optional[str] = None
-    defense_line_offset_m: float = 0.0
-    defender_matchups: List[Dict[str, Any]] = Field(default_factory=list)
-    broadcast_overlay_style: Literal["bundesliga_creator", "classic", "off"] = "bundesliga_creator"
-    freeze_frame: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t0: Optional[List[Dict[str, Any]]] = None
-    freeze_frame_t1: Optional[List[Dict[str, Any]]] = None
-    freeze_frames: Optional[List[Dict[str, Any]]] = None
-    creator_brand_tag: Optional[str] = None
-    creator_logo_path: Optional[str] = None
-    show_goal_distance: bool = True
-    sfx_volume: float = 0.8
-    commentary_enabled: bool = False
-    use_eight_way: bool = True
-    commentary_volume: float = 0.85
     home_team: str = "werder_bremen"
     away_team: str = "portugal"
     attacking_team: str = ""
@@ -1165,7 +939,7 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
 # Discriminated Union: Wählt das korrekte Modell basierend auf "playbook_type"
 AnyPlaybook = Annotated[
     Union[
-        LineupPlaybook, FreekickPlaybook, PenaltyPlaybook, GoalCelebrationPlaybook, CornerPlaybook, OpenPlayPlaybook
+        LineupPlaybook, FreekickPlaybook, PenaltyPlaybook, CornerPlaybook, OpenPlayPlaybook
     ], 
     Field(discriminator="playbook_type")
 ]
@@ -1175,7 +949,6 @@ PLAYBOOK_MODELS = {
     "lineup": LineupPlaybook,
     "freekick": FreekickPlaybook,
     "penalty": PenaltyPlaybook,
-    "goal_celebration": GoalCelebrationPlaybook,
     "corner": CornerPlaybook,
     "open_play": OpenPlayPlaybook,
 }

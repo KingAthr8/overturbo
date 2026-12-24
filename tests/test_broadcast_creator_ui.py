@@ -222,9 +222,9 @@ def test_916_safe_zones_and_overlay_elements(assets_root, paths_cfg, project_roo
     assert lt["x"] == "55"
     assert lt["y"] == "1460"
     assert lt["scale_w"] == "860"
-    # Timing: Phase B Close-Up: t_start = 2.5 + 1.1 = 3.6s, t_end = min(6.5, 3.6 + 3.5) = 6.5s
-    assert lt["t_start"] == 3.6
-    assert "between(t,3.6,6.5)" in lt["enable"]
+    # Timing: Goal-Flash (1.55s) vor Lower-Third: t_start = 2.5 + 1.55 = 4.05s, t_end = min(6.5, 4.05 + 3.5) = 6.5s
+    assert lt["t_start"] == 4.05
+    assert "between(t,4.05,6.5)" in lt["enable"]
 
 
 # =========================================================================

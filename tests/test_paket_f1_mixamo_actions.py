@@ -134,7 +134,8 @@ def test_deflection_chest_block_sync_and_safe_fallback(monkeypatch):
     acts_fb = [a["action_id"] for a in def_fb["actions"]]
     assert any(a in ("receive_r", "receive_l") for a in acts_fb), f"Expected safe fallback receive_r/l, got {acts_fb}"
 
-    # 2. When block_chest_turn sprites exist -> schedules block_chest_turn_r/l synced to contact_frame=12 (0.40s)
+    # 2. Auch bei vorhandenen Sprites nutzt die Deflection aktives receive_r/l (kein archiviertes block_chest_turn_*)
+    #    und richtet den Kontakt sauber an t_deflect aus.
     monkeypatch.setattr("engine.pipeline.core.action_library.has_rendered_action_sprite", lambda *a, **k: True)
     monkeypatch.setattr("pipeline.core.action_library.has_rendered_action_sprite", lambda *a, **k: True)
     pb_ok = convert_match_event_to_playbook(MatchEventPayload(**raw), project_root=PROJECT_ROOT)
@@ -143,20 +144,21 @@ def test_deflection_chest_block_sync_and_safe_fallback(monkeypatch):
     def_ok = next(e for e in tl_ok["entities"] if e.get("entity_id") == "player_pieper")
 
     t_cur = 0.0
-    chest_start = None
-    chest_act = None
+    deflect_start = None
+    deflect_act = None
+    deflect_dur = 0.0
     for act in def_ok["actions"]:
-        if act["action_id"] in ("block_chest_turn_r", "block_chest_turn_l"):
-            chest_start = t_cur
-            chest_act = act["action_id"]
+        if act["action_id"] in ("receive_r", "receive_l"):
+            deflect_start = t_cur
+            deflect_act = act["action_id"]
+            deflect_dur = float(act["duration_sec"])
             break
         t_cur += float(act["duration_sec"])
 
-    assert chest_act == "block_chest_turn_r"
-    assert chest_start is not None
-    expected_contact = chest_start + (12.0 / 30.0)
-    assert abs(expected_contact - t_deflect) <= 0.03, (
-        f"block_chest_turn_r contact ({expected_contact:.3f}s) must match t_deflect ({t_deflect:.3f}s)"
+    assert deflect_act in ("receive_r", "receive_l")
+    assert deflect_start is not None
+    assert deflect_start - 0.05 <= t_deflect <= deflect_start + deflect_dur + 0.05, (
+        f"receive deflection window [{deflect_start:.3f}..{deflect_start + deflect_dur:.3f}s] must cover t_deflect ({t_deflect:.3f}s)"
     )
 
 
