@@ -464,3 +464,60 @@ def test_attach_defender_matchup_in_freekick_timeline_unique_and_915m_clearance(
     assert req.secondary_defender_mode == "aerial_challenge"
 
 
+def test_aerial_challenge_suppresses_header_when_defender_out_of_reach():
+    """Safety guard: aerial_challenge must NOT execute an empty-air header jump if defender is > 2.4 m away at contact."""
+    from pipeline.resolvers.defender_matchup import build_defender_matchup_entity
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_f = resolve_background(
+        {"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home", "home_team": "bayern_muenchen"},
+        paths_cfg,
+    )
+    pitch_f = Pitch(bg_f)
+
+    # Attacker teleports 18 m in 0.40 s (45 m/s) — physically unreachable for speed-capped defender (7.4 m/s)
+    sx_start, sy_start = pitch_f.logical_to_screen(-28.0, 0.0)
+    sx_end, sy_end = pitch_f.logical_to_screen(-46.0, 0.0)
+    teleporter = {
+        "entity_id": "player_striker",
+        "entity_type": "player",
+        "player_id": "tah",
+        "club_id": "bayern_muenchen",
+        "kit_id": "home",
+        "spawn_offset": {"x": sx_start, "y": sy_start},
+        "actions": [
+            {"action_id": "idle", "duration_sec": 1.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.0, "x": 0.0, "y": 0.0}]},
+            {
+                "action_id": "fast_run",
+                "duration_sec": 0.4,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.4, "x": sx_end - sx_start, "y": sy_end - sy_start}],
+            },
+            {
+                "action_id": "header",
+                "duration_sec": 1.167,
+                "events": [{"event_id": "kick_contact", "frame": 19}],
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.167, "x": 0.0, "y": 0.0}],
+            },
+        ],
+    }
+
+    ent, pid = build_defender_matchup_entity(
+        matchup={"defender_id": "bade", "target_role": "shooter", "mode": "aerial_challenge"},
+        entities=[teleporter],
+        pitch=pitch_f,
+        duration_sec=4.0,
+        defending_club="bayer_leverkusen",
+        defending_kit="away",
+        used_player_ids={"tah"},
+        goal_x=-52.5,
+        is_front=True,
+        view_id="front_view",
+        t_goal=2.8,
+        scorer_id="player_striker",
+        project_root=ROOT,
+    )
+    assert ent is not None and pid == "bade"
+    act_ids = [a.get("action_id") for a in ent.get("actions") or []]
+    assert "header" not in act_ids, f"Out-of-reach aerial_challenge must suppress empty-air header, got {act_ids}"
+
+

@@ -1492,12 +1492,16 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         }
     ]
 
+    from pipeline.playbook_helpers import resolve_team_kit
+    _atk_kit_id = resolve_team_kit(playbook, "attacking")
+    _def_kit_id = resolve_team_kit(playbook, "defending")
+
     tl["entities"].append({
         "entity_id": "player_kicker",
         "entity_type": "player",
         "player_id": kicker_id,
         "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-        "kit_id": getattr(playbook, "home_kit", "home"),
+        "kit_id": _atk_kit_id,
         "view": kicker_view,
         "spawn_offset": {"x": kicker_spawn_x, "y": kicker_spawn_y},
         "scale_mul": kicker_scale,
@@ -1749,7 +1753,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "entity_type": "player",
             "player_id": short_rec_id,
             "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-            "kit_id": getattr(playbook, "home_kit", "home"),
+            "kit_id": _atk_kit_id,
             "view": srec_view,
             "spawn_offset": {"x": srec_start_x, "y": srec_start_y},
             "scale_mul": srec_scale,
@@ -2096,7 +2100,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "entity_type": "player",
             "player_id": striker_id,
             "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-            "kit_id": getattr(playbook, "home_kit", "home"),
+            "kit_id": _atk_kit_id,
             "view": striker_view,
             "spawn_offset": _striker_spawn_pt,
             "scale_mul": get_player_scale(_striker_z_y, bg_ctx, player_cfg=striker_cfg),
@@ -2148,7 +2152,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             if not cand_id or cand_id in excluded_players:
                 cand_id = "default_germany"
             f_club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-            f_kit_id = getattr(playbook, "home_kit", "home")
+            f_kit_id = _atk_kit_id
         else:  # defender
             cand_id = followup_player.strip()
             if not cand_id:
@@ -2167,7 +2171,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             if not cand_id:
                 cand_id = "default_germany"
             f_club_id = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "portugal")
-            f_kit_id = getattr(playbook, "away_kit", "away")
+            f_kit_id = _def_kit_id
 
         spawn_scale = get_player_scale(spawn_y, bg_ctx)
         f_post_idle = max(0.5, round(total_duration - (t_act_start + f_act_dur), 2))

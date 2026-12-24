@@ -601,13 +601,32 @@ def build_defender_matchup_entity(
             jump_view = _face_target(sx0, sy0, target_aerial_t_contact, prev_v=pre_view, last_sw=0.0)
             sx_end, sy_end = sx0, sy0
 
-        actions.append({
-            "action_id": "header",
-            "duration_sec": t_jump_dur,
-            "view": jump_view,
-            "loop_allowed": False,
-            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_dur, "x": 0.0, "y": 0.0}],
-        })
+        # Safety-Guard: Kein Luft-Kopfball ins Leere, wenn der Verteidiger beim Kontakt > 2.4 m entfernt ist
+        _AERIAL_MAX_CONTACT_DIST_M = 2.4
+        try:
+            _def_c_lx, _def_c_ly = pitch.screen_to_logical(sx_end, sy_end)
+            _att_c_sx, _att_c_sy = _sample_entity_screen_pos(target_ent, target_aerial_t_contact)
+            _att_c_lx, _att_c_ly = pitch.screen_to_logical(_att_c_sx, _att_c_sy)
+            _contact_dist_m = math.hypot(_def_c_lx - _att_c_lx, _def_c_ly - _att_c_ly)
+        except Exception:
+            _contact_dist_m = 0.0
+
+        if _contact_dist_m <= _AERIAL_MAX_CONTACT_DIST_M:
+            actions.append({
+                "action_id": "header",
+                "duration_sec": t_jump_dur,
+                "view": jump_view,
+                "loop_allowed": False,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_dur, "x": 0.0, "y": 0.0}],
+            })
+        else:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": t_jump_dur,
+                "view": jump_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_dur, "x": 0.0, "y": 0.0}],
+            })
         rem_pre_goal = round(t_active_end - (t_jump_start + t_jump_dur), 3)
         if rem_pre_goal > 0.05:
             actions.append({

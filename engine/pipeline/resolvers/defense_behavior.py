@@ -408,11 +408,11 @@ def build_corner_defense_entities(
         if attacker_positions:
             _att_depths = [abs(ax - effective_goal_x) for ax, _ in attacker_positions if abs(ax - effective_goal_x) <= 42.0]
             if _att_depths:
-                _fk_offside_d = max(11.0, min(28.0, min(_att_depths) - 0.35))
+                _fk_offside_d = max(8.5, min(28.0, min(_att_depths) - 0.35))
         if ball_keyframes:
             _b0_lx_c, _ = _sample_ball_logical(ball_keyframes, pitch, 0.0)
             _fk_ball_d = abs(_b0_lx_c - effective_goal_x)
-            _fk_offside_d = min(_fk_offside_d, max(11.0, _fk_ball_d - 0.8))
+            _fk_offside_d = min(_fk_offside_d, max(8.5, _fk_ball_d - 0.8))
         corner_roles: list[tuple[str, float, float, float, float, float, float]] = [
             ("six_yard_center", _fk_offside_d,       -side_sign * 2.2,  0.08, 0.35, 0.22, 4.5),
             ("far_post",        _fk_offside_d + 0.1, -side_sign * 5.2,  0.12, 0.35, 0.20, 4.5),

@@ -669,7 +669,8 @@ def build_deadball_3act_timelines(
     t_goal_full = float(goal_evt_full.get("t_goal") or 2.4)
     full_dur = float(tl_gr_full.get("duration_sec") or tl_gr_full.get("render", {}).get("duration_sec") or (t_goal_full + 2.0))
 
-    t_kick_full = (tl_gr_full.get("world_positions") or {}).get("t_kick")
+    _is_fk_cross = (pb_type == "freekick" and str(pb_gr.get("delivery_type") or "").lower() == "cross")
+    t_kick_full = None if _is_fk_cross else (tl_gr_full.get("world_positions") or {}).get("t_kick")
     if t_kick_full is None and pb_type == "open_play" and goal_evt_full.get("t_shot") is not None:
         t_kick_full = float(goal_evt_full["t_shot"])
     if t_kick_full is None:
@@ -693,7 +694,11 @@ def build_deadball_3act_timelines(
         _is_header_pb = "kopfball" in str((tl_gr_full.get("goal_event") or {}).get("finish_label", "")).lower() or any(
             "header" in str(_s.get("finish_type", "")).lower() for _s in (pb_gr.get("steps") or []) if isinstance(_s, dict)
         )
-        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else (0.34 if pb_type == "corner" else 0.35)
+        _lead_in = (
+            (0.85 if _is_header_pb else 0.45)
+            if pb_type == "open_play"
+            else (0.34 if pb_type == "corner" else (0.38 if _is_fk_cross else 0.35))
+        )
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
         # Bei mehrstufigen Open-Play-Szenen (z. B. Kopfball-Ablage -> Volley) die eingehende
         # Vorlagen-/Ablage-Ballflugbahn direkt vor t_shot lückenlos mit in Act 3 aufnehmen!

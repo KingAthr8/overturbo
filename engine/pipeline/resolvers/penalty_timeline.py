@@ -195,9 +195,11 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
 
     # Asset availability check: Falls der Spieler die Action nicht gerendert hat, Fallback auf verfügbare Kick-Action
     from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+    from pipeline.playbook_helpers import resolve_team_kit
 
     club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-    kit_id = getattr(playbook, "home_kit", "home")
+    kit_id = resolve_team_kit(playbook, "attacking")
+    _def_kit_id = resolve_team_kit(playbook, "defending")
     _pen_face_mode = normalize_face_mode(getattr(playbook, "face_mode", None) or (bg_ctx or {}).get("face_mode"))
     _pen_actions_root = resolve_actions_output_dir(base_dir, face_mode=_pen_face_mode)
     player_asset_dir = _pen_actions_root / club_id / kit_id / shooter_id / shooter_action_id
@@ -866,7 +868,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     if not cand_id:
                         cand_id = "default_germany"
                     f_club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-                    f_kit_id = getattr(playbook, "home_kit", "home")
+                    f_kit_id = kit_id
                 else:  # defender
                     cand_id = followup_player.strip()
                     if not cand_id:
@@ -882,7 +884,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     if not cand_id:
                         cand_id = "default_germany"
                     f_club_id = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "portugal")
-                    f_kit_id = getattr(playbook, "away_kit", "away")
+                    f_kit_id = _def_kit_id
 
                 spawn_scale = get_player_scale(spawn_16m_y, bg_ctx)
                 followup_entity = {
@@ -993,7 +995,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         "entity_type": "player",
         "player_id": playbook.cast.shooter,
         "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-        "kit_id": getattr(playbook, "home_kit", "home"),
+        "kit_id": kit_id,
         "view": shooter_view,
         "spawn_offset": {"x": start_screen_x, "y": start_screen_y},
         "scale_mul": shooter_scale,

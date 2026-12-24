@@ -8,6 +8,24 @@ from pipeline.core.pitch import (
     transform_playbook_between_views,
 )
 
+def resolve_team_kit(playbook: Any, role: str = "attacking") -> str:
+    """Resolve kit_id ('home'/'away'/...) consistently for attacking or defending team."""
+    _get = (lambda k, d="": playbook.get(k, d)) if isinstance(playbook, dict) else (lambda k, d="": getattr(playbook, k, d))
+    home_team = str(_get("home_team", "") or "").strip()
+    away_team = str(_get("away_team", "") or "").strip()
+    home_kit = str(_get("home_kit", "home") or "home").strip() or "home"
+    away_kit = str(_get("away_kit", "away") or "away").strip() or "away"
+    if role == "defending":
+        def_team = str(_get("defending_team", "") or "").strip()
+        if def_team and home_team and def_team == home_team and def_team != away_team:
+            return home_kit
+        return away_kit
+    atk_team = str(_get("attacking_team", "") or "").strip()
+    if atk_team and away_team and atk_team == away_team and atk_team != home_team:
+        return away_kit
+    return home_kit
+
+
 def init_base_timeline(playbook, duration_sec: float, view_id: str) -> dict:
     """Erzeugt das standardisierte Grundgerüst für jede Timeline und killt den Code-Boilerplate."""
     mc_data = playbook.match_context.model_dump() if hasattr(playbook, "match_context") and playbook.match_context else {}

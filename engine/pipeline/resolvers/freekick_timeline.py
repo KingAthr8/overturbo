@@ -216,9 +216,10 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
 
     # Asset availability check: Falls der Spieler die Action nicht gerendert hat, Fallback auf verfügbare Kick-Action
     from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+    from pipeline.playbook_helpers import resolve_team_kit
 
     club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-    kit_id = getattr(playbook, "home_kit", "home")
+    kit_id = resolve_team_kit(playbook, "attacking")
     _fk_face_mode = normalize_face_mode(getattr(playbook, "face_mode", None) or (bg_ctx or {}).get("face_mode"))
     _fk_actions_root = resolve_actions_output_dir(base_dir, face_mode=_fk_face_mode)
     player_asset_dir = _fk_actions_root / club_id / kit_id / shooter_id / shooter_action_id
@@ -875,7 +876,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         "entity_type": "player",
         "player_id": playbook.cast.shooter,
         "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-        "kit_id": getattr(playbook, "home_kit", "home"),
+        "kit_id": kit_id,
         "view": shooter_view,
         "spawn_offset": {"x": s_off_x, "y": s_off_y},
         "scale_mul": shooter_scale,
@@ -961,7 +962,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "entity_type": "player",
             "player_id": passer_id,
             "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-            "kit_id": getattr(playbook, "home_kit", "home"),
+            "kit_id": kit_id,
             "view": passer_view,
             "spawn_offset": {"x": passer_placement["s_off_x"], "y": passer_placement["s_off_y"]},
             "scale_mul": passer_scale,
@@ -978,17 +979,20 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         is_scissor = finish_action in ["scissor_kick_l", "scissor_kick_r"]
         dur_turn_180 = get_action_duration("fast_turn_180", 0.6) if is_scissor else 0.0
 
-        # Striker startet onside an der 16er-Kante auf/hinter der Abwehrlinie und läuft erst ab t_kick ein
+        # Striker startet onside an realistischer Abseitslinie (~4.2 m vor dem Kopfball-Anchor,
+        # geclamped in [10.0, 16.5] m vor der Torlinie), damit der Einlauf bei t_kick menschliches
+        # Sprinttempo (~6.5-7.0 m/s) hat und Abwehrkette + aerial_challenge-Verteidiger mitkommen.
+        _target_gl_m = abs(header_lx - goal_x)
+        _spawn_gl_m = max(10.0, min(16.5, _target_gl_m + 4.2))
+        _spawn_lx = round((goal_x - _spawn_gl_m) if is_away_goal else (goal_x + _spawn_gl_m), 2)
+        _sp_x, _sp_y = pitch.logical_to_screen(_spawn_lx, header_ly)
         if is_front:
-            y_16m = 872.0
-            striker_spawn_x = striker_arr_x
-            striker_spawn_y = round(y_16m, 1)
-            run_dist_x = 0.0
+            striker_spawn_x = round(_sp_x - dx_contact, 1)
+            striker_spawn_y = round(_sp_y, 1)
+            run_dist_x = round(striker_arr_x - striker_spawn_x, 1)
             run_dist_y = round(striker_arr_y - striker_spawn_y, 1)
         else:
-            lx_16m = -36.0 if not is_away_goal else 36.0
-            x_16m, _ = pitch.logical_to_screen(lx_16m, header_ly)
-            striker_spawn_x = round(x_16m, 1)
+            striker_spawn_x = round(_sp_x, 1)
             striker_spawn_y = striker_arr_y
             run_dist_x = round(striker_arr_x - striker_spawn_x, 1)
             run_dist_y = 0.0
@@ -1190,7 +1194,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "entity_type": "player",
             "player_id": striker_id,
             "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-            "kit_id": getattr(playbook, "home_kit", "home"),
+            "kit_id": kit_id,
             "view": striker_view,
             "spawn_offset": {"x": striker_spawn_x, "y": striker_spawn_y},
             "scale_mul": striker_scale,
@@ -1599,7 +1603,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                     if not cand_id or cand_id in excluded_players:
                         cand_id = "default_germany"
                     f_club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
-                    f_kit_id = getattr(playbook, "home_kit", "home")
+                    f_kit_id = kit_id
                 else:  # defender
                     cand_id = followup_player.strip()
                     if not cand_id:

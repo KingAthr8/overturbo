@@ -958,13 +958,22 @@ def transform_playbook_between_views(
         pb["short_anchor_x"] = nx
         pb["short_anchor_y"] = ny
 
-    if "freekick_cross_anchor_target" in pb and isinstance(pb["freekick_cross_anchor_target"], dict):
-        fcat = pb["freekick_cross_anchor_target"]
-        if "x" in fcat and "y" in fcat:
-            nx, ny = transform_point_between_views(
-                fcat["x"], fcat["y"], from_view, from_goal_side, to_v, to_gs, paths_cfg
-            )
-            pb["freekick_cross_anchor_target"] = {"x": nx, "y": ny}
+    for _fk_target_key in ("freekick_cross_anchor_target", "cross_target"):
+        if _fk_target_key in pb and isinstance(pb[_fk_target_key], dict):
+            fcat = pb[_fk_target_key]
+            if "x" in fcat and "y" in fcat:
+                fx_val = float(fcat["x"])
+                fy_val = float(fcat["y"])
+                if abs(fx_val) <= 60.0 and abs(fy_val) <= 40.0:
+                    # Bereits in logischen Welt-Metern: nicht als Screen-Pixel transformieren
+                    if from_goal_side != to_gs:
+                        fx_val, fy_val = -fx_val, -fy_val
+                    pb[_fk_target_key] = {"x": fx_val, "y": fy_val}
+                else:
+                    nx, ny = transform_point_between_views(
+                        fx_val, fy_val, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                    )
+                    pb[_fk_target_key] = {"x": nx, "y": ny}
 
     if "rebound_anchor" in pb and isinstance(pb["rebound_anchor"], dict):
         ra = pb["rebound_anchor"]
