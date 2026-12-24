@@ -314,7 +314,7 @@ def test_defense_multipoint_speed_caps_deadzone_and_ball_facing():
         sx0 = float(ent["spawn_offset"]["x"])
         sy0 = float(ent["spawn_offset"]["y"])
         actions = ent.get("actions") or []
-        moving = [a for a in actions if a["action_id"] in ("jockey_defend", "fast_run")]
+        moving = [a for a in actions if a["action_id"] in ("jockey_defend", "jog", "fast_run")]
         for act in moving:
             rt = act.get("routes") or []
             if len(rt) >= 3:
@@ -653,6 +653,205 @@ def test_act3_defense_chain_post_goal_staggered_and_position_continuous():
     assert len(set(switch_times)) >= 3, (
         f"Expected staggered post-goal transitions across defenders, got synchronized {switch_times}"
     )
+
+
+def _make_st04_open_play_flank_header_playbook() -> dict:
+    return {
+        "playbook_type": "open_play",
+        "out_name": "test_st04_open_play_flank_header",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "face_mode": "stylized",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+            "passer": "kimmich",
+            "striker": "kane",
+            "gk": "hein",
+            "defenders": ["friedl", "lynen"],
+        },
+        "defense_behavior_model": "compact_back4",
+        "defender_matchups": [
+            {"defender_id": "friedl", "target_role": "striker", "mode": "tight_press"}
+        ],
+        "steps": [
+            {
+                "step_type": "carry",
+                "actor": "kimmich",
+                "start_pos": {"goal_dist_m": 22.0, "lateral_m": 25.0},
+                "target_pos": {"goal_dist_m": 12.0, "lateral_m": 25.0},
+            },
+            {
+                "step_type": "flank",
+                "actor": "kimmich",
+                "secondary_actor": "kane",
+                "flank_type": "high_cross",
+                "start_pos": {"goal_dist_m": 12.0, "lateral_m": 25.0},
+                "target_pos": {"goal_dist_m": 8.0, "lateral_m": 0.0},
+            },
+            {
+                "step_type": "finish",
+                "actor": "kane",
+                "finish_type": "header",
+                "target": "goal_right_corner",
+                "is_goal": True,
+            },
+        ],
+        "gk_behavior": "block",
+        "ambient_crowd": "light",
+        "commentary_enabled": False,
+        "audio_enabled": False,
+    }
+
+
+def _entity_end_screen_xy(ent: dict) -> tuple[float, float]:
+    sp = ent.get("spawn_offset") or {}
+    cx, cy = float(sp.get("x", 0.0)), float(sp.get("y", 0.0))
+    for act in ent.get("actions") or []:
+        rts = act.get("routes") or []
+        if rts:
+            cx += float(rts[-1].get("x", 0.0))
+            cy += float(rts[-1].get("y", 0.0))
+    return cx, cy
+
+
+def test_open_play_flank_compact_back4_drops_into_box_and_separates_chain_0_1():
+    """On a deep flank to -44.5m, compact_back4 must drop into the box (< -36m) and separate chain_0 & chain_1."""
+    import math
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    tl = generate_timeline_from_playbook(_make_st04_open_play_flank_header_playbook())
+    pitch = Pitch({"view_id": "side_view", "goal_side": "home", "canvas": {"w": 2560, "h": 1440}, "anchors": {}})
+
+    chains = [e for e in tl["entities"] if e.get("is_defense_chain")]
+    assert len(chains) == 4
+
+    end_xs_m = []
+    end_pts_px = []
+    for ent in chains:
+        ex, ey = _entity_end_screen_xy(ent)
+        lx, _ly = pitch.screen_to_logical(ex, ey)
+        end_xs_m.append(float(lx))
+        end_pts_px.append((ex, ey))
+
+    # All 4 defenders must actively drop toward/into the penalty area (well deeper than -34 m)
+    assert min(end_xs_m) <= -38.0, f"Expected compact_back4 to drop deep into box, got end_xs_m={end_xs_m}"
+    assert max(end_xs_m) <= -35.5, f"Expected all compact_back4 slots deeper than -35.5m, got end_xs_m={end_xs_m}"
+
+    # chain_0 and chain_1 must not stack on the same X / 52 px Y
+    d01_px = math.hypot(end_pts_px[1][0] - end_pts_px[0][0], end_pts_px[1][1] - end_pts_px[0][1])
+    assert d01_px >= 65.0, f"Expected clean screen separation between chain_0 and chain_1, got {d01_px:.1f}px"
+
+    # No CAM_back moonwalk when running diagonally/horizontally toward goal into the box
+    for ent in chains:
+        for act in ent.get("actions") or []:
+            if act.get("action_id") in ("jog", "fast_run"):
+                assert act.get("view") != "CAM_back", (
+                    f"{ent['entity_id']} ({ent['player_id']}) used CAM_back moonwalk on {act.get('action_id')}"
+                )
+                # Monotonic drop toward home goal (-X) during t=0..1.5s: zero rightward drift (+dx > 8 px)
+                for rt in act.get("routes") or []:
+                    if float(rt.get("t", 0.0)) <= 1.6:
+                        assert float(rt.get("x", 0.0)) <= 8.0, (
+                            f"{ent['entity_id']} ({ent['player_id']}) drifted right away from goal at t={rt['t']}: dx={rt['x']}"
+                        )
+
+    # 1-act open-play post-goal camera must keep goal framed after t_goal + 0.7s (no zoom=2.0 pan-away)
+    t_goal = float((tl.get("goal_event") or {}).get("t_goal") or 5.0)
+    post_kfs = [kf for kf in (tl.get("camera_track") or []) if float(kf.get("t", 0.0)) >= t_goal + 0.7]
+    assert post_kfs, "Expected post-goal camera keyframes"
+    for kf in post_kfs:
+        z_kf = float(kf.get("zoom", 1.0))
+        x_kf = float(kf.get("x", 496.0))
+        assert z_kf <= 1.45, f"Post-goal 1-act open-play zoom too tight ({z_kf}x), cuts off goal: {kf}"
+        left_edge = x_kf - (405.0 / max(1.0, z_kf))
+        assert left_edge <= 413.5, f"Post-goal 1-act camera cuts off goal (left_edge={left_edge:.1f} > 413.5): {kf}"
+
+    # GK must remain visible through full video duration (no early pop-out before clip end)
+    tot_dur = float(tl.get("duration_sec") or 10.0)
+    gk_ent = next(e for e in tl["entities"] if str(e.get("entity_id") or "").lower() == "player_gk")
+    gk_end = float(gk_ent.get("t_offset", 0.0) or 0.0) + sum(
+        float(a.get("duration_sec", 0.0) or 0.0) for a in gk_ent.get("actions", [])
+    )
+    assert gk_end >= tot_dur - (1.0 / 30.0), f"GK popped out early at {gk_end:.3f}s < {tot_dur:.3f}s"
+
+    # compact_back4 slots must use distinct start_frame / phase_offset (no lockstep marching)
+    slot_sfs = []
+    for ent in chains:
+        for act in ent.get("actions") or []:
+            if act.get("action_id") in ("jockey_defend", "jog", "fast_run"):
+                slot_sfs.append(act.get("start_frame"))
+                break
+    assert len(set(slot_sfs)) >= 3, f"Expected distinct start_frame offsets across compact_back4, got {slot_sfs}"
+
+
+def test_open_play_aerial_challenge_tracks_running_striker_and_recovers_after_disappointed():
+    """aerial_challenge must track a running striker to the header spot and return to idle after disappointed."""
+    import math
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    tl = generate_timeline_from_playbook(_make_st04_open_play_flank_header_playbook())
+    pitch = Pitch({"view_id": "side_view", "goal_side": "home", "canvas": {"w": 2560, "h": 1440}, "anchors": {}})
+
+    striker = next(e for e in tl["entities"] if str(e.get("player_id") or "").lower() == "kane")
+    matchup = next(e for e in tl["entities"] if str(e.get("entity_id") or "").startswith("defender_matchup_"))
+
+    # Find striker's screen position when header starts
+    st_x, st_y = float(striker["spawn_offset"]["x"]), float(striker["spawn_offset"]["y"])
+    for act in striker["actions"]:
+        if str(act.get("action_id") or "").startswith("header"):
+            break
+        rts = act.get("routes") or []
+        if rts:
+            st_x += float(rts[-1].get("x", 0.0))
+            st_y += float(rts[-1].get("y", 0.0))
+    st_lx, st_ly = pitch.screen_to_logical(st_x, st_y)
+
+    # Find matchup's screen position when header starts
+    m_x, m_y = float(matchup["spawn_offset"]["x"]), float(matchup["spawn_offset"]["y"])
+    for act in matchup["actions"]:
+        if str(act.get("action_id") or "").startswith("header"):
+            break
+        rts = act.get("routes") or []
+        if rts:
+            m_x += float(rts[-1].get("x", 0.0))
+            m_y += float(rts[-1].get("y", 0.0))
+    m_lx, m_ly = pitch.screen_to_logical(m_x, m_y)
+
+    dist_at_header_m = math.hypot(m_lx - st_lx, m_ly - st_ly)
+    assert dist_at_header_m <= 2.2, (
+        f"aerial_challenge defender stayed too far from header spot: {dist_at_header_m:.2f}m "
+        f"(def=({m_lx:.1f},{m_ly:.1f}) vs striker=({st_lx:.1f},{st_ly:.1f}))"
+    )
+
+    # After disappointed on a long clip tail, defender must transition cleanly back to idle
+    act_ids = [a.get("action_id") for a in matchup["actions"]]
+    assert "header" in act_ids and "disappointed" in act_ids
+    dis_idx = act_ids.index("disappointed")
+    assert dis_idx < len(act_ids) - 1 and act_ids[-1] == "idle", (
+        f"Expected idle tail after disappointed on long clip, got {act_ids}"
+    )
+
+
+def test_select_locomotion_action_speed_bands():
+    """Runtime speed band: >=4.8 m/s -> fast_run, 2.4..<4.8 m/s -> jog, <2.4 m/s -> jockey_defend."""
+    from pipeline.core.action_library import select_locomotion_action
+
+    assert select_locomotion_action(6.2) == "fast_run"
+    assert select_locomotion_action(4.8) == "fast_run"
+    assert select_locomotion_action(3.7) == "jog"
+    assert select_locomotion_action(2.4) == "jog"
+    assert select_locomotion_action(1.8) == "jockey_defend"
+
+
 
 
 

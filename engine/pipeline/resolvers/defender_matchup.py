@@ -451,7 +451,11 @@ def build_defender_matchup_entity(
         req_v = step_d / dt_seg
         if req_v > max_req_speed:
             max_req_speed = req_v
-        cap_v = MAX_FAST_RUN_SPEED_MPS if (prefer_fast_run or (eff_mode == "tight_press" and req_v > MAX_JOCKEY_SPEED_MPS)) else max_speed_mps
+        cap_v = (
+            MAX_FAST_RUN_SPEED_MPS
+            if (prefer_fast_run or (eff_mode in ("tight_press", "aerial_challenge") and req_v > MAX_JOCKEY_SPEED_MPS))
+            else max_speed_mps
+        )
         if step_d > cap_v * dt_seg and step_d > 1e-4:
             u = (cap_v * dt_seg) / step_d
             cur_lx = round(cur_lx + (des_lx - cur_lx) * u, 2)
@@ -512,15 +516,91 @@ def build_defender_matchup_entity(
         t_jump_start = round(max(0.0, min(t_active_end - 0.35, target_aerial_t_contact + t_jump_delay - _hdr_apex_off)), 3)
         t_jump_dur = round(min(_hdr_dur, max(0.45, t_active_end - t_jump_start)), 3)
 
-        if t_jump_start > 0.05:
+        # Check if the target striker runs to the contact point (> 1.0 m):
+        # if so, track along path_pts up to t_jump_start so defender jumps shoulder-to-shoulder
+        # at the actual header contact location (static corner strikers keep idle -> header).
+        approach_pts = [pt for pt in path_pts if pt[0] <= t_jump_start + 1e-3]
+        if not approach_pts:
+            approach_pts = [path_pts[0]]
+        if approach_pts[-1][0] < t_jump_start - 0.02 and len(path_pts) > len(approach_pts):
+            # Interpolate exact world point at t_jump_start
+            t_a, x_a, y_a = approach_pts[-1]
+            t_b, x_b, y_b = path_pts[len(approach_pts)]
+            f_interp = max(0.0, min(1.0, (t_jump_start - t_a) / max(1e-4, t_b - t_a)))
+            approach_pts.append((
+                t_jump_start,
+                round(x_a + (x_b - x_a) * f_interp, 2),
+                round(y_a + (y_b - y_a) * f_interp, 2),
+            ))
+        approach_m = math.hypot(approach_pts[-1][1] - start_lx, approach_pts[-1][2] - start_ly)
+
+        if approach_m >= 1.0 and t_jump_start > 0.25:
+            # Find first timestamp where defender actually begins moving
+            t_wait_a = 0.0
+            for (tq_a, xl_a, yl_a) in approach_pts:
+                if math.hypot(xl_a - start_lx, yl_a - start_ly) > 0.08:
+                    break
+                t_wait_a = round(tq_a, 3)
+            t_wait_a = min(t_wait_a, max(0.0, t_jump_start - 0.25))
+            if t_wait_a > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": t_wait_a,
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_wait_a, "x": 0.0, "y": 0.0}],
+                })
+            run_dur = round(max(0.20, t_jump_start - t_wait_a), 3)
+            run_routes: List[Dict[str, float]] = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+            for (tq_a, plx_a, ply_a) in approach_pts:
+                if tq_a <= t_wait_a + 1e-4:
+                    continue
+                psx_a, psy_a = _clamp_scr(*pitch.logical_to_screen(plx_a, ply_a))
+                run_routes.append({
+                    "t": round(min(run_dur, tq_a - t_wait_a), 3),
+                    "x": round(psx_a - sx0, 2),
+                    "y": round(psy_a - sy0, 2),
+                })
+            if run_routes[-1]["t"] < run_dur - 1e-3:
+                run_routes.append({"t": run_dur, "x": run_routes[-1]["x"], "y": run_routes[-1]["y"]})
+            sx_jump = round(sx0 + run_routes[-1]["x"], 2)
+            sy_jump = round(sy0 + run_routes[-1]["y"], 2)
+            app_speed = approach_m / max(0.20, run_dur)
+            from pipeline.core.action_library import select_locomotion_action
+            app_act = select_locomotion_action(
+                app_speed,
+                project_root=project_root,
+                club=defending_club,
+                kit=defending_kit,
+                player_id=chosen_pid,
+                low_speed_action="jockey_defend",
+            )
+            app_view = (
+                _pick_8way_view(run_routes[-1]["x"], run_routes[-1]["y"], pre_view)
+                if app_act in ("fast_run", "jog")
+                else _face_target(0.5 * (sx0 + sx_jump), 0.5 * (sy0 + sy_jump), round(t_wait_a + 0.5 * run_dur, 3), prev_v=pre_view, last_sw=0.0)
+            )
             actions.append({
-                "action_id": "idle",
-                "duration_sec": t_jump_start,
-                "view": pre_view,
+                "action_id": app_act,
+                "duration_sec": run_dur,
+                "view": app_view,
                 "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_start, "x": 0.0, "y": 0.0}],
+                "routes": run_routes,
             })
-        jump_view = _face_target(sx0, sy0, target_aerial_t_contact, prev_v=pre_view, last_sw=0.0)
+            jump_view = _face_target(sx_jump, sy_jump, target_aerial_t_contact, prev_v=app_view, last_sw=t_wait_a)
+            sx_end, sy_end = sx_jump, sy_jump
+        else:
+            if t_jump_start > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": t_jump_start,
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_start, "x": 0.0, "y": 0.0}],
+                })
+            jump_view = _face_target(sx0, sy0, target_aerial_t_contact, prev_v=pre_view, last_sw=0.0)
+            sx_end, sy_end = sx0, sy0
+
         actions.append({
             "action_id": "header",
             "duration_sec": t_jump_dur,
@@ -537,7 +617,6 @@ def build_defender_matchup_entity(
                 "loop_allowed": True,
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_pre_goal, "x": 0.0, "y": 0.0}],
             })
-        sx_end, sy_end = sx0, sy0
         end_view = jump_view
     elif total_move_m < MATCHUP_DEADZONE_M:
         actions.append({
@@ -604,15 +683,35 @@ def build_defender_matchup_entity(
     post_dur = round(dur - t_active_end, 3)
     if t_goal_clamped is not None and post_dur > 0.05:
         from pipeline.core.action_library import get_action_render_trim
-        _dis_sf, _ = get_action_render_trim("disappointed")
+        _dis_sf, _dis_ef = get_action_render_trim("disappointed")
+        _sf_int = int(_dis_sf) if _dis_sf is not None else 48
+        _dis_clip_dur = (
+            round(max(0.45, (int(_dis_ef) - _sf_int + 1) / 30.0), 3)
+            if (_dis_ef is not None and int(_dis_ef) >= _sf_int)
+            else 0.85
+        )
+        if post_dur > _dis_clip_dur + 0.35:
+            _dis_dur = _dis_clip_dur
+            _tail_idle = round(post_dur - _dis_dur, 3)
+        else:
+            _dis_dur = post_dur
+            _tail_idle = 0.0
         actions.append({
             "action_id": "disappointed",
-            "duration_sec": post_dur,
+            "duration_sec": _dis_dur,
             "view": end_view,
-            "start_frame": int(_dis_sf) if _dis_sf is not None else 48,
+            "start_frame": _sf_int,
             "loop_allowed": False,
-            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _dis_dur, "x": 0.0, "y": 0.0}],
         })
+        if _tail_idle > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": _tail_idle,
+                "view": end_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _tail_idle, "x": 0.0, "y": 0.0}],
+            })
 
     assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 

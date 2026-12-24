@@ -637,7 +637,34 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     min_speed = float(r_cfg.get("min_run_speed", 85.0))
 
     chosen_rec_view = getattr(step, "receiver_view", None)
-    chosen_rec_act = getattr(step, "receiver_action", None) or "fast_run"
+    _explicit_rec_act = getattr(step, "receiver_action", None)
+    chosen_rec_act = _explicit_rec_act or "fast_run"
+
+    def _pick_rec_locomotion(p0_xy: tuple[float, float], p1_xy: tuple[float, float], seg_dur: float) -> str:
+        if _explicit_rec_act or seg_dur <= 0.1 or not hasattr(ctx.pitch, "screen_to_logical"):
+            return chosen_rec_act
+        try:
+            _rm0 = ctx.pitch.screen_to_logical(float(p0_xy[0]), float(p0_xy[1]))
+            _rm1 = ctx.pitch.screen_to_logical(float(p1_xy[0]), float(p1_xy[1]))
+            _r_spd = math.hypot(_rm1[0] - _rm0[0], _rm1[1] - _rm0[1]) / max(0.1, float(seg_dur))
+            if _r_spd >= 2.4:
+                from pipeline.core.action_library import select_locomotion_action
+                _r_club = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", None)
+                _r_home = getattr(ctx.playbook, "home_team", None)
+                _r_kit = getattr(ctx.playbook, "home_kit", "home") if (_r_club == _r_home) else getattr(ctx.playbook, "away_kit", "away")
+                _r_fm = getattr(ctx.playbook, "face_mode", None)
+                return select_locomotion_action(
+                    _r_spd,
+                    project_root=ctx.project_root,
+                    club=_r_club,
+                    kit=_r_kit,
+                    player_id=receiver,
+                    face_mode=_r_fm,
+                    low_speed_action="fast_run",
+                )
+        except Exception:
+            pass
+        return chosen_rec_act
     target_rec_time = t_turn_start if is_scissor else (t_finish_start if (direct_finish_step or is_aerial_handoff) else t_arrive)
 
     if receiver in state.entity_positions:
@@ -726,7 +753,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 )
             state.schedule_actor_action(
                 actor=receiver,
-                action_id=chosen_rec_act,
+                action_id=_pick_rec_locomotion(rec_start, pass_target_pos, run_dur),
                 t_start=round(rec_free_time + idle_dur, 3),
                 dur=run_dur,
                 start_pos=rec_start,
@@ -748,7 +775,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                         rec_start = eff_start
                 state.schedule_actor_action(
                     actor=receiver,
-                    action_id=chosen_rec_act,
+                    action_id=_pick_rec_locomotion(rec_start, pass_target_pos, eff_dur),
                     t_start=rec_free_time,
                     dur=eff_dur,
                     start_pos=rec_start,
@@ -788,7 +815,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                     )
                 state.schedule_actor_action(
                     actor=receiver,
-                    action_id=chosen_rec_act,
+                    action_id=_pick_rec_locomotion(rec_start, pass_target_pos, run_dur),
                     t_start=round(rec_free_time + idle_dur, 3),
                     dur=run_dur,
                     start_pos=rec_start,

@@ -370,6 +370,28 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
     dur = round(max(0.40, dist_px / max(10.0, speed_px)), 3)
 
     action_id = step.action_override or "fast_run"
+    if not step.action_override and hasattr(ctx.pitch, "screen_to_logical") and dur > 0.1:
+        try:
+            _cm0 = ctx.pitch.screen_to_logical(float(start_pos[0]), float(start_pos[1]))
+            _cm1 = ctx.pitch.screen_to_logical(float(target_pos[0]), float(target_pos[1]))
+            _carry_spd_mps = math.hypot(_cm1[0] - _cm0[0], _cm1[1] - _cm0[1]) / max(0.1, dur)
+            if _carry_spd_mps >= 2.4:
+                from pipeline.core.action_library import select_locomotion_action
+                _c_club = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", None)
+                _c_home = getattr(ctx.playbook, "home_team", None)
+                _c_kit = getattr(ctx.playbook, "home_kit", "home") if (_c_club == _c_home) else getattr(ctx.playbook, "away_kit", "away")
+                _c_fm = getattr(ctx.playbook, "face_mode", None)
+                action_id = select_locomotion_action(
+                    _carry_spd_mps,
+                    project_root=ctx.project_root,
+                    club=_c_club,
+                    kit=_c_kit,
+                    player_id=actor,
+                    face_mode=_c_fm,
+                    low_speed_action="fast_run",
+                )
+        except Exception:
+            pass
     p_sc = get_player_scale(start_pos[1], ctx.bg_ctx)
 
     # Blickrichtung basierend auf Bewegungsvektor

@@ -425,6 +425,46 @@ def has_rendered_action_sprite(
     return found
 
 
+def select_locomotion_action(
+    speed_mps: float,
+    *,
+    project_root: Optional[Path] = None,
+    club: Optional[str] = None,
+    kit: Optional[str] = None,
+    player_id: Optional[str] = None,
+    view: Optional[str] = None,
+    face_mode: Optional[str] = None,
+    low_speed_action: str = "jockey_defend",
+    sprint_threshold_mps: float = 4.8,
+    jog_threshold_mps: float = 2.4,
+) -> str:
+    """Selects runtime locomotion action by physical speed band (no catalog changes).
+
+    - >= 4.8 m/s -> 'fast_run' (16f sprint cadence)
+    - 2.4 .. < 4.8 m/s -> 'jog' (25f moderate run cadence, if rendered sprite exists; else 'fast_run')
+    - < 2.4 m/s -> `low_speed_action` (default 'jockey_defend')
+    """
+    spd = float(speed_mps or 0.0)
+    if spd >= float(sprint_threshold_mps):
+        return "fast_run"
+    if spd >= float(jog_threshold_mps):
+        if project_root is not None and player_id:
+            eff_fm = face_mode if face_mode is not None else (os.environ.get("OVERTURBO_FACE_MODE") or "stylized")
+            if has_rendered_action_sprite(
+                project_root,
+                club,
+                kit,
+                player_id,
+                "jog",
+                view=view,
+                face_mode=eff_fm,
+            ):
+                return "jog"
+            return "fast_run"
+        return "jog"
+    return str(low_speed_action or "jockey_defend")
+
+
 def audit_player_action_library(
     club: str,
     kit: str,

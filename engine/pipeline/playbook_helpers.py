@@ -412,6 +412,8 @@ def build_celebration_camera_keyframes(
     canvas_h: float = 1440.0,
     impact_hold_sec: float = 0.35,
     pin_impact: bool = False,
+    keep_goal_framed: bool = False,
+    max_celeb_zoom: float | None = None,
 ) -> list[dict]:
     """
     Erzeugt den 3-Phasen-TV-Torjubel-Kameraschwenk (Paket D):
@@ -429,6 +431,8 @@ def build_celebration_camera_keyframes(
             celeb_zoom = 2.15
     else:
         celeb_zoom = 1.45
+    if max_celeb_zoom is not None:
+        celeb_zoom = round(min(celeb_zoom, float(max_celeb_zoom)), 2)
 
     cel_offset_y = get_celebration_camera_offset_y(
         zoom=celeb_zoom,
@@ -456,7 +460,7 @@ def build_celebration_camera_keyframes(
             target_entity = f"player_{_sc_pid}"
 
     t_g = round(float(t_goal), 3)
-    max_hold_sec = 0.55 if is_side_view else 0.35
+    max_hold_sec = max(1.40, float(impact_hold_sec)) if keep_goal_framed else (0.55 if is_side_view else 0.35)
     t_hold_end = round(min(total_duration - 0.15, t_g + min(max_hold_sec, max(0.25, float(impact_hold_sec)))), 3)
     # Snappy arrival >= 0.65s BEFORE Act-1 celebration wipe cut (t_goal + ~1.65s), so long-range
     # direct free kicks finish panning onto the scorer and hold them centered well before the wipe!
@@ -466,8 +470,9 @@ def build_celebration_camera_keyframes(
     # Schützen-Positionen für exakte geclampte Zielkoordinaten auswerten
     pos_arr = sample_entity_screen_pos_at_time(timeline, target_entity, t_arrive)
     if pos_arr is not None:
+        raw_arr_x = (0.45 * imp_cx + 0.55 * (pos_arr[0] + lead_x)) if keep_goal_framed else (pos_arr[0] + lead_x)
         arr_cx, arr_cy = clamp_camera_center_to_canvas(
-            pos_arr[0] + lead_x,
+            raw_arr_x,
             pos_arr[1] + cel_offset_y + lead_y,
             celeb_zoom,
             aspect_ratio=aspect_ratio,
@@ -482,8 +487,9 @@ def build_celebration_camera_keyframes(
     pos_end = sample_entity_screen_pos_at_time(timeline, target_entity, t_end)
     end_lead_x = round(lead_x * 0.35, 1)
     if pos_end is not None:
+        raw_end_x = (0.45 * imp_cx + 0.55 * (pos_end[0] + end_lead_x)) if keep_goal_framed else (pos_end[0] + end_lead_x)
         end_cx, end_cy = clamp_camera_center_to_canvas(
-            pos_end[0] + end_lead_x,
+            raw_end_x,
             pos_end[1] + cel_offset_y,
             celeb_zoom,
             aspect_ratio=aspect_ratio,
@@ -514,12 +520,9 @@ def build_celebration_camera_keyframes(
             "t": t_arrive,
             "x": arr_cx,
             "y": arr_cy,
-            "target_id": target_entity,
-            "offset_x": lead_x,
-            "offset_y": cel_offset_y,
+            **({} if keep_goal_framed else {"target_id": target_entity, "offset_x": lead_x, "offset_y": cel_offset_y, "continuous_follow": True}),
             "zoom": celeb_zoom,
             "ease": "ease_in_out",
-            "continuous_follow": True,
         },
     ]
 
@@ -528,12 +531,9 @@ def build_celebration_camera_keyframes(
             "t": t_end,
             "x": end_cx,
             "y": end_cy,
-            "target_id": target_entity,
-            "offset_x": end_lead_x,
-            "offset_y": cel_offset_y,
+            **({} if keep_goal_framed else {"target_id": target_entity, "offset_x": end_lead_x, "offset_y": cel_offset_y, "continuous_follow": True}),
             "zoom": celeb_zoom,
             "ease": "ease_in_out",
-            "continuous_follow": True,
         })
 
     return kfs

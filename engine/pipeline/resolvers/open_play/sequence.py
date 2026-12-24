@@ -713,8 +713,18 @@ def _pad_actor_tail_actions(
             celeb_run_vec = (eff_run_dx, eff_run_dy)
             if ctx.is_front and eff_run_dy > 15.0:
                 celeb_run_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
+            from pipeline.core.action_library import select_locomotion_action
+            _celeb_spd = celeb_dist_m / max(0.20, run_dur)
+            _celeb_run_act = select_locomotion_action(
+                _celeb_spd,
+                project_root=project_root,
+                club=celeb_club if "celeb_club" in locals() else None,
+                kit=celeb_kit if "celeb_kit" in locals() else None,
+                player_id=shooter,
+                low_speed_action="jog",
+            )
             actions.append({
-                "action_id": "fast_run",
+                "action_id": _celeb_run_act,
                 "duration_sec": run_dur,
                 "view": celeb_run_view,
                 "loop_allowed": True,
@@ -1426,26 +1436,50 @@ def _apply_defense_model(
                 if _m_pid:
                     _used_pids.add(str(_m_pid).strip().lower())
 
-        # ── Angreifer-Positionen fuer Schicht 3 (Restverteidigung) sammeln ──
+        # ── Angreifer- & Matchup-Positionen fuer Schicht 3 (Restverteidigung) sammeln ──
         _attacker_world_pts: List[Tuple[float, float]] = []
+        _att_t_cutoff = float(_t_goal_def) if (_t_goal_def is not None and _t_goal_def > 0.2) else float(total_duration)
         for _e in tl.get("entities", []):
             _eid = str(_e.get("entity_id") or "")
-            if _eid.startswith(("gk", "ref", "def_wall", "def_chain", "def_matchup")):
+            if _eid.startswith(("gk", "ref", "def_wall", "def_chain", "player_gk")):
                 continue
-            if _db_club and str(_e.get("club_id") or "").strip().lower() == _db_club:
+            _is_matchup_ent = _eid.startswith(("def_matchup", "defender_matchup"))
+            if not _is_matchup_ent and _db_club and str(_e.get("club_id") or "").strip().lower() == _db_club:
                 continue
-            _acts = _e.get("actions") or []
-            if not _acts:
+            _sp = _e.get("spawn_offset") or {}
+            if "x" not in _sp or "y" not in _sp:
                 continue
-            for _a_sample in (_acts[0], _acts[-1]):
-                _rt = _a_sample.get("route") or []
-                if _rt:
-                    _pt = _rt[0] if _a_sample is _acts[0] else _rt[-1]
+            _cx, _cy = float(_sp["x"]), float(_sp["y"])
+            try:
+                _alx0, _aly0 = pitch.screen_to_logical(_cx, _cy)
+                _attacker_world_pts.append((float(_alx0), float(_aly0)))
+            except Exception:
+                pass
+            _t_acc = float(_e.get("t_offset", 0.0) or 0.0)
+            for _act in (_e.get("actions") or []):
+                _ad = float(_act.get("duration_sec", 0.0) or 0.0)
+                if _t_acc >= _att_t_cutoff + 1e-3:
+                    break
+                _rts = _act.get("routes") or []
+                if _rts:
+                    _last_rt = _rts[-1]
+                    _dx_r = float(_last_rt.get("x", 0.0) or 0.0)
+                    _dy_r = float(_last_rt.get("y", 0.0) or 0.0)
+                    # Also sample midpoint of long carries/runs so defenders do not cut across carrier path
+                    if math.hypot(_dx_r, _dy_r) > 60.0:
+                        try:
+                            _amx, _amy = pitch.screen_to_logical(_cx + 0.5 * _dx_r, _cy + 0.5 * _dy_r)
+                            _attacker_world_pts.append((float(_amx), float(_amy)))
+                        except Exception:
+                            pass
+                    _cx += _dx_r
+                    _cy += _dy_r
                     try:
-                        _alx, _aly = pitch.screen_to_logical(float(_pt["x"]), float(_pt["y"]))
-                        _attacker_world_pts.append((float(_alx), float(_aly)))
+                        _alx1, _aly1 = pitch.screen_to_logical(_cx, _cy)
+                        _attacker_world_pts.append((float(_alx1), float(_aly1)))
                     except Exception:
                         pass
+                _t_acc += _ad
 
         if _should_run_defense_model:
             _def_chain_entities = build_defense_behavior_entities(
@@ -2153,6 +2187,9 @@ def _build_finish_camera_keyframes(
     #    Nach t_goal strikt dem echten Torschützen (goal_event["scoring_player"]) folgen!
     scoring_player_id = str((tl.get("goal_event") or {}).get("scoring_player") or shooter or "").strip()
     target_entity = f"player_{scoring_player_id}" if (is_goal and scoring_player_id) else "player_gk"
+    _is_single_act_side_open_play = bool(
+        is_side_view and is_goal and not getattr(playbook, "celebration_closeup", False)
+    )
     celeb_kfs = build_celebration_camera_keyframes(
         t_goal=t_g,
         total_duration=total_duration,
@@ -2168,8 +2205,10 @@ def _build_finish_camera_keyframes(
         celeb_run_dy=celeb_run_vec[1],
         canvas_w=canvas_w,
         canvas_h=canvas_h,
-        impact_hold_sec=side_impact_hold,
+        impact_hold_sec=1.25 if _is_single_act_side_open_play else side_impact_hold,
         pin_impact=is_side_view,
+        keep_goal_framed=_is_single_act_side_open_play,
+        max_celeb_zoom=1.32 if _is_single_act_side_open_play else None,
     )
     cam_track.extend(celeb_kfs)
 
@@ -2518,6 +2557,39 @@ def execute_play_sequence(
         tl, playbook, steps, state, ctx,
         finish_result, total_duration, is_goal, shooter, celeb_run_vec,
     )
+
+    # Keeper & Ball End-of-Clip Guard: celebration extensions can push `total_duration` past
+    # the initial GK freeze / net-rest end (e.g. 9.035s vs 10.04s). Extend the final freeze
+    # segment with constant (x, y) so neither GK nor ball pops out before clip end.
+    for _ent_gk in tl.get("entities", []):
+        if str(_ent_gk.get("entity_id") or "").lower() == "player_gk":
+            _gk_acts = _ent_gk.get("actions") or []
+            if _gk_acts:
+                _gk_end = float(_ent_gk.get("t_offset", 0.0) or 0.0) + sum(
+                    float(a.get("duration_sec", 0.0) or 0.0) for a in _gk_acts
+                )
+                if _gk_end < total_duration - 0.02:
+                    _pad = round(total_duration - _gk_end, 3)
+                    _last_a = _gk_acts[-1]
+                    _new_dur = round(float(_last_a.get("duration_sec", 0.0) or 0.0) + _pad, 3)
+                    _last_a["duration_sec"] = _new_dur
+                    _lrts = _last_a.get("routes") or []
+                    if _lrts:
+                        _lrts.append({"t": _new_dur, "x": _lrts[-1].get("x", 0.0), "y": _lrts[-1].get("y", 0.0)})
+            break
+    for _pr_b in tl.get("props", []):
+        if _pr_b.get("prop_entity_id") == "ball":
+            _mt_b = _pr_b.get("mode_timeline") or []
+            if _mt_b and float(_mt_b[-1].get("t_end", 0.0) or 0.0) < total_duration - 0.02:
+                _last_b = _mt_b[-1]
+                _last_b["t_end"] = round(total_duration, 3)
+                _bpos = (_last_b.get("anim") or {}).get("pos") or []
+                if _bpos:
+                    _rel_end = round(total_duration - float(_last_b.get("t_start", 0.0) or 0.0), 3)
+                    _tail_pt = dict(_bpos[-1])
+                    _tail_pt["t"] = _rel_end
+                    _bpos.append(_tail_pt)
+            break
 
     # Post-Catch Idle Cleanup: sobald der Ball sicher beim Keeper liegt (outcome == "gk_catch" / "saved"),
     # wechseln stationäre Verteidiger sauber in `idle` statt am Platz im `jog`-Loop zu hängen.

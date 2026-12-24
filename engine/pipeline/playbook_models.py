@@ -220,6 +220,7 @@ class FinessePlaybook(CommentaryMetadata):
     shared_shot_target_world: Optional[List[float]] = None
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
+    face_mode: Optional[str] = None
 
 class FreekickCast(BaseModel):
     shooter: str
@@ -363,6 +364,7 @@ class FreekickPlaybook(CommentaryMetadata):
     shared_shot_target_world: Optional[List[float]] = None
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
+    face_mode: Optional[str] = None
 
 
 class PenaltyCast(BaseModel):
@@ -491,6 +493,7 @@ class PenaltyPlaybook(CommentaryMetadata):
     shared_shot_target_world: Optional[List[float]] = None
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
+    face_mode: Optional[str] = None
 
 class GoalCelebrationCast(BaseModel):
     player: str
@@ -715,6 +718,7 @@ class CornerPlaybook(CommentaryMetadata):
     shared_shot_target_world: Optional[List[float]] = None
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
+    face_mode: Optional[str] = None
 
 class OpenPlayCast(BaseModel):
     passer: str = "weiser"
@@ -1053,6 +1057,7 @@ class OpenPlayPlaybook(CommentaryMetadata):
     shared_shot_target_world: Optional[List[float]] = None
     shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
+    face_mode: Optional[str] = None
 
 
 def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
