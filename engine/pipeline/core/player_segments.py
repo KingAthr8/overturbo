@@ -63,8 +63,12 @@ def _build_route_pos_keys(
         raise ValueError(f"Invalid segment time window: t_start={t_start}, t_end={t_end}")
 
     AERIAL_KEYWORDS = ("jump", "dive", "catch", "fall", "falling", "land", "landing", "header")
-    is_aerial_action = any(kw in str(action_id).lower() for kw in AERIAL_KEYWORDS)
-    is_ground_action = any(kw in str(action_id).lower() for kw in ("turn_to_run", "raise_arms", "celebrat", "disappointed"))
+    aid_low = str(action_id).lower()
+    is_ground_action = any(
+        kw in aid_low
+        for kw in ("turn_to_run", "raise_arms", "celebrat", "disappointed", "gk_jump_short_goal", "roll_to_sit")
+    )
+    is_aerial_action = (not is_ground_action) and any(kw in aid_low for kw in AERIAL_KEYWORDS)
     is_static_hold = (duration >= 0.5 and (not raw_keys or all(float(k.get("x", 0.0)) == 0.0 and float(k.get("y", 0.0)) == 0.0 for k in raw_keys if isinstance(k, dict))))
     is_already_airborne = (y0 < (base_ground_y - 0.5)) and not is_static_hold and not is_ground_action
     if is_ground_action:

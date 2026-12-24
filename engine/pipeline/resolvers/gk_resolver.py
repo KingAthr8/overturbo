@@ -575,6 +575,11 @@ def build_gk_dive_actions(is_goal: bool,
 
     jump_y_mid_val = round(jump_y_contact_val * 0.50 + fwd_mid, 2)
     jump_y_contact_val = round(jump_y_contact_val + fwd_contact, 2)
+    if not is_side_view and target_final_y > 0.0 and jump_y_contact_val > target_final_y:
+        # Prevent forward-dive Y overshoot above target_final_y so follow-up gk_jump_short_goal_*
+        # never applies a negative upward Y-route that detaches the sprite from ground_y/shadow.
+        jump_y_contact_val = round(target_final_y, 2)
+        jump_y_mid_val = round(min(jump_y_mid_val, jump_y_contact_val * 0.65), 2)
 
     t_slide_end_val = round(t_land_val + (10.0 / fps), 3)
 
@@ -2463,6 +2468,14 @@ def resolve_goalkeeper(
         if not is_penalty and dist_from_eff_gk <= (effective_short_thresh * 0.5) and target_corner != "center":
             is_in_gk_corner = True
 
+    shared_gk_jump_action = getattr(playbook, "shared_gk_jump_action", None)
+    if shared_gk_jump_action:
+        _shared_gk_str = str(shared_gk_jump_action).strip()
+        if _shared_gk_str.startswith(("gk_jump_short", "gk_block_short", "gk_grab_down")):
+            is_in_gk_corner = True
+        elif _shared_gk_str.startswith(("gk_jump_l", "gk_jump_r", "gk_jump_catch")):
+            is_in_gk_corner = False
+
     use_short_jump_dynamic = is_in_gk_corner
 
     # High / Corner vs Down Bestimmung
@@ -2506,6 +2519,10 @@ def resolve_goalkeeper(
         is_down=is_down_shot,
         is_in_gk_corner=is_in_gk_corner,
     )
+    if shared_gk_jump_action and str(shared_gk_jump_action).strip().startswith(
+        ("gk_jump", "gk_block", "gk_grab", "gk_catch_middle")
+    ):
+        gk_jump_action = str(shared_gk_jump_action).strip()
 
     # 2b. Anchors laden — GK Route Targets als SSOT
     anchors = pitch.anchors

@@ -600,6 +600,23 @@ def build_deadball_3act_timelines(
     pb_gr["suppress_scorebug_in_replay"] = True
     if tl_act12.get("shared_shot_target_world"):
         pb_gr["shared_shot_target_world"] = list(tl_act12["shared_shot_target_world"])
+    # Cross-View GK-Action-Parität: Übernehme die in Akt 1 gewählte Haupt-GK-Action
+    # (z. B. `gk_jump_short_r` statt perspektivbedingtem Wechsel auf `gk_jump_r` + `roll_to_sit`),
+    # damit Akt 3 (goal_review) dieselbe Torwart-Choreographie zeigt wie Akt 1.
+    _act1_gk_jump_action = None
+    for _ent in tl_act12.get("entities", []):
+        if str(_ent.get("entity_id", "")).lower() == "player_gk":
+            for _act in _ent.get("actions", []):
+                _aid = str(_act.get("action_id") or "")
+                if _aid.startswith(("gk_jump_short_goal_",)):
+                    _act1_gk_jump_action = _aid.replace("gk_jump_short_goal_", "gk_jump_short_")
+                    break
+                if _aid.startswith(("gk_jump_short", "gk_jump", "gk_block_short", "gk_grab_down", "gk_catch_middle")):
+                    _act1_gk_jump_action = _aid
+                    break
+            break
+    if _act1_gk_jump_action:
+        pb_gr["shared_gk_jump_action"] = _act1_gk_jump_action
     if tl_act12.get("ambient_world_plan"):
         transformed_amb = copy.deepcopy(tl_act12["ambient_world_plan"])
         # Entzerrung passiver/ambient Spieler in goal_review NUR wenn wirklich geklumpt (d_m < 2.2 m),
@@ -754,9 +771,9 @@ def build_deadball_3act_timelines(
         else None,
     )
     tl_act12["render"]["celebration_cut_offset_sec"] = round(max(0.65, act1_t_cut - act1_t_goal), 3)
-    # Akt-1-Kamera-Ruhe bei 3-Akt-Ecken mit Close-Up: nach t_goal NICHT mehr zurück auf den
-    # Schützen reißen, sondern Tor + Keeper/Ball bis zum Act-2-Cut ruhig im Frame halten!
-    if pb_type == "corner" and tl_act12["render"].get("celebration_closeup") and tl_act12.get("camera_track"):
+    # Akt-1-Kamera-Ruhe bei 3-Akt-Ecken & -Freistößen mit Close-Up: nach t_goal NICHT mehr
+    # zurück auf den Schützen reißen, sondern Tor + Keeper/Ball bis zum Act-2-Cut ruhig im Frame halten!
+    if pb_type in ("corner", "freekick") and tl_act12["render"].get("celebration_closeup") and tl_act12.get("camera_track"):
         tl_act12["render"]["hold_impact_camera_until_cut"] = True
         _cleaned_cam = [
             dict(kf) for kf in tl_act12["camera_track"]

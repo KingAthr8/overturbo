@@ -316,3 +316,95 @@ def test_freekick_cross_goal_camera_focus_on_striker():
     assert len(zoom_keys) >= 4, "Camera zoom animation missing keyframes"
     celeb_zoom = zoom_keys[2]
     assert celeb_zoom["zoom"] >= 1.80, f"Celebration zoom must reach at least 1.80x, got {celeb_zoom['zoom']}"
+
+
+def _make_st02_freekick_3act_playbook() -> dict:
+    return {
+        "playbook_type": "freekick",
+        "out_name": "test_fk_3act_parity",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "face_mode": "stylized",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+            "shooter": "kane",
+            "gk": "hein",
+            "wall": ["friedl", "lynen", "deman", "grull"],
+        },
+        "delivery_type": "direct_shot",
+        "spot_pos": [-33.0, -5.0],
+        "target": "goal_left_corner",
+        "ball_trajectory": "curveshoot",
+        "is_goal": True,
+        "gk_behavior": "block",
+        "wall_count": 4,
+        "wall_jump": True,
+        "defense_behavior_model": "corner_box_defense",
+        "ambient_crowd": "light",
+        "commentary_enabled": False,
+        "audio_enabled": False,
+    }
+
+
+def test_freekick_3act_gk_action_parity_keeps_short_jump_goal_without_roll_to_sit():
+    """Act 3 goal_review must preserve Act 1's gk_jump_short_goal action and never switch to gk_jump + roll_to_sit."""
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    tl_act12, tl_act3, _meta = build_deadball_3act_timelines(
+        playbook_data=_make_st02_freekick_3act_playbook(),
+        base_out_name="test_fk_3act_gk_parity",
+        eff_face_mode="stylized",
+    )
+
+    gk1 = next(e for e in tl_act12["entities"] if e.get("entity_id") == "player_gk")
+    gk3 = next(e for e in tl_act3["entities"] if e.get("entity_id") == "player_gk")
+    acts1 = [a.get("action_id") for a in gk1.get("actions", [])]
+    acts3 = [a.get("action_id") for a in gk3.get("actions", [])]
+
+    assert any(str(a).startswith("gk_jump_short") for a in acts1), f"Expected short jump in Act 1, got {acts1}"
+    assert any(str(a).startswith("gk_jump_short") for a in acts3), f"Expected short jump in Act 3, got {acts3}"
+    assert any(str(a).startswith("gk_jump_short_goal") for a in acts3), f"Expected gk_jump_short_goal in Act 3, got {acts3}"
+    assert not any(str(a).startswith("roll_to_sit") for a in acts3), f"Unexpected roll_to_sit in Act 3: {acts3}"
+    assert not any(a in ("gk_jump_l", "gk_jump_r") for a in acts3), f"Unexpected long gk_jump in Act 3: {acts3}"
+
+    # Verify gk_jump_short_goal_* has zero negative upward Y-route (no hover / shadow detachment)
+    for tag, gk_ent in (("act12", gk1), ("act3", gk3)):
+        for act in gk_ent.get("actions", []):
+            if str(act.get("action_id") or "").startswith("gk_jump_short_goal"):
+                for rt in act.get("routes") or []:
+                    assert float(rt.get("y", 0.0)) >= -0.01, (
+                        f"{tag} {act['action_id']} has upward hover route y={rt.get('y')}!"
+                    )
+
+
+def test_freekick_3act_act1_camera_holds_on_goal_without_shooter_pan_back():
+    """Act 1 freekick camera in 3-act mode must stay on goal/GK after t_goal instead of panning back to shooter."""
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    tl_act12, _tl_act3, _meta = build_deadball_3act_timelines(
+        playbook_data=_make_st02_freekick_3act_playbook(),
+        base_out_name="test_fk_3act_cam_hold",
+        eff_face_mode="stylized",
+    )
+
+    assert tl_act12.get("render", {}).get("hold_impact_camera_until_cut") is True
+    t_goal = float((tl_act12.get("goal_event") or {}).get("t_goal") or 2.4)
+    cam_kfs = tl_act12.get("camera_track") or []
+    assert cam_kfs, "Expected non-empty camera_track"
+
+    post_goal_kfs = [kf for kf in cam_kfs if float(kf.get("t", 0.0)) > t_goal]
+    assert post_goal_kfs, "Expected post-goal hold keyframes"
+    for kf in post_goal_kfs:
+        assert not kf.get("continuous_follow"), f"Unexpected continuous_follow after t_goal: {kf}"
+        assert kf.get("target_id") != "player_shooter", f"Unexpected shooter pan-back after t_goal: {kf}"
+    # Final hold keyframe stays on the goal impact X (~1144), not back on shooter (~1388)
+    assert float(post_goal_kfs[-1]["x"]) < 1220.0, f"Expected camera to hold on goal, got x={post_goal_kfs[-1]['x']}"

@@ -218,6 +218,7 @@ class FinessePlaybook(CommentaryMetadata):
     play_pattern: Optional[str] = None
     shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
     shared_shot_target_world: Optional[List[float]] = None
+    shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
 
 class FreekickCast(BaseModel):
@@ -360,6 +361,7 @@ class FreekickPlaybook(CommentaryMetadata):
     play_pattern: Optional[str] = None
     shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
     shared_shot_target_world: Optional[List[float]] = None
+    shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
 
 
@@ -487,6 +489,7 @@ class PenaltyPlaybook(CommentaryMetadata):
     play_pattern: Optional[str] = None
     shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
     shared_shot_target_world: Optional[List[float]] = None
+    shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
 
 class GoalCelebrationCast(BaseModel):
@@ -710,6 +713,7 @@ class CornerPlaybook(CommentaryMetadata):
     play_pattern: Optional[str] = None
     shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
     shared_shot_target_world: Optional[List[float]] = None
+    shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
 
 class OpenPlayCast(BaseModel):
@@ -1047,6 +1051,7 @@ class OpenPlayPlaybook(CommentaryMetadata):
     play_pattern: Optional[str] = None
     shared_ambient_world_plan: Optional[List[Dict[str, Any]]] = None
     shared_shot_target_world: Optional[List[float]] = None
+    shared_gk_jump_action: Optional[str] = None
     shared_shot_seed: Optional[str] = None
 
 
