@@ -3,6 +3,7 @@ from pathlib import Path
 from typing import Any, Dict, Tuple, Optional, List
 import json
 import math
+import os
 
 from pipeline.core.common import require, Z_SHOOTER, Z_GK, Z_BALL
 from pipeline.core.action_hubs import insert_hub_bridges_into_timeline
@@ -73,10 +74,20 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
     direction = 1.0 if (is_side_view and is_away_goal) else -1.0
 
     # Wenn modulare Player-Tracks oder Step-Kette definiert sind -> Modularer Multi-Track Resolver
+    # Optionales Opt-In-Flag (OVERTURBO_LEGACY_STEP_ADAPTER=1) routet Legacy-Open-Play via convert_legacy_to_steps
+    # durch denselben modularen Resolver, während der Legacy-Pfad bis zur vollen Golden-Master-Parität erhalten bleibt.
     has_tracks = bool(getattr(playbook, "player_tracks", None) and len(playbook.player_tracks) > 0)
     has_steps = bool(getattr(playbook, "steps", None) and len(playbook.steps) > 0)
-    if has_tracks or has_steps:
-        seq_tl = execute_play_sequence(playbook, getattr(playbook, "steps", None) or [], pitch, view_id_str, bg_ctx)
+    use_legacy_adapter = (not has_tracks and not has_steps) and (
+        os.environ.get("OVERTURBO_LEGACY_STEP_ADAPTER", "").strip().lower() in ("1", "true", "yes")
+    )
+    if has_tracks or has_steps or use_legacy_adapter:
+        if use_legacy_adapter:
+            from pipeline.playbook_models import convert_legacy_to_steps
+            _eff_steps = convert_legacy_to_steps(playbook)
+        else:
+            _eff_steps = getattr(playbook, "steps", None) or []
+        seq_tl = execute_play_sequence(playbook, _eff_steps, pitch, view_id_str, bg_ctx)
         if getattr(playbook, "ambient_crowd", "off") != "off":
             from pipeline.resolvers.ambient_actors import inject_ambient_actors
             inject_ambient_actors(seq_tl, playbook, pitch, bg_ctx)
