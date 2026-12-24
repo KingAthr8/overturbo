@@ -185,7 +185,11 @@ class AsyncWebPEncoder:
             "--workers",
             str(self.workers),
         ]
-        env = dict(os.environ)
+        env = os.environ.copy()
+        # Strip Blender's embedded Python variables so the `.venv` subprocess resolves its own
+        # stdlib and site-packages (Pillow / `_imaging`) cleanly without ABI clashes.
+        env.pop("PYTHONHOME", None)
+        env.pop("PYTHONPATH", None)
         env["PYTHONIOENCODING"] = "utf-8"
         self._proc = subprocess.Popen(
             cmd,

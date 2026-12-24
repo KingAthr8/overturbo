@@ -795,3 +795,89 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
     assert "je max. 41 Actions" not in index_html
     assert "je max. 20 Actions" not in index_html
 
+
+# ---------------------------------------------------------------------------
+# P2/P3: timing.py SSOT, project_action_anchors guards & webp_async_encoder env
+# ---------------------------------------------------------------------------
+
+def test_open_play_timing_ssot_face_mode_and_no_archived_spin(tmp_path: Path, monkeypatch):
+    from engine.pipeline.resolvers.open_play import timing as op_timing
+
+    monkeypatch.delenv("OVERTURBO_FACE_MODE", raising=False)
+
+    # 1. No archived spin_to_l / spin_to_r left in timing.py
+    timing_src = Path(op_timing.__file__).read_text(encoding="utf-8")
+    assert "spin_to_l" not in timing_src
+    assert "spin_to_r" not in timing_src
+
+    # 2. Stylized default vs explicit face_mode='photo' in resolve_available_action_view
+    _write_fake_webp(
+        tmp_path / "assets" / "actions_stylized" / "fc_test" / "home" / "p1" / "pass_r" / "CAM_back" / "0001.webp"
+    )
+    _write_fake_webp(
+        tmp_path / "assets" / "actions" / "fc_test" / "home" / "p1" / "pass_l" / "CAM_back" / "0001.webp"
+    )
+
+    act_styl, view_styl = op_timing.resolve_available_action_view(tmp_path, "p1", "pass_r", "CAM_back")
+    assert (act_styl, view_styl) == ("pass_r", "CAM_back")
+
+    # Under photo mode, pass_r is absent -> mirrors cleanly to pass_l in CAM_back
+    act_photo, view_photo = op_timing.resolve_available_action_view(
+        tmp_path, "p1", "pass_r", "CAM_back", face_mode="photo"
+    )
+    assert (act_photo, view_photo) == ("pass_l", "CAM_back")
+
+    # 3. load_action_contact_timing ignores _archived actions and reads .webp frame_start in stylized
+    archived_sec, archived_anc = op_timing.load_action_contact_timing(
+        PROJECT_ROOT, "p1", "bind_ground_to_run", "CAM_back"
+    )
+    assert archived_sec == 0.5
+    assert archived_anc == {}
+
+
+def test_project_action_anchors_excludes_archived_and_preview_pose():
+    from engine.pipeline.core.action_library import NON_SELECTABLE_UI_ACTIONS, get_archived_action_ids
+    from engine.scripts.project_action_anchors import ACTIONS_DIR, resolve_action_files
+
+    all_files = resolve_action_files()
+    assert len(all_files) > 0
+    archived_ids = get_archived_action_ids(PROJECT_ROOT)
+    for p in all_files:
+        rel_parts = p.relative_to(ACTIONS_DIR).parts
+        assert "_archived" not in rel_parts, f"Archived file leaked into scan: {p}"
+        assert p.stem not in NON_SELECTABLE_UI_ACTIONS, f"Non-selectable action leaked: {p}"
+        assert p.stem not in archived_ids, f"Archived action ID leaked: {p}"
+
+    with pytest.raises(ValueError):
+        resolve_action_files(action_id="bind_ground_to_run")
+    with pytest.raises(ValueError):
+        resolve_action_files(action_id="bind_run_to_idle")
+    with pytest.raises(ValueError):
+        resolve_action_files(category="_archived")
+
+
+def test_webp_async_encoder_strips_blender_python_env_and_loads_pil(monkeypatch):
+    import subprocess
+    from engine.blender_core.webp_async_encoder import AsyncWebPEncoder
+
+    monkeypatch.setenv("PYTHONHOME", r"C:\nonexistent_blender_python_home")
+    monkeypatch.setenv("PYTHONPATH", r"C:\nonexistent_blender_scripts;C:\nonexistent_blender_site")
+
+    captured_env: dict[str, str] = {}
+    real_popen = subprocess.Popen
+
+    def _spy_popen(*args, **kwargs):
+        captured_env.clear()
+        captured_env.update(kwargs.get("env") or {})
+        return real_popen(*args, **kwargs)
+
+    monkeypatch.setattr(subprocess, "Popen", _spy_popen)
+
+    with AsyncWebPEncoder(python_exe=sys.executable) as enc:
+        assert enc.is_running
+        assert enc.flush() == 0
+
+    assert "PYTHONHOME" not in captured_env
+    assert "PYTHONPATH" not in captured_env
+    assert captured_env.get("PYTHONIOENCODING") == "utf-8"
+
