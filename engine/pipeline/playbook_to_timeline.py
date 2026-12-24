@@ -402,6 +402,7 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         "goalkeeper_id", "defender_id", "initial_shooter_id",
         "second_shooter_id", "rebound_shooter_id", "body_part",
         "gk_fake_side_step", "gk_speculate_side",
+        "is_own_goal", "assist_name", "outcome",
     )
     for field in role_fields:
         if field in playbook_data and playbook_data[field] is not None:
@@ -419,6 +420,8 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
             "shooter_id": getattr(cast, "striker", None) or getattr(cast, "shooter", None),
             "passer_id": getattr(cast, "passer", None) or getattr(cast, "kicker", None),
             "receiver_id": getattr(cast, "short_receiver", None) or getattr(cast, "attacker", None),
+            "goalkeeper_id": getattr(cast, "gk", None),
+            "defender_id": getattr(cast, "defender", None),
             "initial_shooter_id": getattr(cast, "shooter", None),
             "rebound_shooter_id": getattr(pb, "followup_player", None) or getattr(cast, "striker", None) or getattr(cast, "shooter", None),
         }

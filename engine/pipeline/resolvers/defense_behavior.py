@@ -515,7 +515,7 @@ def build_corner_defense_entities(
         init_world.append([lx0, ly0])
 
     # 2. Iterative pairwise separation (up to 6 passes, >= 2.05 m for corners so box stays uncluttered in 9:16)
-    min_pair_m = 2.05 if sp_type == "corner" else 1.55
+    min_pair_m = 2.05 if sp_type in ("corner", "corner_short", "freekick_direct") else 1.55
     for _ in range(6):
         any_moved = False
         for i in range(len(init_world)):
@@ -689,13 +689,185 @@ def build_corner_defense_entities(
                 "loop_allowed": True,
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": pre_dur, "x": 0.0, "y": 0.0}],
             })
-        actions.append({
-            "action_id": act_id,
-            "duration_sec": active_dur,
-            "view": move_view,
-            "loop_allowed": True,
-            "routes": active_routes,
-        })
+
+        if sp_type == "corner_short" and act_id != "idle" and len(active_routes) >= 3 and active_dur >= 1.2:
+            # 2-Phasen-Short-Corner-Abwehr (kein Rückwärts-Gleiten / Schlittschuhlauf!):
+            # Phase 1: Anlaufen/Nachschieben (fast_run > 4.5m, jog 2.0..4.5m, sonst jockey_defend)
+            #          entlang des echten Bewegungsvektors bis zum ersten Stellen.
+            # Phase 2: Stellen / Verschieben konsequent in jockey_defend mit Blick zum Ballführenden
+            #          und begrenzter, körpergerechter Drift (<= 28 px, kein weites Rückwärts-Sliding!).
+            split_idx = max(1, min(len(active_routes) - 1, len(active_routes) // 2))
+            if is_short_presser:
+                # Split am maximalen Herauslaufen innerhalb des ersten Press-Fensters
+                # (verhindert, dass ein späterer Rückwärts-U-Turn das Split-Fenster bis ans Ende zieht)
+                _t_cap = min(2.8, active_dur * 0.62)
+                _best_k = split_idx
+                _best_exc = -1.0
+                for _ki in range(1, len(active_routes) - 1):
+                    _tk = float(active_routes[_ki]["t"])
+                    if _tk > _t_cap:
+                        continue
+                    _exc = math.hypot(float(active_routes[_ki]["x"]), float(active_routes[_ki]["y"]))
+                    if _exc > _best_exc:
+                        _best_exc = _exc
+                        _best_k = _ki
+                split_idx = _best_k
+
+            t_split_rel = round(float(active_routes[split_idx]["t"]), 3)
+            if 0.35 <= t_split_rel <= active_dur - 0.35:
+                p1_end_x = float(active_routes[split_idx]["x"])
+                p1_end_y = float(active_routes[split_idx]["y"])
+                p1_routes = [dict(r) for r in active_routes[:split_idx + 1]]
+                p2_routes = [
+                    {
+                        "t": round(float(r["t"]) - t_split_rel, 3),
+                        "x": round(float(r["x"]) - p1_end_x, 2),
+                        "y": round(float(r["y"]) - p1_end_y, 2),
+                    }
+                    for r in active_routes[split_idx:]
+                ]
+                # Phase-2-Drift auf realistisches Jockey-Stellen begrenzen
+                # (Rausrücker stellt ruhig mit max. 8 px Micro-Shift; übrige Box-Verteidiger max. 20 px)
+                _p2_drift_cap = 8.0 if is_short_presser else 20.0
+                _max_p2_disp = max((math.hypot(float(r["x"]), float(r["y"])) for r in p2_routes), default=0.0)
+                if _max_p2_disp > _p2_drift_cap:
+                    _p2_scale = _p2_drift_cap / _max_p2_disp
+                    p2_routes = [
+                        {
+                            "t": r["t"],
+                            "x": round(float(r["x"]) * _p2_scale, 2),
+                            "y": round(float(r["y"]) * _p2_scale, 2),
+                        }
+                        for r in p2_routes
+                    ]
+                p1_dur = t_split_rel
+                p2_dur = round(active_dur - t_split_rel, 3)
+                p1_dist_px = math.hypot(p1_end_x, p1_end_y)
+                if is_short_presser and p1_dist_px >= 95.0:
+                    p1_act = "fast_run"
+                elif p1_dist_px >= 42.0:
+                    p1_act = "jog"
+                else:
+                    p1_act = "jockey_defend"
+
+                if p1_act in ("fast_run", "jog"):
+                    from pipeline.core.vector_math import resolve_actor_view_from_vectors
+                    p1_view = resolve_actor_view_from_vectors(
+                        (0.0, 0.0),
+                        (p1_end_x, p1_end_y * (2.5 if not is_front else 1.0)),
+                        camera_view=view_id,
+                        fallback_view=move_view,
+                        coord_system="screen",
+                        use_eight_way=True,
+                    )
+                else:
+                    p1_view = _ball_facing_view(sx0 + 0.5 * p1_end_x, sy0 + 0.5 * p1_end_y, round(pre_dur + 0.5 * p1_dur, 3), prev_v=pre_view, last_sw_t=0.0)
+                actions.append({
+                    "action_id": p1_act,
+                    "duration_sec": p1_dur,
+                    "view": p1_view,
+                    "loop_allowed": True,
+                    "routes": p1_routes,
+                })
+
+                t_p2_abs_start = pre_dur + p1_dur
+                t_p2_abs_end = pre_dur + active_dur
+                def_p2_x = sx0 + p1_end_x
+                def_p2_y = sy0 + p1_end_y
+
+                if is_short_presser and ball_keyframes and p2_dur >= 0.8:
+                    # Blickrichtung am echten Vektor zum Ballführenden ausrichten und bei Seitenwechsel
+                    # (Cut-Inside über die X-Achse des Verteidigers) sauber in 2a/2b splitten!
+                    t_probe_a = min(t_p2_abs_end - 0.1, t_p2_abs_start + 0.15)
+                    b_a = _sample_ball_screen(ball_keyframes, t_probe_a)
+                    dx_a = float(b_a[0]) - def_p2_x
+                    p2_view_a = _ball_facing_view(def_p2_x, def_p2_y, t_probe_a, prev_v=None, last_sw_t=None)
+
+                    t_cross_rel: Optional[float] = None
+                    if abs(dx_a) >= 4.0:
+                        t_scan = t_p2_abs_start + 0.30
+                        while t_scan <= t_p2_abs_end - 0.30:
+                            b_q = _sample_ball_screen(ball_keyframes, t_scan)
+                            dx_q = float(b_q[0]) - def_p2_x
+                            if dx_q * dx_a < 0.0 and abs(dx_q) >= 6.0:
+                                t_cross_rel = round(t_scan - t_p2_abs_start, 3)
+                                break
+                            t_scan += 0.10
+
+                    if t_cross_rel is not None and 0.30 <= t_cross_rel <= p2_dur - 0.30:
+                        # Interpolate route position at t_cross_rel
+                        def _interp_route(rts, t_rel):
+                            if not rts:
+                                return 0.0, 0.0
+                            if t_rel <= float(rts[0]["t"]):
+                                return float(rts[0]["x"]), float(rts[0]["y"])
+                            for ra, rb in zip(rts, rts[1:]):
+                                ta, tb = float(ra["t"]), float(rb["t"])
+                                if ta <= t_rel <= tb:
+                                    u = (t_rel - ta) / (tb - ta) if tb > ta else 0.0
+                                    return round(float(ra["x"]) + u * (float(rb["x"]) - float(ra["x"])), 2), round(float(ra["y"]) + u * (float(rb["y"]) - float(ra["y"])), 2)
+                            return float(rts[-1]["x"]), float(rts[-1]["y"])
+
+                        cx, cy = _interp_route(p2_routes, t_cross_rel)
+                        p2a_routes = [dict(r) for r in p2_routes if float(r["t"]) < t_cross_rel - 1e-3]
+                        p2a_routes.append({"t": t_cross_rel, "x": cx, "y": cy})
+                        p2b_routes = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+                        for r in p2_routes:
+                            if float(r["t"]) > t_cross_rel + 1e-3:
+                                p2b_routes.append({
+                                    "t": round(float(r["t"]) - t_cross_rel, 3),
+                                    "x": round(float(r["x"]) - cx, 2),
+                                    "y": round(float(r["y"]) - cy, 2),
+                                })
+                        t_probe_b = min(t_p2_abs_end - 0.08, t_p2_abs_start + t_cross_rel + 0.35)
+                        p2_view_b = _ball_facing_view(def_p2_x + cx, def_p2_y + cy, t_probe_b, prev_v=None, last_sw_t=None)
+                        actions.append({
+                            "action_id": "jockey_defend",
+                            "duration_sec": t_cross_rel,
+                            "view": p2_view_a,
+                            "loop_allowed": True,
+                            "routes": p2a_routes,
+                        })
+                        actions.append({
+                            "action_id": "jockey_defend",
+                            "duration_sec": round(p2_dur - t_cross_rel, 3),
+                            "view": p2_view_b,
+                            "loop_allowed": True,
+                            "routes": p2b_routes,
+                        })
+                    else:
+                        actions.append({
+                            "action_id": "jockey_defend",
+                            "duration_sec": p2_dur,
+                            "view": p2_view_a,
+                            "loop_allowed": True,
+                            "routes": p2_routes,
+                        })
+                else:
+                    p2_view = _ball_facing_view(def_p2_x, def_p2_y, round(t_p2_abs_start + 0.5 * p2_dur, 3), prev_v=p1_view, last_sw_t=t_p2_abs_start)
+                    actions.append({
+                        "action_id": "jockey_defend",
+                        "duration_sec": p2_dur,
+                        "view": p2_view,
+                        "loop_allowed": True,
+                        "routes": p2_routes,
+                    })
+            else:
+                actions.append({
+                    "action_id": "jockey_defend" if act_id == "fast_run" else act_id,
+                    "duration_sec": active_dur,
+                    "view": move_view,
+                    "loop_allowed": True,
+                    "routes": active_routes,
+                })
+        else:
+            actions.append({
+                "action_id": act_id,
+                "duration_sec": active_dur,
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": active_routes,
+            })
         post_dur = round(dur - t_slot_active_end, 3)
         if t_goal_clamped is not None and post_dur > 0.05:
             actions.append({
@@ -1461,10 +1633,10 @@ def attach_defense_behavior_to_timeline(
                     dx = float(spj["x"]) - float(spi["x"])
                     dy = float(spj["y"]) - float(spi["y"])
                     d = math.hypot(dx, dy)
-                    if d < 46.0:
+                    if d < 54.0:
                         ux = dx / d if d > 1e-4 else 0.0
                         uy = dy / d if d > 1e-4 else 1.0
-                        half_push = (48.0 - d) * 0.52
+                        half_push = (56.0 - d) * 0.52
                         spi["x"] = round(max(100.0, min(2460.0, float(spi["x"]) - ux * half_push)), 2)
                         spi["y"] = round(max(min_y_scr, min(max_y_scr, float(spi["y"]) - uy * half_push)), 2)
                         spj["x"] = round(max(100.0, min(2460.0, float(spj["x"]) + ux * half_push)), 2)

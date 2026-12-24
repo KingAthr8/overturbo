@@ -1010,6 +1010,25 @@ def _attach_finish_ball_props(
                 tl["metadata"]["t_wall"] = t_deflect_val
             if "render" in tl:
                 tl["render"]["goal_event"] = tl["goal_event"]
+        elif finish_result:
+            step = steps[-1] if steps else None
+            _ng_out = str(
+                getattr(step, "outcome", None)
+                or getattr(playbook, "outcome", None)
+                or getattr(step, "gk_behavior", None)
+                or getattr(playbook, "gk_behavior", None)
+                or "gk_catch"
+            ).strip().lower()
+            tl["goal_event"] = {
+                "is_goal": False,
+                "t_shot": round(float(t_kick), 3),
+                "t_goal": round(float(finish_result.get("t_goal", t_kick + 0.5)), 3),
+                "target": finish_result.get("target", "goal_left_corner"),
+                "outcome": _ng_out,
+                "scoring_player": finish_result.get("shooter"),
+            }
+            if "render" in tl:
+                tl["render"]["goal_event"] = tl["goal_event"]
     elif state.mode_timeline:
         # Reines Spielzug-Video ohne Abschluss (Passfolge / Dribbling)
         ball_prop = {
@@ -2513,6 +2532,10 @@ def execute_play_sequence(
         t_g_clip = float(finish_result.get("t_goal", 1.8))
         # Genügend Luft für kompletten Torjubel-Sprint + mindestens 1.2s sichtbares raise_arms (~6.5-7.0s)
         total_duration = round(max(6.8, total_duration, t_g_clip + 5.0), 2)
+    elif finish_result and not finish_result.get("is_goal"):
+        t_ng_evt = float(finish_result.get("t_goal", finish_result.get("t_kick", 1.0) + 0.5))
+        # Knackiger Auslauf nach Nicht-Tor (~2.2s für PARADE!/GEBLOCKT!-Banner, kein 3s-Freeze-Tail!)
+        total_duration = round(max(2.6, min(total_duration, t_ng_evt + 2.2)), 2)
     tl = init_base_timeline(playbook, total_duration, view_id_str)
     audio_obj = getattr(playbook, "audio", None)
     if audio_obj:
@@ -2577,19 +2600,32 @@ def execute_play_sequence(
                     if _lrts:
                         _lrts.append({"t": _new_dur, "x": _lrts[-1].get("x", 0.0), "y": _lrts[-1].get("y", 0.0)})
             break
-    for _pr_b in tl.get("props", []):
-        if _pr_b.get("prop_entity_id") == "ball":
-            _mt_b = _pr_b.get("mode_timeline") or []
-            if _mt_b and float(_mt_b[-1].get("t_end", 0.0) or 0.0) < total_duration - 0.02:
-                _last_b = _mt_b[-1]
-                _last_b["t_end"] = round(total_duration, 3)
-                _bpos = (_last_b.get("anim") or {}).get("pos") or []
-                if _bpos:
-                    _rel_end = round(total_duration - float(_last_b.get("t_start", 0.0) or 0.0), 3)
-                    _tail_pt = dict(_bpos[-1])
-                    _tail_pt["t"] = _rel_end
-                    _bpos.append(_tail_pt)
-            break
+    _is_gk_catch_clip = bool(
+        (not is_goal)
+        and (
+            str(getattr(playbook, "outcome", "") or "").lower() in ("gk_catch", "saved")
+            or str(getattr(playbook, "gk_behavior", "") or "").lower() in ("catch", "claim_cross")
+            or any(
+                str(getattr(s, "outcome", "") or "").lower() in ("gk_catch", "saved")
+                or str(getattr(s, "gk_behavior", "") or "").lower() in ("catch", "claim_cross")
+                for s in steps
+            )
+        )
+    )
+    if not _is_gk_catch_clip:
+        for _pr_b in tl.get("props", []):
+            if _pr_b.get("prop_entity_id") == "ball":
+                _mt_b = _pr_b.get("mode_timeline") or []
+                if _mt_b and float(_mt_b[-1].get("t_end", 0.0) or 0.0) < total_duration - 0.02:
+                    _last_b = _mt_b[-1]
+                    _last_b["t_end"] = round(total_duration, 3)
+                    _bpos = (_last_b.get("anim") or {}).get("pos") or []
+                    if _bpos:
+                        _rel_end = round(total_duration - float(_last_b.get("t_start", 0.0) or 0.0), 3)
+                        _tail_pt = dict(_bpos[-1])
+                        _tail_pt["t"] = _rel_end
+                        _bpos.append(_tail_pt)
+                break
 
     # Post-Catch Idle Cleanup: sobald der Ball sicher beim Keeper liegt (outcome == "gk_catch" / "saved"),
     # wechseln stationäre Verteidiger sauber in `idle` statt am Platz im `jog`-Loop zu hängen.

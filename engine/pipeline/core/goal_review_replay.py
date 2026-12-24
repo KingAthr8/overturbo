@@ -600,6 +600,15 @@ def build_deadball_3act_timelines(
     tl_act12["render"]["keep_scorebug_in_closeup"] = _is_act12_goal
     tl_act12["face_mode"] = eff_face_mode
 
+    # Nicht-Tor: kein erfundener 2.4s-Tor-Trim als "Goal Review" — sauber auf 1-Akt zurückfallen!
+    if not _is_act12_goal:
+        return tl_act12, None, {
+            "goal_side": goal_side,
+            "is_goal": False,
+            "act1_only": True,
+            "skipped_act3_reason": "non_goal",
+        }
+
     # ── Akt 3: goal_review Slow-Mo Replay ────────────────────────────────────
     pb_gr = copy.deepcopy(playbook_data)
     for field in preserved_fields:

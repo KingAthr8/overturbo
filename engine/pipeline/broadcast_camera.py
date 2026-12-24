@@ -203,6 +203,10 @@ def build_broadcast_camera(
                     target_zoom = max(1.0, min(10.0, float(side_framing["impact_zoom"]) * float(zoom_multiplier)))
                     tau = 0.22
                     pin_side_goal_kf = (t >= t_goal - 0.25)
+                elif not is_goal and t_goal > 0.0 and t >= t_goal:
+                    # Nicht-Tor (Parade / Fehlschuss / Block): ruhiger Auslauf-Hold (~1.0s) am Kontaktpunkt
+                    target_x, target_y = ball_pos
+                    tau = 0.50
                 else:
                     target_x += 0.25 * (float(goal["x"]) - target_x)
                     target_y += 0.25 * (float(goal["y"]) - target_y)

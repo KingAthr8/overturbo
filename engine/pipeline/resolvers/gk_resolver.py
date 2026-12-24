@@ -2720,6 +2720,10 @@ def resolve_goalkeeper(
                 if is_penalty:
                     fwd_pitch_x = 25.0 if not is_away else -25.0
                     fwd_pitch_y = 8.0
+                elif gk_behavior == "catch" and not is_goal_scored:
+                    # Side-View-Catch: kein +65px-Rausrutschen in den offenen 5m-Raum
+                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_y = 6.0
                 else:
                     fwd_pitch_x = 65.0 if not is_away else -65.0
                     fwd_pitch_y = 10.0
@@ -2736,6 +2740,7 @@ def resolve_goalkeeper(
             if is_side_view:
                 if gk_behavior == "catch" and not is_goal_scored:
                     gk_route_y_ov = round((ball_ty - delta_anchor_y) - gk_base_y, 2)
+                    landing_y_ov = round(max(gk_route_y_ov - 22.0, min(gk_route_y_ov + 22.0, landing_y_ov)), 2)
                 else:
                     jump_lift = min(15.0, max(0.0, abs(ball_ty - delta_anchor_y - (gk_base_y + landing_y_ov)) * 0.25)) if (is_corner_shot or gk_is_diving_high) else 0.0
                     gk_route_y_ov = round(landing_y_ov - jump_lift, 2)
@@ -2798,6 +2803,10 @@ def resolve_goalkeeper(
                 if is_penalty:
                     fwd_pitch_x = 25.0 if not is_away else -25.0
                     fwd_pitch_y = 8.0
+                elif gk_behavior == "catch" and not is_goal_scored:
+                    # Side-View-Catch: sauber am Pfosten/Torlinie landen statt +65px in den 5m-Raum
+                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_y = 6.0
                 else:
                     fwd_pitch_x = 65.0 if not is_away else -65.0
                     fwd_pitch_y = 10.0
@@ -2813,6 +2822,7 @@ def resolve_goalkeeper(
                 if gk_behavior == "catch" and not is_goal_scored:
                     target_route_y = (ball_ty - delta_anchor_y) - gk_base_y
                     gk_route_y_ov = round(max(-75.0, min(75.0, target_route_y)), 2)
+                    landing_y_ov = round(max(gk_route_y_ov - 22.0, min(gk_route_y_ov + 22.0, landing_y_ov)), 2)
                 else:
                     jump_lift = min(15.0, max(0.0, abs(ball_ty - delta_anchor_y - (gk_base_y + landing_y_ov)) * 0.25)) if (is_corner or is_high or gk_is_diving_high) else 0.0
                     gk_route_y_ov = round(landing_y_ov - jump_lift, 2)

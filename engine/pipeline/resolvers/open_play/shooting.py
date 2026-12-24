@@ -996,9 +996,10 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         t_goal = t_kick + flight_dur
         shot_context["total_duration"] = t_goal + 4.0
 
-    # Abgefälschter Schuss (Deflection)
+    # Abgefälschter Schuss (Deflection) vs. aktiver Abwehrblock (defender_block)
     shot_mod = getattr(step, "shot_modifier", None) or getattr(ctx.playbook, "shot_modifier", None)
     is_deflected = (shot_mod == "deflected" or bool(getattr(step, "is_deflected", False)) or bool(getattr(ctx.playbook, "is_deflected", False)))
+    is_defender_blocked = (not is_deflected) and (canon_outcome == "defender_block")
     t_deflect = None
     if is_deflected:
         is_goal = True
@@ -1133,13 +1134,16 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         gk_shot_ctx["ball_ty"] = bt["ball_ty"]
         gk_entity, ball_impact = resolve_goalkeeper(gk_pb, gk_shot_ctx, ctx.pitch, ctx.bg_ctx)
 
-        # Ball fliegt abgefälscht ins entgegengesetzte Eck (giftige, glatte 30fps-Parabel)
-        deflect_flight_dur = 0.72
+        # Ball fliegt abgefälscht ins entgegengesetzte Eck (scharfe, realistische 30fps-Parabel unter der Latte)
+        deflect_flight_dur = 0.56
         t_goal = round(t_deflect + deflect_flight_dur, 3)
         b_sc_def = get_step_ball_scale(deflect_ground_y, ctx)
         target_tx = bt_def["ball_tx"]
         target_ty = bt_def["ball_ty"]
         target_ty_low = float(bt_def.get("ball_ty_low") or (target_ty + 114.0 if ctx.is_front else target_ty + 25.0))
+        if not ctx.is_front:
+            # In side_view sauber unterhalb der Querlatte ins Tor einfliegen (kein Clipping hinter bg_goal_mask)
+            target_ty = round(max(float(target_ty), float(target_ty_low) - 88.0), 2)
         b_sc_goal = get_step_ball_scale(target_ty_low, ctx)
 
         # Segment 1: Schuss bis Verteidiger (Flug auf Kniehöhe zum Abprallpunkt)
@@ -1154,7 +1158,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         # C0-stetig an t_deflect und t_goal, physikalisch stetiges ground_y & Tiefenskalierung,
         # giftige Bogenlampe (arc_lift = 105px, steigt über Keeper und senkt sich ins Eck).
         n_parabola_steps = max(16, int(round(deflect_flight_dur * 30.0)))
-        arc_lift_px = 105.0 if ctx.is_front else 68.0
+        arc_lift_px = 38.0 if ctx.is_front else 26.0
         shot_keys_2 = []
         scale_keys_2 = []
         rot_keys_2 = []
@@ -1194,7 +1198,11 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
 
         drop_h = max(0.0, net_floor_y - target_ty)
         bounce_h = min(16.0, max(5.0, drop_h * 0.13)) if drop_h > 12.0 else 0.0
-        net_drift_x = 10.0 if target_tx < goal_mid_x else -10.0
+        if not ctx.is_front:
+            # In side_view sichtbar tiefer ins Netz einlaufen statt senkrecht hinter dem Pfosten abzufallen
+            net_drift_x = 34.0 if (ctx.is_away_goal or target_tx > 1280.0) else -34.0
+        else:
+            net_drift_x = 10.0 if target_tx < goal_mid_x else -10.0
 
         # Segment 3: Schwerkraft-Fall (y ~ t^2) + gedämpfter 1. Boden-Aufprall bei 30fps
         n_drop_steps = max(10, int(round(drop_dur * 30.0)))
@@ -1266,6 +1274,92 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         shot_context["is_goal"] = True
         shot_context["target"] = deflected_target
         target_str = deflected_target
+    elif is_defender_blocked:
+        # Aktiver Abwehrblock (outcome == "defender_block"):
+        # Blocker fängt den Schuss bei 35% Flugbahn ab -> Ball prallt vom Tor weg, is_goal=False, GK bleibt wach.
+        is_goal = False
+        init_tx = float(bt["ball_tx"])
+        init_ty_low = float(bt.get("ball_ty_low") or (float(bt["ball_ty"]) + (114.0 if ctx.is_front else 25.0)))
+        p_blk = 0.35
+        blk_x = round(shot_pos[0] + (init_tx - shot_pos[0]) * p_blk, 1)
+        blk_gy = round(shot_pos[1] + (init_ty_low - shot_pos[1]) * p_blk, 1)
+        blk_y = round(blk_gy - 22.0, 1)
+        t_block = round(t_kick + 0.18, 3)
+
+        blk_actor = getattr(step, "secondary_actor", None) or getattr(ctx.playbook, "defender_id", None) or "defender"
+        if blk_actor == shooter:
+            blk_actor = "defender"
+        blk_view = resolve_actor_view_from_vectors(
+            (blk_x, blk_gy),
+            shot_pos,
+            camera_view=ctx.view_id_str,
+            fallback_view="CAM_front" if ctx.is_front else ("CAM_side_left" if ctx.is_away_goal else "CAM_side_right"),
+            use_eight_way=is_eight_way_active(ctx),
+        )
+        state.entity_views[blk_actor] = blk_view
+        blk_act = "receive_r" if bt["target_side"] == "right" else "receive_l"
+        t_blk_start = round(max(0.0, t_block - 15.0 / 30.0), 3)
+        t_blk_dur = get_action_duration(blk_act, 1.00)
+        state.schedule_actor_action(
+            actor=blk_actor,
+            action_id=blk_act,
+            t_start=t_blk_start,
+            dur=t_blk_dur,
+            start_pos=(blk_x, blk_gy),
+            target_pos=(blk_x, blk_gy),
+            view=blk_view,
+            loop=False,
+        )
+        state.entity_positions[blk_actor] = (blk_x, blk_gy)
+
+        # Ball Segment 1: Schuss bis zum Block
+        b_sc_s = get_ball_scale(ball_sy, ctx.bg_ctx)
+        b_sc_b = get_ball_scale(blk_gy, ctx.bg_ctx)
+        state.add_ball_segment(
+            t_kick,
+            t_block,
+            [
+                {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+                {"t": t_block, "x": blk_x, "y": blk_y, "ground_y": blk_gy},
+            ],
+            [{"t": t_kick, "s": b_sc_s}, {"t": t_block, "s": b_sc_b}],
+            [{"t": t_kick, "r": 0.0}, {"t": t_block, "r": 240.0}],
+            prop_mode_id="ball_flight",
+        )
+
+        # Ball Segment 2: Abprall weg vom Tor Richtung Halbfeld/Seitenlinie
+        reb_dx = -0.55 * (init_tx - shot_pos[0]) + (95.0 if bt["target_side"] == "right" else -95.0)
+        reb_dy = -0.35 * (init_ty_low - shot_pos[1]) + (35.0 if ctx.is_front else 25.0)
+        reb_x = round(max(120.0, min(2440.0, blk_x + reb_dx)), 1)
+        reb_gy = round(max(450.0, min(1320.0, blk_gy + reb_dy)), 1)
+        t_reb_end = round(t_block + 0.65, 3)
+        b_sc_r = get_ball_scale(reb_gy, ctx.bg_ctx)
+        n_rb = 18
+        rb_pos, rb_sc, rb_rot = [], [], []
+        for k in range(n_rb + 1):
+            u = k / float(n_rb)
+            tk = round(t_block + 0.65 * u, 4)
+            xk = round(blk_x + (reb_x - blk_x) * u, 2)
+            gyk = round(blk_gy + (reb_gy - blk_gy) * u, 2)
+            yk = round(blk_y + (reb_gy - blk_y) * u - 4.0 * 44.0 * u * (1.0 - u), 2)
+            rb_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+            rb_sc.append({"t": tk, "s": round(b_sc_b + (b_sc_r - b_sc_b) * u, 4)})
+            rb_rot.append({"t": tk, "r": round(240.0 + 480.0 * u, 1)})
+        state.add_ball_segment(t_block, t_reb_end, rb_pos, rb_sc, rb_rot, prop_mode_id="ball_flight")
+
+        t_end_blk = round(t_reb_end + 1.4, 3)
+        state.add_ball_segment(
+            t_reb_end,
+            t_end_blk,
+            [{"t": t_reb_end, "x": reb_x, "y": reb_gy, "ground_y": reb_gy}, {"t": t_end_blk, "x": reb_x, "y": reb_gy, "ground_y": reb_gy}],
+            [{"t": t_reb_end, "s": b_sc_r}, {"t": t_end_blk, "s": b_sc_r}],
+            [{"t": t_reb_end, "r": 720.0}, {"t": t_end_blk, "r": 720.0}],
+            prop_mode_id="ball_still",
+        )
+        t_goal = t_block
+        shot_context["is_goal"] = False
+        shot_context["gk_behavior"] = "stay_on_line"
+        shot_context["flight_duration"] = 0.18
 
     # Torwart auflösen (falls nicht bereits durch Deflection aufgelöst oder durch Rebound übernommen)
     gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
@@ -1399,7 +1493,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         if "kit_id" not in gk_entity or not gk_entity["kit_id"]:
             gk_entity["kit_id"] = gk_cfg.get("kit_id") or getattr(ctx.playbook, "away_kit", "gk_away")
 
-    if is_deflected:
+    if is_deflected or is_defender_blocked:
         ball_props = [{
             "prop_entity_id": "ball",
             "prop_id": "ball_standard",

@@ -463,6 +463,13 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
                 # Paket I2.5: Kein veraltetes "ABSTAUBER"-Label nach manueller Distanz-Änderung > 7.5m ohne Rebound
                 if f_val == "ABSTAUBER" and d_val > 7.5 and not is_reb:
                     f_val = "DISTANZSCHUSS" if d_val >= 22.0 else "TOR"
+                is_def = bool(
+                    goal_event.get("is_deflected")
+                    or goal_event.get("t_deflect") is not None
+                    or str(goal_event.get("shot_modifier") or "").lower() == "deflected"
+                )
+                if is_def and "ABGEFÄLSCHT" not in f_val:
+                    f_val = f"{f_val} · ABGEFÄLSCHT" if (f_val and f_val not in ("TOR", "TORSCHUSS")) else "ABGEFÄLSCHT"
                 return round(d_val, 1), f_val
         except (ValueError, TypeError):
             pass
@@ -778,6 +785,9 @@ def get_or_create_creator_lower_third_seq(
     assets_root: Path,
     base_dir: Path,
     badge_mode: str = "stylized",
+    headline_prefix: str = "TOR!",
+    assist_name: str = "",
+    portrait_team: str | None = None,
 ) -> Path:
     """
     Erzeugt und cacht die 105-Frame animierte Bauchbinden-Sequenz (3.5s @ 30fps).
@@ -787,7 +797,16 @@ def get_or_create_creator_lower_third_seq(
     s_score = score_display.replace(" ", "")
     s_tag = (creator_brand_tag or "")
     s_name = re.sub(r"[^a-zA-Z0-9_-]", "", str(scorer_full_name or ""))[:28]
-    slug = f"lt_v3_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}"
+    s_head = re.sub(r"[^a-zA-Z0-9_-]", "", str(headline_prefix or "TOR"))[:16]
+    s_ast = re.sub(r"[^a-zA-Z0-9_-]", "", str(assist_name or ""))[:18]
+    _t_clean = str(time_str or "").split(":")[0].strip()
+    s_time = re.sub(r"[^0-9a-zA-Z+]", "", _t_clean)[:8]
+    extra_slug = f"_{s_head}" if headline_prefix != "TOR!" else ""
+    if s_ast:
+        extra_slug += f"_ast_{s_ast}"
+    if s_time:
+        extra_slug += f"_t{s_time}"
+    slug = f"lt_v3_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}{extra_slug}"
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
     cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
     target_pattern = cache_dir / "%04d.png"
@@ -799,7 +818,7 @@ def get_or_create_creator_lower_third_seq(
     hex_c = club_accent_color if (club_accent_color and club_accent_color.startswith("#") and len(club_accent_color) == 7) else "#E32219"
     tint_rgb = (int(hex_c[1:3], 16), int(hex_c[3:5], 16), int(hex_c[5:7], 16), 230)
 
-    portrait_p = resolve_player_portrait_path(player_id, scoring_team, assets_root, base_dir)
+    portrait_p = resolve_player_portrait_path(player_id, portrait_team or scoring_team, assets_root, base_dir)
     head_img = Image.open(portrait_p).convert("RGBA").resize((115, 115), Image.Resampling.LANCZOS) if portrait_p else None
 
     crest_p = resolve_club_logo_path(assets_root, scoring_team, badge_mode=badge_mode)
@@ -812,16 +831,20 @@ def get_or_create_creator_lower_third_seq(
     f_score = load_ui_font(40, project_root=base_dir)
     f_dist = load_ui_font(20, project_root=base_dir)
     f_creator = load_ui_font(19, project_root=base_dir)
+    f_assist = load_ui_font(18, project_root=base_dir)
 
     time_clean = time_str.split(":")[0].strip()
     if not time_clean.endswith("'"):
         time_clean = f"{time_clean}'"
-    line1_txt = f"TOR!   •   {time_clean}"
+    line1_txt = f"{headline_prefix}   •   {time_clean}"
     if show_goal_distance and distance_m > 0:
         dist_txt = f"{distance_m:.1f}M  •  {finish_label.upper()}" if finish_label else f"{distance_m:.1f} METER"
+    elif finish_label and headline_prefix != "TOR!":
+        dist_txt = finish_label.upper()
     else:
         dist_txt = ""
     tag_txt = str(creator_brand_tag or "").strip()
+    assist_txt = f"ASSIST: {str(assist_name).strip().upper()}" if str(assist_name or "").strip() else ""
 
     W, H = 920, 200
     for frame_idx in range(1, 106):
@@ -876,6 +899,8 @@ def get_or_create_creator_lower_third_seq(
                 d.text((225, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
             else:
                 d.text((170, 108), scorer_full_name, fill=(255, 255, 255, alpha_text), font=f_name)
+            if assist_txt:
+                d.text((170, 154), assist_txt, fill=(203, 213, 225, alpha_text), font=f_assist)
             d.text((790, 96), score_display, fill=(255, 255, 255, alpha_text), font=f_score)
 
         if out_alpha < 0.999:
@@ -1196,15 +1221,22 @@ def build_creator_broadcast_elements(
                 actual_pid = scorer_raw
 
             team_for_scorer = away_team if is_away_scorer else home_team
+            other_team = home_team if is_away_scorer else away_team
+            is_own_goal = bool(
+                goal_event.get("is_own_goal")
+                or mc.get("is_own_goal")
+                or render_cfg.get("is_own_goal")
+            )
+            lookup_team = other_team if is_own_goal else team_for_scorer
             display_overrides = render_cfg.get("player_display_overrides")
             scorer_full_name = resolve_player_full_name(
-                actual_pid, team_for_scorer, base_dir, display_overrides=display_overrides
+                actual_pid, lookup_team, base_dir, display_overrides=display_overrides
             )
             player_number = resolve_player_number(
-                actual_pid, team_for_scorer, base_dir, display_overrides=display_overrides
+                actual_pid, lookup_team, base_dir, display_overrides=display_overrides
             )
 
-            club_accent_color = "#E32219" if "stuttgart" in team_for_scorer else "#1B7F49"
+            club_accent_color = "#1F2937"
             cfile = base_dir / "config" / "clubs" / f"{team_for_scorer}.json"
             if cfile.exists():
                 try:
@@ -1220,6 +1252,18 @@ def build_creator_broadcast_elements(
             time_str = str(mc.get("time_str") or "46'")
 
             dist_m, finish_lbl = calculate_goal_distance_and_finish_label(render_cfg, base_dir)
+            headline_prefix = "EIGENTOR! (ET)" if is_own_goal else "TOR!"
+            raw_assist = str(
+                goal_event.get("assist_name")
+                or mc.get("assist_name")
+                or render_cfg.get("assist_name")
+                or ""
+            ).strip()
+            assist_display = ""
+            if raw_assist and not is_own_goal:
+                assist_display = resolve_player_full_name(
+                    raw_assist, team_for_scorer, base_dir, display_overrides=display_overrides
+                )
 
             lt_pattern = get_or_create_creator_lower_third_seq(
                 scorer_full_name=scorer_full_name,
@@ -1236,6 +1280,9 @@ def build_creator_broadcast_elements(
                 assets_root=assets_root,
                 base_dir=base_dir,
                 badge_mode=badge_mode,
+                headline_prefix=headline_prefix,
+                assist_name=assist_display,
+                portrait_team=lookup_team,
             )
 
             ui_elements.append({
@@ -1249,7 +1296,107 @@ def build_creator_broadcast_elements(
                 "t_start": round(t_lt_start, 3),
                 "eof_action": "pass",
                 "enable": f"between(t,{t_lt_start},{t_lt_end})",
+                "headline": headline_prefix,
+                "finish_label": finish_lbl,
+                "assist_name": assist_display,
+                "scoring_team": team_for_scorer,
             })
+
+    # 5b. Nicht-Tor-Bauchbinde (Parade / Geblockt / Vorbei / Aluminium) — Scorebug bleibt statisch!
+    elif (not is_goal) and (not is_replay):
+        duration_sec = float(render_cfg.get("duration_sec", 6.0))
+        raw_out = str(
+            goal_event.get("outcome")
+            or render_cfg.get("outcome")
+            or render_cfg.get("gk_behavior")
+            or ""
+        ).strip().lower()
+        if raw_out:
+            if raw_out in ("gk_catch", "saved", "catch", "gk_block", "block", "parry", "save"):
+                ng_head, ng_sub = "PARADE!", "GEHALTEN"
+                use_gk_actor = True
+            elif raw_out == "defender_block":
+                ng_head, ng_sub = "GEBLOCKT!", "ABWEHRBLOCK"
+                use_gk_actor = False
+            elif raw_out in ("miss_post", "post", "crossbar"):
+                ng_head, ng_sub = "ALUMINIUM!", "PFOSTEN / LATTE"
+                use_gk_actor = False
+            elif raw_out in ("miss_wide", "miss", "wide", "over"):
+                ng_head, ng_sub = "VORBEI!", "FEHLSCHUSS"
+                use_gk_actor = False
+            else:
+                ng_head, ng_sub, use_gk_actor = "", "", False
+
+            if ng_head:
+                t_evt_ng = float(goal_event.get("t_goal") or goal_event.get("t_shot") or (duration_sec * 0.45))
+                t_lt_start = round(max(0.2, min(duration_sec - 0.6, t_evt_ng + 0.35)), 3)
+                t_lt_end = round(min(duration_sec, t_lt_start + 2.8), 3)
+                if t_lt_end > t_lt_start + 0.25:
+                    cast = render_cfg.get("cast") or {}
+                    def_team = str(render_cfg.get("defending_team") or (home_team if is_away_scorer else away_team))
+                    atk_team = str(render_cfg.get("attacking_team") or (away_team if is_away_scorer else home_team))
+                    if use_gk_actor:
+                        ng_pid = str(render_cfg.get("goalkeeper_id") or cast.get("gk") or "gk").strip()
+                        ng_team = def_team
+                    elif raw_out == "defender_block":
+                        ng_pid = str(render_cfg.get("defender_id") or cast.get("defender") or "defender").strip()
+                        ng_team = def_team
+                    else:
+                        ng_pid = str(
+                            goal_event.get("scoring_player")
+                            or render_cfg.get("shooter_id")
+                            or cast.get("striker")
+                            or cast.get("shooter")
+                            or "shooter"
+                        ).strip()
+                        ng_team = atk_team
+
+                    display_overrides = render_cfg.get("player_display_overrides")
+                    ng_full = resolve_player_full_name(ng_pid, ng_team, base_dir, display_overrides=display_overrides)
+                    ng_num = resolve_player_number(ng_pid, ng_team, base_dir, display_overrides=display_overrides)
+                    club_accent_color = "#1F2937"
+                    cfile = base_dir / "config" / "clubs" / f"{ng_team}.json"
+                    if cfile.exists():
+                        try:
+                            with open(cfile, "r", encoding="utf-8") as f:
+                                cd = json.load(f)
+                            sh_col = cd.get("kits", {}).get("home", {}).get("shirt")
+                            if sh_col and str(sh_col).startswith("#"):
+                                club_accent_color = str(sh_col)
+                        except Exception:
+                            pass
+
+                    lt_pattern = get_or_create_creator_lower_third_seq(
+                        scorer_full_name=ng_full,
+                        scoring_team=ng_team,
+                        club_accent_color=club_accent_color,
+                        player_id=ng_pid,
+                        player_number=ng_num,
+                        score_display=f"{base_h} : {base_a}",
+                        time_str=str(mc.get("time_str") or "46'"),
+                        distance_m=0.0,
+                        finish_label=ng_sub,
+                        creator_brand_tag=creator_tag,
+                        show_goal_distance=False,
+                        assets_root=assets_root,
+                        base_dir=base_dir,
+                        badge_mode=badge_mode,
+                        headline_prefix=ng_head,
+                    )
+                    ui_elements.append({
+                        "type": "overlay",
+                        "sub_type": "nongoal_lower_third",
+                        "src": lt_pattern.as_posix(),
+                        "x": str(lt_x),
+                        "y": str(lt_y),
+                        "scale_w": str(lt_w),
+                        "scale_h": str(lt_h),
+                        "t_start": t_lt_start,
+                        "eof_action": "pass",
+                        "enable": f"between(t,{t_lt_start},{t_lt_end})",
+                        "headline": ng_head,
+                        "finish_label": ng_sub,
+                    })
 
     return ui_elements
 
@@ -2343,13 +2490,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
         def sx(val): return int(float(val) * scale_factor)
         def sy(val): return int((float(val) * scale_factor) + y_offset)
 
-        is_away_shooter = (
-            "away_goal" in bg_view
-            or bg_ctx.get("goal_side") == "away"
-            or bg_ctx.get("is_away_goal", False)
-            or render_cfg.get("goal_side") == "away"
-            or render_cfg.get("is_away_goal", False)
-        )
+        is_away_shooter = _is_away_scorer(render_cfg, render_cfg.get("goal_event") or {})
         shooter_team = mc.get("away_team") if is_away_shooter else mc.get("home_team")
         flag_path = get_flag_path(shooter_team)
 
