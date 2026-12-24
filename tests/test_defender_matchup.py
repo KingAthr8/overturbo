@@ -440,6 +440,7 @@ def test_attach_defender_matchup_in_freekick_timeline_unique_and_915m_clearance(
         "defending_team": "werder_bremen",
         "home_kit": "home",
         "away_kit": "away",
+        "lock_kits": True,
         "freekick_type": "cross",
         "is_cross": True,
         "is_goal": True,
