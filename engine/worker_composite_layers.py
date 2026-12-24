@@ -8,8 +8,10 @@ import hashlib
 import json
 import math
 import os
+import shutil
 import sys
 import subprocess
+import threading
 import re
 import uuid
 import zlib
@@ -60,16 +62,22 @@ def get_optimal_encoder_args(ffmpeg_cmd: str, job: Dict[str, Any], paths: Dict[s
     global _DETECTED_ENCODER_CONFIG
 
     explicit = (job.get("video_encoder") or paths.get("video_encoder", "")).strip().lower()
+    is_intermediate = bool((job.get("render") or {}).get("is_intermediate", False))
     if explicit and explicit != "auto":
         if explicit == "h264_nvenc":
-            return "h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p4", "-cq", "20", "-pix_fmt", "yuv420p"]
+            return "h264_nvenc", ["-c:v", "h264_nvenc", "-preset", "p1" if is_intermediate else "p4", "-cq", "20", "-pix_fmt", "yuv420p"]
         elif explicit == "h264_qsv":
-            return "h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12"]
+            return "h264_qsv", ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "20", "-pix_fmt", "nv12"]
         elif explicit == "libx264":
-            return "libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "0"]
+            _x264_preset = "ultrafast" if is_intermediate else "veryfast"
+            _x264_crf = "17" if is_intermediate else "18"
+            return "libx264", ["-c:v", "libx264", "-preset", _x264_preset, "-crf", _x264_crf, "-pix_fmt", "yuv420p", "-threads", "0"]
 
     if _DETECTED_ENCODER_CONFIG is not None:
-        return _DETECTED_ENCODER_CONFIG
+        enc_n, enc_a = _DETECTED_ENCODER_CONFIG
+        if is_intermediate and enc_n == "libx264":
+            return "libx264", ["-c:v", "libx264", "-preset", "ultrafast", "-crf", "17", "-pix_fmt", "yuv420p", "-threads", "0"]
+        return enc_n, list(enc_a)
 
     # 1. Test NVIDIA NVENC (256x256 >= NVIDIA minimum hardware frame size 145x49)
     try:
@@ -98,7 +106,7 @@ def get_optimal_encoder_args(ffmpeg_cmd: str, job: Dict[str, Any], paths: Dict[s
         )
         if r.returncode == 0:
             print("[FFmpeg] Hardware-Beschleunigung aktiviert: Intel QuickSync (h264_qsv)", flush=True)
-            _DETECTED_ENCODER_CONFIG = ("h264_qsv", ["-c:v", "h264_qsv", "-global_quality", "20", "-pix_fmt", "nv12"])
+            _DETECTED_ENCODER_CONFIG = ("h264_qsv", ["-c:v", "h264_qsv", "-preset", "veryfast", "-global_quality", "20", "-pix_fmt", "nv12"])
             return _DETECTED_ENCODER_CONFIG
     except Exception:
         pass
@@ -1107,13 +1115,16 @@ def _append_layer_input_args(
     is_loop: bool,
     meta: Dict[str, Any],
 ) -> int:
-    """Append optimal FFmpeg input flags for a layer stream (strictly trimmed to active window)."""
+    """Append optimal FFmpeg input flags for a layer stream (strictly trimmed to active window).
+
+    Uses `-threads 1` per image2 input so 35-50 sprite inputs don't spawn 400+ decoder threads.
+    """
     ts = meta["ts"]
     te = meta["te"]
     is_seq = meta["is_seq"]
     if meta["is_static_single"]:
         idx = args.count("-i")
-        args += ["-framerate", str(fps), "-i", png]
+        args += ["-threads", "1", "-framerate", str(fps), "-i", png]
         return idx
 
     active_dur = round(max(1.0 / fps, min(canvas_duration, te) - ts + (2.0 / fps)), 4)
@@ -1122,12 +1133,14 @@ def _append_layer_input_args(
     if meta["use_ram_loop"] or meta.get("use_ram_loop_dyn"):
         # Decode each frame of the loop sequence AT MOST once (capped at active window duration
         # unless a loop_offset requires loading the full cycle for trim=start_frame).
+        args += ["-threads", "1"]
         if not preview_png and not (is_loop and loop_offset > 0):
             args += ["-t", str(active_dur)]
         idx = args.count("-i")
         args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
         return idx
 
+    args += ["-threads", "1"]
     if preview_png and ts > 0:
         args += ["-itsoffset", str(ts)]
 
@@ -1144,6 +1157,135 @@ def _append_layer_input_args(
     else:
         args += ["-loop", "1", "-framerate", str(fps), "-i", png]
     return idx
+
+
+_WEBP_CACHE_LOCK = threading.Lock()
+_WEBP_CACHE_MAX_BYTES = 4 * 1024 * 1024 * 1024  # 4 GB LRU cap
+_WEBP_CACHE_EVICT_COUNTER = 0
+
+
+def _evict_webp_cache_if_needed(cache_root: Path) -> None:
+    """Bounded LRU eviction for persistent WebP->PAM cache (keeps SSD footprint <= 4 GB)."""
+    global _WEBP_CACHE_EVICT_COUNTER
+    _WEBP_CACHE_EVICT_COUNTER += 1
+    if _WEBP_CACHE_EVICT_COUNTER % 25 != 1:
+        return
+    try:
+        entries = []
+        total_bytes = 0
+        for sub in cache_root.iterdir():
+            if not sub.is_dir():
+                continue
+            sz = 0
+            mt = sub.stat().st_mtime
+            for f in sub.iterdir():
+                if f.is_file():
+                    st = f.stat()
+                    sz += st.st_size
+                    if st.st_mtime > mt:
+                        mt = st.st_mtime
+            total_bytes += sz
+            entries.append((mt, sz, sub))
+        if total_bytes <= _WEBP_CACHE_MAX_BYTES:
+            return
+        now_ts = time.time()
+        entries.sort(key=lambda x: x[0])  # oldest first
+        target = int(_WEBP_CACHE_MAX_BYTES * 0.80)
+        for mt, sz, sub in entries:
+            if total_bytes <= target:
+                break
+            if (now_ts - mt) < 600.0:
+                continue  # Never evict folders touched by an active/recent render
+            shutil.rmtree(sub, ignore_errors=True)
+            total_bytes -= sz
+    except Exception:
+        pass
+
+
+def _ensure_cached_webp_seq_png(
+    src_dir: str,
+    f_min: int,
+    f_max: int,
+    cache_root: Path,
+) -> Tuple[str, int]:
+    """Thread-safe, atomic persistent WebP->PNG (compress_level=1) cache in `scratch/cache/webp_png_cache`.
+
+    `compress_level=1` is ~30x smaller than raw/c=0 (~145 MB vs 4.4 GB per match) AND faster for FFmpeg to read.
+    Source `assets/actions_stylized/` is strictly read-only. Returns `(dst_dir, n_converted)`.
+    """
+    abs_src = os.path.abspath(src_dir).replace("\\", "/")
+    dir_key = hashlib.sha1(abs_src.lower().encode("utf-8")).hexdigest()[:16]
+    dst_dir_p = cache_root / f"seq_{dir_key}"
+    dst_dir = str(dst_dir_p).replace("\\", "/")
+    meta_path = dst_dir_p / ".meta.json"
+
+    with _WEBP_CACHE_LOCK:
+        dst_dir_p.mkdir(parents=True, exist_ok=True)
+        meta_map: Dict[str, str] = {}
+        if meta_path.is_file():
+            try:
+                meta_map = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                meta_map = {}
+
+        to_convert: List[Tuple[int, str, str]] = []
+        for fn in sorted(os.listdir(src_dir)):
+            if not fn.lower().endswith(".webp"):
+                continue
+            stem = os.path.splitext(fn)[0]
+            if not stem.isdigit():
+                continue
+            fnum = int(stem)
+            if not (f_min <= fnum <= f_max):
+                continue
+            src_p = os.path.join(src_dir, fn)
+            st = os.stat(src_p)
+            sig = f"{st.st_size}_{st.st_mtime_ns}"
+            dst_p = os.path.join(dst_dir, f"{stem}.png")
+            if meta_map.get(stem) == sig and os.path.isfile(dst_p):
+                continue
+            to_convert.append((fnum, fn, sig))
+
+    if not to_convert:
+        return dst_dir, 0
+
+    tid = threading.get_ident()
+
+    def _conv_one(item: Tuple[int, str, str]) -> Tuple[str, str]:
+        _fnum_i, fn_item, sig_item = item
+        stem_i = os.path.splitext(fn_item)[0]
+        dst_p = os.path.join(dst_dir, f"{stem_i}.png")
+        tmp_p = os.path.join(dst_dir, f".{stem_i}.{tid}.tmp")
+        with Image.open(os.path.join(src_dir, fn_item)) as _im:
+            _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
+            _rgba.save(tmp_p, format="PNG", compress_level=1)
+        os.replace(tmp_p, dst_p)
+        return stem_i, sig_item
+
+    from concurrent.futures import ThreadPoolExecutor
+    _n_workers = min(8, max(2, os.cpu_count() or 4), len(to_convert))
+    done_pairs: List[Tuple[str, str]] = []
+    if _n_workers <= 1:
+        done_pairs = [_conv_one(it) for it in to_convert]
+    else:
+        with ThreadPoolExecutor(max_workers=_n_workers) as _pool:
+            done_pairs = list(_pool.map(_conv_one, to_convert))
+
+    with _WEBP_CACHE_LOCK:
+        cur_meta: Dict[str, str] = {}
+        if meta_path.is_file():
+            try:
+                cur_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except Exception:
+                cur_meta = {}
+        for k_s, v_s in done_pairs:
+            cur_meta[k_s] = v_s
+        tmp_m = dst_dir_p / f".meta.{tid}.tmp"
+        tmp_m.write_text(json.dumps(cur_meta), encoding="utf-8")
+        os.replace(tmp_m, meta_path)
+        _evict_webp_cache_if_needed(cache_root)
+
+    return dst_dir, len(done_pairs)
 
 
 def _build_camera_segments(
@@ -1465,9 +1607,10 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     fps_canvas = fps
     canvas_duration = (preview_sec + 1.0 / fps_canvas) if preview_png else duration
 
-    # Empirisch optimale Thread-Balance fuer 8-vCPU-Hosts (kein -threads 1 Decoder-Flaschenhals,
-    # 4 Filter-Threads minimieren Lock-Contention bei 150-200 Filter-Nodes)
-    n_filt_threads = max(2, min(4, os.cpu_count() or 4))
+    # Empirisch optimale Thread-Balance (bei parallelem 2-Akt-Render halbiert, um CPU-Thrashing zu vermeiden)
+    _is_parallel_worker = bool((job.get("render") or {}).get("parallel_worker", False))
+    _n_cpu = os.cpu_count() or 4
+    n_filt_threads = max(2, min(3, _n_cpu // 4)) if _is_parallel_worker else max(2, min(4, _n_cpu))
     args: List[str] = [
         ffmpeg, "-y", "-nostdin", "-v", "warning",
         "-filter_threads", str(n_filt_threads), "-filter_complex_threads", str(n_filt_threads),
@@ -1698,10 +1841,11 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     import atexit as _atexit
     import tempfile as _tempfile
     import time as _time
-    _webp_tmp_obj = _tempfile.TemporaryDirectory(prefix="overturbo_webp_")
+    # Per-job temp dir for zero-copy 3-phase remap hardlinks + persistent WebP->PAM cache in scratch/cache/webp_png_cache
+    _webp_tmp_obj = _tempfile.TemporaryDirectory(prefix="overturbo_remap_")
     _atexit.register(_webp_tmp_obj.cleanup)
-    _webp_dir_cache: Dict[str, str] = {}
-    _webp_converted_frames: Dict[str, set] = {}
+    _webp_cache_env = os.environ.get("OVERTURBO_WEBP_CACHE_DIR", "").strip()
+    _webp_cache_root = Path(_webp_cache_env) if _webp_cache_env else (proj_root / "scratch" / "cache" / "webp_png_cache")
     _webp_t0 = _time.perf_counter()
     _webp_frames_total = 0
 
@@ -1886,16 +2030,10 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             meta["te"] = min(meta["te"], vis_win[1])
 
         # Workaround for FFmpeg built-in webp decoder silently dropping valid frames in %04d.webp sequences
-        # and VP8X+ALPH single WebP compatibility guard (runs only for visible, non-culled layers):
+        # (verified even on FFmpeg 8.0.1: "Error submitting packet to decoder: Invalid data found").
+        # Uses persistent thread-safe PAM (lossless RGBA) cache in scratch/cache/webp_png_cache:
         if "%04d" in png and png.lower().endswith(".webp"):
             _src_dir = os.path.dirname(test).replace("\\", "/")
-            if _src_dir not in _webp_dir_cache:
-                _dst_dir = os.path.join(_webp_tmp_obj.name, f"seq_{len(_webp_dir_cache):04d}").replace("\\", "/")
-                os.makedirs(_dst_dir, exist_ok=True)
-                _webp_dir_cache[_src_dir] = _dst_dir
-                _webp_converted_frames[_src_dir] = set()
-            _dst_dir = _webp_dir_cache[_src_dir]
-            _already_done = _webp_converted_frames[_src_dir]
             _needs_full_seq = bool(
                 is_loop
                 or (_pb_act and (_action_playback.is_three_phase(_pb_act) or _action_playback.is_reverse_action(_aid, _pb_cfg)))
@@ -1909,29 +2047,10 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                 _f_min_need = max(0, int(start))
                 _f_max_need = int(start) + _n_fr_need
 
-            _webp_files = []
-            for _fn in sorted(os.listdir(_src_dir)):
-                if _fn.lower().endswith(".webp"):
-                    _stem = os.path.splitext(_fn)[0]
-                    if _stem.isdigit():
-                        _fnum = int(_stem)
-                        if _f_min_need <= _fnum <= _f_max_need and _fnum not in _already_done:
-                            _webp_files.append((_fnum, _fn))
-            if _webp_files:
-                def _conv_one_webp(_item: Tuple[int, str], _sdir: str = _src_dir, _ddir: str = _dst_dir) -> int:
-                    _fnum_i, _fn_item = _item
-                    _dst_p = os.path.join(_ddir, os.path.splitext(_fn_item)[0] + ".png")
-                    with Image.open(os.path.join(_sdir, _fn_item)) as _im:
-                        _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
-                        _rgba.save(_dst_p, format="PNG", compress_level=0)
-                    return _fnum_i
-
-                from concurrent.futures import ThreadPoolExecutor
-                _n_workers = min(8, max(2, os.cpu_count() or 4), len(_webp_files))
-                with ThreadPoolExecutor(max_workers=_n_workers) as _pool:
-                    for _done_f in _pool.map(_conv_one_webp, _webp_files):
-                        _already_done.add(_done_f)
-                _webp_frames_total += len(_webp_files)
+            _dst_dir, _n_conv = _ensure_cached_webp_seq_png(
+                _src_dir, _f_min_need, _f_max_need, _webp_cache_root
+            )
+            _webp_frames_total += _n_conv
             png = f"{_dst_dir}/%04d.png"
             test = f"{_dst_dir}/{start:04d}.png"
             meta["test_path"] = test

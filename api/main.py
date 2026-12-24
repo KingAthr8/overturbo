@@ -1361,11 +1361,20 @@ async def run_deadball_3act_pipeline(
         from worker_composite_layers import _probe_video_duration_sec
 
         eff_face_mode = get_default_face_mode(face_mode or tl_act12.get("face_mode"))
-        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (1/3): Front Live + Close-Up Jubel..."}
+        tl_act12.setdefault("render", {})["is_intermediate"] = True
+        tl_act12["render"]["parallel_worker"] = True
+        tl_act3.setdefault("render", {})["is_intermediate"] = True
+        tl_act3["render"]["parallel_worker"] = True
+
+        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (1-2/3): Akt 1+2 & Akt 3 parallel..."}
         seg12_job_id = f"{job_id}_act12"
-        await run_build_pipeline(tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        seg3_job_id = f"{job_id}_act3"
+        await asyncio.gather(
+            run_build_pipeline(tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode),
+            run_build_pipeline(tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode),
+        )
         if JOB_STORE.get(job_id, {}).get("status") == "error":
-            raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment 1+2 fehlgeschlagen")
+            raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment-Render fehlgeschlagen")
 
         paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
         videos_out_dir = Path(paths_cfg.get("videos_output_dir", paths_cfg.get("videos_out_dir", BASE_DIR / "output" / "videos")))
@@ -1376,13 +1385,6 @@ async def run_deadball_3act_pipeline(
         target_dir = (videos_out_dir / match_folder) if match_folder else videos_out_dir
 
         act12_mp4 = target_dir / f"{tl_act12.get('render', {}).get('out_name', base_out_name + '_act12_director')}.mp4"
-
-        JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (2/3): Goal-Review Torkamera Replay..."}
-        seg3_job_id = f"{job_id}_act3"
-        await run_build_pipeline(tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
-        if JOB_STORE.get(job_id, {}).get("status") == "error":
-            raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment 3 fehlgeschlagen")
-
         act3_mp4 = target_dir / f"{tl_act3.get('render', {}).get('out_name', base_out_name + '_act3_goal_review')}.mp4"
 
         dur_act12 = _probe_video_duration_sec(str(act12_mp4)) or float(meta.get("act12_est_dur_sec", 6.5))

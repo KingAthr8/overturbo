@@ -836,8 +836,17 @@ def build_3act_stitch_ffmpeg_cmd(
         )
         cmd.extend(["-filter_complex", fc, "-map", "[v]"])
 
+    enc_args: List[str] = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-threads", "0"]
+    try:
+        from worker_composite_layers import detect_best_video_encoder
+        _enc_name, _det_args = detect_best_video_encoder(str(ffmpeg_exe), {}, {})
+        if _enc_name in ("h264_nvenc", "h264_qsv", "libx264") and _det_args:
+            enc_args = list(_det_args)
+    except Exception:
+        pass
+
     cmd.extend([
-        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart",
+        *enc_args, "-movflags", "+faststart",
         str(final_mp4),
     ])
     return cmd
