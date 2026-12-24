@@ -807,14 +807,17 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     timeline["render"]["duration_sec"] = total_duration
 
             else:  # attacker or defender
-                # Spawn outside the penalty box behind the 16.5m line (visual line at Y=871.0)
-                # In logical pitch coordinates: ~1.5m behind the 16.5m line (-34.5m if home_goal_view)
+                # Spawn outside the penalty box behind the 16.5m line (visual line at Y=871.0 in front_view;
+                # along X=goal_x - 18.0*direction in side_view)
+                spawn_16m_x = float(target_root_x)
                 if hasattr(pitch, "logical_to_screen"):
                     try:
                         spawn_box_lx = (goal_x - (18.0 * direction))
                         _, target_ly = pitch.screen_to_logical(target_root_x, target_root_y)
-                        _, s_16m_y = pitch.logical_to_screen(spawn_box_lx, target_ly)
+                        s_16m_x, s_16m_y = pitch.logical_to_screen(spawn_box_lx, target_ly)
                         spawn_16m_y = round(float(s_16m_y), 2)
+                        if _is_side_pen:
+                            spawn_16m_x = round(float(s_16m_x), 2)
                     except Exception:
                         spawn_16m_y = _default_reb_y_pen if _is_side_pen else 880.0
                 else:
@@ -824,8 +827,9 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     # In front_view muss der Follow-Up-Spieler sauber hinter der 16er-Linie (y >= 872) warten
                     spawn_16m_y = max(spawn_16m_y, 872.0)
 
+                dx = round(target_root_x - spawn_16m_x, 2)
                 dy = round(target_root_y - spawn_16m_y, 2)
-                dist = abs(dy)
+                dist = math.hypot(dx, dy)
 
                 # Athletic sprint duration based on SSOT player speed (player_defaults.json)
                 from pipeline.physics.player_physics import get_player_speed
@@ -842,7 +846,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                 att_sprint_view = (
                     resolve_actor_view_from_vectors(
                         (0.0, 0.0),
-                        (0.0, dy),
+                        (dx, dy),
                         camera_view=view_id,
                         fallback_view=shooter_view,
                         use_eight_way=True,
@@ -895,7 +899,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     "club_id": f_club_id,
                     "kit_id": f_kit_id,
                     "view": shooter_view,
-                    "spawn_offset": {"x": float(target_root_x), "y": float(spawn_16m_y)},
+                    "spawn_offset": {"x": float(spawn_16m_x), "y": float(spawn_16m_y)},
                     "scale_mul": spawn_scale,
                     "z_index": (round((1500.0 if float(spawn_16m_y) < min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0]) else 3200.0) + float(spawn_16m_y) * 0.1, 2) if _is_side_pen else 3500.0),
                     "use_projection_scale": True,
@@ -914,7 +918,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                             "loop_allowed": True,
                             "view": att_sprint_view,
                             "t_start": t_sprint_start,
-                            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(sprint_dur), "x": 0.0, "y": float(dy)}]
+                            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": float(sprint_dur), "x": float(dx), "y": float(dy)}]
                         },
                         {
                             "action_id": f_act_id,
@@ -1068,6 +1072,9 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
     }
 
     gk_entity, ball_impact = resolve_goalkeeper(playbook, shot_context, pitch, bg_ctx)
+    if not playbook.is_goal and block_dir == "ins_feld" and has_followup:
+        from pipeline.resolvers.gk_resolver import sanitize_gk_entity_timeline
+        gk_entity = sanitize_gk_entity_timeline(gk_entity, total_duration)
     timeline["entities"].append(gk_entity)
 
     if "props" not in timeline:

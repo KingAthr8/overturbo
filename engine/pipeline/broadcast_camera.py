@@ -129,7 +129,15 @@ def build_broadcast_camera(
     live_end = duration
     if is_goal and t_goal > 0.0 and existing_cam:
         post_kfs = [k for k in existing_cam if float(k.get("t", -1.0)) >= t_goal + 0.25]
-        if any(k.get("continuous_follow") or k.get("target_id") for k in post_kfs):
+        _has_post_celeb = any(k.get("continuous_follow") or k.get("target_id") for k in post_kfs) or (
+            len(post_kfs) >= 2
+            and any(
+                abs(float(k.get("x", 0.0)) - float(post_kfs[0].get("x", 0.0))) > 5.0
+                or abs(float(k.get("zoom", 1.0)) - float(post_kfs[0].get("zoom", 1.0))) > 0.02
+                for k in post_kfs[1:]
+            )
+        )
+        if _has_post_celeb:
             t_hold = min(float(k["t"]) for k in post_kfs)
             if t_hold > 0.05:
                 live_end = min(duration, t_hold)
@@ -177,7 +185,7 @@ def build_broadcast_camera(
                     raise ValueError("Für den Kamera-Torblick fehlt der Toranker.")
                 step_t = float(step.get("t", 0.0))
                 t_shot_bc = float((timeline.get("goal_event") or {}).get("t_shot") or 0.0)
-                t_pan_start = max(step_t, t_shot_bc - 0.05) if t_shot_bc > 0.0 else max(step_t, t_goal - 0.70)
+                t_pan_start = max(step_t, t_shot_bc + 0.08) if t_shot_bc > 0.0 else max(step_t, t_goal - 0.70)
                 if _is_side_bc and t_goal > 0.0 and t >= t_pan_start:
                     # Side-View 9:16 Early-Arrive Tor-Framing erst ab t_shot (niemals vor Schussabgabe
                     # aufs leere Tor springen!), mit weichem tau=0.22 statt hartem 0.09-Sprung.

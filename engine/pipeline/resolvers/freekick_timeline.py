@@ -30,6 +30,7 @@ from pipeline.core.vector_math import resolve_actor_view_from_vectors
 
 
 from pipeline.resolvers.deadball_wall import (
+    compute_wall_geometry,
     compute_wall_jump_timing,
     resolve_cached_wall_players as _resolve_cached_wall_players,
 )
@@ -482,7 +483,10 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                 tx = float(ct["x"])
                 ty = float(ct["y"])
                 if abs(tx) <= 60.0 and abs(ty) <= 40.0:
-                    header_lx, header_ly = tx, ty
+                    if is_front and is_away_goal and tx > 0.0:
+                        header_lx, header_ly = -tx, -ty
+                    else:
+                        header_lx, header_ly = tx, ty
                 elif is_front:
                     header_lx, header_ly = pitch.screen_to_logical(tx, ty)
                 else:
@@ -500,11 +504,11 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                             header_lx = -header_lx
                             header_ly = -header_ly
             else:
-                header_lx = -41.5 if not is_away_goal else 41.5
+                header_lx = 41.5 if (is_side_view and is_away_goal) else -41.5
                 header_ly = 0.0
         else:
-            # Standard: 11m-Punkt (-41.5m / +41.5m)
-            header_lx = -41.5 if not is_away_goal else 41.5
+            # Standard: 11m-Punkt (-41.5m im front_view/home_side, +41.5m im away_side)
+            header_lx = 41.5 if (is_side_view and is_away_goal) else -41.5
             header_ly = 0.0
 
         px_target_x, px_target_y = pitch.logical_to_screen(header_lx, header_ly)
@@ -529,7 +533,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         striker_cfg = load_player_config(striker_id, base_dir) if striker_id else None
         striker_scale = get_player_scale(px_target_y, bg_ctx, player_cfg=striker_cfg)
 
-        striker_view = rotate_cam_view("CAM_back", view_id)
+        striker_view = ("CAM_side_right" if is_away_goal else "CAM_side_left") if is_side_view else rotate_cam_view("CAM_back", view_id)
         is_scissor = finish_action in ["scissor_kick_l", "scissor_kick_r"]
         finish_view_active = "CAM_front" if (is_scissor and is_front) else striker_view
         dx_contact, dy_contact = get_action_contact_screen_offset(
@@ -644,47 +648,28 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             elif "right" in _tgt_l:
                 near_post_y = lp_y
 
-        dx = goal_x_log - x0
-        dy = near_post_y - y0
-        L = math.hypot(dx, dy)
-        ux = dx / L if L > 0 else -1.0
-        uy = dy / L if L > 0 else 0.0
-
-        # Punkt auf Ball->Pfosten-Linie exakt 9.15 m vor dem Ball
-        p915_x = x0 + 9.15 * ux
-        p915_y = y0 + 9.15 * uy
-
-        # Seitliche Senkrechte: in Richtung Tor-Mitte (y=0) zeigen lassen,
-        # damit aeusserer Mann (#4) leicht ausserhalb und #3 direkt vor dem kurzen Pfosten steht
-        in_x, in_y = -uy, ux
-        inward_target_sign = -1.0 if near_post_y >= 0.0 else 1.0
-        if in_y * inward_target_sign < 0.0:
-            in_x, in_y = -in_x, -in_y
-
         wall_spacing_m = float(_fk_wall.get("spacing_m", 0.88))
         # Bei zentralem/flachem Schuss die Mauer bewusst etwas weiter seitlich am kurzen Pfosten halten,
         # sodass der Schusskorridor ins Torwarteck frei bleibt.
         inward_bias = 1.25 if _is_low_or_central else 0.85
-        inward_shift_m = ((max(1, num_wall) - 1) * 0.5 - inward_bias) * wall_spacing_m
-        wx_center_m = p915_x + inward_shift_m * in_x
-        wy_center_m = p915_y + inward_shift_m * in_y
-
-        wxc, wyc = pitch.logical_to_screen(wx_center_m, wy_center_m)
-        p_step = pitch.logical_to_screen(
-            wx_center_m + in_x * wall_spacing_m,
-            wy_center_m + in_y * wall_spacing_m,
+        _w_geom = compute_wall_geometry(
+            pitch=pitch,
+            ball_screen_xy=(ball_sx, ball_sy),
+            target_screen_xy=(ball_sx, ball_sy),
+            num_wall=max(1, num_wall),
+            is_front=True,
+            is_away_goal=is_away_goal,
+            wall_dist_m=9.15,
+            spacing_m=wall_spacing_m,
+            ball_world_xy=(x0, y0),
+            target_world_xy=(goal_x_log, near_post_y),
+            inward_bias=inward_bias,
         )
-        wx0, wy0 = wxc, wyc
+        wx0, wy0 = float(_w_geom["wx0"]), float(_w_geom["wy0"])
         wall_scale = get_player_scale(wy0, bg_ctx)
-        step_screen_x = p_step[0] - wxc
-        step_screen_y = p_step[1] - wyc
-
-        for wi in range(max(0, num_wall)):
-            off_idx = wi - (max(1, num_wall) - 1) * 0.5
-            wall_world_positions.append((
-                round(wx_center_m + off_idx * wall_spacing_m * in_x, 3),
-                round(wy_center_m + off_idx * wall_spacing_m * in_y, 3),
-            ))
+        step_screen_x = float(_w_geom["wall_step"]["x"])
+        step_screen_y = float(_w_geom["wall_step"]["y"])
+        wall_world_positions = list(_w_geom["wall_world_positions"][:max(0, num_wall)])
 
     timeline = init_base_timeline(playbook, total_duration, view_id)
     
@@ -781,7 +766,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         if "side" not in view_id:
             run_dir = 1.0 if is_away_goal else -1.0
         else:
-            run_dir = 1.0 if view_id == "CAM_side_right" else -1.0
+            run_dir = 1.0 if is_away_goal else -1.0
         anchors = bg_ctx.get("anchors", {})
         canvas = bg_ctx.get("canvas", {"w": 2560, "h": 1440})
         scale_x = float(canvas["w"]) / 2560.0
@@ -984,7 +969,8 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         # Sprinttempo (~6.5-7.0 m/s) hat und Abwehrkette + aerial_challenge-Verteidiger mitkommen.
         _target_gl_m = abs(header_lx - goal_x)
         _spawn_gl_m = max(10.0, min(16.5, _target_gl_m + 4.2))
-        _spawn_lx = round((goal_x - _spawn_gl_m) if is_away_goal else (goal_x + _spawn_gl_m), 2)
+        _is_pos_x_goal = bool(is_side_view and is_away_goal)
+        _spawn_lx = round((goal_x - _spawn_gl_m) if _is_pos_x_goal else (goal_x + _spawn_gl_m), 2)
         _sp_x, _sp_y = pitch.logical_to_screen(_spawn_lx, header_ly)
         if is_front:
             striker_spawn_x = round(_sp_x - dx_contact, 1)
@@ -1295,7 +1281,18 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         fk_is_left = (y0 < 0.0) if is_away_goal else (y0 > 0.0)
     fk_side = "left" if fk_is_left else "right"
 
-    if is_front:
+    if is_cross:
+        # Bei Freistoß-Flanke steht der Torwart zentral auf der Torlinie (kein Mauer-Offset!).
+        if is_front:
+            goal_mid_y = float(
+                pitch.anchors["gk_spawn"]["y"]
+                if (view_id == "goal_review" and isinstance(pitch.anchors, dict) and "gk_spawn" in pitch.anchors)
+                else _fk_gk.get("gk_spawn_y", 706.5)
+            )
+            gk_base_s = (goal_mid_x, goal_mid_y)
+        else:
+            gk_base_s = pitch.logical_to_screen(goal_x, 0.0)
+    elif is_front:
         if view_id == "goal_review" and isinstance(pitch.anchors, dict) and "gk_spawn" in pitch.anchors:
             goal_mid_y = float(pitch.anchors["gk_spawn"]["y"])
             lp_x = float(pitch.anchors.get("left_post_goalline", {}).get("x", 911.5))
@@ -1417,8 +1414,18 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             pure_ball_ty = pitch.logical_to_screen(x0 + D_x, y0 + D_y)[1]
 
         _default_reb_y = round(min(1395.0, max(1230.0, float(bt.get("ball_ty_low", ball_ty)) + 15.0)), 2) if is_side_view else 805.0
-        reb_x = float(rebound_anchor.get("x", ball_tx)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor) else ball_tx
-        reb_y = float(rebound_anchor.get("y", _default_reb_y)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "y" in rebound_anchor) else _default_reb_y
+        if rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor and "y" in rebound_anchor:
+            _rx_raw = float(rebound_anchor["x"])
+            _ry_raw = float(rebound_anchor["y"])
+            if abs(_rx_raw) <= 60.0 and abs(_ry_raw) <= 40.0 and hasattr(pitch, "logical_to_screen"):
+                if is_front and is_away_goal and _rx_raw > 0.0:
+                    _rx_raw, _ry_raw = -_rx_raw, -_ry_raw
+                reb_x, reb_y = pitch.logical_to_screen(_rx_raw, _ry_raw)
+            else:
+                reb_x, reb_y = _rx_raw, _ry_raw
+        else:
+            reb_x = float(rebound_anchor.get("x", ball_tx)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "x" in rebound_anchor) else ball_tx
+            reb_y = float(rebound_anchor.get("y", _default_reb_y)) if (rebound_anchor and isinstance(rebound_anchor, dict) and "y" in rebound_anchor) else _default_reb_y
 
         f_bt = resolve_ball_target(
             target_lower=followup_target_str.lower(),
@@ -1619,7 +1626,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                     if not cand_id:
                         cand_id = "default_germany"
                     f_club_id = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "portugal")
-                    f_kit_id = getattr(playbook, "away_kit", "away")
+                    f_kit_id = resolve_team_kit(playbook, "defending")
 
                 spawn_scale = get_player_scale(spawn_y, bg_ctx)
                 followup_entity = {
@@ -1849,7 +1856,12 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "y0": shot_y0,
             "ball_sx": shot_ball_sx,
             "ball_sy": shot_ball_sy,
-            "zenith_meters": zenith_meters,
+            "zenith_meters": (
+                max(zenith_meters, 2.85)
+                if (num_wall > 0 and bt.get("is_high", False) and traj_key in ("curveshoot", "power"))
+                else zenith_meters
+            ),
+            "is_free_kick_over_wall": bool(num_wall > 0 and bt.get("is_high", False)),
             "lateral_offset_logical": lat_offset,
             "apex_p": apex_p,
             "spin_degrees": spin,
@@ -1919,7 +1931,12 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "y0": y0,
             "ball_sx": ball_sx,
             "ball_sy": ball_sy,
-            "zenith_meters": zenith_meters,
+            "zenith_meters": (
+                max(zenith_meters, 2.85)
+                if (num_wall > 0 and bt.get("is_high", False) and traj_key in ("curveshoot", "power"))
+                else zenith_meters
+            ),
+            "is_free_kick_over_wall": bool(num_wall > 0 and bt.get("is_high", False)),
             "lateral_offset_logical": lat_offset,
             "apex_p": apex_p,
             "spin_degrees": spin,
@@ -1946,6 +1963,9 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         }
 
     gk_entity, ball_impact = resolve_goalkeeper(playbook, shot_context, pitch, bg_ctx)
+    if not playbook.is_goal and block_dir == "ins_feld" and has_followup:
+        from pipeline.resolvers.gk_resolver import sanitize_gk_entity_timeline
+        gk_entity = sanitize_gk_entity_timeline(gk_entity, total_duration)
     
     # Mauer-Check für Block: Die Mauer steht zwischen Schütze und dem rechten/linken Eck.
     # Wenn der Ball geblockt wird, muss er evtl. am Block_Bounce Y abprallen.

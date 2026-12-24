@@ -69,24 +69,42 @@ def compute_wall_geometry(
     is_away_goal: bool = False,
     wall_dist_m: float = 9.15,
     spacing_m: float = 0.65,
+    ball_world_xy: Optional[Tuple[float, float]] = None,
+    target_world_xy: Optional[Tuple[float, float]] = None,
+    inward_bias: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Computes 9.15 m wall placement along `ball -> target` in canonical FIFA meters & screen space."""
     bx_s, by_s = float(ball_screen_xy[0]), float(ball_screen_xy[1])
     tx_s, ty_s = float(target_screen_xy[0]), float(target_screen_xy[1])
-    lx0, ly0 = pitch.screen_to_logical(bx_s, by_s)
-    lxt, lyt = pitch.screen_to_logical(tx_s, ty_s)
+    if ball_world_xy is not None:
+        lx0, ly0 = float(ball_world_xy[0]), float(ball_world_xy[1])
+    else:
+        lx0, ly0 = pitch.screen_to_logical(bx_s, by_s)
+    if target_world_xy is not None:
+        lxt, lyt = float(target_world_xy[0]), float(target_world_xy[1])
+    else:
+        lxt, lyt = pitch.screen_to_logical(tx_s, ty_s)
 
     dx_m = float(lxt) - float(lx0)
     dy_m = float(lyt) - float(ly0)
     dist_m = max(1.0, math.hypot(dx_m, dy_m))
 
-    eff_wall_d = min(float(wall_dist_m), max(4.5, dist_m * 0.65))
+    eff_wall_d = float(wall_dist_m) if target_world_xy is not None else min(float(wall_dist_m), max(4.5, dist_m * 0.65))
     ux, uy = dx_m / dist_m, dy_m / dist_m
     wx_m = float(lx0) + ux * eff_wall_d
     wy_m = float(ly0) + uy * eff_wall_d
 
     # Perpendicular unit vector along the wall line
     px, py = -uy, ux
+    if inward_bias is not None:
+        # Orient perpendicular vector toward goal center (y=0) and shift wall around near post
+        inward_target_sign = -1.0 if float(lyt) >= 0.0 else 1.0
+        if py * inward_target_sign < 0.0:
+            px, py = -px, -py
+        inward_shift_m = ((max(1, int(num_wall)) - 1) * 0.5 - float(inward_bias)) * float(spacing_m)
+        wx_m += inward_shift_m * px
+        wy_m += inward_shift_m * py
+
     wx0_s, wy0_s = pitch.logical_to_screen(wx_m, wy_m)
     wx1_s, wy1_s = pitch.logical_to_screen(wx_m + px * spacing_m, wy_m + py * spacing_m)
     step_sx = round(float(wx1_s) - float(wx0_s), 2)
@@ -94,7 +112,7 @@ def compute_wall_geometry(
 
     half = (max(1, int(num_wall)) - 1) / 2.0
     world_positions: List[Tuple[float, float]] = [
-        (round(wx_m + (i - half) * px * spacing_m, 2), round(wy_m + (i - half) * py * spacing_m, 2))
+        (round(wx_m + (i - half) * px * spacing_m, 3), round(wy_m + (i - half) * py * spacing_m, 3))
         for i in range(max(0, int(num_wall)))
     ]
 

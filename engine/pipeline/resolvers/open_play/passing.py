@@ -238,7 +238,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
 
     elif style == "through_ball":
         flight_dur = float(step.flight_dur or 0.65)
-        pass_action = "pass_r" if pass_start_pos[0] >= 960.0 else "pass_l"
+        pass_action = "pass_r" if dx_p >= 0 else "pass_l"
         apex_height = 0.0
     elif style == "square_pass":
         flight_dur = float(step.flight_dur or 0.45)

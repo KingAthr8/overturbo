@@ -424,8 +424,6 @@ def _handle_dynamic_background(bg_ctx: dict[str, Any], assets_root: Path) -> tup
             "bg_loop": True
         }
         return pitch_overlay_layer, bg_ctx_updates
-    elif crowd_video_path:
-        print(f"   [COMPOSITE WARNING] Crowd-Video '{crowd_video_path.name}' nicht gefunden. Fallback auf statisches Spielfeld.")
 
     return None, {}
 

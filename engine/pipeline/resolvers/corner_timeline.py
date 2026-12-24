@@ -253,17 +253,16 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         t_receive_end = round(t_short_receive + receive_dur, 3)
 
         # SSOT Goal Center for relative cut-inside turn alignment
-        if is_front:
-            _goal_cx, _goal_cy = 1258.4, 765.1
+        _gt_map = getattr(pitch, "goal_targets", {}) or {}
+        _lp = _gt_map.get("left_post_goalline") or _gt_map.get("left_down") or _gt_map.get("left_low", {})
+        _rp = _gt_map.get("right_post_goalline") or _gt_map.get("right_down") or _gt_map.get("right_low", {})
+        if "x" in _lp and "x" in _rp:
+            _goal_cx = (float(_lp["x"]) + float(_rp["x"])) / 2.0
+            _goal_cy = (float(_lp["y"]) + float(_rp["y"])) / 2.0
+        elif is_front:
+            _goal_cx, _goal_cy = pitch.logical_to_screen(-52.5, 0.0) if hasattr(pitch, "logical_to_screen") else (1258.4, 765.1)
         else:
-            _gt_map = getattr(pitch, "goal_targets", {}) or {}
-            _lp = _gt_map.get("left_post_goalline") or _gt_map.get("left_down") or _gt_map.get("left_low", {})
-            _rp = _gt_map.get("right_post_goalline") or _gt_map.get("right_down") or _gt_map.get("right_low", {})
-            if "x" in _lp and "x" in _rp:
-                _goal_cx = (float(_lp["x"]) + float(_rp["x"])) / 2.0
-                _goal_cy = (float(_lp["y"]) + float(_rp["y"])) / 2.0
-            else:
-                _goal_cx, _goal_cy = pitch.logical_to_screen(52.5 if is_away_goal else -52.5, 0.0)
+            _goal_cx, _goal_cy = pitch.logical_to_screen(52.5 if is_away_goal else -52.5, 0.0)
 
         if is_cut_inside:
             t_turn_start = t_receive_end
@@ -374,7 +373,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 use_eight_way=True,
             )
             _resolved_turn = _resolve_turn_between_views(dribble1_view, dribble2_view)
-            pre_shot_turn_action = _resolved_turn or ("turn_to_run_l" if corner_side == "left" else "turn_to_run_r")
+            _turn_left_fb = (corner_side == "left") ^ (not is_front and is_away_goal)
+            pre_shot_turn_action = _resolved_turn or ("turn_to_run_l" if _turn_left_fb else "turn_to_run_r")
 
             # 1. 180° Wende nach Annahme
             turn_action = "fast_turn_180"
@@ -566,7 +566,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             # Einlaufender Stürmer (Startposition im Strafraum)
             st_lead_m = float(_short_cfg.get("striker_run_in_lead_m", 3.5))
             st_start_lx = header_lx + (-st_lead_m if is_pos_x_goal else st_lead_m)
-            st_start_ly = header_ly + (-2.0 if corner_side == "left" else 2.0)
+            _st_ly_neg = (corner_side == "left") ^ (not is_front and is_away_goal)
+            st_start_ly = header_ly + (-2.0 if _st_ly_neg else 2.0)
             striker_spawn_x, striker_spawn_y = pitch.logical_to_screen(st_start_lx, st_start_ly)
     else:
         if raw_kicker_foot in ["left", "l"]:
@@ -1593,6 +1594,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
 
     # ── Goalkeeper Entity ─────────────────────────────────────────────────────
     gk_entity, ball_impact = resolve_goalkeeper(playbook, shot_context, pitch, bg_ctx)
+    if not playbook.is_goal and block_dir == "ins_feld" and has_followup:
+        from pipeline.resolvers.gk_resolver import sanitize_gk_entity_timeline
+        gk_entity = sanitize_gk_entity_timeline(gk_entity, total_duration)
     if gk_entity:
         tl["entities"].append(gk_entity)
 
@@ -1932,7 +1936,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "scale_mul": srec_scale,
             "t_offset": 0.0,
             "use_projection_scale": True,
-            "z_index": Z_SHOOTER if is_front else round((1500.0 if float(srec_y) < 825.0 else 3200.0) + float(srec_y) * 0.1, 2),
+            "z_index": Z_SHOOTER if is_front else round((1500.0 if float(srec_y) < min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0]) else 3200.0) + float(srec_y) * 0.1, 2),
             "actions": srec_actions
         })
 
@@ -2537,7 +2541,14 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         box_cam_x = round(px_target_x, 2)
         box_cam_y = round(px_target_y - 40.0, 2)
 
-        goal_center_x = 1258.4
+        _gt_cam = getattr(pitch, "goal_targets", {}) or {}
+        _gm_cam = _gt_cam.get("goal_middle") or _gt_cam.get("middle") or {}
+        if "x" in _gm_cam:
+            goal_center_x = float(_gm_cam["x"])
+        else:
+            _lp_c = _gt_cam.get("left_post_goalline") or {}
+            _rp_c = _gt_cam.get("right_post_goalline") or {}
+            goal_center_x = (float(_lp_c["x"]) + float(_rp_c["x"])) / 2.0 if ("x" in _lp_c and "x" in _rp_c) else 1258.4
         goal_center_y = float(_corner_cam.get("front_view_center_y", 745.0))
         corner_pan_x = float(_corner_cam.get("corner_pan_x_px", 100.0))
         target_pan_y = float(_corner_cam.get("target_pan_y_px", -45.0))
