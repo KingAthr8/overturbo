@@ -36,6 +36,7 @@ WIPE_HALF_SEC = WIPE_PEAK_FRAME_IDX / 30.0  # ~0.167s before cut
 CLOSEUP_DURATION_SEC = 2.20
 DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 DEFAULT_STANDARD_CELEBRATION = "raise_arms"
+MIN_ANIMATED_CLOSEUP_FRAMES = 10
 
 NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = tuple(get_front_cam_celebrations())
 
@@ -292,12 +293,12 @@ def resolve_scorer_closeup_sprite(
                 if sub.name not in kits_to_try:
                     kits_to_try.append(sub.name)
 
-    def _find_cached(act_id: str) -> Optional[Dict[str, Any]]:
+    def _find_cached(act_id: str, min_frames: int = 1) -> Optional[Dict[str, Any]]:
         for cam_name in ("CAM_closeup", "CAM_front"):
             for kit in kits_to_try:
                 cand_dir = club_dir / kit / str(player_id) / act_id / cam_name
                 seq = _detect_sequence_info(cand_dir)
-                if seq is not None:
+                if seq is not None and int(seq.get("frame_count", 0)) >= min_frames:
                     return {
                         **seq,
                         "camera": cam_name,
@@ -313,7 +314,7 @@ def resolve_scorer_closeup_sprite(
     style_key = str(celebration_style or "auto").strip().lower()
     if style_key and style_key != "auto":
         mapped = CELEBRATION_STYLE_MAP.get(style_key, style_key)
-        hit = _find_cached(mapped)
+        hit = _find_cached(mapped, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES) or _find_cached(mapped)
         if hit is not None:
             return hit
 
@@ -324,30 +325,40 @@ def resolve_scorer_closeup_sprite(
 
     # Stufe 2: `signature_celebration` aus player.json (nur wenn kein expliziter Override oder Override uncached)
     if sig_act:
-        hit = _find_cached(sig_act)
+        hit = _find_cached(sig_act, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES)
         if hit is not None:
             return hit
 
     # Stufe 3: Fallback (`standard` vs `random`)
     if fallback_mode == "standard":
-        hit_std = _find_cached(DEFAULT_STANDARD_CELEBRATION)
+        hit_std = _find_cached(DEFAULT_STANDARD_CELEBRATION, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES)
         if hit_std is not None:
             return hit_std
         for act in preferred_actions:
+            hit = _find_cached(act, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES)
+            if hit is not None:
+                return hit
+        for act in (DEFAULT_STANDARD_CELEBRATION, *preferred_actions):
             hit = _find_cached(act)
             if hit is not None:
                 return hit
         return None
 
-    # `random` (Default): deterministische Auswahl über alle lokal gecachten Pool-Actions dieses Spielers
+    # `random` (Default): deterministische Auswahl über alle lokal gecachten animierten Pool-Actions
+    # (filtert defekte/statische 1-2-Frame-Stubs wie celebrate_sweet heraus, solange echte Animationen existieren)
     random_pool = list(NEW_CELEBRATION_ACTIONS)
     if DEFAULT_STANDARD_CELEBRATION not in random_pool:
         random_pool.append(DEFAULT_STANDARD_CELEBRATION)
     cached_hits: List[Dict[str, Any]] = []
     for act in random_pool:
-        hit = _find_cached(act)
+        hit = _find_cached(act, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES)
         if hit is not None:
             cached_hits.append(hit)
+    if not cached_hits:
+        for act in random_pool:
+            hit = _find_cached(act)
+            if hit is not None:
+                cached_hits.append(hit)
     if cached_hits:
         eff_seed = str(seed or f"{club_id}:{player_id}")
         h_idx = int(hashlib.sha256(eff_seed.encode("utf-8")).hexdigest()[:8], 16) % len(cached_hits)
@@ -355,7 +366,7 @@ def resolve_scorer_closeup_sprite(
 
     # Letzter Fallback: übrige preferred_actions (z. B. silly_jump_celebrate / celebrate / raise_arms)
     for act in preferred_actions:
-        hit = _find_cached(act)
+        hit = _find_cached(act, min_frames=MIN_ANIMATED_CLOSEUP_FRAMES) or _find_cached(act)
         if hit is not None:
             return hit
     return None

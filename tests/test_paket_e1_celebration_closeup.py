@@ -288,3 +288,30 @@ def test_celebration_closeup_disabled_on_non_goal_and_enabled_on_goal():
     req = SpotterRenderRequest()
     assert req.celebration_closeup is True
     assert req.celebration_transition == "wipe"
+
+
+def test_resolve_scorer_closeup_sprite_skips_short_stub_sequences(tmp_path):
+    """Bug 3 regression: auto/random closeup selection must skip 2-frame stubs when animated sequences exist."""
+    mock_assets = tmp_path / "assets"
+    base = mock_assets / "actions_stylized" / "bayern_muenchen" / "home" / "tah"
+    # 2-frame broken stub (like celebrate_sweet on disk)
+    for i in (1, 2):
+        _make_dummy_sprite(base / "celebrate_sweet" / "CAM_front" / f"{i:04d}.png")
+    # Real 16-frame animated celebration
+    for i in range(1, 17):
+        _make_dummy_sprite(base / "celebrate_muskle" / "CAM_front" / f"{i:04d}.png")
+
+    for seed in ("bayern_muenchen:tah:66:00", "borussia_dortmund:beier:82:00", "seed_a", "seed_b"):
+        res = resolve_scorer_closeup_sprite(
+            mock_assets,
+            "bayern_muenchen",
+            "home",
+            "tah",
+            actions_root=mock_assets / "actions_stylized",
+            celebration_style="auto",
+            seed=seed,
+            face_mode="stylized",
+        )
+        assert res is not None
+        assert res["action_id"] == "celebrate_muskle"
+        assert int(res["frame_count"]) >= 10
