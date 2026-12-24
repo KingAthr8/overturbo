@@ -83,12 +83,15 @@ def resolve_turn_transition(
     dx: float,
     dy: float,
     fps: float = 30.0,
-    forced_action: Optional[str] = None
+    forced_action: Optional[str] = None,
+    face_mode: Optional[str] = None,
 ) -> Tuple[str, str, int, int, float]:
     """Ermittelt die korrekte turn_to_run Action (turn_to_run_l oder turn_to_run_r), View,
     Startframe (Frame 10) und Endframe (bis Frame 35, geclampt auf max_frame)
     für einen weichen Körperdrehungs-Übergang über alle 8 Kameras.
     """
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
     if forced_action in ("turn_to_run_l", "turn_to_run_r", "fast_turn_180"):
         primary_action = forced_action
     elif forced_action and "180" in str(forced_action):
@@ -110,12 +113,14 @@ def resolve_turn_transition(
     turn_view = from_view or "CAM_back"
     actual_action = primary_action
 
-    # Prüfe ob primary_action für actor in turn_view existiert
-    cands = list((project_root / "assets" / "actions").rglob(f"{actor}/{primary_action}/{turn_view}"))
-    if not cands and not forced_action:
+    # Prüfe ob primary_action für actor in turn_view existiert (im aktiven Dual-Cache)
+    eff_face_mode = normalize_face_mode(face_mode)
+    act_root = resolve_actions_output_dir(project_root, face_mode=eff_face_mode)
+    cands = list(act_root.rglob(f"{actor}/{primary_action}/{turn_view}")) if act_root.is_dir() else []
+    if not cands and not forced_action and act_root.is_dir():
         # Fallback auf gespiegelte Drehung NUR wenn keine explizite Action forciert wurde!
         mirror_action = "turn_to_run_r" if primary_action == "turn_to_run_l" else "turn_to_run_l"
-        cands_mirror = list((project_root / "assets" / "actions").rglob(f"{actor}/{mirror_action}/{turn_view}"))
+        cands_mirror = list(act_root.rglob(f"{actor}/{mirror_action}/{turn_view}"))
         if cands_mirror:
             actual_action = mirror_action
             cands = cands_mirror
@@ -123,10 +128,15 @@ def resolve_turn_transition(
     max_frame = 30
     min_frame = 1
     if cands:
-        png_files = sorted([int(f.stem) for f in cands[0].glob("*.png") if f.stem.isdigit()])
-        if png_files:
-            min_frame = min(png_files)
-            max_frame = max(png_files)
+        frame_stems = sorted(
+            int(f.stem)
+            for ext in ("*.webp", "*.png")
+            for f in cands[0].glob(ext)
+            if f.stem.isdigit()
+        )
+        if frame_stems:
+            min_frame = min(frame_stems)
+            max_frame = max(frame_stems)
 
     t_cfg = load_transition_config(project_root)
     cfg_start = int(t_cfg.get("turn_start_frame", 10))
@@ -395,6 +405,7 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
             dy=dy_move,
             fps=ctx.fps,
             forced_action=forced_carry_turn,
+            face_mode=getattr(ctx.playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode"),
         )
         state.schedule_actor_action(
             actor=actor,
@@ -648,7 +659,8 @@ def resolve_turn_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         dx=target_dx,
         dy=0.0,
         fps=ctx.fps,
-        forced_action=turn_action_req
+        forced_action=turn_action_req,
+        face_mode=getattr(ctx.playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode"),
     )
 
     if step.duration:
@@ -830,6 +842,7 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
             dy=dy,
             fps=ctx.fps,
             forced_action=forced_run_turn,
+            face_mode=getattr(ctx.playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode"),
         )
         state.schedule_actor_action(
             actor=actor,

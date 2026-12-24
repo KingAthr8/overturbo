@@ -674,7 +674,10 @@ def _resolve_actor_kit(
         if cand and cand not in candidates:
             candidates.append(cand)
 
-    act_root = project_root / "assets" / "actions"
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
+    _kit_fm = normalize_face_mode(getattr(playbook, "face_mode", None))
+    act_root = resolve_actions_output_dir(project_root, face_mode=_kit_fm)
     if eff_club:
         for cand in candidates:
             p = act_root / eff_club / cand / actor_id

@@ -884,3 +884,91 @@ def test_webp_async_encoder_strips_blender_python_env_and_loads_pil(monkeypatch)
     assert "PYTHONPATH" not in captured_env
     assert captured_env.get("PYTHONIOENCODING") == "utf-8"
 
+
+def test_player_segments_stylized_no_photo_fallback_and_dribble_turn_webp_discovery(tmp_path: Path):
+    """In stylized mode, player_segments must never fall back to Photo assets/actions, and dribble_and_turn must discover .webp frames."""
+    from engine.pipeline.core.player_segments import build_player_layers
+    from engine.pipeline.resolvers.open_play.dribble_and_turn import resolve_turn_transition
+
+    # Photo-only pass_r sprite vs Stylized idle sprite
+    photo_pass = tmp_path / "assets" / "actions" / "club_a" / "home" / "p1" / "pass_r" / "CAM_front"
+    photo_pass.mkdir(parents=True)
+    (photo_pass / "0001.png").write_bytes(b"png")
+
+    styl_idle = tmp_path / "assets" / "actions_stylized" / "club_a" / "home" / "p1" / "idle" / "CAM_front"
+    styl_idle.mkdir(parents=True)
+    (styl_idle / "0001.webp").write_bytes(b"webp")
+
+    entity = {
+        "entity_id": "player_p1",
+        "player_id": "p1",
+        "club_id": "club_a",
+        "kit_id": "home",
+        "view": "CAM_front",
+    }
+    seq = [{
+        "action_id": "pass_r",
+        "view": "CAM_front",
+        "duration_sec": 0.5,
+        "action_cfg": {"timing": {"frame_start": 1, "frame_end": 15, "fps": 30}},
+    }]
+    layers, _segs = build_player_layers(
+        entity=entity,
+        sequence=seq,
+        initial_pos=(1000.0, 800.0),
+        anchors={},
+        bg_ctx={"view_id": "front_view", "fps": 30, "canvas": {"w": 2560, "h": 1440}},
+        action_out_dir=tmp_path / "assets" / "actions_stylized",
+    )
+    assert len(layers) == 1
+    pat = str(layers[0].get("src", {}).get("pattern") or layers[0].get("png") or "").replace("\\", "/")
+    assert "/assets/actions_stylized/" in pat, f"Stylized mode leaked into Photo assets/actions: {pat}"
+    assert "/idle/" in pat, f"Expected stylized idle safeguard, got: {pat}"
+
+    # dribble_and_turn discovers .webp turn frames in actions_stylized (24 frames -> end_frame=24, not fallback 30)
+    styl_turn = tmp_path / "assets" / "actions_stylized" / "club_a" / "home" / "p1" / "turn_to_run_r" / "CAM_back"
+    styl_turn.mkdir(parents=True)
+    for fi in range(1, 25):
+        (styl_turn / f"{fi:04d}.webp").write_bytes(b"webp")
+
+    act, vw, sf, ef, _dur = resolve_turn_transition(
+        project_root=tmp_path,
+        actor="p1",
+        from_view="CAM_back",
+        to_view="CAM_side_right",
+        dx=60.0,
+        dy=0.0,
+        face_mode="stylized",
+    )
+    assert act == "turn_to_run_r"
+    assert vw == "CAM_back"
+    assert ef == 24, f"Expected end_frame=24 from .webp stems in actions_stylized, got {ef}"
+
+
+def test_no_hardcoded_raw_assets_actions_paths_in_pipeline():
+    """Guardrail: no new hardcoded filesystem path joins to raw 'assets'/'actions' in engine/pipeline/."""
+    import re
+
+    allowlist = {
+        "engine/pipeline/core/player_segments.py",   # Photo-legacy branch gated by `if _is_stylized_step`
+        "engine/pipeline/resolvers/ui_resolver.py",  # Legacy 5th portrait fallback
+        "engine/pipeline/core/action_optimizer.py",  # Offline batch optimizer helper
+        "engine/pipeline/core/matchday_ssot.py",     # Stylized-specific Core-15 cache scanner
+    }
+    path_join_re = re.compile(
+        r'''(?:/\s*["']assets["']\s*/\s*["']actions["']|Path\([^)]*["']assets["']\s*,\s*["']actions["']|os\.path\.join\([^)]*["']assets["']\s*,\s*["']actions["'])'''
+    )
+    violations: list[str] = []
+    for py_file in sorted((PROJECT_ROOT / "engine" / "pipeline").rglob("*.py")):
+        rel = py_file.relative_to(PROJECT_ROOT).as_posix()
+        if rel in allowlist:
+            continue
+        for lineno, line in enumerate(py_file.read_text(encoding="utf-8").splitlines(), start=1):
+            stripped = line.strip()
+            if stripped.startswith("#"):
+                continue
+            if path_join_re.search(line):
+                violations.append(f"{rel}:{lineno}: {stripped}")
+    assert not violations, "Hardcoded raw assets/actions path joins found in engine/pipeline/:\n" + "\n".join(violations)
+
+

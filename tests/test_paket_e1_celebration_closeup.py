@@ -47,7 +47,7 @@ def test_cam_closeup_takes_priority_over_cam_front_fallback(tmp_path):
     _make_dummy_sprite(front_dir / "0001.png")
 
     # 1. Without CAM_closeup -> falls back cleanly to CAM_front
-    res_fb = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")
+    res_fb = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich", face_mode="photo")
     assert res_fb is not None
     assert res_fb["camera"] == "CAM_front"
     assert res_fb["is_native_closeup"] is False
@@ -62,7 +62,7 @@ def test_cam_closeup_takes_priority_over_cam_front_fallback(tmp_path):
     closeup_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "raise_arms" / "CAM_closeup"
     _make_dummy_sprite(closeup_dir / "0001.png", size=(1080, 1080), box=(180, 120, 900, 1020))
 
-    res_native = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")
+    res_native = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich", face_mode="photo")
     assert res_native is not None
     assert res_native["camera"] == "CAM_closeup"
     assert res_native["is_native_closeup"] is True

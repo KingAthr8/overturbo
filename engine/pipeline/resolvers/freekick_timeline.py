@@ -215,18 +215,22 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
 
 
     # Asset availability check: Falls der Spieler die Action nicht gerendert hat, Fallback auf verfügbare Kick-Action
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
     club_id = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "werder_bremen")
     kit_id = getattr(playbook, "home_kit", "home")
-    player_asset_dir = base_dir / "assets" / "actions" / club_id / kit_id / shooter_id / shooter_action_id
+    _fk_face_mode = normalize_face_mode(getattr(playbook, "face_mode", None) or (bg_ctx or {}).get("face_mode"))
+    _fk_actions_root = resolve_actions_output_dir(base_dir, face_mode=_fk_face_mode)
+    player_asset_dir = _fk_actions_root / club_id / kit_id / shooter_id / shooter_action_id
     if not player_asset_dir.exists():
         mirrored = shooter_action_id.replace("_r", "_l") if "_r" in shooter_action_id else shooter_action_id.replace("_l", "_r")
-        if (base_dir / "assets" / "actions" / club_id / kit_id / shooter_id / mirrored).exists():
+        if (_fk_actions_root / club_id / kit_id / shooter_id / mirrored).exists():
             shooter_action_id = mirrored
         else:
             fallback_fk = "free_kick_l" if shooter_foot == "left" else "free_kick_r"
-            if (base_dir / "assets" / "actions" / club_id / kit_id / shooter_id / fallback_fk).exists():
+            if (_fk_actions_root / club_id / kit_id / shooter_id / fallback_fk).exists():
                 shooter_action_id = fallback_fk
-            elif (base_dir / "assets" / "actions" / club_id / kit_id / shooter_id / "free_kick_r").exists():
+            elif (_fk_actions_root / club_id / kit_id / shooter_id / "free_kick_r").exists():
                 shooter_action_id = "free_kick_r"
 
     free_kick_dur = get_action_duration(shooter_action_id, 1.533)

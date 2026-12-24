@@ -283,6 +283,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             dy=dy_p,
             fps=ctx.fps,
             forced_action=forced_turn,
+            face_mode=getattr(ctx.playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode"),
         )
         # Passer führt Drehungs-Übergang aus (Frame 10-35)
         state.schedule_actor_action(

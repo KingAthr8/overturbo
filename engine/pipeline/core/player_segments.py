@@ -428,57 +428,64 @@ def build_player_layers(
         actual_act_id = source_act_id
         fallback_used = False
 
+        _is_stylized_step = action_out_dir.name == "actions_stylized"
+        _step_project_root = (
+            action_out_dir.parent.parent
+            if action_out_dir.name in ("actions", "actions_stylized")
+            else Path(__file__).resolve().parents[3]
+        )
+        _step_search_bases = (
+            (action_out_dir,)
+            if _is_stylized_step
+            else (action_out_dir, _step_project_root / "assets" / "actions")
+        )
+
+        def _find_action_base_dir(act_name: str) -> Path | None:
+            if club_id and kit_id:
+                for base in _step_search_bases:
+                    b = base / club_id / kit_id / player_id / act_name
+                    if b.exists():
+                        return b
+            if club_id:
+                for base in _step_search_bases:
+                    for sub in KIT_SUBDIR_FALLBACKS:
+                        b = Path(base, club_id, *sub, player_id, act_name)
+                        if b.exists():
+                            return b
+            if not club_id:
+                for base in _step_search_bases:
+                    b = base / player_id / act_name
+                    if b.exists():
+                        return b
+            return None
+
         def _get_valid_dir(act: str, vw: str) -> Path | None:
-            project_root = action_out_dir.parent.parent if action_out_dir.name == "actions" else Path(__file__).resolve().parents[3]
             # 1. Check with club_id and kit_id
             if club_id and kit_id:
-                for base in (action_out_dir, project_root / "assets" / "actions"):
+                for base in _step_search_bases:
                     d = base / club_id / kit_id / player_id / act / vw
-                    if d.exists() and (list(d.glob("*.webp")) or (list(d.glob("*.webp")) or list(d.glob("*.png")))):
+                    if d.exists() and (list(d.glob("*.webp")) or list(d.glob("*.png"))):
                         return d
             # 2. Check with club_id (home / away fallback or direct)
             if club_id:
-                for base in (action_out_dir, project_root / "assets" / "actions"):
+                for base in _step_search_bases:
                     for sub in KIT_SUBDIR_FALLBACKS:
                         parts = [base, club_id] + sub + [player_id, act, vw]
                         d = Path(*parts)
-                        if d.exists() and (list(d.glob("*.webp")) or (list(d.glob("*.webp")) or list(d.glob("*.png")))):
+                        if d.exists() and (list(d.glob("*.webp")) or list(d.glob("*.png"))):
                             return d
             # 3. Check direct player_id (legacy fallback only if no club_id)
             if not club_id:
-                for base in (action_out_dir, project_root / "assets" / "actions"):
+                for base in _step_search_bases:
                     d = base / player_id / act / vw
-                    if d.exists() and (list(d.glob("*.webp")) or (list(d.glob("*.webp")) or list(d.glob("*.png")))):
+                    if d.exists() and (list(d.glob("*.webp")) or list(d.glob("*.png"))):
                         return d
             return None
 
         valid_dir = _get_valid_dir(actual_act_id, actual_view)
         if not valid_dir:
-            # Versuche andere View für selbe Action
-            project_root = action_out_dir.parent.parent if action_out_dir.name == "actions" else Path(__file__).resolve().parents[3]
-            base_dir = None
-            if club_id and kit_id:
-                base_dir = action_out_dir / club_id / kit_id / player_id / actual_act_id
-                if not base_dir.exists():
-                    base_dir = project_root / "assets" / "actions" / club_id / kit_id / player_id / actual_act_id
-            if not base_dir or not base_dir.exists():
-                if club_id:
-                    for sub in KIT_SUBDIR_FALLBACKS:
-                        parts = [action_out_dir, club_id] + sub + [player_id, actual_act_id]
-                        b = Path(*parts)
-                        if b.exists():
-                            base_dir = b
-                            break
-                        parts2 = [project_root, "assets", "actions", club_id] + sub + [player_id, actual_act_id]
-                        b2 = Path(*parts2)
-                        if b2.exists():
-                            base_dir = b2
-                            break
-            if not base_dir or not base_dir.exists():
-                if not club_id:
-                    base_dir = action_out_dir / player_id / actual_act_id
-                    if not base_dir.exists():
-                        base_dir = project_root / "assets" / "actions" / player_id / actual_act_id
+            # Versuche andere View für selbe Action (strikt innerhalb _step_search_bases)
+            base_dir = _find_action_base_dir(actual_act_id)
             if base_dir and base_dir.exists():
                 avail = [d.name for d in base_dir.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                 if avail:
@@ -502,27 +509,7 @@ def build_player_layers(
                 }
                 alt_candidates = alt_map.get(actual_act_id, ())
                 for alt_act in alt_candidates:
-                    base_alt = None
-                    if club_id and kit_id:
-                        base_alt = action_out_dir / club_id / kit_id / player_id / alt_act
-                        if not base_alt.exists():
-                            base_alt = project_root / "assets" / "actions" / club_id / kit_id / player_id / alt_act
-                    if not base_alt or not base_alt.exists():
-                        if club_id:
-                            for sub in KIT_SUBDIR_FALLBACKS:
-                                b = Path(action_out_dir, club_id, *sub, player_id, alt_act)
-                                if b.exists():
-                                    base_alt = b
-                                    break
-                                b2 = Path(project_root, "assets", "actions", club_id, *sub, player_id, alt_act)
-                                if b2.exists():
-                                    base_alt = b2
-                                    break
-                    if not base_alt or not base_alt.exists():
-                        if not club_id:
-                            base_alt = action_out_dir / player_id / alt_act
-                            if not base_alt.exists():
-                                base_alt = project_root / "assets" / "actions" / player_id / alt_act
+                    base_alt = _find_action_base_dir(alt_act)
                     if base_alt and base_alt.exists():
                         avail = [d.name for d in base_alt.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                         if avail:
@@ -542,27 +529,7 @@ def build_player_layers(
             if not valid_dir:
                 safe_candidates = ["idle", "fast_run"] if "idle" in actual_act_id.lower() else ["fast_run", "idle"]
                 for safe_act in safe_candidates:
-                    safe_dir = None
-                    if club_id and kit_id:
-                        safe_dir = action_out_dir / club_id / kit_id / player_id / safe_act
-                        if not safe_dir.exists():
-                            safe_dir = project_root / "assets" / "actions" / club_id / kit_id / player_id / safe_act
-                    if not safe_dir or not safe_dir.exists():
-                        if club_id:
-                            for sub in KIT_SUBDIR_FALLBACKS:
-                                b = Path(action_out_dir, club_id, *sub, player_id, safe_act)
-                                if b.exists():
-                                    safe_dir = b
-                                    break
-                                b2 = Path(project_root, "assets", "actions", club_id, *sub, player_id, safe_act)
-                                if b2.exists():
-                                    safe_dir = b2
-                                    break
-                    if not safe_dir or not safe_dir.exists():
-                        if not club_id:
-                            safe_dir = action_out_dir / player_id / safe_act
-                            if not safe_dir.exists():
-                                safe_dir = project_root / "assets" / "actions" / player_id / safe_act
+                    safe_dir = _find_action_base_dir(safe_act)
                     if safe_dir and safe_dir.exists():
                         avail = [d.name for d in safe_dir.iterdir() if d.is_dir() and (list(d.glob("*.webp")) or list(d.glob("*.png")))]
                         if avail:
@@ -571,6 +538,11 @@ def build_player_layers(
                             actual_view = _pick_best_view(actual_view, avail)
                             valid_dir = safe_dir / actual_view
                             break
+                if not valid_dir and _is_stylized_step:
+                    print(
+                        f"   [WARN] Stylized-Sprites fehlen fuer {club_id}/{kit_id}/{player_id}/{actual_act_id}/{actual_view} (kein Photo-Fallback).",
+                        flush=True,
+                    )
 
         is_freeze = bool(step.get("freeze", False)) or (step.get("freeze_frame") is not None)
         has_explicit_start_frame = step.get("start_frame") is not None

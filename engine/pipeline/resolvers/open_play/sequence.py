@@ -544,7 +544,12 @@ def _pad_actor_tail_actions(
                     # Verfügbare Kamerawinkel des Akteurs für fast_run prüfen (Graceful Fallback auf 4-Wege)
                     avail_celeb_views: Optional[List[str]] = None
                     try:
-                        act_root = Path(ctx.project_root) / "assets" / "actions"
+                        from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+                        _celeb_fm = normalize_face_mode(
+                            getattr(ctx.playbook, "face_mode", None)
+                            or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode")
+                        )
+                        act_root = resolve_actions_output_dir(Path(ctx.project_root), face_mode=_celeb_fm)
                         if act_root.is_dir():
                             found_cams: List[str] = []
                             for cand_d in act_root.glob(f"*/*/{actor_id}/fast_run"):

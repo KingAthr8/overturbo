@@ -259,6 +259,7 @@ def resolve_scorer_closeup_sprite(
     celebration_style: Optional[str] = None,
     seed: Optional[str] = None,
     project_root: Optional[Path] = None,
+    face_mode: Optional[str] = None,
 ) -> Optional[Dict[str, Any]]:
     """
     3-Stufen-Priorität für Act-2-Jubel-Sprites (immer mit lokalem Cache-Check `CAM_closeup` -> `CAM_front`):
@@ -270,10 +271,14 @@ def resolve_scorer_closeup_sprite(
            lokal gecachten `CAM_front`-Actions des Pools (`celebrate_*` + `raise_arms`).
     """
     import hashlib
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
 
-    eff_actions_root = Path(actions_root) if actions_root is not None else (assets_root / "actions")
-    club_dir = eff_actions_root / str(club_id)
     eff_root = Path(project_root) if project_root is not None else Path(assets_root).parent
+    if actions_root is not None:
+        eff_actions_root = Path(actions_root)
+    else:
+        eff_actions_root = resolve_actions_output_dir(eff_root, face_mode=normalize_face_mode(face_mode))
+    club_dir = eff_actions_root / str(club_id)
 
     kits_to_try: List[str] = []
     if kit_id:
