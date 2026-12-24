@@ -2348,6 +2348,13 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         if "render" in timeline:
             timeline["render"]["goal_event"] = timeline["goal_event"]
 
+    if getattr(playbook, "defender_matchups", None):
+        from pipeline.resolvers.defender_matchup import attach_defender_matchups_to_timeline
+        attach_defender_matchups_to_timeline(
+            timeline, playbook, pitch, view_id=view_id, is_front=is_front,
+            is_away_goal=is_away_goal, total_duration=total_duration,
+        )
+
     if getattr(playbook, "ambient_crowd", "off") != "off":
         from pipeline.resolvers.ambient_actors import inject_ambient_actors
         inject_ambient_actors(timeline, playbook, pitch, bg_ctx)

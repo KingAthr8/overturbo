@@ -1165,7 +1165,10 @@ def trim_timeline_for_replay(
 
     flight_starts = sorted(list(set(flight_starts)))
     if flight_starts:
-        shot_flights = [t for t in flight_starts if t <= (t_goal + 0.1 if t_goal > 0 else duration_sec)]
+        # Exclude post-goal net-bounce segments starting at/after t_goal!
+        shot_flights = [t for t in flight_starts if t < (t_goal - 0.05 if t_goal > 0 else duration_sec)]
+        if not shot_flights:
+            shot_flights = [t for t in flight_starts if t <= (t_goal + 0.1 if t_goal > 0 else duration_sec)]
         if shot_flights:
             t_kick = shot_flights[-1]
             if len(shot_flights) >= 2:
@@ -1204,8 +1207,16 @@ def trim_timeline_for_replay(
         t_goal = round(t_kick + 0.8, 3)
 
     # 3. Compute Smart Replay Window
+    is_corner_replay = (
+        str((tl.get("metadata") or {}).get("playbook_type") or "").lower() == "corner"
+        or any(str(e.get("entity_id") or "") == "player_kicker" for e in tl.get("entities", []))
+    )
     if t_start is None:
-        if t_assist is not None and 0.0 < t_assist < t_kick:
+        if is_corner_replay:
+            # Ecke: 0.65s Vorlauf vor dem Kopfball-/Abschlusskontakt garantieren,
+            # damit die letzte Flanken-Flugphase + Absprung nach dem 0.2s Flash voll sichtbar sind.
+            t_start = max(0.0, round(t_kick - 0.65, 3))
+        elif t_assist is not None and 0.0 < t_assist < t_kick:
             t_start = max(0.0, round(t_assist - 0.2, 3))
         else:
             t_start = max(0.0, round(t_kick - 1.2, 3))
@@ -1458,15 +1469,51 @@ def trim_timeline_for_replay(
         ent["actions"] = new_actions
         ent["t_offset"] = 0.0
 
-    # 8. Shift camera track
+    # 8. Shift camera track (always interpolate t=0.0 so replay never snaps/cuts off early flight)
     if "camera_track" in tl and tl["camera_track"]:
+        orig_cam = sorted(
+            [dict(kf) for kf in tl["camera_track"] if isinstance(kf, dict)],
+            key=lambda k: float(k.get("t", 0.0)),
+        )
         new_cam = []
-        for kf in tl["camera_track"]:
+        for kf in orig_cam:
             kf_t = float(kf.get("t", 0.0))
             if t_start <= kf_t <= t_end:
                 nk = dict(kf)
                 nk["t"] = round(kf_t - t_start, 3)
                 new_cam.append(nk)
+
+        # Interpolate start keyframe at t=0.0 if first remaining keyframe is after t=0.0
+        if not new_cam or float(new_cam[0].get("t", 0.0)) > 0.01:
+            pos_kfs = [k for k in orig_cam if "x" in k and "y" in k and not k.get("continuous_follow")]
+            if pos_kfs:
+                k_prev = pos_kfs[0]
+                k_next = pos_kfs[-1]
+                for idx_c in range(len(pos_kfs) - 1):
+                    t0_c = float(pos_kfs[idx_c].get("t", 0.0))
+                    t1_c = float(pos_kfs[idx_c + 1].get("t", 0.0))
+                    if t0_c <= t_start <= t1_c:
+                        k_prev, k_next = pos_kfs[idx_c], pos_kfs[idx_c + 1]
+                        break
+                t0_c, t1_c = float(k_prev.get("t", 0.0)), float(k_next.get("t", 0.0))
+                u_c = 0.0 if t1_c <= t0_c + 1e-6 else max(0.0, min(1.0, (t_start - t0_c) / (t1_c - t0_c)))
+                interp_kf = {
+                    "t": 0.0,
+                    "x": round(float(k_prev["x"]) + (float(k_next["x"]) - float(k_prev["x"])) * u_c, 2),
+                    "y": round(float(k_prev["y"]) + (float(k_next["y"]) - float(k_prev["y"])) * u_c, 2),
+                    "zoom": round(float(k_prev.get("zoom", 1.35)) + (float(k_next.get("zoom", 1.35)) - float(k_prev.get("zoom", 1.35))) * u_c, 2),
+                    "ease": "linear",
+                    "pin_camera": True,
+                }
+                new_cam.insert(0, interp_kf)
+
+        # Front-view 9:16 corner replay: slightly wider framing so incoming cross + header + goal fit cleanly
+        _rep_view = str(tl.get("view_id") or (tl.get("render") or {}).get("view_id") or "").lower()
+        _rep_ar = str((tl.get("render") or {}).get("aspect_ratio") or "9:16")
+        if is_corner_replay and ("front" in _rep_view or "goal_review" in _rep_view) and "9:16" in _rep_ar:
+            for nk in new_cam:
+                if "zoom" in nk and not nk.get("continuous_follow"):
+                    nk["zoom"] = round(min(float(nk["zoom"]), 1.35), 2)
         tl["camera_track"] = new_cam
 
     # 9. Shift UI elements and add REPLAY overlay badge
@@ -1594,9 +1641,19 @@ def trim_timeline_for_deadball_front_shot(
             new_actions.append(new_act)
         ent["actions"] = new_actions
 
-    # 4. Trim camera track
+    # 4. Trim camera track (Akt 1: kein Rück-Snap auf Striker/Celebration nach t_goal!)
     if "camera_track" in tl and tl["camera_track"]:
-        tl["camera_track"] = [dict(kf) for kf in tl["camera_track"] if float(kf.get("t", 0.0)) <= t_end]
+        act1_cam = [
+            dict(kf) for kf in tl["camera_track"]
+            if float(kf.get("t", 0.0)) <= t_end
+            and not (float(kf.get("t", 0.0)) > t_goal and (kf.get("continuous_follow") or kf.get("target_id")))
+        ]
+        if act1_cam and float(act1_cam[-1].get("t", 0.0)) < t_end - 0.02 and "x" in act1_cam[-1] and "y" in act1_cam[-1]:
+            hold_kf = dict(act1_cam[-1])
+            hold_kf["t"] = round(t_end, 3)
+            hold_kf["ease"] = "linear"
+            act1_cam.append(hold_kf)
+        tl["camera_track"] = act1_cam
 
     # 5. Suppress Lower-Third in Segment 1 (reserved for celebration in Segment 2)
     ui_elements = list(tl.get("ui_elements", []))

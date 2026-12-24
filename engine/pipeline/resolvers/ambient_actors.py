@@ -1531,19 +1531,69 @@ def inject_ambient_actors(
         for _, c_idx in reb_cands[:2]:
             rebound_press_indices.add(c_idx)
 
-    _hero_cnt_for_end = len(initial_hero_screen_pts)
-    occupied_end_screen_pts: List[Tuple[float, float]] = list(initial_hero_screen_pts) + [
+    # End-Positionen aller bestehenden Nicht-Ambient-Entities (inkl. defender_matchup) sammeln
+    _existing_end_screen_pts: List[Tuple[float, float]] = list(initial_hero_screen_pts)
+    _existing_end_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
+    for _ent0 in timeline.get("entities", []):
+        if _ent0.get("is_ambient"):
+            continue
+        _sp0 = _ent0.get("spawn_offset") or {}
+        if "x" not in _sp0 or "y" not in _sp0:
+            continue
+        _ex0, _ey0 = float(_sp0["x"]), float(_sp0["y"])
+        for _a0 in (_ent0.get("actions") or []):
+            _rt0 = _a0.get("routes") or []
+            if _rt0:
+                _ex0 += float(_rt0[-1].get("x", 0.0))
+                _ey0 += float(_rt0[-1].get("y", 0.0))
+        _existing_end_screen_pts.append((_ex0, _ey0))
+        try:
+            _elx0, _ely0 = pitch.screen_to_logical(_ex0, _ey0)
+            _existing_end_world_pts.append((float(_elx0), float(_ely0)))
+        except Exception:
+            pass
+
+    _hero_cnt_for_end = len(_existing_end_screen_pts)
+    occupied_end_screen_pts: List[Tuple[float, float]] = list(_existing_end_screen_pts) + [
         (float(p_item["sx"]), float(p_item["sy"])) for p_item in placed
     ]
-    occupied_end_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
+    _hero_w_cnt_for_end = len(_existing_end_world_pts)
+    occupied_end_world_pts: List[Tuple[float, float]] = list(_existing_end_world_pts) + [
+        (float(p_item["pos_l"][0]), float(p_item["pos_l"][1])) for p_item in placed
+    ]
     _min_end_px = 46.0 if is_front else 38.0
+    _min_end_world_m = 1.45
 
-    def _end_collision(tx_chk: float, ty_chk: float, self_idx: int) -> bool:
+    def _end_collision(
+        tx_chk: float,
+        ty_chk: float,
+        self_idx: int,
+        tgt_l_chk: Optional[Tuple[float, float]] = None,
+    ) -> bool:
         skip_slot = _hero_cnt_for_end + self_idx
-        return any(
+        if any(
             k != skip_slot and math.hypot(tx_chk - ox, ty_chk - oy) < _min_end_px
             for k, (ox, oy) in enumerate(occupied_end_screen_pts)
-        )
+        ):
+            return True
+        if tgt_l_chk is None:
+            try:
+                _wlx, _wly = pitch.screen_to_logical(tx_chk, ty_chk)
+                tgt_l_chk = (float(_wlx), float(_wly))
+            except Exception:
+                tgt_l_chk = None
+        if tgt_l_chk is not None:
+            skip_w_slot = _hero_w_cnt_for_end + self_idx
+            if any(
+                k != skip_w_slot and math.hypot(tgt_l_chk[0] - oxw, tgt_l_chk[1] - oyw) < _min_end_world_m
+                for k, (oxw, oyw) in enumerate(occupied_end_world_pts)
+            ):
+                return True
+        return False
+
+    def _register_end_pos(self_idx: int, end_sx: float, end_sy: float, end_l: Tuple[float, float]) -> None:
+        occupied_end_screen_pts[_hero_cnt_for_end + self_idx] = (float(end_sx), float(end_sy))
+        occupied_end_world_pts[_hero_w_cnt_for_end + self_idx] = (float(end_l[0]), float(end_l[1]))
 
     for idx, p in enumerate(placed):
         slot, role = p["slot"], p["role"]
@@ -1647,9 +1697,12 @@ def inject_ambient_actors(
 
             # Mindestabstand >= 2.2 m zu allen bisherigen Laufzielen erzwingen (kein Sprite-Stacking wie '225')
             if occupied_end_world_pts:
+                _self_w_slot = _hero_w_cnt_for_end + idx
                 for _sep_iter in range(6):
                     too_close_w = False
-                    for ox_w, oy_w in occupied_end_world_pts:
+                    for _ow_k, (ox_w, oy_w) in enumerate(occupied_end_world_pts):
+                        if _ow_k == _self_w_slot:
+                            continue
                         d_end_w = math.hypot(tgt_l_c[0] - ox_w, tgt_l_c[1] - oy_w)
                         if d_end_w < 2.25:
                             too_close_w = True
@@ -1667,7 +1720,9 @@ def inject_ambient_actors(
                             break
                     if not too_close_w:
                         break
-            occupied_end_world_pts.append(tgt_l_c)
+            if _end_collision(tx_s, ty_s, idx, tgt_l_c):
+                return False
+            _register_end_pos(idx, tx_s, ty_s, tgt_l_c)
 
             jdx = round(tx_s - (p["sx"] + trk.off[0]), 2)
             jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
@@ -1805,7 +1860,12 @@ def inject_ambient_actors(
             #   - Übrige Raum-/Manndecker: `jockey_defend` oder `jog`; bei Nachschuss rücken die 2 nächsten
             #     Verteidiger gezielt Richtung Abpraller-Zone nach!
             # Segment 3 (Phase C): raise_arms / disappointed -> strikt <= 3 Segmente & kein fast_run!
-            is_aerial_chal = bool(slot.get("is_aerial_challenger", False))
+            _has_matchup_aerial = any(
+                e.get("is_defender_matchup")
+                and any(str(a.get("action_id") or "") == "header" for a in (e.get("actions") or []))
+                for e in timeline.get("entities", [])
+            )
+            is_aerial_chal = bool(slot.get("is_aerial_challenger", False)) and not _has_matchup_aerial
             if is_aerial_chal:
                 # Synchronisiere Sprung dynamisch auf t_contact aus SSOT header.json (+0.05s knapper Rückstand!)
                 from engine.pipeline.core.action_library import get_action_metadata
@@ -1851,10 +1911,11 @@ def inject_ambient_actors(
                         thx, thy = pitch.logical_to_screen(tgt_h[0], tgt_h[1])
                         cdx = round(max(-34.0, min(34.0, thx - p["sx"])), 2)
                         cdy = round(max(-22.0, min(22.0, thy - p["sy"])), 2)
-                        if playbook_type == "corner" and _end_collision(p["sx"] + cdx, p["sy"] + cdy, idx):
+                        if playbook_type == "corner" and _end_collision(p["sx"] + cdx, p["sy"] + cdy, idx, tgt_h):
                             cdx, cdy = 0.0, 0.0
                         else:
                             trk.pos_l = tgt_h
+                            _register_end_pos(idx, p["sx"] + cdx, p["sy"] + cdy, tgt_h)
                     trk.view = chal_view
                     trk._append("header", dur_chal, chal_view, dx=cdx, dy=cdy, loop=False)
                 else:
@@ -1898,10 +1959,11 @@ def inject_ambient_actors(
                     jdy = round(max(-j_cap_y, min(j_cap_y, ty_j - p["sy"])), 2)
                     if is_front and (p["sy"] + jdy < 726.0):
                         jdy = max(0.0, 726.0 - p["sy"])
-                    if _end_collision(p["sx"] + jdx, p["sy"] + jdy, idx):
+                    if _end_collision(p["sx"] + jdx, p["sy"] + jdy, idx, tgt_l_j):
                         jdx, jdy = 0.0, 0.0
                     else:
                         trk.pos_l = tgt_l_j
+                        _register_end_pos(idx, p["sx"] + jdx, p["sy"] + jdy, tgt_l_j)
                     trk.view = jock_view
                     trk._append(
                         "jockey_defend",

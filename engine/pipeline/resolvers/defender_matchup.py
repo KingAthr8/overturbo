@@ -15,9 +15,13 @@ from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel
 
-VALID_MATCHUP_MODES = ("auto", "tight_press", "chase_trailing", "lost_marker")
-PRIMITIVE_DUEL_MODES = ("aerial_challenge", "failed_clearance", "tackle_duel")
+VALID_MATCHUP_MODES = ("auto", "tight_press", "chase_trailing", "lost_marker", "aerial_challenge")
+PRIMITIVE_DUEL_MODES = ("failed_clearance", "tackle_duel")
 VALID_TARGET_ROLES = ("shooter", "passer", "striker", "taker")
+_AERIAL_STRIKE_PREFIXES = ("header", "volley", "scissor_kick")
+
+# In-memory mtime-keyed cache for club roster + player height_cm (eliminates repeated Disk-I/O per Act/Poll)
+_ROSTER_HEIGHT_CACHE: Dict[Tuple[str, str], Tuple[float, Tuple[List[str], Dict[str, int], Dict[str, int]]]] = {}
 
 MAX_JOCKEY_SPEED_MPS: float = 4.2
 MAX_FAST_RUN_SPEED_MPS: float = 6.8
@@ -45,7 +49,7 @@ class DefenderMatchup(BaseModel):
 
     defender_id: Optional[str] = None
     target_role: Literal["shooter", "passer", "striker", "taker"] = "shooter"
-    mode: Literal["auto", "tight_press", "chase_trailing", "lost_marker"] = "auto"
+    mode: Literal["auto", "tight_press", "chase_trailing", "lost_marker", "aerial_challenge"] = "auto"
 
 
 def is_primitive_duel_mode(mode: Optional[str]) -> bool:
@@ -87,6 +91,20 @@ def load_club_defense_roster_and_heights(
         legacy_pdir = root / "config" / "players" / cid
         if legacy_pdir.is_dir():
             players_dir = legacy_pdir
+
+    cache_key = (str(root.resolve()), cid)
+    mtime_sig = 0.0
+    try:
+        if club_json is not None and club_json.is_file():
+            mtime_sig += club_json.stat().st_mtime
+        if players_dir is not None and players_dir.is_dir():
+            mtime_sig += players_dir.stat().st_mtime
+    except OSError:
+        pass
+    cached_entry = _ROSTER_HEIGHT_CACHE.get(cache_key)
+    if cached_entry is not None and cached_entry[0] == mtime_sig:
+        o_pids, l_prio, h_map = cached_entry[1]
+        return list(o_pids), dict(l_prio), dict(h_map)
 
     ordered_pids: List[str] = []
     line_priority: Dict[str, int] = {}
@@ -147,6 +165,7 @@ def load_club_defense_roster_and_heights(
             except Exception:
                 continue
 
+    _ROSTER_HEIGHT_CACHE[cache_key] = (mtime_sig, (list(ordered_pids), dict(line_priority), dict(height_map)))
     return ordered_pids, line_priority, height_map
 
 
@@ -328,15 +347,53 @@ def build_defender_matchup_entity(
     if len(traj) < 2:
         return None, None
 
+    # Detect target aerial strike (header / volley / scissor_kick) & its exact contact time
+    target_aerial_t_contact: Optional[float] = None
+    _t_scan = float(target_ent.get("t_offset", 0.0) or 0.0)
+    for _t_act in (target_ent.get("actions") or []):
+        _aid_low = str(_t_act.get("action_id") or "").strip().lower()
+        _ad = max(0.0, float(_t_act.get("duration_sec", 0.0) or 0.0))
+        if any(_aid_low.startswith(pref) for pref in _AERIAL_STRIKE_PREFIXES):
+            _fps_a = max(1.0, float(_t_act.get("fps", 30.0) or 30.0))
+            _ev_t: Optional[float] = None
+            for _ev in (_t_act.get("events") or []):
+                if "contact" in str(_ev.get("event_id") or "").lower() or "kick" in str(_ev.get("event_id") or "").lower():
+                    _f_ev = float(_ev.get("frame", 0.0) or 0.0)
+                    _f_st = float(_t_act.get("start_frame") or 0.0)
+                    _ev_t = _t_scan + max(0.0, (_f_ev - _f_st) / _fps_a)
+                    break
+            if _ev_t is None:
+                from pipeline.playbook_helpers import get_action_timing
+                _c_off, _ = get_action_timing(_aid_low, 0.567, _ad or 1.167)
+                _ev_t = _t_scan + _c_off
+            target_aerial_t_contact = round(_ev_t, 3)
+            break
+        _t_scan += _ad
+
     # 3. Resolve effective mode
     att_travel_m = math.hypot(traj[-1][1] - traj[0][1], traj[-1][2] - traj[0][2])
     eff_mode = m.mode
     if eff_mode == "auto":
-        eff_mode = "chase_trailing" if att_travel_m >= 6.0 else "tight_press"
+        if target_aerial_t_contact is not None:
+            eff_mode = "aerial_challenge"
+        else:
+            eff_mode = "chase_trailing" if att_travel_m >= 6.0 else "tight_press"
+    elif eff_mode == "tight_press" and target_aerial_t_contact is not None:
+        eff_mode = "aerial_challenge"
 
     # Mode parameters: (target_dist_m, reaction_delay_s, goal_side_factor, lat_offset_m, prefer_run)
     lat_sign = 1.0 if (traj[0][2] <= 0.0) else -1.0
-    if eff_mode == "tight_press":
+    if eff_mode == "aerial_challenge":
+        # Camera-aware lateral shoulder-to-shoulder offset (~1.10 m):
+        # In front_view/goal_review, offset strongly along ly (perpendicular to camera axis lx)
+        # so defender NEVER stands directly in front of the striker blocking them!
+        # In side_view, slight goal-side + lateral offset keeps both clearly readable side-by-side.
+        target_dist_m = 1.12
+        reaction_delay = 0.08
+        goal_side_dir = (-outward_sign * 0.15) if is_front else (-outward_sign * 0.72)
+        lat_off_m = lat_sign * (1.10 if is_front else 0.85)
+        prefer_fast_run = False
+    elif eff_mode == "tight_press":
         target_dist_m = 1.60
         reaction_delay = 0.10
         goal_side_dir = -outward_sign  # between attacker and goal
@@ -445,7 +502,44 @@ def build_defender_matchup_entity(
     pre_view = _face_target(sx0, sy0, 0.0)
     actions: List[Dict[str, Any]] = []
 
-    if total_move_m < MATCHUP_DEADZONE_M:
+    if eff_mode == "aerial_challenge" and target_aerial_t_contact is not None:
+        # Synchronized aerial challenge: defender jumps +0.09s (2-3 frames) behind attacker's contact
+        # so the striker reaches the ball slightly first while defender challenges shoulder-to-shoulder.
+        from pipeline.playbook_helpers import get_action_timing
+        _hdr_off, _hdr_dur = get_action_timing("header", 0.633, 1.167)
+        _hdr_apex_off = max(0.20, round(_hdr_off - (2.0 / 30.0), 3))
+        t_jump_delay = 0.09
+        t_jump_start = round(max(0.0, min(t_active_end - 0.35, target_aerial_t_contact + t_jump_delay - _hdr_apex_off)), 3)
+        t_jump_dur = round(min(_hdr_dur, max(0.45, t_active_end - t_jump_start)), 3)
+
+        if t_jump_start > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": t_jump_start,
+                "view": pre_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_start, "x": 0.0, "y": 0.0}],
+            })
+        jump_view = _face_target(sx0, sy0, target_aerial_t_contact, prev_v=pre_view, last_sw=0.0)
+        actions.append({
+            "action_id": "header",
+            "duration_sec": t_jump_dur,
+            "view": jump_view,
+            "loop_allowed": False,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_jump_dur, "x": 0.0, "y": 0.0}],
+        })
+        rem_pre_goal = round(t_active_end - (t_jump_start + t_jump_dur), 3)
+        if rem_pre_goal > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": rem_pre_goal,
+                "view": jump_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_pre_goal, "x": 0.0, "y": 0.0}],
+            })
+        sx_end, sy_end = sx0, sy0
+        end_view = jump_view
+    elif total_move_m < MATCHUP_DEADZONE_M:
         actions.append({
             "action_id": "idle",
             "duration_sec": round(t_active_end, 3),
@@ -509,11 +603,14 @@ def build_defender_matchup_entity(
 
     post_dur = round(dur - t_active_end, 3)
     if t_goal_clamped is not None and post_dur > 0.05:
+        from pipeline.core.action_library import get_action_render_trim
+        _dis_sf, _ = get_action_render_trim("disappointed")
         actions.append({
-            "action_id": "idle",
+            "action_id": "disappointed",
             "duration_sec": post_dur,
-            "view": _face_target(sx_end, sy_end, t_active_end, prev_v=end_view, last_sw=0.0),
-            "loop_allowed": True,
+            "view": end_view,
+            "start_frame": int(_dis_sf) if _dis_sf is not None else 48,
+            "loop_allowed": False,
             "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
         })
 
@@ -534,3 +631,77 @@ def build_defender_matchup_entity(
         "actions": actions,
     }
     return entity, chosen_pid
+
+
+def attach_defender_matchups_to_timeline(
+    timeline: Dict[str, Any],
+    playbook: Any,
+    pitch: Any,
+    *,
+    view_id: str,
+    is_front: bool,
+    is_away_goal: bool = False,
+    total_duration: float = 4.0,
+    t_goal: Optional[float] = None,
+    project_root: Optional[Path] = None,
+) -> List[str]:
+    """Attaches explicit `playbook.defender_matchups` to a Corner/Freekick timeline before ambient actors.
+
+    Returns the list of newly assigned defender `player_id`s (empty if no matchups configured).
+    """
+    matchups = list(getattr(playbook, "defender_matchups", None) or [])
+    if not matchups:
+        return []
+
+    home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+    away_c = str(getattr(playbook, "away_team", "") or "").strip().lower()
+    atk_c = str(getattr(playbook, "attacking_team", "") or home_c or "").strip().lower()
+    def_club = str(getattr(playbook, "defending_team", "") or "").strip().lower()
+    if not def_club or (atk_c and def_club == atk_c):
+        def_club = away_c if (atk_c == home_c and away_c) else (home_c or away_c)
+    if not def_club:
+        return []
+
+    def_kit = (
+        str(getattr(playbook, "home_kit", "home") or "home")
+        if (home_c and def_club == home_c)
+        else str(getattr(playbook, "away_kit", "away") or "away")
+    )
+    used_pids = {
+        str(e.get("player_id") or "").strip().lower()
+        for e in (timeline.get("entities") or [])
+        if e.get("player_id")
+    }
+    goal_x = -52.5 if is_front else (52.5 if is_away_goal else -52.5)
+    ge = timeline.get("goal_event") or {}
+    scorer_id = str(ge.get("scoring_player") or ge.get("scorer_id") or "").strip() or None
+    eff_t_goal = t_goal if t_goal is not None else (float(ge["t_goal"]) if ge.get("t_goal") else None)
+
+    added: List[str] = []
+    for m_idx, m_raw in enumerate(matchups):
+        try:
+            m_obj = m_raw if isinstance(m_raw, DefenderMatchup) else DefenderMatchup.model_validate(m_raw)
+        except Exception:
+            continue
+        ent, pid = build_defender_matchup_entity(
+            matchup=m_obj,
+            entities=timeline.get("entities") or [],
+            pitch=pitch,
+            duration_sec=total_duration,
+            defending_club=def_club,
+            defending_kit=def_kit,
+            used_player_ids=used_pids,
+            goal_x=goal_x,
+            is_front=is_front,
+            view_id=view_id,
+            t_goal=eff_t_goal,
+            scorer_id=scorer_id,
+            project_root=project_root,
+            matchup_index=m_idx,
+        )
+        if ent is not None:
+            timeline.setdefault("entities", []).append(ent)
+        if pid:
+            used_pids.add(str(pid).strip().lower())
+            added.append(str(pid).strip().lower())
+    return added

@@ -1873,11 +1873,11 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
         meta["loop_offset"] = _loop_offset
         meta["loop_len"] = _loop_len
 
-        # Frustum-Culling & Tail-Visibility-Clipping VOR WebP->Temp-PNG-Konvertierung
-        # (spart unnoetige Temp-PNG-Konvertierungen, WebP-Decodes & FFmpeg-Inputs fuer Off-Screen-Spieler)
+        # Einheitliches SSOT-Frustum-Culling & Tail-Visibility-Clipping VOR WebP->Temp-PNG-Konvertierung
+        # (prueft alle camera_track-Keyframes inkl. Zoom ueber [ts, te] mit +/-280px Sicherheitsrand).
         if cam_cfg and not preview_png:
             vis_win = _compute_layer_camera_visibility(
-                L, meta, cam_cfg, w, h, duration, fps, margin_px=220.0
+                L, meta, cam_cfg, w, h, duration, fps, margin_px=280.0
             )
             if vis_win is None:
                 culled_layers += 1
@@ -1891,11 +1891,22 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             if _src_dir not in _webp_dir_cache:
                 _dst_dir = os.path.join(_webp_tmp_obj.name, f"seq_{len(_webp_dir_cache):04d}").replace("\\", "/")
                 os.makedirs(_dst_dir, exist_ok=True)
-                for _fn in sorted(os.listdir(_src_dir)):
-                    if _fn.lower().endswith(".webp") and os.path.splitext(_fn)[0].isdigit():
-                        _dst_p = os.path.join(_dst_dir, os.path.splitext(_fn)[0] + ".png")
-                        Image.open(os.path.join(_src_dir, _fn)).convert("RGBA").save(_dst_p, format="PNG", compress_level=0)
-                        _webp_frames_total += 1
+                _webp_files = [
+                    _fn for _fn in sorted(os.listdir(_src_dir))
+                    if _fn.lower().endswith(".webp") and os.path.splitext(_fn)[0].isdigit()
+                ]
+                if _webp_files:
+                    def _conv_one_webp(_fn_item: str, _sdir: str = _src_dir, _ddir: str = _dst_dir) -> None:
+                        _dst_p = os.path.join(_ddir, os.path.splitext(_fn_item)[0] + ".png")
+                        with Image.open(os.path.join(_sdir, _fn_item)) as _im:
+                            _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
+                            _rgba.save(_dst_p, format="PNG", compress_level=0)
+
+                    from concurrent.futures import ThreadPoolExecutor
+                    _n_workers = min(8, max(2, os.cpu_count() or 4), len(_webp_files))
+                    with ThreadPoolExecutor(max_workers=_n_workers) as _pool:
+                        list(_pool.map(_conv_one_webp, _webp_files))
+                    _webp_frames_total += len(_webp_files)
                 _webp_dir_cache[_src_dir] = _dst_dir
             _dst_dir = _webp_dir_cache[_src_dir]
             png = f"{_dst_dir}/%04d.png"

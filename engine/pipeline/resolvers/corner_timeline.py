@@ -601,6 +601,13 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         finish_action = "header"
     
     finish_contact_offset, finish_dur = get_action_timing(finish_action, 1.0, 2.3333)
+    if finish_action == "header":
+        # SSOT: Header-Sprung-Scheitel liegt 2 Frames vor contact_frame (Frame 18 vs 20),
+        # inkl. dynamischem frame_start-Trim aus action_library.
+        from pipeline.core.action_library import get_action_render_trim
+        _hdr_f_start, _ = get_action_render_trim("header")
+        _hdr_apex_off = round(max(0.10, finish_contact_offset - (2.0 / fps)), 3)
+        finish_contact_offset = _hdr_apex_off
     t_finish_start = max(0.0, t_header_contact - finish_contact_offset)
     t_finish_end = round(t_finish_start + finish_dur, 3)
 
@@ -731,8 +738,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             is_left_f = followup_foot in ("left", "l")
             if followup_action == "header":
                 f_act_id = "header"
-                f_act_dur = get_action_duration("header", 2.333)
-                f_contact_sec = 30.0 / 30.0
+                f_hdr_off, f_act_dur = get_action_timing("header", 0.567, 1.167)
+                f_contact_sec = round(max(0.10, f_hdr_off - (2.0 / fps)), 3)
                 base_reb_dur = 1.25
                 deflect_speed = 9.5
             elif followup_action == "receive":
@@ -1452,6 +1459,20 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         kicker_route_y = kicker_placement["shooter_route_y"]
         kicker_scale = get_player_scale(kicker_spawn_y, bg_ctx)
 
+    if is_short_corner:
+        kicker_post_view = kicker_view
+    else:
+        from pipeline.resolvers.open_play.primitives import resolve_face_the_ball_view
+
+        kicker_post_x = float(kicker_spawn_x) + float(kicker_route_x)
+        kicker_post_y = float(kicker_spawn_y) + float(kicker_route_y)
+        kicker_post_view = resolve_face_the_ball_view(
+            player_pos=(kicker_post_x, kicker_post_y),
+            ball_pos=(float(px_target_x), float(px_target_y)),
+            camera_view=view_id,
+            fallback_view=kicker_view,
+        )
+
     kicker_actions = [
         {
             "action_id": kicker_action,
@@ -1465,7 +1486,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         },
         {
             "action_id": "idle",
-            "view": kicker_view,
+            "view": kicker_post_view,
             "duration_sec": max(1.0, total_duration - kick_dur),
             "loop_allowed": True
         }
@@ -1891,7 +1912,10 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 ]
             })
     else:
-        t_idle_dur = max(0.0, t_finish_start - dur_turn_180)
+        # Bei Scissor-Kick fügt insert_hub_bridges_into_timeline vor fast_turn_180 (HUB_RUN)
+        # automatisch bind_idle_to_run ein -> Dauer vorab von t_idle_dur abziehen!
+        dur_bind_to_run = get_action_duration("bind_idle_to_run", 0.267) if is_scissor else 0.0
+        t_idle_dur = max(0.0, t_finish_start - dur_turn_180 - dur_bind_to_run)
 
         # 1. Stand on spot in idle before 180° turn / kick contact
         if t_idle_dur > 0.01:
@@ -2483,6 +2507,13 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "is_rebound_goal": True,
         }
         tl["render"]["goal_event"] = tl["goal_event"]
+
+    if getattr(playbook, "defender_matchups", None):
+        from pipeline.resolvers.defender_matchup import attach_defender_matchups_to_timeline
+        attach_defender_matchups_to_timeline(
+            tl, playbook, pitch, view_id=view_id, is_front=is_front,
+            is_away_goal=is_away_goal, total_duration=total_duration,
+        )
 
     if getattr(playbook, "ambient_crowd", "off") != "off":
         from pipeline.resolvers.ambient_actors import inject_ambient_actors

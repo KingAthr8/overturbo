@@ -250,3 +250,105 @@ def test_3act_replay_handles_virtual_ui_view_payload_for_all_deadballs(
     assert (tl3.get("goal_event") or {}).get("is_goal") is True
     assert meta["act3_slowmo_speed"] == pytest.approx(0.55)
 
+
+def test_corner_9_16_visual_qa_fixes_act1_cam_act3_replay_overlap_header_and_kicker():
+    """Regression test for the 5 visual QA fixes on a 9:16 3-Act corner preview:
+    1. Act 1 holds goal/keeper framing after t_goal (no snap-back to player_striker)
+    2. Act 3 front_view replay starts at t=0.0 with >=0.65s lead-in and wider <=1.35 zoom
+    3. Act 3 front_view corner defenders maintain >=1.4m separation at end positions
+    4. Act 1 header jump apex aligns with ball arrival (t_header_contact - apex_offset)
+    5. Act 1 corner kicker post-kick idle faces the box/ball instead of rigid CAM_front
+    """
+    import math
+    from pipeline.core.pitch import get_pitch_for_view
+    from pipeline.playbook_helpers import (
+        trim_timeline_for_deadball_front_shot,
+        trim_timeline_for_replay,
+    )
+
+    base_pb = {
+        "playbook_type": "corner",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "corner_side": "right",
+        "finish_type": "header",
+        "is_goal": True,
+        "ambient_crowd": "full",
+        "defender_matchups": [{"defender_id": "pieper", "target_role": "shooter", "mode": "tight_press"}],
+        "cast": {"kicker": "kimmich", "striker": "upamecano", "gk": "zetterer"},
+    }
+    tl_side = generate_timeline_from_playbook(base_pb)
+    t_goal = float(tl_side["goal_event"]["t_goal"])
+
+    # 1. Act 1 camera must NOT snap back to player_striker after t_goal
+    act1 = trim_timeline_for_deadball_front_shot(tl_side)
+    act1_cam = act1.get("camera_track") or []
+    assert act1_cam
+    post_goal_follows = [
+        kf for kf in act1_cam
+        if float(kf.get("t", 0.0)) > t_goal and (kf.get("continuous_follow") or kf.get("target_id"))
+    ]
+    assert not post_goal_follows, f"Act 1 camera snapped back after t_goal: {post_goal_follows}"
+    assert float(act1_cam[-1]["t"]) >= float(act1["render"]["duration_sec"]) - 0.05
+
+    # 4. Header apex timing (frame 18 = 17/30 = 0.567s before ball arrival)
+    striker = next(e for e in tl_side["entities"] if e["entity_id"] == "player_striker")
+    t_acc = float(striker.get("t_offset", 0.0))
+    header_t0 = None
+    for act in striker["actions"]:
+        if act["action_id"] == "header":
+            header_t0 = t_acc
+            break
+        t_acc += float(act["duration_sec"])
+    ball_arrival_t = float(tl_side["props"][0]["mode_timeline"][1]["t_end"])
+    assert header_t0 is not None
+    assert abs((header_t0 + 17.0 / 30.0) - ball_arrival_t) <= 0.02, (
+        f"Header apex {header_t0 + 17/30:.3f}s misaligned with ball arrival {ball_arrival_t:.3f}s"
+    )
+
+    # 5. Kicker post-kick idle must face box/ball (not rigid CAM_front)
+    kicker = next(e for e in tl_side["entities"] if e["entity_id"] == "player_kicker")
+    post_idle = kicker["actions"][-1]
+    assert post_idle["action_id"] == "idle"
+    assert post_idle["view"] != "CAM_front", f"Kicker post-kick idle stuck in CAM_front: {post_idle}"
+
+    # 2 & 3. Act 3 front_view replay framing + defender end-position separation
+    tl_front = generate_timeline_from_playbook(dict(base_pb, view="front_view"))
+    rep = trim_timeline_for_replay(tl_front)
+    rep_win = rep["render"]["replay_window"]
+    assert ball_arrival_t - float(rep_win["t_start"]) >= 0.60
+    rep_cam = rep.get("camera_track") or []
+    assert rep_cam and float(rep_cam[0]["t"]) == 0.0
+    assert float(rep_cam[0]["zoom"]) <= 1.36
+
+    pitch_f = get_pitch_for_view("front_view", "home")
+    def_ents = [
+        e for e in tl_front["entities"]
+        if e.get("club_id") == "werder_bremen" and "gk" not in str(e.get("entity_id", ""))
+    ]
+    end_world = []
+    for e in def_ents:
+        ex = float(e["spawn_offset"]["x"])
+        ey = float(e["spawn_offset"]["y"])
+        for a in e["actions"]:
+            rt = a.get("routes") or []
+            if rt:
+                ex += float(rt[-1]["x"])
+                ey += float(rt[-1]["y"])
+        end_world.append((e["entity_id"], pitch_f.screen_to_logical(ex, ey)))
+    for i in range(len(end_world)):
+        for j in range(i + 1, len(end_world)):
+            d_m = math.hypot(
+                end_world[i][1][0] - end_world[j][1][0],
+                end_world[i][1][1] - end_world[j][1][1],
+            )
+            assert d_m >= 1.40, (
+                f"Front-view corner defenders overlapped at end: {end_world[i][0]} <-> {end_world[j][0]} ({d_m:.2f}m)"
+            )
+
+

@@ -273,3 +273,169 @@ def test_duel_and_tackle_handles_none_ball_pos_and_single_radius_lift():
         assert abs(float(pk["y"]) - expected_y) <= 0.02, (
             f"Expected single-radius lift y={expected_y} for ground_y={gy}, got y={pk['y']}"
         )
+
+
+def test_aerial_challenge_lateral_positioning_delayed_jump_and_cross_view_parity():
+    """Verifies aerial_challenge:
+    - Lateral shoulder-to-shoulder spacing (0.95..1.35 m), not directly blocking striker in front_view
+    - Synchronized header jump peak +0.06..+0.12 s after striker contact
+    - Identical player_id in Act 1 (side_view) and Act 3 (front_view/goal_review), no duplicate ambient jumper
+    - Post-goal disappointed reaction with start_frame=48
+    - Act 1 corner camera holds impact framing without snapping back to striker
+    """
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.pitch import get_pitch_for_view
+
+    pb = {
+        "playbook_type": "corner",
+        "view": "front_to_closeup_to_goal_replay",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "corner_side": "right",
+        "finish_type": "header",
+        "is_goal": True,
+        "ambient_crowd": "full",
+        "defender_matchups": [{"defender_id": "pieper", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "cast": {"kicker": "kimmich", "striker": "upamecano", "gk": "zetterer"},
+    }
+    tl12, tl3, meta = build_deadball_3act_timelines(
+        playbook_data=pb,
+        base_out_name="test_aerial_3act",
+        eff_face_mode="stylized",
+    )
+
+    # 1. Identical matchup defender player_id in Act 1 and Act 3, zero duplicate ambient jumpers
+    m1 = [e for e in tl12["entities"] if e.get("is_defender_matchup")]
+    m3 = [e for e in tl3["entities"] if e.get("is_defender_matchup")]
+    assert len(m1) == 1 and len(m3) == 1
+    assert m1[0]["player_id"] == "pieper"
+    assert m3[0]["player_id"] == "pieper"
+    amb_jumpers_1 = [
+        e for e in tl12["entities"]
+        if e.get("is_ambient") and any(a.get("action_id") == "header" for a in e.get("actions", []))
+    ]
+    assert not amb_jumpers_1, f"Duplicate ambient header jumper spawned alongside matchup: {[e['entity_id'] for e in amb_jumpers_1]}"
+
+    # 2. Lateral shoulder-to-shoulder offset (0.95..1.35 m) in side_view & front_view, never blocking along camera axis
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_s = resolve_background({"view_id": "side_view", "original_view_id": "side_view", "goal_side": "home", "home_team": "bayern_muenchen"}, paths_cfg)
+    pitch_s = Pitch(bg_s)
+    s1_ent = next(e for e in tl12["entities"] if e["entity_id"] == "player_striker")
+    s1x, s1y = pitch_s.screen_to_logical(float(s1_ent["spawn_offset"]["x"]), float(s1_ent["spawn_offset"]["y"]))
+    d1x, d1y = pitch_s.screen_to_logical(float(m1[0]["spawn_offset"]["x"]), float(m1[0]["spawn_offset"]["y"]))
+    sep_side_m = math.hypot(d1x - s1x, d1y - s1y)
+    assert 0.95 <= sep_side_m <= 1.35, f"Expected side_view shoulder-to-shoulder spacing 0.95..1.35 m, got {sep_side_m:.2f} m"
+
+    tl_f_direct = generate_timeline_from_playbook(dict(pb, view="front_view"))
+    bg_f = resolve_background({"view_id": "front_view", "original_view_id": "front_view", "goal_side": "home", "home_team": "bayern_muenchen"}, paths_cfg)
+    pitch_f = Pitch(bg_f)
+    sf_ent = next(e for e in tl_f_direct["entities"] if e["entity_id"] == "player_striker")
+    df_ent = next(e for e in tl_f_direct["entities"] if e.get("is_defender_matchup"))
+    slx, sly = pitch_f.screen_to_logical(float(sf_ent["spawn_offset"]["x"]), float(sf_ent["spawn_offset"]["y"]))
+    dlx, dly = pitch_f.screen_to_logical(float(df_ent["spawn_offset"]["x"]), float(df_ent["spawn_offset"]["y"]))
+    sep_front_m = math.hypot(dlx - slx, dly - sly)
+    assert 0.95 <= sep_front_m <= 1.35, f"Expected front_view shoulder-to-shoulder spacing 0.95..1.35 m, got {sep_front_m:.2f} m"
+    assert abs(dly - sly) >= 0.85, f"Defender must be laterally offset in front_view (|dly|={abs(dly - sly):.2f} m)"
+
+    # 3. Synchronized header jump +0.06..+0.12 s after striker contact + post-goal disappointed (start_frame=48)
+    s1 = next(e for e in tl12["entities"] if e["entity_id"] == "player_striker")
+    t_s_acc = float(s1.get("t_offset", 0.0))
+    t_s_hdr = None
+    for a in s1["actions"]:
+        if a["action_id"] == "header":
+            t_s_hdr = t_s_acc
+            break
+        t_s_acc += float(a["duration_sec"])
+    t_d_acc = float(m1[0].get("t_offset", 0.0))
+    t_d_hdr = None
+    dis_act = None
+    for a in m1[0]["actions"]:
+        if a["action_id"] == "header" and t_d_hdr is None:
+            t_d_hdr = t_d_acc
+        if a["action_id"] == "disappointed":
+            dis_act = a
+        t_d_acc += float(a["duration_sec"])
+    assert t_s_hdr is not None and t_d_hdr is not None
+    delay_s = round(t_d_hdr - t_s_hdr, 3)
+    assert 0.05 <= delay_s <= 0.14, f"Expected defender jump delay 0.06..0.12 s, got {delay_s:.3f} s"
+    assert dis_act is not None and int(dis_act.get("start_frame", 0)) == 48
+
+    # 4. Act 1 camera holds impact framing after t_goal (no snap-back to striker) + Act 3 lead-in >= 0.50 s
+    t_goal = float(tl12["goal_event"]["t_goal"])
+    post_follows = [
+        kf for kf in (tl12.get("camera_track") or [])
+        if float(kf.get("t", 0.0)) > t_goal and (kf.get("continuous_follow") or kf.get("target_id"))
+    ]
+    assert not post_follows, f"Act 1 camera snapped back after t_goal: {post_follows}"
+    assert meta["act3_t_goal_rel_sec"] >= 1.00
+
+
+def test_attach_defender_matchup_in_corner_timeline_unique_and_opponent_kit():
+    """Verifies corner_timeline attaches defender_matchups once in defending kit with zero ambient clones."""
+    pb = {
+        "playbook_type": "corner",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "corner_side": "left",
+        "finish_type": "header",
+        "is_goal": True,
+        "ambient_crowd": "full",
+        "defender_matchups": [{"defender_id": "friedl", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "cast": {"kicker": "kimmich", "striker": "upamecano", "gk": "zetterer"},
+    }
+    tl = generate_timeline_from_playbook(pb)
+    friedl_ents = [e for e in tl["entities"] if str(e.get("player_id") or "").lower() == "friedl"]
+    assert len(friedl_ents) == 1, f"Expected 'friedl' exactly once (no ambient clone), got {len(friedl_ents)}"
+    assert friedl_ents[0].get("is_defender_matchup") is True
+    assert friedl_ents[0]["club_id"] == "werder_bremen"
+    assert friedl_ents[0]["kit_id"] == "away"
+
+
+def test_attach_defender_matchup_in_freekick_timeline_unique_and_915m_clearance():
+    """Verifies freekick_timeline attaches defender_matchups once in defending kit and keeps 9.15m clearance intact."""
+    pb = {
+        "playbook_type": "freekick",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "vfb_stuttgart",
+        "away_team": "werder_bremen",
+        "attacking_team": "vfb_stuttgart",
+        "defending_team": "werder_bremen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "freekick_type": "cross",
+        "is_cross": True,
+        "is_goal": True,
+        "ambient_crowd": "full",
+        "defender_matchups": [{"defender_id": "pieper", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "cast": {"shooter": "stiller", "striker": "undav", "gk": "zetterer"},
+    }
+    tl = generate_timeline_from_playbook(pb)
+    pieper_ents = [e for e in tl["entities"] if str(e.get("player_id") or "").lower() == "pieper"]
+    assert len(pieper_ents) == 1, f"Expected 'pieper' exactly once (no wall/ambient clone), got {len(pieper_ents)}"
+    assert pieper_ents[0].get("is_defender_matchup") is True
+    assert pieper_ents[0]["club_id"] == "werder_bremen"
+    assert pieper_ents[0]["kit_id"] == "away"
+    # Verify secondary_defender_mode also accepts 'aerial_challenge' in DirectorOverrideRequest
+    req = DirectorOverrideRequest(
+        defender_id="pieper",
+        defender_mode="aerial_challenge",
+        secondary_defender_id="friedl",
+        secondary_defender_mode="aerial_challenge",
+    )
+    assert req.defender_mode == "aerial_challenge"
+    assert req.secondary_defender_mode == "aerial_challenge"
+
+

@@ -300,6 +300,9 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         from pipeline.core.tactical_ambient import enforce_all_players_min_separation
         _scorer_eid = str((tl.get("goal_event") or {}).get("scorer_id") or "").strip()
         _prot_eids = {x for x in (_scorer_eid, "player_shooter", "player_striker", "player_gk") if x}
+        for _ent_p in (tl.get("entities") or []):
+            if _ent_p.get("is_defender_matchup") and _ent_p.get("matchup_mode") == "aerial_challenge":
+                _prot_eids.add(str(_ent_p.get("entity_id") or ""))
         if playbook_type == "open_play":
             from pipeline.resolvers.open_play_steps import resolve_actor_id
             tracks = getattr(pb, "player_tracks", None) or {}

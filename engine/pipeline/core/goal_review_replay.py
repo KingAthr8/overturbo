@@ -230,9 +230,9 @@ def _is_passive_cross_view_entity(ent: Dict[str, Any]) -> bool:
     eid = str(ent.get("entity_id") or "").lower()
     if eid == "player_gk" or "wall" in eid or str(ent.get("role") or "").lower() == "gk":
         return False
-    if ent.get("is_attack_support") or ent.get("is_ambient"):
+    if ent.get("is_attack_support") or ent.get("is_ambient") or ent.get("is_defender_matchup"):
         return True
-    return eid.startswith(("defense_", "player_fk_support_", "attack_support_", "ambient_"))
+    return eid.startswith(("defense_", "defender_matchup_", "player_fk_support_", "attack_support_", "ambient_"))
 
 
 def _sync_passive_entities_cross_view(
@@ -665,7 +665,9 @@ def build_deadball_3act_timelines(
                         if "t_start" in _m:
                             _flight_starts.append(float(_m["t_start"]))
         if _flight_starts:
-            _shots = [t for t in sorted(_flight_starts) if t <= t_goal_full + 0.1]
+            _shots = [t for t in sorted(_flight_starts) if t < t_goal_full - 0.05]
+            if not _shots:
+                _shots = [t for t in sorted(_flight_starts) if t <= t_goal_full + 0.1]
             if _shots:
                 t_kick_full = _shots[-1]
 
@@ -674,7 +676,7 @@ def build_deadball_3act_timelines(
         _is_header_pb = "kopfball" in str((tl_gr_full.get("goal_event") or {}).get("finish_label", "")).lower() or any(
             "header" in str(_s.get("finish_type", "")).lower() for _s in (pb_gr.get("steps") or []) if isinstance(_s, dict)
         )
-        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else 0.35
+        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else (0.70 if pb_type == "corner" else 0.35)
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
         # Bei mehrstufigen Open-Play-Szenen (z. B. Kopfball-Ablage -> Volley) die eingehende
         # Vorlagen-/Ablage-Ballflugbahn direkt vor t_shot lückenlos mit in Act 3 aufnehmen!
@@ -752,6 +754,23 @@ def build_deadball_3act_timelines(
         else None,
     )
     tl_act12["render"]["celebration_cut_offset_sec"] = round(max(0.65, act1_t_cut - act1_t_goal), 3)
+    # Akt-1-Kamera-Ruhe bei 3-Akt-Ecken mit Close-Up: nach t_goal NICHT mehr zurück auf den
+    # Schützen reißen, sondern Tor + Keeper/Ball bis zum Act-2-Cut ruhig im Frame halten!
+    if pb_type == "corner" and tl_act12["render"].get("celebration_closeup") and tl_act12.get("camera_track"):
+        _cleaned_cam = [
+            dict(kf) for kf in tl_act12["camera_track"]
+            if not (float(kf.get("t", 0.0)) > act1_t_goal and (kf.get("continuous_follow") or kf.get("target_id")))
+        ]
+        _act1_hold_end = round(max(
+            act1_t_cut + 0.5,
+            float(tl_act12.get("duration_sec") or (tl_act12.get("render") or {}).get("duration_sec") or (act1_t_cut + 1.0)),
+        ), 3)
+        if _cleaned_cam and float(_cleaned_cam[-1].get("t", 0.0)) < _act1_hold_end - 0.02 and "x" in _cleaned_cam[-1] and "y" in _cleaned_cam[-1]:
+            _hold_kf = dict(_cleaned_cam[-1])
+            _hold_kf["t"] = _act1_hold_end
+            _hold_kf["ease"] = "linear"
+            _cleaned_cam.append(_hold_kf)
+        tl_act12["camera_track"] = _cleaned_cam
     meta = {
         "goal_side": goal_side,
         "act1_t_cut_sec": act1_t_cut,
