@@ -93,10 +93,28 @@ def test_bug2_freekick_rebound_gk_sidestep_and_below_crossbar():
     gk_acts = gk["actions"]
     gk_act_ids = [a["action_id"] for a in gk_acts]
 
-    # Must sidestep toward ball (-X -> gk_sidestep_r) BEFORE gk_jump_short_r
-    assert "gk_sidestep_r" in gk_act_ids, f"Expected gk_sidestep_r before short jump, got {gk_act_ids}"
+    # Shooter kick time t_kick (for C-11 pre-kick guard check)
+    shooter = ents["player_shooter"]
+    t_kick = 0.0
+    for a in shooter["actions"]:
+        if a["action_id"].startswith("free_kick"):
+            ev = next((e for e in a.get("events", []) if e.get("event_id") == "kick_contact"), None)
+            t_kick += (float(ev["frame"]) / 30.0) if ev else 0.733
+            break
+        t_kick += float(a["duration_sec"])
+
+    # Valid reaction matching -X ball; C-11 guard discards pre-kick sidestep when flight_dur is tight
     assert "gk_jump_short_r" in gk_act_ids, f"Expected gk_jump_short_r (matching -X ball), got {gk_act_ids}"
-    assert gk_act_ids.index("gk_sidestep_r") < gk_act_ids.index("gk_jump_short_r")
+    jump_idx = gk_act_ids.index("gk_jump_short_r")
+    if "gk_sidestep_r" in gk_act_ids:
+        assert gk_act_ids.index("gk_sidestep_r") < jump_idx
+
+    # C-11 guard: GK dive/sidestep must not trigger before t_kick + 0.020s
+    first_react_idx = gk_act_ids.index("gk_sidestep_r") if "gk_sidestep_r" in gk_act_ids else jump_idx
+    t_gk_react_start = sum(float(a["duration_sec"]) for a in gk_acts[:first_react_idx])
+    assert (t_gk_react_start - t_kick) >= 0.020 - 1e-4, (
+        f"GK reacted before C-11 guard threshold: react={t_gk_react_start:.3f}s, t_kick={t_kick:.3f}s"
+    )
 
     # Keeper Freeze Rule: final GK action must have zero X/Y drift
     last_routes = gk_acts[-1].get("routes") or []

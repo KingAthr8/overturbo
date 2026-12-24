@@ -545,29 +545,29 @@ def test_freekick_eight_way_zones_front_and_side_view():
     assert sv_sc == "CAM_side_left"
     assert all(v == "CAM_front_right" for v in wv_sc)
 
-    # 4b. Far-Side (y0 < -5m, e.g. cross_right y=759): Schütze CAM_side_left (flacher Tilt), Mauer CAM_back_right
+    # 4b. Far-Side (y0 < -5m, e.g. cross_right y=759): Schütze CAM_side_left, Mauer zeigt zum Schützen (CAM_front_right, commit d24e0498)
     sv_sf, wv_sf, _ = _run_fk("side_view", 1333.0, 759.0, "home")
     assert sv_sf == "CAM_side_left"
-    assert all(v == "CAM_back_right" for v in wv_sf)
+    assert all(v == "CAM_front_right" for v in wv_sf)
 
     # 4c. Near-Side Flügel mit steilem Winkel zum Tor: Schütze CAM_back_left, Mauer CAM_front_right
     sv_sn, wv_sn, _ = _run_fk("side_view", 650.0, 1080.0, "home")
     assert sv_sn == "CAM_back_left"
     assert all(v == "CAM_front_right" for v in wv_sn)
 
-    # 4d. Far-Side Flügel mit steilem Winkel zum Tor: Schütze CAM_front_left, Mauer CAM_back_right
+    # 4d. Far-Side Flügel mit steilem Winkel zum Tor: Schütze CAM_front_left, Mauer CAM_front_right (commit d24e0498)
     sv_snf, wv_snf, _ = _run_fk("side_view", 900.0, 720.0, "home")
     assert sv_snf == "CAM_front_left"
-    assert all(v == "CAM_back_right" for v in wv_snf)
+    assert all(v == "CAM_front_right" for v in wv_snf)
 
-    # 5. side_view Away Goal: Zentral -> Schütze CAM_side_right, Mauer CAM_front_left; Far-Side -> Mauer CAM_back_left
+    # 5. side_view Away Goal: Mauer zeigt immer zum Schützen (CAM_front_left, commit d24e0498)
     sv_ac, wv_ac, _ = _run_fk("side_view", 1351.0, 871.0, "away")
     assert sv_ac == "CAM_side_right"
     assert all(v == "CAM_front_left" for v in wv_ac)
 
     sv_af, wv_af, _ = _run_fk("side_view", 1226.0, 759.0, "away")
     assert sv_af == "CAM_side_right"
-    assert all(v == "CAM_back_left" for v in wv_af)
+    assert all(v == "CAM_front_left" for v in wv_af)
 
 
 def test_open_play_eight_way_cameras_and_diagonal_movement(project_root, pitch_front, bg_ctx_front, pitch_side_home, bg_ctx_side_home):

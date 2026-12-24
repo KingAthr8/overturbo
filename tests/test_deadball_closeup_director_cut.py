@@ -66,6 +66,7 @@ def test_deadball_closeup_config_uses_extended_front_window_and_3_5s_closeup():
 def test_deadball_closeup_hits_local_stylized_cache_100_percent():
     """Olise and Kane celebration sprites resolve directly from assets/actions_stylized (0s Blender)."""
     from pipeline.core.celebration_closeup import (
+        CLOSEUP_ACTION_OVERRIDES,
         compute_closeup_crop_and_placement,
         compute_sprite_alpha_bbox,
         resolve_scorer_closeup_sprite,
@@ -83,21 +84,29 @@ def test_deadball_closeup_hits_local_stylized_cache_100_percent():
         assert info["action_id"] in (
             "celebrate_salute", "celebrate_sweet", "celebrate_muskle",
             "celebrate_breakdance", "celebrate_boxing", "celebrate_bow",
-            "silly_jump_celebrate", "celebrate", "raise_arms",
+            "silly_jump_celebrate", "raise_arms",
         )
         assert info["camera"] in ("CAM_closeup", "CAM_front")
-        assert info["frame_count"] >= 20
+        act_override = CLOSEUP_ACTION_OVERRIDES.get(info["action_id"], {})
+        min_frames = 2 if act_override.get("loop_mode") == "loop" else 20
+        assert info["frame_count"] >= min_frames
 
         img_w, img_h, bbox = compute_sprite_alpha_bbox(info["sample_files"])
         framing = compute_closeup_crop_and_placement(
             img_w, img_h, bbox, 1440, 2560, is_native_closeup=info["is_native_closeup"], action_id=info["action_id"]
         )
         # Vertically centered in free 9:16 window clearly above Lower Third card (~75%)
-        assert 750 <= framing["scaled_h"] <= 1550
-        assert framing["overlay_y"] >= int(2560 * 0.19)
-        assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.85), (
-            "Player silhouette must stay cleanly above the lower Goal Card!"
-        )
+        # Full-body floor celebrations (e.g. celebrate_breakdance with bottom_frac=1.0) use taller framing
+        is_full_body = float(act_override.get("bottom_frac", 0.0) or 0.0) >= 0.95
+        if is_full_body:
+            assert 750 <= framing["scaled_h"] <= 2150
+            assert framing["overlay_y"] >= 0
+        else:
+            assert 750 <= framing["scaled_h"] <= 1550
+            assert framing["overlay_y"] >= int(2560 * 0.19)
+            assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.85), (
+                "Player silhouette must stay cleanly above the lower Goal Card!"
+            )
 
 
 def test_deadball_director_cut_ui_and_api_wiring():

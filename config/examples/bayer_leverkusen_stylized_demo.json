@@ -35,7 +35,7 @@
   "cast": {
     "passer": "tillman",
     "shooter": "schick",
-    "wall": ["andrich", "tapsoba", "quansah"],
+    "wall": ["bade", "tapsoba", "quansah"],
     "gk": "flekken"
   },
   "wall_jump": true,

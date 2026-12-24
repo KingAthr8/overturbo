@@ -208,7 +208,7 @@
     {
       "id": "turnover_dribble_skill_breakthrough",
       "category": "turnover_counter",
-      "title": "Dribbling/Turn: Carry -> Skill (spin_to_r) -> Durchbruch -> Tor",
+      "title": "Dribbling/Turn: Carry -> Skill (fakeshoot_r) -> Durchbruch -> Tor",
       "status": "active",
       "mirrorable": true,
       "run_3act": false,
@@ -248,7 +248,7 @@
           {
             "step_type": "skill",
             "actor": "vidovic",
-            "skill_type": "spin_to_r",
+            "skill_type": "fakeshoot_r",
             "start_pos": {"goal_dist_m": 19.5, "lateral_m": -3.0},
             "target_pos": {"goal_dist_m": 17.5, "lateral_m": -1.5}
           },

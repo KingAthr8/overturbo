@@ -289,60 +289,62 @@ def test_timeline_to_composite_audio_settings_and_mute(pitch_and_bg, tmp_path):
 @pytest.mark.anyio
 async def test_api_action_library_audit_werder_bremen_and_stuttgart_totals():
     """
-    Verifiziert, dass der Audit Werder Bremen mit 35 Spielern (30 Outfield * 37 + 5 GK * 20 = 1210 Actions)
-    und VfB Stuttgart mit 36 Spielern (31 Outfield * 37 + 5 GK * 20 = 1247 Actions) exakt berechnet.
+    Verifiziert, dass der Audit Werder Bremen und VfB Stuttgart exakt anhand der SSOT-Rollen-Counts
+    (Outfield: 31 + 7 front_cam_celebrations = 38, GK: 22) berechnet.
     """
-    # 1. Werder Bremen: 31 Outfield (inkl. ghost_player) * 41 + 5 GK * 20 = 1371 Actions
+    from pipeline.core.action_library import get_actions_for_role, get_front_cam_celebrations
+
+    exp_outfield = len(get_actions_for_role("outfield")) + len(get_front_cam_celebrations())
+    exp_gk = len(get_actions_for_role("gk"))
+
+    # 1. Werder Bremen
     audit_wb = get_action_library_audit(club_id="werder_bremen", kit_type="away")
     summary_wb = audit_wb["summary"]
-    assert summary_wb["total_players"] == 36, f"Expected 36 players, got {summary_wb['total_players']}"
-    assert summary_wb["total_required_actions"] == 1371, f"Expected 1371 actions, got {summary_wb['total_required_actions']}"
-
-    # Zähle Rollen
     wb_outfield = [p for p in audit_wb["players"] if p.get("role") == "outfield"]
     wb_gk = [p for p in audit_wb["players"] if p.get("role") == "gk"]
+    assert summary_wb["total_players"] == len(wb_outfield) + len(wb_gk)
     assert len(wb_outfield) == 31
     assert len(wb_gk) == 5
+    assert summary_wb["total_required_actions"] == len(wb_outfield) * exp_outfield + len(wb_gk) * exp_gk
     for g in wb_gk:
-        assert g["total_actions"] == 20
+        assert g["total_actions"] == exp_gk
     for p in wb_outfield:
-        assert p["total_actions"] == 41
+        assert p["total_actions"] == exp_outfield
 
-    # 2. VfB Stuttgart: 32 Outfield (inkl. ghost_player) * 41 + 5 GK * 20 = 1412 Actions
+    # 2. VfB Stuttgart
     audit_vfb = get_action_library_audit(club_id="vfb_stuttgart", kit_type="away")
     summary_vfb = audit_vfb["summary"]
-    assert summary_vfb["total_players"] == 37, f"Expected 37 players, got {summary_vfb['total_players']}"
-    assert summary_vfb["total_required_actions"] == 1412, f"Expected 1412 actions, got {summary_vfb['total_required_actions']}"
-
     vfb_outfield = [p for p in audit_vfb["players"] if p.get("role") == "outfield"]
     vfb_gk = [p for p in audit_vfb["players"] if p.get("role") == "gk"]
+    assert summary_vfb["total_players"] == len(vfb_outfield) + len(vfb_gk)
     assert len(vfb_outfield) == 32
     assert len(vfb_gk) == 5
+    assert summary_vfb["total_required_actions"] == len(vfb_outfield) * exp_outfield + len(vfb_gk) * exp_gk
     for g in vfb_gk:
-        assert g["total_actions"] == 20
+        assert g["total_actions"] == exp_gk
     for p in vfb_outfield:
-        assert p["total_actions"] == 41
+        assert p["total_actions"] == exp_outfield
 
 
 @pytest.mark.anyio
 async def test_api_batch_prerender_strict_role_separation():
     """
     Prüft, dass POST /api/v1/prerender bei gemischten Spieler-Auswahlen (Feldspieler + Torwart)
-    mit einem Sammel-Array (z. B. alle 56 Actions) strikt rollenbasiert filtert:
-    Feldspieler erhalten nur 37 Actions, Torhüter nur 19 Actions.
+    mit dem vollständigen SSOT-Katalog strikt rollenbasiert filtert:
+    Feldspieler erhalten 38 Actions (31 + 7 front_cam_celebrations), Torhüter 22 Actions.
     """
     from starlette.background import BackgroundTasks
-    from pipeline.core.action_library import get_actions_for_role
+    from pipeline.core.action_library import get_actions_for_role, get_front_cam_celebrations
 
     bg = BackgroundTasks()
-    outfield_acts = get_actions_for_role("outfield")
-    gk_acts = get_actions_for_role("gk")
-    all_60_actions = list(set(outfield_acts + gk_acts))
-    assert len(all_60_actions) == 60
+    outfield_acts = list(get_actions_for_role("outfield")) + list(get_front_cam_celebrations())
+    gk_acts = list(get_actions_for_role("gk"))
+    all_actions = list(dict.fromkeys(outfield_acts + gk_acts))
+    assert len(all_actions) == len(outfield_acts) + len(gk_acts) - 1  # fast_run shared
 
     req = {
         "player_ids": ["topp", "hein"],
-        "action_ids": all_60_actions,
+        "action_ids": all_actions,
         "views": ["CAM_front", "CAM_back"],
         "club_id": "werder_bremen",
         "kit_type": "away"
@@ -352,13 +354,13 @@ async def test_api_batch_prerender_strict_role_separation():
     assert res["status"] == "processing"
     assert "player_jobs" in res
     assert "total_actions" in res
-    assert res["total_actions"] == 61  # 41 for outfield + 20 for gk (fast_run shared)
+    assert res["total_actions"] == len(outfield_acts) + len(gk_acts)
 
     topp_jobs = res["player_jobs"]["topp"]
     hein_jobs = res["player_jobs"]["hein"]
 
-    assert len(topp_jobs) == 41
-    assert len(hein_jobs) == 20
+    assert len(topp_jobs) == len(outfield_acts)
+    assert len(hein_jobs) == len(gk_acts)
 
     # Verifiziere: Kein Feldspieler hat GK-spezifische Actions
     for act in topp_jobs:
@@ -367,13 +369,15 @@ async def test_api_batch_prerender_strict_role_separation():
         assert not act.startswith("bind_gk_")
         assert not act.startswith("roll_to_sit_")
 
-    # Verifiziere: Kein Torhüter hat Feldspieler-spezifische Torschüsse/Tackles
+    # Verifiziere: Kein Torhüter hat Feldspieler-spezifische Torschüsse/Tackles/Celebrations
     for act in hein_jobs:
         assert act in gk_acts
         assert not act.startswith("powershot_")
         assert not act.startswith("free_kick_")
         assert not act.startswith("chip_")
         assert not act.startswith("scissor_kick_")
+        assert not act.startswith("celebrate_")
+        assert act != "silly_jump_celebrate"
         assert act != "slide_tackle"
         assert act != "header"
 
@@ -425,13 +429,15 @@ def test_ui_html_role_badges_and_filter_buttons():
     assert "Nur Feldspieler (Outfield)" in index_html
     assert "Nur Torhüter (GK)" in index_html
 
-    # Rollen-Tags und Icons in der Spieler-Liste
-    assert "Outfield - 41 Actions" in index_html
-    assert "GK - 20 Actions" in index_html
+    # Dynamische Rollen-Tags und Icons in der Spieler-Liste (SSOT via role_action_counts)
+    assert "formatRoleActionLabel(" in index_html
+    assert "getRoleActionCounts()" in index_html
+    assert "Outfield - ${c.outfield} Actions (${c.outfield8}+${c.outfieldCeleb})" in index_html
+    assert "GK - ${c.gk} Actions" in index_html
 
     # Delta Bestätigungs-Popup
-    assert "Feldspieler (${outfieldCount}): je max. 41 Actions" in index_html
-    assert "Torhüter (${gkCount}): je max. 20 Actions" in index_html
+    assert "Feldspieler (${outfieldCount}): je max. ${roleCounts.outfield} Actions (${roleCounts.outfield8}+${roleCounts.outfieldCeleb})" in index_html
+    assert "Torhüter (${gkCount}): je max. ${roleCounts.gk} Actions" in index_html
     assert "Gesamt zu rendernde Spieler-Action-Pakete: ${totalPackages}" in index_html
     assert "delta: true" in index_html
 

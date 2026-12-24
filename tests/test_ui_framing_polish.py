@@ -37,7 +37,7 @@ def test_scoreboard_crest_plaque_contrast_and_18_clubs(tmp_path):
     )
     frame1 = Path(str(pat).replace("%04d", "0001"))
     assert frame1.is_file()
-    assert "sb_v2_" in str(frame1)
+    assert "sb_v3_" in str(frame1)
     with Image.open(frame1) as sb_im:
         assert sb_im.size[0] == 840 and sb_im.size[1] == 100
         # Plakette links [151..205] kollidiert nicht mit Kürzel (255), rechts [631..685] nicht mit (585)

@@ -62,7 +62,7 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
 
     player_cfg = {
         "player_id": "ducksch",
-        "club_id": "werder_bremen",
+        "club_id": "fc_shadow_test",
         "kit_id": "home",
         "face_mode": "photo",
         "role": "outfield",
@@ -76,7 +76,7 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
     (players_dir / "ducksch.json").write_text(json.dumps(player_cfg), encoding="utf-8")
 
     club_cfg = {
-        "club_id": "werder_bremen",
+        "club_id": "fc_shadow_test",
         "kits": {
             "home": {
                 "shirt": "#1D9053",
@@ -86,7 +86,7 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
             }
         },
     }
-    (clubs_dir / "werder_bremen.json").write_text(json.dumps(club_cfg), encoding="utf-8")
+    (clubs_dir / "fc_shadow_test.json").write_text(json.dumps(club_cfg), encoding="utf-8")
 
     for aid in ("idle", "run_fwd", "pass_r"):
         act_cfg = {
@@ -98,21 +98,41 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
 
     # Pre-populate `idle` as already cached (`ready`) across both requested cameras
     cams = ["CAM_front", "CAM_back"]
-    idle_out = actions_output_dir / "werder_bremen" / "home" / "ducksch" / "idle"
+    idle_out = actions_output_dir / "fc_shadow_test" / "home" / "ducksch" / "idle"
     idle_meta = {
         "action_name": "ACT_idle",
         "fps": 25,
         "frame_start": 1,
         "frame_end": 3,
+        "is_captain": False,
         "colors": {
             "shirt": "#1D9053",
             "shorts": "#FFFFFF",
             "socks": "#1D9053",
+            "captain_armband": None,
             "skin": "#D18A74",
             "shoes": "#111111",
             "hair": "#332211",
             "gloves": "#D18A74",
             "hands": "#D18A74",
+        },
+        "face_mode": "photo",
+        "face_archetype": "",
+        "boot_color": "",
+        "kit_pattern": {
+            "shirt_pattern": "solid",
+            "shirt_secondary": None,
+            "sleeve_color": None,
+            "trim_color": None,
+            "ring_y": 0.62,
+            "ring_height": 0.16,
+            "ring_back": 0.0,
+            "stripe_scale": 6.0,
+            "back_number_patch": 1.0,
+            "shorts_trim": None,
+            "shorts_pattern": 0.0,
+            "socks_trim": None,
+            "socks_pattern": 0.0,
         },
         "face_texture": face_rel,
         "face_sha256": expected_sha,
@@ -139,10 +159,11 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
     scene_cfg = {"cameras": cams, "materials": {}}
     job_cfg = {
         "player_id": "ducksch",
-        "club_id": "werder_bremen",
+        "club_id": "fc_shadow_test",
         "kit_id": "home",
         "action_ids": ["idle", "run_fwd", "pass_r"],
         "views": cams,
+        "face_mode": "photo",
         "force": False,
         "image_format": "webp",
     }
@@ -205,12 +226,12 @@ def test_cmd_action_single_session_batching_and_delta_skip(tmp_path: Path, monke
     assert rendered_batches == ["ducksch_run_fwd", "ducksch_pass_r"]
     # 3. `cache_metadata.json` written with `face_sha256` in both action root and camera subfolders
     for aid in ("run_fwd", "pass_r"):
-        meta_file = actions_output_dir / "werder_bremen" / "home" / "ducksch" / aid / "cache_metadata.json"
+        meta_file = actions_output_dir / "fc_shadow_test" / "home" / "ducksch" / aid / "cache_metadata.json"
         assert meta_file.is_file()
         saved_meta = json.loads(meta_file.read_text(encoding="utf-8"))
         assert saved_meta["face_sha256"] == expected_sha
         for cam in cams:
-            cam_meta_file = actions_output_dir / "werder_bremen" / "home" / "ducksch" / aid / cam / "cache_metadata.json"
+            cam_meta_file = actions_output_dir / "fc_shadow_test" / "home" / "ducksch" / aid / cam / "cache_metadata.json"
             assert cam_meta_file.is_file()
             assert json.loads(cam_meta_file.read_text(encoding="utf-8"))["face_sha256"] == expected_sha
 
@@ -854,10 +875,13 @@ def test_bundesliga_18_clubs_config_and_aot_prebaked_stadium_lookup(tmp_path: Pa
         "layers": [],
     }
     args_bvb, fg_bvb, _ = build_composite(job, ffmpeg="ffmpeg", paths=paths)
-    assert str(dummy_png.resolve()) in args_bvb
+    # In front_view, _ensure_prebaked_front_ad_boards patches dark LED ad boards onto dummy_png in plate_cache
+    cached_plates = list(plate_cache.glob("*.png")) if plate_cache.exists() else []
+    if cached_plates:
+        assert any(str(p.resolve()) in args_bvb for p in cached_plates), f"Expected patched prebaked plate in {args_bvb}"
+    else:
+        assert str(dummy_png.resolve()) in args_bvb
     assert "[0:v]copy[main]" in fg_bvb
-    # Zero files written to plate_cache because prebaked asset was used
-    assert not plate_cache.exists() or len(list(plate_cache.iterdir())) == 0
 
 
 def test_player_preferred_foot_and_resolver_parity():

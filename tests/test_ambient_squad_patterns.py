@@ -472,7 +472,7 @@ def test_freekick_cross_offside_line_and_defender_tracking(pitch_front):
                     tracking_runs.append((ent["entity_id"], float(routes[-1]["y"])))
     assert len(tracking_runs) >= 1, "Mindestens ein Ambient-Verteidiger muss Richtung Tor mitlaufen"
 
-    # 3. Stehende Angreifer jubeln ab Frame 28 ohne bind_idle_to_run-Bridge
+    # 3. Stehende Angreifer jubeln ab SSOT frame_start=32 (kein alter start_frame=28) ohne bind_idle_to_run-Bridge
     for ent in amb_attackers:
         actions = ent.get("actions", [])
         action_ids = [a.get("action_id") for a in actions]
@@ -480,8 +480,9 @@ def test_freekick_cross_offside_line_and_defender_tracking(pitch_front):
         assert raise_acts, f"Attacker {ent['entity_id']} muss raise_arms enthalten: {action_ids}"
         for idx, act in enumerate(actions):
             if act.get("action_id") == "raise_arms":
-                assert act.get("start_frame") == 28, (
-                    f"{ent['entity_id']} raise_arms muss ab Frame 28 starten, war {act.get('start_frame')}"
+                sf = act.get("start_frame")
+                assert sf is None or int(sf) >= 32, (
+                    f"{ent['entity_id']} raise_arms darf nicht unter SSOT frame_start=32 starten, war {sf}"
                 )
                 if idx > 0:
                     assert actions[idx - 1].get("action_id") != "bind_idle_to_run", (

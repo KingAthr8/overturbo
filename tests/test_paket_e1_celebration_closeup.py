@@ -43,7 +43,7 @@ def _make_dummy_sprite(path: Path, size=(1024, 1080), box=(400, 350, 620, 760)):
 
 def test_cam_closeup_takes_priority_over_cam_front_fallback(tmp_path):
     mock_assets = tmp_path / "assets"
-    front_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "celebrate" / "CAM_front"
+    front_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "raise_arms" / "CAM_front"
     _make_dummy_sprite(front_dir / "0001.png")
 
     # 1. Without CAM_closeup -> falls back cleanly to CAM_front
@@ -59,7 +59,7 @@ def test_cam_closeup_takes_priority_over_cam_front_fallback(tmp_path):
     assert framing_fb["scaled_w"] <= int(1440 * 0.94)
 
     # 2. Once CAM_closeup exists -> CAM_closeup strictly wins!
-    closeup_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "celebrate" / "CAM_closeup"
+    closeup_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "raise_arms" / "CAM_closeup"
     _make_dummy_sprite(closeup_dir / "0001.png", size=(1080, 1080), box=(180, 120, 900, 1020))
 
     res_native = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")

@@ -96,9 +96,10 @@ def test_lineup_name_badge_number_chip_is_opaque(tmp_path):
 def test_lineup_front_view_row_fade_visibility_and_side_view_untouched():
     """
     E2.2:
-    - In front_view, earlier rows fade out during row_transition so GK (index 0) stands 100% unobstructed.
-    - From t_zoom_out_start onwards, all 11 players fade back in simultaneously for the End-Pan.
-    - Worker filtergraph emits native alpha fade=t=out / fade=t=in expressions.
+    - In front_view, GK (index 0) is visible from t=0 while outfield rows reveal progressively
+      via 1 visibility_window (`fade_in_sec`) so GK stands unobstructed during its intro.
+    - From t_zoom_out_start onwards, all 11 players are visible simultaneously for the End-Pan.
+    - Worker filtergraph emits native alpha fade=t=in expressions.
     - side_view lineup remains completely untouched.
     """
     paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
@@ -110,18 +111,16 @@ def test_lineup_front_view_row_fade_visibility_and_side_view_untouched():
     gk_ent = next(e for e in tl_front["entities"] if e["entity_id"] == "home_intro_0")
     outfield_ents = [e for e in tl_front["entities"] if e["entity_id"] != "home_intro_0"]
     assert "visibility_windows" not in gk_ent, "GK (backmost row) should remain visible throughout"
-    assert all("visibility_windows" in e and len(e["visibility_windows"]) == 2 for e in outfield_ents)
+    assert all(
+        "visibility_windows" in e
+        and len(e["visibility_windows"]) == 1
+        and float(e["visibility_windows"][0].get("t_start", 0.0)) > 0.0
+        and float(e["visibility_windows"][0].get("fade_in_sec", 0.0)) > 0.0
+        for e in outfield_ents
+    )
 
     comp_front = generate_composite_job(tl_front, paths_cfg)
     player_layers = [L for L in comp_front["layers"] if str(L.get("entity_id", "")).startswith("home_intro_")]
-
-    # Find GK focus midpoint from camera_track
-    gk_kfs = [k for k in tl_front["camera_track"] if k.get("target_id") == "home_intro_0"]
-    # Intro holds are indices 0,1; GK dwell is the pair right before zoom-out
-    t_zoom_out = float(tl_front["render"]["summary_start_t"])
-    gk_dwell_kfs = [k for k in gk_kfs if 2.0 < float(k["t"]) <= t_zoom_out + 0.01]
-    assert len(gk_dwell_kfs) >= 2
-    t_gk_mid = 0.5 * (float(gk_dwell_kfs[0]["t"]) + float(gk_dwell_kfs[1]["t"]))
 
     def _active_entities_at(t_eval: float) -> set[str]:
         active = set()
@@ -130,20 +129,21 @@ def test_lineup_front_view_row_fade_visibility_and_side_view_untouched():
                 active.add(str(L["entity_id"]))
         return active
 
-    # While GK is in focus, ONLY GK (home_intro_0) is visible — all 10 foreground players are faded out!
-    active_at_gk = _active_entities_at(t_gk_mid)
-    assert active_at_gk == {"home_intro_0"}, f"Expected only GK visible at t={t_gk_mid:.2f}s, got {sorted(active_at_gk)}"
+    # During GK intro (before first outfield row reveals), ONLY GK is visible!
+    first_outfield_start = min(float(e["visibility_windows"][0]["t_start"]) for e in outfield_ents)
+    active_at_gk = _active_entities_at(max(0.1, first_outfield_start * 0.5))
+    assert active_at_gk == {"home_intro_0"}, f"Expected only GK visible during GK intro, got {sorted(active_at_gk)}"
 
-    # Right after zoom-out fade-in begins, ALL 11 players are active again for the full-team End-Pan!
-    active_at_pan = _active_entities_at(t_zoom_out + 0.40)
+    # Once all rows have revealed (End-Pan), ALL 11 players are active simultaneously!
+    last_outfield_start = max(float(e["visibility_windows"][0]["t_start"]) for e in outfield_ents)
+    active_at_pan = _active_entities_at(last_outfield_start + 0.50)
     expected_all_11 = {f"home_intro_{i}" for i in range(11)}
     assert active_at_pan == expected_all_11, f"Expected all 11 players visible at End-Pan, missing={expected_all_11 - active_at_pan}"
 
-    # Verify FFmpeg filtergraph contains native alpha fade-out and fade-in filters
+    # Verify FFmpeg filtergraph contains native alpha fade-in filters
     ffmpeg_cmd = shutil.which("ffmpeg") or "ffmpeg"
     _, fc_str, _ = build_ffmpeg_job(comp_front, ffmpeg_cmd, paths_cfg)
-    assert "fade=t=out:st=" in fc_str and ":alpha=1" in fc_str
-    assert "fade=t=in:st=" in fc_str
+    assert "fade=t=in:st=" in fc_str and ":alpha=1" in fc_str
 
     # 2. Side View Lineup must remain completely untouched
     tl_side = generate_timeline_from_playbook(_sample_werder_lineup_pb("side_view"))

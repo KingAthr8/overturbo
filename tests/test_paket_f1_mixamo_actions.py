@@ -36,11 +36,11 @@ from engine.pipeline.core.event_ingest import MatchEventPayload, convert_match_e
 from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
 
-NEW_F1_ACTIONS = {
+NEW_F1_8CAM_ACTIONS = {
     "jog": ("HUB_RUN", "HUB_RUN", 26, 7),
     "jockey_defend": ("HUB_IDLE", "HUB_IDLE", 20, None),
-    "block_chest_turn_r": ("HUB_IDLE", "HUB_IDLE", 43, 12),
-    "block_chest_turn_l": ("HUB_IDLE", "HUB_IDLE", 43, 12),
+}
+NEW_F1_FRONT_CELEBRATIONS = {
     "silly_jump_celebrate": ("HUB_IDLE", "HUB_IDLE", 66, None),
 }
 
@@ -66,12 +66,16 @@ def _write_dummy_sprite(path: Path, size=(1024, 1080), box=(400, 350, 620, 750))
 
 
 def test_f1_ssot_configs_anchors_and_manifest():
+    from engine.pipeline.core.action_library import get_front_cam_celebrations
+
     manifest = load_action_library_manifest()
     outfield = get_actions_for_role("outfield", manifest=manifest)
-    assert manifest["roles"]["outfield"]["action_count"] == 39
-    assert len(outfield) == 39
+    front_celebs = get_front_cam_celebrations(manifest=manifest)
+    assert manifest["roles"]["outfield"]["action_count"] == 31
+    assert len(outfield) == 31
+    assert len(front_celebs) == 7
 
-    for act_id, (hub_s, hub_e, exp_end, exp_contact) in NEW_F1_ACTIONS.items():
+    for act_id, (hub_s, hub_e, exp_end, exp_contact) in NEW_F1_8CAM_ACTIONS.items():
         assert act_id in outfield, f"{act_id} missing from outfield action library"
         meta = get_action_metadata(act_id)
         assert meta["action_id"] == act_id
@@ -86,6 +90,19 @@ def test_f1_ssot_configs_anchors_and_manifest():
         for cam in EIGHT_CAMERAS:
             assert cam in anchors, f"{act_id} missing projected anchor for {cam}"
             assert "start_anchor" in anchors[cam] and "end_anchor" in anchors[cam]
+
+    for act_id, (hub_s, hub_e, exp_end, exp_contact) in NEW_F1_FRONT_CELEBRATIONS.items():
+        assert act_id in front_celebs, f"{act_id} missing from front_cam_celebrations"
+        meta = get_action_metadata(act_id)
+        assert meta["action_id"] == act_id
+        assert meta["blender_action"] == act_id
+        assert meta["timing"]["frame_start"] == 1
+        assert meta["timing"]["frame_end"] == exp_end
+        assert meta["hubs"]["start_hub"] == hub_s
+        assert meta["hubs"]["end_hub"] == hub_e
+        anchors = meta.get("anchors_by_view") or {}
+        assert "CAM_front" in anchors
+        assert "start_anchor" in anchors["CAM_front"] and "end_anchor" in anchors["CAM_front"]
 
 
 def test_has_rendered_action_sprite_guard_and_cache(tmp_path):
@@ -145,12 +162,12 @@ def test_deflection_chest_block_sync_and_safe_fallback(monkeypatch):
 
 def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
     mock_assets = tmp_path / "assets"
-    cel_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "celebrate" / "CAM_front"
+    cel_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "raise_arms" / "CAM_front"
     _write_dummy_sprite(cel_dir / "0001.png", box=(400, 380, 620, 740))
 
-    # 1. Without silly_jump_celebrate -> falls back to celebrate
+    # 1. Without silly_jump_celebrate -> falls back to raise_arms
     res_fb = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")
-    assert res_fb is not None and res_fb["action_id"] == "celebrate"
+    assert res_fb is not None and res_fb["action_id"] == "raise_arms"
 
     # 2. With silly_jump_celebrate (66 frames, jump apex at frame 28 = index 27 with top y=210!)
     jump_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "silly_jump_celebrate" / "CAM_front"
@@ -163,7 +180,9 @@ def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
     for fn in range(1, 67):
         (apex_img if fn in (27, 28, 29) else base_img).save(jump_dir / f"{fn:04d}.png", compress_level=1)
 
-    res_jump = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")
+    res_jump = resolve_scorer_closeup_sprite(
+        mock_assets, "vfb_stuttgart", "away", "fuehrich", celebration_style="silly_jump_celebrate"
+    )
     assert res_jump is not None
     assert res_jump["action_id"] == "silly_jump_celebrate"
     assert res_jump["camera"] == "CAM_front"

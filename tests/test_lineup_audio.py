@@ -31,7 +31,7 @@ def test_lineup_script_dreierkette_vs_viererkette_and_pronunciation():
     sc_3 = build_lineup_commentary_script("bayer_leverkusen", bayer_sq, is_home=True, project_root=ROOT)
     assert sc_3["formation_words"] == "Drei-Vier-Drei"
     assert "Drei-Vier-Drei" in sc_3["beats"]["gk_intro"]
-    assert "In der Dreierkette: Quansah, Tapsoba und Bade." in sc_3["beats"]["defense"]
+    assert "In der Dreierkette: Quansah, Tapsoba und Badé." in sc_3["beats"]["defense"]
     assert "Örmann" in sc_3["beats"]["midfield"]
 
     # 2. Viererkette (sc_freiburg 4-3-3) + Umlaute Kübler/Höler
@@ -337,7 +337,8 @@ def test_koeln_and_hoffenheim_pronunciation_and_tv_surnames():
     assert "Kramaritsch" in sc_h["beats"]["midfield"]
     assert "Hloschek" in sc_h["beats"]["attack"]
 
-    assert resolve_tv_surname("mala", ROOT) == "MALEK EL MALA"
+    assert resolve_tv_surname("malek_el_mala", ROOT) == "MALEK EL MALA"
+    assert resolve_tv_surname("said_el_mala", ROOT) == "SAID EL MALA"
     assert resolve_tv_surname("lochoshvili", ROOT) == "LOCHOSHVILI"
     assert resolve_tv_surname("coufal", ROOT) == "COUFAL"
     assert resolve_tv_surname("machida", ROOT) == "MACHIDA"

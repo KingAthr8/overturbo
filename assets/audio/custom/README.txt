@@ -17,8 +17,12 @@ Unterstuetzte Dateinamen (jeweils `.wav` oder `.mp3`, `.wav` hat Vorrang):
 3. kick_pass.wav / kick_pass.mp3         -> Pass / Ballkontakt / Chip / Tap-In
 4. net_swish.wav / net_swish.mp3         -> Ball schlaegt ins Tornetz ein
 5. post_hit.wav / post_hit.mp3           -> Pfosten- / Lattentreffer (Metall-Ping)
-6. crowd_goal.wav / crowd_goal.mp3       -> Stadion-Torjubel / Aufschrei nach dem Tor
-7. crowd_ambient.wav / crowd_ambient.mp3 -> Stadion-Grundatmosphaere (wird nahtlos geloopt)
+6. crowd_goal.wav / crowd_goal.mp3             -> Stadion-Torjubel / Aufschrei nach dem Tor
+7. crowd_sigh.wav / crowd_sigh.mp3             -> Kollektives Raunen / Aufstoehnen bei Fehlschuss oder Parade
+8. crowd_ambient.wav / crowd_ambient.mp3       -> Stadion-Grundatmosphaere (wird nahtlos geloopt)
+9. transition_whoosh.wav / transition_whoosh.mp3 -> Broadcast-Wipe / Szenenwechsel-Whoosh
+10. gk_catch.wav / gk_catch.mp3                -> Torwart-Fanggeraeusch (Handschuh-Dumpf)
+11. gk_deflect.wav / gk_deflect.mp3            -> Torwart-Parade / Abklatschen
 
 Hinweis zum Audio-Mix:
 Alle Custom-Samples werden beim FFmpeg-Mix automatisch auf 44.1 kHz Stereo resampled,

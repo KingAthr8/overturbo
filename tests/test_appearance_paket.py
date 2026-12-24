@@ -122,10 +122,14 @@ def test_backward_compatibility_for_legacy_player_json_without_appearance_fields
     assert apply_boot_color(legacy_player, project_root=REPO_ROOT) is None
     assert normalize_archetype_id(legacy_player.get("face_archetype")) == ""
 
-    # Default face_mode resolves to 'photo' -> assets/actions
+    # Default face_mode resolves to 'stylized' -> assets/actions_stylized; explicit 'photo' -> assets/actions
     cfg = load_paths_config(REPO_ROOT / "config" / "paths_config.json")
-    assert cfg["face_mode"] == "photo"
-    assert cfg["actions_output_dir"].endswith("/assets/actions")
+    assert cfg["face_mode"] == "stylized"
+    assert cfg["actions_output_dir"].endswith("/assets/actions_stylized")
+
+    cfg_photo = load_paths_config(REPO_ROOT / "config" / "paths_config.json", face_mode="photo")
+    assert cfg_photo["face_mode"] == "photo"
+    assert cfg_photo["actions_output_dir"].endswith("/assets/actions")
 
 
 # ---------------------------------------------------------------------------

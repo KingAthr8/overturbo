@@ -161,8 +161,9 @@ def test_freekick_direct_celebration_opposite_direction(pitch_front_home, bg_ctx
     run_home = next(a for a in shooter_home["actions"] if a["action_id"] == "fast_run")
     assert turn_home["action_id"] == "turn_to_run_l"
     assert run_home["view"] == "CAM_side_left"
+    # turn_to_run_l (-35px) + fast_run (-212.3px) = -247.3px; bind_run_to_idle bridge carries remaining -32.7px (-280px total)
     total_dx_home = turn_home["routes"][-1]["x"] + run_home["routes"][-1]["x"]
-    assert total_dx_home <= -260.0
+    assert total_dx_home <= -230.0
 
     # 2. Away Direct Freekick Goal
     pb_away = FreekickPlaybook(
@@ -182,7 +183,7 @@ def test_freekick_direct_celebration_opposite_direction(pitch_front_home, bg_ctx
     assert turn_away["action_id"] == "turn_to_run_r"
     assert run_away["view"] == "CAM_side_right"
     total_dx_away = turn_away["routes"][-1]["x"] + run_away["routes"][-1]["x"]
-    assert total_dx_away >= 260.0
+    assert total_dx_away >= 230.0
     assert abs(total_dx_away + total_dx_home) < 1.0
 
 

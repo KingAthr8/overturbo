@@ -51,7 +51,7 @@ def _make_minimal_project(tmp_path: Path) -> Path:
             },
             "gk": {
                 "action_count": 4,
-                "actions": ["fast_run", "gk_idle", "bind_gk_idle_to_ball", "roll_to_sit_left"],
+                "actions": ["fast_run", "gk_idle", "bind_gk_ball_to_idle", "roll_to_sit_left"],
             },
         },
         "front_cam_celebrations": {
@@ -83,7 +83,7 @@ def _make_minimal_project(tmp_path: Path) -> Path:
         "shoots/powershot_r.json": {"action_id": "powershot_r", "timing": {"fps": 30, "frame_start": 1, "frame_end": 40, "contact_frame": 13}},
         "celebration/celebrate_bow.json": {"action_id": "celebrate_bow", "views": ["CAM_front"], "timing": {"fps": 30, "frame_start": 1, "frame_end": 3}},
         "gk/gk_idle.json": {"action_id": "gk_idle", "timing": {"fps": 30, "frame_start": 1, "frame_end": 5}},
-        "gk/bind_gk_idle_to_ball.json": {"action_id": "bind_gk_idle_to_ball", "timing": {"fps": 30, "frame_start": 1, "frame_end": 8}},
+        "gk/bind_gk_ball_to_idle.json": {"action_id": "bind_gk_ball_to_idle", "timing": {"fps": 30, "frame_start": 1, "frame_end": 8}},
         "gk/roll_to_sit_left.json": {"action_id": "roll_to_sit_left", "timing": {"fps": 30, "frame_start": 35, "frame_end": 40}},
     }
     for rel, data in actions.items():
@@ -138,14 +138,15 @@ def test_c01_strict_kit_blocks_home_fallback_and_detects_kit_mismatch(tmp_path: 
     assert relaxed["kit_id"] == "home"
     assert relaxed["ready_actions_count"] == 3
 
-    # strict_kit=True MUST NOT fall back to home -> all 3 actions missing for away!
+    # strict_kit=True MUST NOT fall back to home -> all 4 outfield actions (3 + 1 front_cam_celebration) missing for away!
     strict = audit_player_action_library(
         club="fc_demo", kit="away", player_id="striker1",
         cameras=["CAM_front", "CAM_back"], project_root=root, face_mode="stylized", strict_kit=True,
     )
     assert strict["kit_id"] == "away"
     assert strict["ready_actions_count"] == 0
-    assert strict["missing_actions_count"] == 3
+    assert strict["missing_actions_count"] == 4
+    assert strict["action_details"]["celebrate_bow"]["missing_cameras"] == ["CAM_front"]
 
     # Now create an `away` folder whose cache_metadata.json has wrong kit_id="home"
     bad_dir = sty_root / "fc_demo" / "away" / "striker1" / "idle"
@@ -182,11 +183,11 @@ def test_c02_symmetric_role_whitelist_and_fail_fast(tmp_path: Path):
 
     assert "celebrate_bow" in out_allowed
     assert "powershot_r" in out_allowed
-    for forbidden_for_outfield in ("gk_idle", "bind_gk_idle_to_ball", "roll_to_sit_left"):
+    for forbidden_for_outfield in ("gk_idle", "bind_gk_ball_to_idle", "roll_to_sit_left"):
         assert forbidden_for_outfield not in out_allowed
 
     assert "gk_idle" in gk_allowed
-    assert "bind_gk_idle_to_ball" in gk_allowed
+    assert "bind_gk_ball_to_idle" in gk_allowed
     assert "roll_to_sit_left" in gk_allowed
     for forbidden_for_gk in ("powershot_r", "idle", "celebrate_bow"):
         assert forbidden_for_gk not in gk_allowed
@@ -205,7 +206,7 @@ def test_c02_symmetric_role_whitelist_and_fail_fast(tmp_path: Path):
         )
 
     # Single-role outfield batch given GK actions (incl. non-gk_-prefixed bind_gk_* / roll_to_sit_*) -> Fail-Fast ValueError
-    for gk_act in ("gk_idle", "bind_gk_idle_to_ball", "roll_to_sit_left"):
+    for gk_act in ("gk_idle", "bind_gk_ball_to_idle", "roll_to_sit_left"):
         with pytest.raises(ValueError, match="Rollen-Verstoß"):
             run_squad_prerender(
                 club_id="fc_demo",

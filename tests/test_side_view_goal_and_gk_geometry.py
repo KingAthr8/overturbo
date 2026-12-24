@@ -171,8 +171,8 @@ def test_side_view_wall_compact_spacing_and_facing(pitch_side_home, bg_ctx_side_
     scenarios = [
         ("home_center", "home", pitch_side_home, bg_ctx_side_home, "CAM_front_right", {"x": 1075.0, "y": 871.0}),
         ("away_center", "away", pitch_side_away, bg_ctx_side_away, "CAM_front_left", {"x": 1484.0, "y": 871.0}),
-        ("home_far", "home", pitch_side_home, bg_ctx_side_home, "CAM_back_right", {"x": 1333.0, "y": 759.0}),
-        ("away_far", "away", pitch_side_away, bg_ctx_side_away, "CAM_back_left", {"x": 1226.0, "y": 759.0}),
+        ("home_far", "home", pitch_side_home, bg_ctx_side_home, "CAM_front_right", {"x": 1333.0, "y": 759.0}),
+        ("away_far", "away", pitch_side_away, bg_ctx_side_away, "CAM_front_left", {"x": 1226.0, "y": 759.0}),
     ]
     for label, side_name, pitch_obj, bg_ctx, expected_view, fk_pos in scenarios:
         pb = FreekickPlaybook(

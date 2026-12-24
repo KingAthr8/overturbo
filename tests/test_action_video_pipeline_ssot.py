@@ -61,7 +61,7 @@ def test_load_dir_map_prefers_leagues_ssot_over_legacy(tmp_path: Path):
     clubs_map = load_dir_map(str(legacy_clubs), "club_id")
     b04 = clubs_map["bayer_leverkusen"]
     assert b04["display_name"] == "Bayer 04 Leverkusen"
-    assert b04["captain"] == "andrich"
+    assert b04["captain"] == "tapsoba"
 
 
 def test_player_segments_isolates_actions_stylized_from_photo_cache(tmp_path: Path):
@@ -171,7 +171,7 @@ def test_group_action_jobs_and_leverkusen_demo_dry_run():
 
     timeline = generate_timeline_from_playbook(playbook)
     entity_players = {e.get("player_id") for e in timeline.get("entities", [])}
-    for required_pid in ("schick", "tillman", "andrich", "flekken"):
+    for required_pid in ("schick", "tillman", "bade", "tapsoba", "quansah", "flekken"):
         assert required_pid in entity_players, f"Expected '{required_pid}' in demo timeline entities: {entity_players}"
 
     # Verify batch grouping combines per-action jobs into 1 batch per (club, kit, player)
@@ -199,8 +199,9 @@ def test_group_action_jobs_and_leverkusen_demo_dry_run():
     assert player_pngs
     assert all("/actions_stylized/" in p for p in player_pngs), f"Non-stylized sprite path found: {player_pngs}"
     assert any(
-        "assets/badges/stylized/bayer_leverkusen.png" in str(layer.get("png") or "")
-        for layer in comp_job.get("layers", [])
+        "bayer_leverkusen" in str(el.get("path") or el.get("png") or "")
+        and "_stylized" in str(el.get("path") or el.get("png") or "")
+        for el in (comp_job.get("ui_elements", []) + comp_job.get("layers", []))
     )
 
 

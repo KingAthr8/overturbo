@@ -191,7 +191,12 @@ def test_j1_aerial_duel_and_self_layoff_sync_no_overlap_speed_and_ambient_dedupe
 
     # 3. Nachsetz-Sprint nach Kopfball-Mitnahme hat realistische Geschwindigkeit <= 6.8 m/s!
     hdr_idx = next(i for i, a in enumerate(hero_fullkrug["actions"]) if a.get("action_id") == "header")
-    follow_run = hero_fullkrug["actions"][hdr_idx + 1]
+    post_hdr = hero_fullkrug["actions"][hdr_idx + 1 :]
+    follow_idx = next(i for i, a in enumerate(post_hdr) if a.get("action_id") == "fast_run")
+    # Zwischen header (HUB_IDLE) und fast_run (HUB_RUN) darf hoechstens die Hub-Bridge bind_idle_to_run liegen
+    for bridge in post_hdr[:follow_idx]:
+        assert bridge.get("action_id") == "bind_idle_to_run", f"Unexpected action before follow fast_run: {bridge}"
+    follow_run = post_hdr[follow_idx]
     assert follow_run["action_id"] == "fast_run"
     run_dur = float(follow_run["duration_sec"])
     run_end_x = pos_f[0] + float(follow_run["routes"][-1]["x"])
@@ -235,7 +240,11 @@ def test_j1_aerial_duel_and_self_layoff_sync_no_overlap_speed_and_ambient_dedupe
     _assert_ball_timeline_gapless(tl_lo)
     f_ent = next(e for e in tl_lo["entities"] if e.get("player_id") == "fullkrug")
     hi = next(i for i, a in enumerate(f_ent["actions"]) if a.get("action_id") == "header")
-    lo_run = f_ent["actions"][hi + 1]
+    lo_post = f_ent["actions"][hi + 1 :]
+    lo_idx = next(i for i, a in enumerate(lo_post) if a.get("action_id") == "fast_run")
+    for bridge in lo_post[:lo_idx]:
+        assert bridge.get("action_id") == "bind_idle_to_run", f"Unexpected action before layoff fast_run: {bridge}"
+    lo_run = lo_post[lo_idx]
     assert lo_run["action_id"] == "fast_run"
     assert float(lo_run["duration_sec"]) >= 0.30
 

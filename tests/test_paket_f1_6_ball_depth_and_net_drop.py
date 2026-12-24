@@ -141,14 +141,18 @@ def test_ball_ground_y_depth_sort_behind_cam_back_windup_leg():
         l for l in job["layers"]
         if "undav" in str(l.get("name", "")).lower() and "powershot" in str(l.get("name", "")).lower()
     )
-    ball_windup = next(
+    undav_y = float((undav_shot.get("anim") or {}).get("pos", [{}])[0].get("ground_y", 0.0))
+    # Select the ball segment during/leaving Undav's CAM_back powershot that moves ahead of him toward goal (ground_y < undav_y)
+    ball_ahead = next(
         l for l in job["layers"]
         if str(l.get("name", "")).startswith("ball_")
-        and abs(float(l.get("t_start", -1)) - float(undav_shot["t_start"])) < 0.02
+        and float(l.get("t_start", -1)) >= float(undav_shot["t_start"])
+        and float(l.get("t_start", 1e9)) < float(undav_shot["t_end"])
+        and float((l.get("anim") or {}).get("pos", [{}])[-1].get("ground_y", 1e9)) < undav_y - 1.0
     )
     z_undav = float(undav_shot["placement"]["z_index"])
-    z_ball = float(ball_windup["placement"]["z_index"])
-    assert z_ball < z_undav, f"Wind-up ball z={z_ball} must be strictly behind Undav z={z_undav}"
+    z_ball = float(ball_ahead["placement"]["z_index"])
+    assert z_ball < z_undav, f"Ball ahead of CAM_back Undav (z={z_ball}) must be strictly behind Undav (z={z_undav})"
 
 
 def test_high_deflected_goal_net_gravity_drop_reaches_turf_within_06s():
