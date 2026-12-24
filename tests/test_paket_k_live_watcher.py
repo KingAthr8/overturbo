@@ -512,3 +512,117 @@ def test_k_ui_assets_and_js_syntax():
         for js_file in (lw_js, sm_js):
             proc = subprocess.run([node_bin, "--check", str(js_file)], capture_output=True, text=True)
             assert proc.returncode == 0, f"JS-Syntaxfehler in {js_file.name}: {proc.stderr}"
+
+
+def test_k_szenen_setup_ui_contract_and_studio_handshake():
+    """Verifies the redesigned Watcher Szenen-Setup UI contract and Studio handshake."""
+    lw_text = (ROOT / "api" / "static" / "live_watcher_ui.js").read_text(encoding="utf-8")
+    sm_text = (ROOT / "api" / "static" / "sportmonks_prefill.js").read_text(encoding="utf-8")
+    idx_html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+
+    # Watcher card renamed & stripped of audio/celebration/render controls
+    assert "Szenen-Setup" in lw_text
+    assert "In Editor übernehmen" in lw_text
+    assert "5-Regler-Pult" not in lw_text
+    assert "Kommentator-Hinweis" not in lw_text
+    assert "Jubel-Stil" not in lw_text
+    assert "Stumme Vorschau" not in lw_text
+    assert "Final mit Audio" not in lw_text
+    # Dynamic scene categories + 6-cell 3x2 target grid + separate Auto toggle + defender matchup fields
+    assert "sceneCategory === 'penalty'" in lw_text
+    assert "sceneCategory === 'corner'" in lw_text
+    assert "sceneCategory === 'freekick'" in lw_text
+    assert 'data-field="defender_id"' in lw_text
+    assert 'data-field="defender_mode"' in lw_text
+    assert 'data-field="secondary_defender_id"' in lw_text
+    assert "forceResetOverrides: true" in lw_text
+    # Studio handshake & defender UI
+    assert "forceResetOverrides" in sm_text
+    assert "hydrateStudioDefenderMatchups" in sm_text
+    assert 'id="f_matchup_defender_id"' in idx_html
+    assert 'id="f_matchup_defender_mode"' in idx_html
+    assert "defender_matchups:" in idx_html
+
+
+def test_k_score_bug_fix_and_defender_override_hydration(tmp_path):
+    """Verifies score_before/score_after derivation, resolved_defaults, defending_lineup, and defender_matchups override."""
+    from pipeline.core.live_watcher import (
+        LiveMatchdayWatcher,
+        _resolve_import_scores,
+    )
+    from pipeline.core.director_overrides import DirectorOverrideRequest
+
+    # 1. Score bug fix: never produce X:Y -> X:Y for a goal
+    assert _resolve_import_scores({"score_home": 0, "score_away": 0}, {}, is_home_atk=True) == ("0:0", "1:0")
+    assert _resolve_import_scores({"score_home": 1, "score_away": 0}, {}, is_home_atk=False) == ("1:0", "1:1")
+    assert _resolve_import_scores({"score_home": 1, "score_away": 0}, {"score_after": "1:0"}, is_home_atk=True) == ("0:0", "1:0")
+    assert _resolve_import_scores({"score_home": 0, "score_away": 0}, {"score_after": "1-0"}, is_home_atk=True) == ("0:0", "1-0")
+
+    # 2. Override POST -> hydration.playbook.defender_matchups + defending_lineup + resolved_defaults
+    watcher = LiveMatchdayWatcher(project_root=ROOT, state_file=tmp_path / "watcher_s2.json")
+    watcher.inbox["g_test_1"] = {
+        "item_id": "g_test_1",
+        "goal_key": "999999:1",
+        "fixture_id": 999999,
+        "match_name": "VfB Stuttgart vs SV Werder Bremen",
+        "home_name": "VfB Stuttgart",
+        "away_name": "SV Werder Bremen",
+        "minute": "13'",
+        "scorer_name": "Deniz Undav",
+        "scoring_team_name": "VfB Stuttgart",
+        "scoring_side": "home",
+        "score_before": "0:0",
+        "score_after": "1:0",
+        "status": "READY",
+        "first_seen_ts": 1000.0,
+        "updated_ts": 1000.0,
+        "hydration": {
+            "fixture_id": 999999,
+            "index": 1,
+            "fixture_ssot": {
+                "home_club": "vfb_stuttgart",
+                "away_club": "werder_bremen",
+                "home_lineup": [],
+                "away_lineup": [],
+            },
+            "event_payload": {
+                "event_type": "open_play",
+                "play_pattern": "regular_play",
+                "home_team": "vfb_stuttgart",
+                "away_team": "werder_bremen",
+                "attacking_team": "vfb_stuttgart",
+                "defending_team": "werder_bremen",
+                "shooter_id": "undav",
+                "goalkeeper_id": "zetterer",
+                "minute": "13",
+                "score_home": 0,
+                "score_away": 0,
+                "run_mode": "competitive_mode",
+            },
+            "playbook": {"playbook_type": "open_play", "home_team": "vfb_stuttgart", "away_team": "werder_bremen"},
+            "ingest_warnings": [],
+        },
+    }
+    status_before = watcher.get_status_payload()
+    item_before = status_before["inbox"][0]
+    assert item_before["director_overrides"] is None, "Overrides must stay None until user edits"
+    assert item_before["resolved_defaults"]["shooter_id"] == "undav"
+    assert item_before["resolved_defaults"]["shooter_label"]
+    assert isinstance(item_before["defending_lineup"], list) and len(item_before["defending_lineup"]) > 0
+    atk_ids = {p["player_id"] for p in item_before["attacking_lineup"]}
+    def_ids = {p["player_id"] for p in item_before["defending_lineup"]}
+    assert atk_ids.isdisjoint(def_ids), "Defending lineup must not contain attacking players"
+    chosen_def = item_before["defending_lineup"][0]["player_id"]
+
+    res = watcher.apply_inbox_item_overrides(
+        "g_test_1",
+        DirectorOverrideRequest(defender_id=chosen_def, defender_mode="tight_press"),
+    )
+    assert res is not None
+    matchups = res["hydration"]["playbook"].get("defender_matchups") or []
+    assert len(matchups) == 1
+    assert matchups[0]["defender_id"] == chosen_def
+    assert matchups[0]["mode"] == "tight_press"
+    assert res["hydration"]["defending_lineup"]
+    assert res["hydration"]["resolved_defaults"]["defender_id"] == chosen_def
+

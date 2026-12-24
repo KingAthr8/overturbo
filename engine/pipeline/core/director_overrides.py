@@ -100,6 +100,7 @@ class DirectorOverrideRequest(BaseModel):
         "tight_press",
         "chase_trailing",
         "lost_marker",
+        "aerial_challenge",
     ]] = None
 
 

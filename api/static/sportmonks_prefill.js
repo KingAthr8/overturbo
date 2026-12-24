@@ -469,7 +469,8 @@
         });
     }
 
-    function hydrateCommonTeamsAndContext(pb) {
+    function hydrateCommonTeamsAndContext(pb, options) {
+        const forceReset = Boolean(options && options.forceResetOverrides);
         if (pb.home_team) setSelectValue('global_home_team', pb.home_team);
         if (pb.away_team) setSelectValue('global_away_team', pb.away_team);
         if (pb.attacking_team) {
@@ -551,16 +552,74 @@
             }
         }
         const defModelEl = document.getElementById('f_defense_behavior_model');
-        if (defModelEl && !defModelEl.dataset?.userEdited) {
-            const pattern = String(pb.play_pattern || '').toLowerCase();
-            const isCounter = pattern.includes('counter') || (Array.isArray(pb.steps) && pb.steps.some(s => s && s.step_type === 'tackle'));
-            const suggested = pb.defense_behavior_model || (isCounter ? 'high_press_recovery' : 'compact_back4');
-            setSelectValue('f_defense_behavior_model', suggested);
+        if (defModelEl) {
+            if (forceReset && defModelEl.dataset) {
+                delete defModelEl.dataset.userEdited;
+            }
+            if (!defModelEl.dataset?.userEdited) {
+                const pattern = String(pb.play_pattern || '').toLowerCase();
+                const isCounter = pattern.includes('counter') || (Array.isArray(pb.steps) && pb.steps.some(s => s && s.step_type === 'tackle'));
+                const suggested = pb.defense_behavior_model || (isCounter ? 'high_press_recovery' : 'compact_back4');
+                setSelectValue('f_defense_behavior_model', suggested);
+            }
         }
     }
 
-    function hydrateGoalObject(goal, fixtureMeta) {
+    function hydrateStudioDefenderMatchups(goal, pb) {
+        const matchups = Array.isArray(pb.defender_matchups) ? pb.defender_matchups : [];
+        const ov = goal.director_overrides || pb.director_overrides || {};
+        const rd = goal.resolved_defaults || {};
+        const defLineup = Array.isArray(goal.defending_lineup) ? goal.defending_lineup : [];
+
+        const primaryId = (matchups[0] && matchups[0].defender_id) || ov.defender_id || '';
+        const primaryMode = (matchups[0] && matchups[0].mode) || ov.defender_mode || 'auto';
+        const secId = (matchups[1] && matchups[1].defender_id) || ov.secondary_defender_id || '';
+        const secMode = (matchups[1] && matchups[1].mode) || ov.secondary_defender_mode || 'auto';
+
+        const populateDefSelect = (elId, selectedVal, emptyLabel) => {
+            const el = document.getElementById(elId);
+            if (!el) return;
+            if (el.tagName === 'SELECT') {
+                const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
+                const seen = new Set();
+                defLineup.forEach(entry => {
+                    const pid = typeof entry === 'string' ? entry : String(entry?.player_id || entry?.id || '');
+                    const lbl = typeof entry === 'string' ? entry : String(entry?.label || entry?.name || pid);
+                    if (pid && !seen.has(pid)) {
+                        seen.add(pid);
+                        opts.push(`<option value="${escapeHtml(pid)}">${escapeHtml(lbl)}</option>`);
+                    }
+                });
+                if (selectedVal && !seen.has(selectedVal)) {
+                    opts.push(`<option value="${escapeHtml(selectedVal)}">${escapeHtml(selectedVal)}</option>`);
+                }
+                el.innerHTML = opts.join('');
+            }
+            el.value = selectedVal || '';
+        };
+
+        populateDefSelect(
+            'f_matchup_defender_id',
+            primaryId,
+            rd.defender_label ? `${rd.defender_label} · Auto` : 'Auto (Kader)'
+        );
+        setSelectValue('f_matchup_defender_mode', primaryMode || 'auto');
+        populateDefSelect('f_matchup_sec_defender_id', secId, 'Keiner / Auto');
+        setSelectValue('f_matchup_sec_defender_mode', secMode || 'auto');
+
+        const summaryEl = document.getElementById('studio_defender_matchup_summary');
+        if (summaryEl) {
+            if (primaryId || (primaryMode && primaryMode !== 'auto')) {
+                summaryEl.textContent = `Aktiv: ${primaryId || rd.defender_label || 'Auto'} (${primaryMode || 'auto'})` + (secId ? ` · + ${secId} (${secMode || 'auto'})` : '');
+            } else {
+                summaryEl.textContent = rd.defender_label ? `Vorschlag: ${rd.defender_label} · Auto` : 'Keine manuelle 1v1-Zuordnung';
+            }
+        }
+    }
+
+    function hydrateGoalObject(goal, fixtureMeta, options) {
         if (!goal) return;
+        const forceReset = Boolean(options && options.forceResetOverrides);
         if (typeof playerTracks !== 'undefined') {
             playerTracks = {};
             activePlayerTrackId = null;
@@ -593,7 +652,16 @@
             team_display_overrides: deepClone(pb.team_display_overrides || goal.team_display_overrides || fx.team_display_overrides || {}),
         };
 
-        hydrateCommonTeamsAndContext(pb);
+        hydrateCommonTeamsAndContext(pb, options);
+        hydrateStudioDefenderMatchups(goal, pb);
+        if (forceReset) {
+            const readerStatusEl = document.getElementById('timelineReaderStatus');
+            if (readerStatusEl) {
+                readerStatusEl.textContent = goal.label
+                    ? `✅ Watcher-Szene übernommen: ${goal.label}`
+                    : '';
+            }
+        }
         const noteEl = document.getElementById('f_commentary_note');
         if (noteEl) noteEl.value = state.activeMeta.commentary_note;
         const energyEl = document.getElementById('f_commentary_energy');
@@ -929,13 +997,13 @@
         hydrateGoalObject(fx.goals[index], fx);
     }
 
-    function hydrateExternalGoal(goalPayload) {
+    function hydrateExternalGoal(goalPayload, options) {
         if (!goalPayload) return;
         state.activeSelection = null;
         hydrateGoalObject(goalPayload, {
             fixture_id: goalPayload.fixture_id || 0,
             team_display_overrides: goalPayload.team_display_overrides || {},
-        });
+        }, options);
     }
 
     function fillLineupSlots(side, teamLineup) {

@@ -19,13 +19,20 @@
     };
 
     const TARGET_GRID_CELLS = [
-        { id: 'auto', label: 'AUTO' },
         { id: 'top_left', label: '↖ LO' },
         { id: 'top_center', label: '↑ MO' },
         { id: 'top_right', label: '↗ RO' },
         { id: 'bottom_left', label: '↙ LU' },
         { id: 'bottom_center', label: '↓ MU' },
         { id: 'bottom_right', label: '↘ RU' },
+    ];
+
+    const DEFENDER_MODE_OPTIONS = [
+        { id: 'auto', label: 'Auto' },
+        { id: 'aerial_challenge', label: 'Luftzweikampf' },
+        { id: 'tight_press', label: 'Eng dran' },
+        { id: 'chase_trailing', label: 'Laufduell' },
+        { id: 'lost_marker', label: 'Zuordnung verloren' },
     ];
 
     function defaultOverrideForItem(item) {
@@ -41,9 +48,10 @@
             shooter_id: '',
             finish_type: null,
             target_grid: null,
-            commentary_note: '',
-            commentary_energy: null,
-            celebration_style: null,
+            defender_id: '',
+            defender_mode: null,
+            secondary_defender_id: '',
+            secondary_defender_mode: null,
         };
     }
 
@@ -52,17 +60,18 @@
         for (const field of [
             'scene_origin', 'assist_type', 'assist_side', 'passer_id',
             'first_shooter_id', 'layoff_player_id', 'shooter_id', 'finish_type',
-            'target_grid', 'commentary_note', 'commentary_energy', 'celebration_style',
+            'target_grid', 'defender_id', 'defender_mode',
+            'secondary_defender_id', 'secondary_defender_mode',
         ]) {
             ov[field] = overrides && overrides[field];
         }
-        for (const field of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id']) {
+        for (const field of ['passer_id', 'first_shooter_id', 'layoff_player_id', 'shooter_id', 'defender_id', 'secondary_defender_id']) {
             ov[field] = String(ov[field] || '').trim() || null;
         }
-        for (const field of ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'commentary_energy']) {
+        for (const field of ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'defender_mode', 'secondary_defender_mode']) {
             if (!ov[field] || ov[field] === 'auto') ov[field] = null;
         }
-        ov.commentary_note = String(ov.commentary_note || '').trim();
+        if (!ov.target_grid || ov.target_grid === 'auto') ov.target_grid = null;
         return ov;
     }
 
@@ -301,10 +310,15 @@
 
         inboxBox.innerHTML = inboxItems.map(item => {
             const canOpen = Boolean(item.has_hydration && (item.status === 'READY' || item.status === 'RENDERING' || item.status === 'RENDERED'));
-            const scoreFlip = item.score_before
-                ? `${esc(item.score_before)} → <b>${esc(item.score_after)}</b>`
-                : `<b>${esc(item.score_after)}</b>`;
+            const sbRaw = String(item.score_before || '').trim();
+            const saRaw = String(item.score_after || '').trim();
+            const sbNorm = sbRaw.replace(/-/g, ':');
+            const saNorm = saRaw.replace(/-/g, ':');
+            const scoreFlip = (sbRaw && saRaw && sbNorm !== saNorm)
+                ? `${esc(sbRaw)} → <b>${esc(saRaw)}</b>`
+                : `<b>${esc(saRaw || sbRaw)}</b>`;
             const ingestWarnings = Array.isArray(item.ingest_warnings) ? item.ingest_warnings : [];
+            const isSetupOpen = Boolean(uiState.openConsoleIds[item.item_id]);
             return `
                 <div style="padding:7px 8px; border-radius:6px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.10); font-size:11px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:4px;">
@@ -324,12 +338,12 @@
                     <div style="display:flex; gap:5px; margin-top:6px;">
                         ${canOpen ? `
                             <button type="button" data-lw-console="${esc(item.item_id)}"
-                                style="flex:1; padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(168,85,247,0.55); background:rgba(168,85,247,0.16); color:#e9d5ff; cursor:pointer;">
-                                🎛️ 5-Regler-Pult
+                                style="flex:1; padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid rgba(168,85,247,0.55); background:${isSetupOpen ? 'rgba(168,85,247,0.28)' : 'rgba(168,85,247,0.14)'}; color:#e9d5ff; cursor:pointer;">
+                                🎛️ Szenen-Setup ${isSetupOpen ? '▴' : '▾'}
                             </button>
                             <button type="button" data-lw-open="${esc(item.item_id)}"
-                                style="padding:4px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid var(--accent); background:rgba(0,229,255,0.14); color:var(--accent); cursor:pointer;">
-                                🎬 UI
+                                style="flex:1.15; padding:4px 7px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid var(--accent); background:rgba(0,229,255,0.16); color:var(--accent); cursor:pointer;">
+                                ⬇ In Editor übernehmen
                             </button>
                         ` : ''}
                         ${item.video_url ? `
@@ -339,7 +353,7 @@
                             </a>
                         ` : ''}
                     </div>
-                    ${uiState.openConsoleIds[item.item_id] ? renderDirectorConsoleHtml(item) : ''}
+                    ${isSetupOpen ? renderSceneSetupHtml(item) : ''}
                     ${item.video_url ? `<video src="${esc(item.video_url)}" controls muted playsinline style="width:100%; max-height:190px; margin-top:6px; border-radius:5px; background:#000;"></video>` : ''}
                 </div>
             `;
@@ -452,8 +466,12 @@
                         item.ingest_warnings = payload.ingest_warnings || [];
                     }
                 }
-                window.SportmonksPrefill.hydrateExternalGoal(payload);
-                setMsg(`✅ In Director-UI geladen: ${payload.label || itemId}`, false);
+                window.SportmonksPrefill.hydrateExternalGoal(payload, { forceResetOverrides: true });
+                setMsg(`✅ In Editor übernommen: ${payload.label || itemId}`, false);
+                const studioAnchor = document.getElementById('playbookType') || document.getElementById('formContainer');
+                if (studioAnchor && typeof studioAnchor.scrollIntoView === 'function') {
+                    studioAnchor.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }
                 if (draft) fetchStatus();
             } else {
                 setMsg('❌ SportmonksPrefill nicht geladen.', true);
@@ -497,11 +515,11 @@
         }
     }
 
-    function renderDirectorConsoleHtml(item) {
+    function renderSceneSetupHtml(item) {
         const id = esc(item.item_id);
         const ov = defaultOverrideForItem(item);
-        const lineup = Array.isArray(item.attacking_lineup) ? item.attacking_lineup : [];
-        const lineupOptions = lineup.map(entry => {
+        const rd = item.resolved_defaults || {};
+        const normLineup = (arr) => (Array.isArray(arr) ? arr : []).map(entry => {
             if (typeof entry === 'string') return { player_id: entry, label: entry };
             const playerId = String(entry && (entry.player_id || entry.id) || '');
             return {
@@ -509,70 +527,270 @@
                 label: String(entry && (entry.label || entry.name) || playerId),
             };
         }).filter(entry => entry.player_id);
-        const makeOpts = (selectedVal, emptyLabel) => ['<option value="">' + esc(emptyLabel) + '</option>']
-            .concat(lineupOptions.map(p => `<option value="${esc(p.player_id)}" ${selectedVal === p.player_id ? 'selected' : ''}>${esc(p.label)}</option>`))
-            .join('');
-        const origin = ov.scene_origin || 'auto';
 
-        let roleFieldsHtml = '';
-        if (origin === 'cross_header_post_rebound') {
-            roleFieldsHtml = `
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Kopfball (Pfosten)</label>
-                        <select data-ov-field="${id}" data-field="first_shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.first_shooter_id, 'Auto')}</select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Nachschuss (Tor)</label>
-                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
-                    </div>
-                </div>`;
-        } else if (origin === 'shot_gk_rebound') {
-            roleFieldsHtml = `
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Schütze (TW-Abpraller)</label>
-                        <select data-ov-field="${id}" data-field="first_shooter_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.first_shooter_id, 'Auto')}</select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Nachschuss (Tor)</label>
-                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
-                    </div>
-                </div>`;
-        } else if (origin === 'long_freekick_layoff') {
-            roleFieldsHtml = `
-                <div style="display:grid; grid-template-columns:1fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Ablage (Kopfball)</label>
-                        <select data-ov-field="${id}" data-field="layoff_player_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.layoff_player_id, 'Optional')}</select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Vollstrecker</label>
-                        <select data-ov-field="${id}" data-field="shooter_id" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.shooter_id, 'Torschütze')}</select>
-                    </div>
-                </div>`;
+        const atkOptions = normLineup(item.attacking_lineup);
+        const defOptions = normLineup(item.defending_lineup);
+        const makeOpts = (opts, selectedVal, emptyLabel) => ['<option value="">' + esc(emptyLabel) + '</option>']
+            .concat(opts.map(p => `<option value="${esc(p.player_id)}" ${selectedVal === p.player_id ? 'selected' : ''}>${esc(p.label)}</option>`))
+            .join('');
+        const autoLabel = (resolvedVal, fallback) => resolvedVal ? `${resolvedVal} · Auto` : (fallback || 'Auto');
+        const makeModeOpts = (selectedVal) => DEFENDER_MODE_OPTIONS
+            .map(m => `<option value="${m.id}" ${(selectedVal || 'auto') === m.id ? 'selected' : ''}>${esc(m.label)}</option>`)
+            .join('');
+
+        const selStyle = 'width:100%; padding:4px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;';
+        const lblStyle = 'display:block; font-size:9.5px; color:#94a3b8; margin-bottom:2px;';
+        const origin = ov.scene_origin || 'auto';
+        const pbType = String(rd.playbook_type || item.playbook_type || 'open_play').toLowerCase();
+
+        let sceneCategory = 'open_play';
+        if (origin === 'penalty' || (origin === 'auto' && pbType === 'penalty')) {
+            sceneCategory = 'penalty';
+        } else if (origin === 'corner' || (origin === 'auto' && pbType === 'corner')) {
+            sceneCategory = 'corner';
+        } else if (origin === 'direct_freekick' || origin === 'long_freekick_layoff' || (origin === 'auto' && pbType === 'freekick')) {
+            sceneCategory = 'freekick';
         }
-        const passerFieldHtml = `
-            <div>
-                <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2c. Vorlagengeber</label>
-                <select data-ov-field="${id}" data-field="passer_id" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">${makeOpts(ov.passer_id, '(Automatisch / Kein)')}</select>
-            </div>`;
+
+        const isAutoGrid = !ov.target_grid || ov.target_grid === 'auto';
         const gridBtns = TARGET_GRID_CELLS.map(c => {
-            const active = ov.target_grid ? ov.target_grid === c.id : c.id === 'auto';
-            return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:4px 2px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
+            const active = ov.target_grid === c.id;
+            return `<button type="button" data-ov-grid="${id}" data-grid-val="${c.id}" style="padding:5px 3px; font-size:9.5px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${active ? '#00e5ff' : 'rgba(255,255,255,0.18)'}; background:${active ? 'rgba(0,229,255,0.28)' : 'rgba(0,0,0,0.3)'}; color:${active ? '#fff' : '#94a3b8'};">${c.label}</button>`;
         }).join('');
+        const targetGridBlock = `
+            <div>
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:3px;">
+                    <label style="font-size:9.5px; color:#94a3b8;">Tor-Ziel (3×2)</label>
+                    <button type="button" data-ov-grid="${id}" data-grid-val="auto"
+                        style="padding:1px 6px; font-size:9px; font-weight:700; border-radius:4px; cursor:pointer; border:1px solid ${isAutoGrid ? '#00e5ff' : 'rgba(255,255,255,0.22)'}; background:${isAutoGrid ? 'rgba(0,229,255,0.24)' : 'transparent'}; color:${isAutoGrid ? '#fff' : '#94a3b8'};">
+                        Auto${rd.target_grid && isAutoGrid ? ` (${esc(rd.target_grid)})` : ''}
+                    </button>
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:3px; padding:4px; border:1px dashed rgba(255,255,255,0.22); border-radius:5px; background:rgba(0,0,0,0.25);">
+                    ${gridBtns}
+                </div>
+            </div>`;
+
+        const defenderRowHtml = (defHeading) => `
+            <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                <div>
+                    <label style="${lblStyle}">${esc(defHeading)}</label>
+                    <select data-ov-field="${id}" data-field="defender_id" style="${selStyle}">
+                        ${makeOpts(defOptions, ov.defender_id || '', autoLabel(rd.defender_label, 'Auto (Kader)'))}
+                    </select>
+                </div>
+                <div>
+                    <label style="${lblStyle}">Verhalten</label>
+                    <select data-ov-field="${id}" data-field="defender_mode" style="${selStyle}">
+                        ${makeModeOpts(ov.defender_mode)}
+                    </select>
+                </div>
+            </div>`;
+
+        const secondaryDefenderDetails = (summaryTxt) => `
+            <details style="padding:4px 6px; border-radius:4px; background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.09);">
+                <summary style="cursor:pointer; font-size:9.5px; color:#cbd5e1; font-weight:600;">${esc(summaryTxt)}</summary>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px; margin-top:5px;">
+                    <div>
+                        <label style="${lblStyle}">2. Verteidiger</label>
+                        <select data-ov-field="${id}" data-field="secondary_defender_id" style="${selStyle}">
+                            ${makeOpts(defOptions, ov.secondary_defender_id || '', 'Keiner / Auto')}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Verhalten</label>
+                        <select data-ov-field="${id}" data-field="secondary_defender_mode" style="${selStyle}">
+                            ${makeModeOpts(ov.secondary_defender_mode)}
+                        </select>
+                    </div>
+                </div>
+            </details>`;
+
+        let dynamicFieldsHtml = '';
+        if (sceneCategory === 'penalty') {
+            dynamicFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Schütze</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.shooter_id || '', autoLabel(rd.shooter_label, 'Torschütze'))}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Torwart</label>
+                        <div style="padding:4px 6px; font-size:10px; background:rgba(255,255,255,0.04); color:#cbd5e1; border:1px solid rgba(255,255,255,0.12); border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            ${esc(rd.goalkeeper_label || 'Auto (Kader)')}
+                        </div>
+                    </div>
+                </div>
+                ${targetGridBlock}`;
+        } else if (sceneCategory === 'corner') {
+            dynamicFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Variante</label>
+                        <select data-ov-field="${id}" data-field="assist_type" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_type ? 'selected' : ''}>${esc(autoLabel(rd.corner_variant === 'short' ? 'Kurz' : 'Direkte Flanke', 'Auto'))}</option>
+                            <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Direkte Flanke</option>
+                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Kurz</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Seite</label>
+                        <select data-ov-field="${id}" data-field="assist_side" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_side ? 'selected' : ''}>${esc(autoLabel(rd.assist_side === 'left' ? 'Links' : (rd.assist_side === 'right' ? 'Rechts' : ''), 'Auto'))}</option>
+                            <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
+                            <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Schütze</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.passer_id || '', autoLabel(rd.passer_label, 'Auto'))}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Abnehmer</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.shooter_id || '', autoLabel(rd.shooter_label, 'Torschütze'))}
+                        </select>
+                    </div>
+                </div>
+                ${defenderRowHtml('Verteidiger am Abnehmer')}
+                ${secondaryDefenderDetails('+ 2. Verteidiger / Erweitert')}`;
+        } else if (sceneCategory === 'freekick') {
+            const isFkCross = origin === 'long_freekick_layoff' || ov.assist_type === 'high_cross' || (origin === 'auto' && rd.freekick_variant === 'cross');
+            dynamicFieldsHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Variante</label>
+                        <select data-ov-field="${id}" data-field="assist_type" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_type ? 'selected' : ''}>${esc(autoLabel(isFkCross ? 'Flanke' : 'Direkt', 'Auto'))}</option>
+                            <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Direkt</option>
+                            <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Flanke</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Seite</label>
+                        <select data-ov-field="${id}" data-field="assist_side" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_side ? 'selected' : ''}>Auto</option>
+                            <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
+                            <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
+                            <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Schütze</label>
+                        <select data-ov-field="${id}" data-field="${isFkCross ? 'passer_id' : 'shooter_id'}" style="${selStyle}">
+                            ${makeOpts(atkOptions, isFkCross ? (ov.passer_id || '') : (ov.shooter_id || ''), autoLabel(isFkCross ? rd.passer_label : rd.shooter_label, 'Auto'))}
+                        </select>
+                    </div>
+                    ${isFkCross ? `
+                    <div>
+                        <label style="${lblStyle}">Abnehmer</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.shooter_id || '', autoLabel(rd.shooter_label, 'Torschütze'))}
+                        </select>
+                    </div>` : `
+                    <div>
+                        <label style="${lblStyle}">Torwart</label>
+                        <div style="padding:4px 6px; font-size:10px; background:rgba(255,255,255,0.04); color:#cbd5e1; border:1px solid rgba(255,255,255,0.12); border-radius:4px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">
+                            ${esc(rd.goalkeeper_label || 'Auto (Kader)')}
+                        </div>
+                    </div>`}
+                </div>
+                ${defenderRowHtml('Verteidiger')}
+                ${!isFkCross ? targetGridBlock : ''}`;
+        } else {
+            // Open Play (inkl. Konter, Flanke, Kombi, Multi-Step-Rezepte)
+            let actorRowHtml = `
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Torschütze</label>
+                        <select data-ov-field="${id}" data-field="shooter_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.shooter_id || '', autoLabel(rd.shooter_label, 'Torschütze'))}
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Vorlagengeber</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="${selStyle}">
+                            ${makeOpts(atkOptions, ov.passer_id || '', autoLabel(rd.passer_label, 'Auto / Kein'))}
+                        </select>
+                    </div>
+                </div>`;
+            if (origin === 'cross_header_post_rebound' || origin === 'shot_gk_rebound') {
+                actorRowHtml = `
+                    <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                        <div>
+                            <label style="${lblStyle}">${origin === 'cross_header_post_rebound' ? 'Kopfball (Pfosten)' : '1. Schütze (Parade)'}</label>
+                            <select data-ov-field="${id}" data-field="first_shooter_id" style="${selStyle}">${makeOpts(atkOptions, ov.first_shooter_id || '', 'Auto')}</select>
+                        </div>
+                        <div>
+                            <label style="${lblStyle}">Nachschuss (Tor)</label>
+                            <select data-ov-field="${id}" data-field="shooter_id" style="${selStyle}">${makeOpts(atkOptions, ov.shooter_id || '', autoLabel(rd.shooter_label, 'Torschütze'))}</select>
+                        </div>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Vorlagengeber</label>
+                        <select data-ov-field="${id}" data-field="passer_id" style="${selStyle}">${makeOpts(atkOptions, ov.passer_id || '', autoLabel(rd.passer_label, 'Auto / Kein'))}</select>
+                    </div>`;
+            }
+            dynamicFieldsHtml = `
+                ${actorRowHtml}
+                <div style="display:grid; grid-template-columns:1fr 1fr; gap:5px;">
+                    <div>
+                        <label style="${lblStyle}">Vorlage-Art</label>
+                        <select data-ov-field="${id}" data-field="assist_type" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_type ? 'selected' : ''}>${esc(autoLabel(rd.assist_type, 'Auto'))}</option>
+                            <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Solo</option>
+                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass</option>
+                            <option value="through_ball" ${ov.assist_type === 'through_ball' ? 'selected' : ''}>Steilpass</option>
+                            <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Hohe Flanke</option>
+                            <option value="header_layoff" ${ov.assist_type === 'header_layoff' ? 'selected' : ''}>Kopfball-Ablage</option>
+                            <option value="rebound_deflect" ${ov.assist_type === 'rebound_deflect' ? 'selected' : ''}>Abpraller</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label style="${lblStyle}">Seite</label>
+                        <select data-ov-field="${id}" data-field="assist_side" style="${selStyle}">
+                            <option value="auto" ${!ov.assist_side ? 'selected' : ''}>${esc(autoLabel(rd.assist_side === 'left' ? 'Links' : (rd.assist_side === 'right' ? 'Rechts' : ''), 'Auto'))}</option>
+                            <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
+                            <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
+                            <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
+                        </select>
+                    </div>
+                </div>
+                <div>
+                    <label style="${lblStyle}">Abschluss</label>
+                    <select data-ov-field="${id}" data-field="finish_type" style="${selStyle}">
+                        <option value="auto" ${!ov.finish_type ? 'selected' : ''}>${esc(autoLabel(rd.finish_type, 'Auto'))}</option>
+                        <option value="finesse" ${ov.finish_type === 'finesse' ? 'selected' : ''}>Finesse</option>
+                        <option value="power" ${ov.finish_type === 'power' ? 'selected' : ''}>Powershot</option>
+                        <option value="volley" ${ov.finish_type === 'volley' ? 'selected' : ''}>Volley</option>
+                        <option value="header" ${ov.finish_type === 'header' ? 'selected' : ''}>Kopfball</option>
+                        <option value="tap_in" ${ov.finish_type === 'tap_in' ? 'selected' : ''}>Tap-in</option>
+                    </select>
+                </div>
+                ${targetGridBlock}
+                ${defenderRowHtml('Verteidiger am Torschützen')}
+                ${secondaryDefenderDetails('+ 2. Verteidiger (z. B. Störer am Vorlagengeber)')}`;
+        }
 
         return `
-            <div data-ov-panel="${id}" style="margin-top:7px; padding:7px; border-radius:6px; background:rgba(15,23,42,0.75); border:1px solid rgba(168,85,247,0.35); display:flex; flex-direction:column; gap:6px; font-size:10px;">
+            <div data-ov-panel="${id}" style="margin-top:7px; padding:8px; border-radius:6px; background:rgba(15,23,42,0.78); border:1px solid rgba(168,85,247,0.35); display:flex; flex-direction:column; gap:7px; font-size:10px;">
                 <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">1. Szenen-Ursprung / Multi-Step-Rezept</label>
-                    <select data-ov-field="${id}" data-field="scene_origin" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                        <option value="auto" ${origin === 'auto' ? 'selected' : ''}>Automatisch / unverändert</option>
+                    <label style="${lblStyle}">Spielzug / Szenen-Ursprung</label>
+                    <select data-ov-field="${id}" data-field="scene_origin" style="${selStyle}">
+                        <option value="auto" ${origin === 'auto' ? 'selected' : ''}>${esc(autoLabel(pbType, 'Automatisch / unverändert'))}</option>
                         <option value="solo_dribble" ${origin === 'solo_dribble' ? 'selected' : ''}>Solo-Lauf / Dribbling</option>
                         <option value="through_ball_break" ${origin === 'through_ball_break' ? 'selected' : ''}>Steilpass-Durchbruch</option>
                         <option value="cross_direct_finish" ${origin === 'cross_direct_finish' ? 'selected' : ''}>Flanke &amp; Direktabnahme</option>
                         <option value="double_pass" ${origin === 'double_pass' ? 'selected' : ''}>Doppelpass</option>
-                        <option value="long_freekick_layoff" ${origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Ball / Flanke → Ablage → Volley/Schuss</option>
+                        <option value="long_freekick_layoff" ${origin === 'long_freekick_layoff' ? 'selected' : ''}>Langer Ball / Flanke → Ablage → Schuss</option>
                         <option value="cross_header_post_rebound" ${origin === 'cross_header_post_rebound' ? 'selected' : ''}>Flanke → Kopfball → Pfosten → Nachschuss</option>
                         <option value="shot_gk_rebound" ${origin === 'shot_gk_rebound' ? 'selected' : ''}>Abpraller / Nachschuss (Keeper-Parade)</option>
                         <option value="open_play" ${origin === 'open_play' ? 'selected' : ''}>Open Play (Standard)</option>
@@ -584,81 +802,11 @@
                         <option value="own_goal" ${origin === 'own_goal' ? 'selected' : ''}>Eigentor</option>
                     </select>
                 </div>
-                ${passerFieldHtml}
-                ${roleFieldsHtml}
-                <div style="display:grid; grid-template-columns:1fr 0.7fr 1fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2a. Vorlage-Art</label>
-                        <select data-ov-field="${id}" data-field="assist_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                            <option value="auto" ${!ov.assist_type ? 'selected' : ''}>Auto / unverändert</option>
-                            <option value="solo" ${ov.assist_type === 'solo' ? 'selected' : ''}>Solo</option>
-                            <option value="flat_pass" ${ov.assist_type === 'flat_pass' ? 'selected' : ''}>Flachpass</option>
-                            <option value="through_ball" ${ov.assist_type === 'through_ball' ? 'selected' : ''}>Steilpass</option>
-                            <option value="high_cross" ${ov.assist_type === 'high_cross' ? 'selected' : ''}>Hohe Flanke</option>
-                            <option value="header_layoff" ${ov.assist_type === 'header_layoff' ? 'selected' : ''}>Kopfball-Ablage</option>
-                            <option value="rebound_deflect" ${ov.assist_type === 'rebound_deflect' ? 'selected' : ''}>Abpraller</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">2b. Seite</label>
-                        <select data-ov-field="${id}" data-field="assist_side" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                            <option value="auto" ${!ov.assist_side ? 'selected' : ''}>Auto</option>
-                            <option value="left" ${ov.assist_side === 'left' ? 'selected' : ''}>Links</option>
-                            <option value="center" ${ov.assist_side === 'center' ? 'selected' : ''}>Mitte</option>
-                            <option value="right" ${ov.assist_side === 'right' ? 'selected' : ''}>Rechts</option>
-                        </select>
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">3. Abschluss</label>
-                        <select data-ov-field="${id}" data-field="finish_type" style="width:100%; padding:3px 4px; font-size:9.5px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                            <option value="auto" ${!ov.finish_type ? 'selected' : ''}>Auto / unverändert</option>
-                            <option value="finesse" ${ov.finish_type === 'finesse' ? 'selected' : ''}>Finesse</option>
-                            <option value="power" ${ov.finish_type === 'power' ? 'selected' : ''}>Powershot</option>
-                            <option value="volley" ${ov.finish_type === 'volley' ? 'selected' : ''}>Volley</option>
-                            <option value="header" ${ov.finish_type === 'header' ? 'selected' : ''}>Kopfball</option>
-                            <option value="tap_in" ${ov.finish_type === 'tap_in' ? 'selected' : ''}>Tap-in</option>
-                        </select>
-                    </div>
-                </div>
-                <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">4. Tor-Zielraster (3×2)</label>
-                    <div style="display:grid; grid-template-columns:repeat(3,1fr); gap:3px; padding:4px; border:1px dashed rgba(255,255,255,0.22); border-radius:5px; background:rgba(0,0,0,0.25);">
-                        ${gridBtns}
-                    </div>
-                </div>
-                <div style="display:grid; grid-template-columns:1.3fr 0.7fr; gap:4px;">
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">5. Kommentator-Hinweis</label>
-                        <input type="text" data-ov-field="${id}" data-field="commentary_note" value="${esc(ov.commentary_note || '')}" placeholder="z.B. Kopfball-Ablage auf Volley" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                    </div>
-                    <div>
-                        <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">Energie</label>
-                        <select data-ov-field="${id}" data-field="commentary_energy" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                            <option value="auto" ${!ov.commentary_energy ? 'selected' : ''}>Auto</option>
-                            <option value="standard" ${ov.commentary_energy === 'standard' ? 'selected' : ''}>Standard</option>
-                            <option value="traumtor" ${ov.commentary_energy === 'traumtor' ? 'selected' : ''}>Traumtor</option>
-                            <option value="last_minute" ${ov.commentary_energy === 'last_minute' ? 'selected' : ''}>Last-Minute-Ekstase</option>
-                        </select>
-                    </div>
-                </div>
-                <div>
-                    <label style="display:block; font-size:9px; color:#94a3b8; margin-bottom:2px;">6. Jubel-Stil (Act 2 Close-Up)</label>
-                    <select data-ov-field="${id}" data-field="celebration_style" style="width:100%; padding:3px 5px; font-size:10px; background:#0f172a; color:#fff; border:1px solid rgba(255,255,255,0.16); border-radius:4px;">
-                        <option value="auto" ${(ov.celebration_style || 'auto') === 'auto' ? 'selected' : ''}>Auto (Pool + Fallback)</option>
-                        <option value="celebrate_salute" ${ov.celebration_style === 'celebrate_salute' ? 'selected' : ''}>Salute</option>
-                        <option value="celebrate_sweet" ${ov.celebration_style === 'celebrate_sweet' ? 'selected' : ''}>Sweet</option>
-                        <option value="celebrate_muskle" ${ov.celebration_style === 'celebrate_muskle' ? 'selected' : ''}>Muskle</option>
-                        <option value="celebrate_breakdance" ${ov.celebration_style === 'celebrate_breakdance' ? 'selected' : ''}>Breakdance</option>
-                        <option value="celebrate_boxing" ${ov.celebration_style === 'celebrate_boxing' ? 'selected' : ''}>Boxing</option>
-                        <option value="celebrate_bow" ${ov.celebration_style === 'celebrate_bow' ? 'selected' : ''}>Bow</option>
-                        <option value="silly_jump_celebrate" ${ov.celebration_style === 'silly_jump_celebrate' ? 'selected' : ''}>Silly Jump</option>
-                        <option value="raise_arms" ${ov.celebration_style === 'raise_arms' ? 'selected' : ''}>Raise Arms</option>
-                    </select>
-                </div>
-                <div style="display:flex; gap:5px; margin-top:2px;">
-                    <button type="button" data-ov-render-silent="${id}" style="flex:1; padding:5px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #38bdf8; background:rgba(56,189,248,0.16); color:#7dd3fc; cursor:pointer;">🎬 Stumme Vorschau (0 Credits)</button>
-                    <button type="button" data-ov-render-final="${id}" style="flex:1; padding:5px 6px; font-size:10px; font-weight:700; border-radius:5px; border:1px solid #4ade80; background:rgba(34,197,94,0.18); color:#86efac; cursor:pointer;">🎙️ Final mit Audio rendern</button>
-                </div>
+                ${dynamicFieldsHtml}
+                <button type="button" data-lw-open="${id}"
+                    style="width:100%; padding:6px 8px; margin-top:2px; font-size:10.5px; font-weight:700; border-radius:5px; border:1px solid var(--accent); background:rgba(0,229,255,0.18); color:#e0faff; cursor:pointer;">
+                    ⬇ In Editor übernehmen
+                </button>
             </div>
         `;
     }
@@ -671,10 +819,10 @@
                 const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === id);
                 if (!item) return;
                 const ov = defaultOverrideForItem(item);
-                const noOverrideFields = ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'commentary_energy'];
+                const noOverrideFields = ['scene_origin', 'assist_type', 'assist_side', 'finish_type', 'defender_mode', 'secondary_defender_mode'];
                 ov[field] = noOverrideFields.includes(field) && el.value === 'auto' ? null : el.value;
                 uiState.draftOverrides[id] = ov;
-                if (field === 'scene_origin') {
+                if (field === 'scene_origin' || field === 'assist_type') {
                     renderStatus(uiState.lastStatus);
                 }
             });
@@ -690,34 +838,6 @@
                 renderStatus(uiState.lastStatus);
             });
         });
-        rootEl.querySelectorAll('button[data-ov-render-silent]').forEach(btn => {
-            btn.addEventListener('click', () => renderInboxItemWithConsole(btn.dataset.ovRenderSilent, true));
-        });
-        rootEl.querySelectorAll('button[data-ov-render-final]').forEach(btn => {
-            btn.addEventListener('click', () => renderInboxItemWithConsole(btn.dataset.ovRenderFinal, false));
-        });
-    }
-
-    async function renderInboxItemWithConsole(itemId, silentPreview) {
-        const item = (uiState.lastStatus?.inbox || []).find(x => x.item_id === itemId);
-        const ov = item ? normalizeOverridePayload(defaultOverrideForItem(item)) : null;
-        setMsg(silentPreview ? '🎬 Rendere stumme Vorschau (0 Credits)...' : '🎙️ Rendere Final-Clip inkl. Audio...', false);
-        try {
-            const res = await fetch(`/api/live-watcher/inbox/${encodeURIComponent(itemId)}/render`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({ silent_preview: Boolean(silentPreview), overrides: ov }),
-            });
-            if (!res.ok) {
-                const err = await res.json().catch(() => ({}));
-                throw new Error(err.detail || `HTTP ${res.status}`);
-            }
-            const data = await res.json();
-            setMsg(silentPreview ? `✅ Stumme Vorschau fertig (0 Credits): ${data.video_url}` : `✅ Final mit Audio fertig: ${data.video_url}`, false);
-            await fetchStatus();
-        } catch (err) {
-            setMsg(`❌ Render-Fehler: ${err.message}`, true);
-        }
     }
 
     async function fetchMatchdaySsot() {

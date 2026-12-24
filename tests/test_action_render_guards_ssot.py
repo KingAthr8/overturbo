@@ -785,9 +785,12 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
     assert len(CELEBRATION_CLOSEUP_POOL) == len(set(CELEBRATION_CLOSEUP_POOL))
     assert "celebrate" not in CELEBRATION_CLOSEUP_POOL
 
-    # 4. UI dropdown & counts
+    # 4. UI counts & Watcher Szenen-Setup contract (Celebration/Audio live solely in Studio)
     live_ui_js = (PROJECT_ROOT / "api" / "static" / "live_watcher_ui.js").read_text(encoding="utf-8")
-    assert 'value="silly_jump_celebrate"' in live_ui_js
+    assert "Szenen-Setup" in live_ui_js
+    assert "5-Regler-Pult" not in live_ui_js
+    assert "Stumme Vorschau" not in live_ui_js
+    assert "Final mit Audio" not in live_ui_js
 
     index_html = (PROJECT_ROOT / "api" / "index.html").read_text(encoding="utf-8")
     assert "GK - 20 Actions" not in index_html

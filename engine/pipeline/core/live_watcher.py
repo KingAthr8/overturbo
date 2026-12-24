@@ -261,6 +261,219 @@ def _build_attacking_lineup(
     return result
 
 
+def _build_defending_lineup(
+    club_id: str,
+    lineup: Any,
+    display_overrides: Optional[Dict[str, Any]],
+    project_root: Path,
+    exclude_ids: Optional[Set[str]] = None,
+) -> List[Dict[str, Any]]:
+    """Builds the defending club's outfield roster sorted by `squad.defense` first, then rest."""
+    from .live_ingest_helpers import resolve_player_display
+    from .matchday_ssot import _load_club_cfg, get_cached_club_players
+    from pipeline.resolvers.defender_matchup import load_club_defense_roster_and_heights
+
+    club = str(club_id or "").strip().lower()
+    if not club:
+        return []
+
+    cached = get_cached_club_players(club, project_root=project_root)
+    cached_field = [
+        pid
+        for pid in (cached.get("field") or [])
+        if pid != "ghost_player" and not pid.startswith("player_")
+    ]
+    goalkeepers = set(cached.get("gk") or [])
+    club_cfg = _load_club_cfg(club, project_root)
+    roster_cfg = club_cfg.get("roster") or {}
+    squad_cfg = club_cfg.get("squad") or {}
+    for gk_val in (roster_cfg.get("goalkeepers") or []):
+        if isinstance(gk_val, str) and gk_val.strip():
+            goalkeepers.add(gk_val.strip().lower())
+    raw_sq_gk = squad_cfg.get("gk") or squad_cfg.get("goalkeeper")
+    if isinstance(raw_sq_gk, str) and raw_sq_gk.strip():
+        goalkeepers.add(raw_sq_gk.strip().lower())
+    elif isinstance(raw_sq_gk, list):
+        for g in raw_sq_gk:
+            if isinstance(g, str) and g.strip():
+                goalkeepers.add(g.strip().lower())
+
+    ordered_defense_first, line_prio, _ = load_club_defense_roster_and_heights(
+        club, project_root=project_root
+    )
+
+    def _extract_ids(values: Any) -> List[str]:
+        if not isinstance(values, (list, tuple)):
+            return []
+        out: List[str] = []
+        for v in values:
+            if isinstance(v, dict):
+                v = v.get("player_id") or v.get("id")
+            s = str(v or "").strip().lower()
+            if s:
+                out.append(s)
+        return out
+
+    # Order: squad.defense first (from ordered_defense_first with prio==0), then lineup defenders,
+    # then remaining ordered roster, then lineup rest, then cached_field.
+    def_only = [pid for pid in ordered_defense_first if line_prio.get(pid, 3) == 0]
+    lineup_ids = _extract_ids(lineup)
+    rest_ordered = [pid for pid in ordered_defense_first if pid not in def_only]
+    candidates = def_only + [p for p in lineup_ids if line_prio.get(p, 3) == 0] + rest_ordered + lineup_ids + cached_field
+
+    allowed = set(cached_field)
+    blocked = set(goalkeepers) | {str(x).strip().lower() for x in (exclude_ids or set()) if x}
+    result: List[Dict[str, Any]] = []
+    seen: Set[str] = set()
+    for pid in candidates:
+        if pid in seen or pid in blocked:
+            continue
+        if allowed and pid not in allowed:
+            continue
+        name, number = resolve_player_display(pid, club, project_root, display_overrides)
+        display_name = str(name or pid.replace("_", " ")).title()
+        label = f"#{number} {display_name}" if number is not None else display_name
+        result.append({
+            "player_id": pid,
+            "name": display_name,
+            "number": number,
+            "label": label,
+            "is_defender": line_prio.get(pid, 3) == 0,
+        })
+        seen.add(pid)
+    return result
+
+
+def _build_resolved_defaults(
+    hyd: Dict[str, Any],
+    atk_club: str,
+    def_club: str,
+    atk_lineup: List[Dict[str, Any]],
+    def_lineup: List[Dict[str, Any]],
+    project_root: Path,
+) -> Dict[str, Any]:
+    """Extracts human-readable resolved defaults from hydration without touching stored overrides."""
+    from .live_ingest_helpers import resolve_player_display
+
+    pb = hyd.get("playbook") or {}
+    ev = hyd.get("event_payload") or {}
+    cast = pb.get("cast") if isinstance(pb.get("cast"), dict) else {}
+    disp_ov = hyd.get("player_display_overrides") or ev.get("player_display_overrides") or {}
+
+    atk_by_id = {p["player_id"]: p["label"] for p in atk_lineup if p.get("player_id")}
+    def_by_id = {p["player_id"]: p["label"] for p in def_lineup if p.get("player_id")}
+
+    def _fmt_player(pid: Any, club: str, lookup: Dict[str, str]) -> str:
+        p = str(pid or "").strip().lower()
+        if not p or p in ("striker", "passer", "defender", "gk", "attacker", "ghost_player"):
+            return ""
+        if p in lookup:
+            return lookup[p]
+        try:
+            name, num = resolve_player_display(p, club, project_root, disp_ov)
+            dname = str(name or p.replace("_", " ")).title()
+            return f"#{num} {dname}" if num is not None else dname
+        except Exception:
+            return p.replace("_", " ").title()
+
+    pb_type = str(pb.get("playbook_type") or hyd.get("playbook_type") or ev.get("event_type") or "open_play").strip().lower()
+    if pb_type in ("shot", "pass", "tackle"):
+        pb_type = "open_play"
+
+    shooter_id = str(ev.get("shooter_id") or cast.get("striker") or cast.get("shooter") or "").strip().lower()
+    passer_id = str(ev.get("passer_id") or cast.get("passer") or cast.get("taker") or "").strip().lower()
+    gk_id = str(ev.get("goalkeeper_id") or cast.get("gk") or "").strip().lower()
+
+    matchups = pb.get("defender_matchups") or []
+    first_m = matchups[0] if isinstance(matchups, list) and matchups and isinstance(matchups[0], dict) else {}
+    defender_id = str(
+        first_m.get("defender_id")
+        or ev.get("defender_id")
+        or (def_lineup[0]["player_id"] if def_lineup else "")
+    ).strip().lower()
+    defender_mode = str(first_m.get("mode") or "auto").strip().lower()
+
+    finish_type = str(pb.get("finish_type") or ev.get("finish_type") or "").strip().lower()
+    if not finish_type:
+        bp = str(ev.get("body_part") or "").strip().lower()
+        finish_type = "header" if "head" in bp else "finesse"
+
+    raw_target = str(pb.get("target") or ev.get("target") or "").strip().lower()
+    target_map = {
+        "top_left": "top_left", "goal_left_top": "top_left",
+        "top_center": "top_center", "goal_middle_top": "top_center",
+        "top_right": "top_right", "goal_right_top": "top_right",
+        "bottom_left": "bottom_left", "goal_left_bottom": "bottom_left", "goal_left_corner": "bottom_left",
+        "bottom_center": "bottom_center", "goal_middle": "bottom_center",
+        "bottom_right": "bottom_right", "goal_right_bottom": "bottom_right", "goal_right_corner": "bottom_right",
+    }
+    target_grid = target_map.get(raw_target, "")
+
+    assist_side = str(pb.get("corner_side") or ev.get("assist_side") or "").strip().lower()
+    if assist_side not in ("left", "right"):
+        sy = ev.get("start_y")
+        if isinstance(sy, (int, float)):
+            assist_side = "left" if float(sy) < 42.0 else ("right" if float(sy) > 58.0 else "")
+
+    assist_type = str(ev.get("shot_modifier") or "").strip().lower()
+    if assist_type not in ("cross", "through_ball", "cutback", "rebound", "direct"):
+        pp = str(ev.get("play_pattern") or "").strip().lower()
+        if "counter" in pp:
+            assist_type = "through_ball"
+        elif "corner" in pp or pb_type == "corner":
+            assist_type = "cross"
+        else:
+            assist_type = ""
+
+    corner_variant = str(pb.get("corner_variant") or ("short" if pb.get("is_short_corner") else "direct")).strip().lower()
+    freekick_variant = str(pb.get("freekick_type") or ("cross" if pb.get("is_cross") else "direct")).strip().lower()
+
+    return {
+        "playbook_type": pb_type,
+        "shooter_id": shooter_id,
+        "shooter_label": _fmt_player(shooter_id, atk_club, atk_by_id),
+        "passer_id": passer_id,
+        "passer_label": _fmt_player(passer_id, atk_club, atk_by_id),
+        "defender_id": defender_id,
+        "defender_label": _fmt_player(defender_id, def_club, def_by_id),
+        "defender_mode": defender_mode,
+        "goalkeeper_id": gk_id,
+        "goalkeeper_label": _fmt_player(gk_id, def_club, {}),
+        "assist_type": assist_type,
+        "assist_side": assist_side,
+        "finish_type": finish_type,
+        "target_grid": target_grid,
+        "corner_variant": corner_variant,
+        "freekick_variant": freekick_variant,
+    }
+
+
+def _resolve_import_scores(ev: Dict[str, Any], g: Dict[str, Any], is_home_atk: bool) -> Tuple[str, str]:
+    """Derives consistent `(score_before, score_after)` for imported goal JSONs without ever returning `X:Y -> X:Y`."""
+    sb_h = max(0, int(ev.get("score_home", 0) or 0))
+    sb_a = max(0, int(ev.get("score_away", 0) or 0))
+    raw_before = str(g.get("score_before") or "").strip()
+    raw_after = str(g.get("score_after") or "").strip()
+
+    score_before = raw_before if raw_before else f"{sb_h}:{sb_a}"
+    if not raw_after:
+        sa_h = sb_h + (1 if is_home_atk else 0)
+        sa_a = sb_a + (0 if is_home_atk else 1)
+        return score_before, f"{sa_h}:{sa_a}"
+
+    norm_b = score_before.replace("-", ":")
+    norm_a = raw_after.replace("-", ":")
+    if not raw_before and norm_a == norm_b:
+        # `ev` already stored post-goal score -> derive pre-goal score cleanly
+        parts = norm_a.split(":")
+        if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
+            ah, aa = int(parts[0].strip()), int(parts[1].strip())
+            bh = max(0, ah - 1) if is_home_atk else ah
+            ba = aa if is_home_atk else max(0, aa - 1)
+            score_before = f"{bh}:{ba}"
+    return score_before, raw_after
+
+
 class LiveMatchdayWatcher:
     """
     Zentrale Live-Spieltags-Watcher State-Machine + Async-Background-Poller.
@@ -876,6 +1089,18 @@ class LiveMatchdayWatcher:
                 base_ev["goalkeeper_id"] = clamp_player_to_cached_roster(base_ev["goalkeeper_id"], def_c, is_gk=True, project_root=self.project_root)
             if base_ev.get("defender_id"):
                 base_ev["defender_id"] = clamp_player_to_cached_roster(base_ev["defender_id"], def_c, is_gk=False, project_root=self.project_root)
+            ov_def_updates: Dict[str, Any] = {}
+            if ov_req.defender_id:
+                ov_def_updates["defender_id"] = clamp_player_to_cached_roster(
+                    ov_req.defender_id, def_c, is_gk=False, project_root=self.project_root
+                )
+            if ov_req.secondary_defender_id:
+                excl_d = {str(ov_def_updates.get("defender_id") or ov_req.defender_id or "")}
+                ov_def_updates["secondary_defender_id"] = clamp_player_to_cached_roster(
+                    ov_req.secondary_defender_id, def_c, is_gk=False, project_root=self.project_root, exclude=excl_d
+                )
+            if ov_def_updates:
+                ov_req = ov_req.model_copy(update=ov_def_updates)
 
         new_ev, new_pb = build_director_override_playbook(
             base_event=base_ev,
@@ -893,6 +1118,15 @@ class LiveMatchdayWatcher:
         hyd["canvas_anchors"] = canvas_anchors
         hyd["director_overrides"] = ov_req.model_dump()
         hyd["fixture_ssot"] = fx_ctx
+        try:
+            disp_ov_a = new_pb.get("player_display_overrides") or new_ev.get("player_display_overrides") or hyd.get("player_display_overrides") or {}
+            atk_lu_a = _build_attacking_lineup(atk_c, hyd.get("attacking_lineup") or [], disp_ov_a, self.project_root)
+            def_lu_a = _build_defending_lineup(def_c, hyd.get("defending_lineup") or [], disp_ov_a, self.project_root, exclude_ids={p["player_id"] for p in atk_lu_a if p.get("player_id")} if (def_c and def_c != atk_c) else None)
+            hyd["attacking_lineup"] = atk_lu_a
+            hyd["defending_lineup"] = def_lu_a
+            hyd["resolved_defaults"] = _build_resolved_defaults(hyd, atk_c, def_c, atk_lu_a, def_lu_a, self.project_root)
+        except Exception:
+            pass
         hyd["player_display_overrides"] = (
             new_pb.get("player_display_overrides")
             or new_ev.get("player_display_overrides")
@@ -1184,6 +1418,21 @@ class LiveMatchdayWatcher:
                     pass
             if not hyd.get("label") and out_item.get("label"):
                 hyd["label"] = out_item["label"]
+            try:
+                fx_ssot = hyd.get("fixture_ssot") or {}
+                ev_h = hyd.get("event_payload") or {}
+                atk_side = str(out_item.get("scoring_side") or hyd.get("scoring_side") or "home").lower()
+                def_side = "home" if atk_side == "away" else "away"
+                atk_c = str(fx_ssot.get("away_club" if atk_side == "away" else "home_club") or ev_h.get("attacking_team") or hyd.get("attacking_team") or "").strip().lower()
+                def_c = str(fx_ssot.get("home_club" if def_side == "home" else "away_club") or ev_h.get("defending_team") or hyd.get("defending_team") or "").strip().lower()
+                disp_ov = hyd.get("player_display_overrides") or ev_h.get("player_display_overrides")
+                atk_lu = _build_attacking_lineup(atk_c, hyd.get("attacking_lineup") or ev_h.get("attacking_lineup") or fx_ssot.get("away_lineup" if atk_side == "away" else "home_lineup") or [], disp_ov, self.project_root)
+                def_lu = _build_defending_lineup(def_c, hyd.get("defending_lineup") or ev_h.get("defending_lineup") or fx_ssot.get("home_lineup" if def_side == "home" else "away_lineup") or [], disp_ov, self.project_root, exclude_ids={p["player_id"] for p in atk_lu if p.get("player_id")} if (def_c and def_c != atk_c) else None)
+                hyd["attacking_lineup"] = atk_lu
+                hyd["defending_lineup"] = def_lu
+                hyd["resolved_defaults"] = _build_resolved_defaults(hyd, atk_c, def_c, atk_lu, def_lu, self.project_root)
+            except Exception:
+                pass
         return out_item
 
     def import_matchday_goals_json(
@@ -1432,8 +1681,7 @@ class LiveMatchdayWatcher:
             away_name = parts_m[1] if len(parts_m) > 1 else at
             scoring_side = "home" if is_home_atk else "away"
             scoring_team_name = home_name if is_home_atk else away_name
-            score_before = f"{ev.get('score_home', 0)}:{ev.get('score_away', 0)}"
-            score_after = str(g.get("score_after") or score_before)
+            score_before, score_after = _resolve_import_scores(ev, g, is_home_atk)
 
             preview_rel: Optional[str] = None
             if is_goal_01:
@@ -1551,6 +1799,33 @@ class LiveMatchdayWatcher:
                     hyd.get("player_display_overrides") or event_payload.get("player_display_overrides"),
                     self.project_root,
                 )
+                def_side = "home" if atk_side == "away" else "away"
+                def_club = str(
+                    fx_ssot.get("home_club" if def_side == "home" else "away_club")
+                    or event_payload.get("defending_team")
+                    or hyd.get("defending_team")
+                    or ""
+                ).strip().lower()
+                if not def_club:
+                    opp_name = str(item.get("home_name" if def_side == "home" else "away_name") or "")
+                    def_club = resolve_team_sprite_club(opp_name, project_root=self.project_root) if opp_name else ""
+                raw_def_lineup = (
+                    hyd.get("defending_lineup")
+                    or event_payload.get("defending_lineup")
+                    or fx_ssot.get("home_lineup" if def_side == "home" else "away_lineup")
+                    or []
+                )
+                atk_ids = {p["player_id"] for p in atk_lineup if p.get("player_id")}
+                def_lineup = _build_defending_lineup(
+                    def_club,
+                    raw_def_lineup,
+                    hyd.get("player_display_overrides") or event_payload.get("player_display_overrides"),
+                    self.project_root,
+                    exclude_ids=atk_ids if (def_club and def_club != atk_club) else None,
+                )
+                resolved_defaults = _build_resolved_defaults(
+                    hyd, atk_club, def_club, atk_lineup, def_lineup, self.project_root
+                )
                 items_summary.append({
                     "item_id": item["item_id"],
                     "goal_key": item["goal_key"],
@@ -1575,6 +1850,8 @@ class LiveMatchdayWatcher:
                     "ingest_warnings": hyd.get("ingest_warnings") or [],
                     "director_overrides": hyd.get("director_overrides"),
                     "attacking_lineup": atk_lineup,
+                    "defending_lineup": def_lineup,
+                    "resolved_defaults": resolved_defaults,
                     "last_silent_preview": item.get("last_silent_preview"),
                     "playbook_type": item.get("playbook_type"),
                     "badge": item.get("badge"),

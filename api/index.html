@@ -1966,9 +1966,54 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                 </div>
 
-                <!-- 🛡️ ABWEHR-VERHALTEN (RESTVERTEIDIGUNG — WEG B) -->
+                <!-- 🛡️ ABWEHR-VERHALTEN (1v1-MATCHUPS + RESTVERTEIDIGUNG) -->
                 <div style="background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.16);border-radius:8px;padding:10px;margin:6px 0 10px;">
-                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🛡️ Abwehr-Verhalten (Restverteidigung)</div>
+                    <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🛡️ Abwehr-Verhalten (1v1 &amp; Restverteidigung)</div>
+                    <div style="padding:7px 8px;margin-bottom:8px;border-radius:6px;background:rgba(168,85,247,0.06);border:1px solid rgba(168,85,247,0.22);">
+                        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
+                            <span style="font-size:10.5px;font-weight:700;color:#e9d5ff;">🎯 1v1-Verteidiger-Zuordnung</span>
+                            <span id="studio_defender_matchup_summary" style="font-size:9.5px;color:var(--text-dim);">Keine manuelle 1v1-Zuordnung</span>
+                        </div>
+                        <div class="form-row" style="margin-bottom:4px;gap:6px;">
+                            <div class="form-group" style="margin-bottom:0;flex:1.2;">
+                                <label for="f_matchup_defender_id">Verteidiger (am Zielspieler)</label>
+                                <select id="f_matchup_defender_id" onchange="updateJsonPreview();">
+                                    <option value="">Auto (Kader)</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin-bottom:0;flex:1;">
+                                <label for="f_matchup_defender_mode">Verhalten</label>
+                                <select id="f_matchup_defender_mode" onchange="updateJsonPreview();">
+                                    <option value="auto" selected>Auto</option>
+                                    <option value="aerial_challenge">Luftzweikampf</option>
+                                    <option value="tight_press">Eng dran</option>
+                                    <option value="chase_trailing">Laufduell</option>
+                                    <option value="lost_marker">Zuordnung verloren</option>
+                                </select>
+                            </div>
+                        </div>
+                        <details style="margin-top:4px;">
+                            <summary style="cursor:pointer;font-size:10px;color:#cbd5e1;">+ 2. Verteidiger (optional, z. B. am Vorlagengeber)</summary>
+                            <div class="form-row" style="margin-top:5px;margin-bottom:0;gap:6px;">
+                                <div class="form-group" style="margin-bottom:0;flex:1.2;">
+                                    <label for="f_matchup_sec_defender_id">2. Verteidiger</label>
+                                    <select id="f_matchup_sec_defender_id" onchange="updateJsonPreview();">
+                                        <option value="">Keiner / Auto</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin-bottom:0;flex:1;">
+                                    <label for="f_matchup_sec_defender_mode">Verhalten</label>
+                                    <select id="f_matchup_sec_defender_mode" onchange="updateJsonPreview();">
+                                        <option value="auto" selected>Auto</option>
+                                        <option value="aerial_challenge">Luftzweikampf</option>
+                                        <option value="tight_press">Eng dran</option>
+                                        <option value="chase_trailing">Laufduell</option>
+                                        <option value="lost_marker">Zuordnung verloren</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </details>
+                    </div>
                     <div class="form-row" style="margin-bottom:6px;align-items:center;">
                         <div class="form-group" style="margin-bottom:0;flex:1.4;">
                             <label for="f_defense_behavior_model">Verhaltensmodell</label>
@@ -6341,6 +6386,20 @@ function drawMarker(rawX, rawY) {
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
                 defense_behavior_model: document.getElementById('f_defense_behavior_model')?.value || 'compact_back4',
                 defense_line_offset_m: parseFloat(document.getElementById('f_defense_line_offset_m')?.value || '0') || 0,
+                defender_matchups: (() => {
+                    const out = [];
+                    const d1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
+                    const m1 = (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim();
+                    if (d1 || (m1 && m1 !== 'auto')) {
+                        out.push({ defender_id: d1 || null, target_role: 'shooter', mode: m1 || 'auto' });
+                    }
+                    const d2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
+                    const m2 = (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim();
+                    if (d2 || (m2 && m2 !== 'auto')) {
+                        out.push({ defender_id: d2 || null, target_role: 'passer', mode: m2 || 'auto' });
+                    }
+                    return out;
+                })(),
                 defense_mode: (typeof proDefenseMode !== 'undefined' ? proDefenseMode : 'auto'),
                 defense_directives: (typeof proDefenseMode !== 'undefined' && proDefenseMode === 'pro' && Array.isArray(proDefenseDirectives) && proDefenseDirectives.length > 0)
                     ? proDefenseDirectives.map(d => {
