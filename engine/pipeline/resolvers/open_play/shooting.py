@@ -155,10 +155,17 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             _sole_y = float(_s_anc.get("y", 749.2))
             _cw = float(_s_anc.get("canvas_w", 1024.0))
             _ch = float(_s_anc.get("canvas_h", 1080.0))
+            from config.path_resolver import resolve_actions_output_dir
+            from engine.pipeline.core.action_playback import resolve_source_action
+
             _club_atk = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", "")
             _kit_atk = getattr(ctx.playbook, "home_kit", "home")
-            _spr_dir = ctx.project_root / "assets" / "actions_stylized" / str(_club_atk) / str(_kit_atk) / str(shooter) / str(f_action) / str(shooter_view)
+            _eff_fm = getattr(ctx.playbook, "face_mode", None) or (ctx.bg_ctx or {}).get("face_mode") or "stylized"
+            _act_root = resolve_actions_output_dir(ctx.project_root, face_mode=_eff_fm)
+            _spr_dir = _act_root / str(_club_atk) / str(_kit_atk) / str(shooter) / resolve_source_action(str(f_action)) / str(shooter_view)
             _cand_f = _spr_dir / f"{_cframe:04d}.webp"
+            if not _cand_f.is_file():
+                _cand_f = _spr_dir / f"{_cframe:04d}.png"
             if _cand_f.is_file():
                 with _PILImage.open(_cand_f) as _him:
                     _ha = _np.array(_him.convert("RGBA"))[..., 3]
@@ -587,10 +594,17 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             _sole_y = float(_s_anc.get("y", 749.2))
             _cw = float(_s_anc.get("canvas_w", 1024.0))
             _ch = float(_s_anc.get("canvas_h", 1080.0))
+            from config.path_resolver import resolve_actions_output_dir
+            from engine.pipeline.core.action_playback import resolve_source_action
+
             _club_atk = getattr(ctx.playbook, "attacking_team", None) or getattr(ctx.playbook, "home_team", "")
             _kit_atk = getattr(ctx.playbook, "home_kit", "home")
-            _spr_dir = ctx.project_root / "assets" / "actions_stylized" / str(_club_atk) / str(_kit_atk) / str(shooter) / str(f_action) / str(shooter_view)
+            _eff_fm = getattr(ctx.playbook, "face_mode", None) or (ctx.bg_ctx or {}).get("face_mode") or "stylized"
+            _act_root = resolve_actions_output_dir(ctx.project_root, face_mode=_eff_fm)
+            _spr_dir = _act_root / str(_club_atk) / str(_kit_atk) / str(shooter) / resolve_source_action(str(f_action)) / str(shooter_view)
             _cand_f = _spr_dir / f"{_cframe:04d}.webp"
+            if not _cand_f.is_file():
+                _cand_f = _spr_dir / f"{_cframe:04d}.png"
             if _cand_f.is_file():
                 with _PILImage.open(_cand_f) as _him:
                     _ha = _np.array(_him.convert("RGBA"))[..., 3]

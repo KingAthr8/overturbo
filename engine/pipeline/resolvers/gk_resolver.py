@@ -90,9 +90,17 @@ def _resolve_gk_club_and_kit(
     else:
         gk_kit_id = pb_get("away_gk_kit", "") or pb_get("gk_kit", "") or "gk_home"
 
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
     root_val = (bg_ctx or {}).get("paths_cfg", {}).get("project_root")
     project_root = Path(root_val) if root_val else Path(__file__).resolve().parents[3]
-    act_dirs = [project_root / "assets" / "actions_stylized", project_root / "assets" / "actions"]
+    eff_face = normalize_face_mode(
+        pb_get("face_mode", None) or (bg_ctx or {}).get("face_mode") or "stylized"
+    )
+    act_dirs = [
+        resolve_actions_output_dir(project_root, face_mode=eff_face),
+        resolve_actions_output_dir(project_root, face_mode="photo" if eff_face == "stylized" else "stylized"),
+    ]
 
     club_candidates = []
     for c in (def_club, gk_cfg.get("club_id", "")):

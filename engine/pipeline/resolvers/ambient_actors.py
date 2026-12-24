@@ -51,7 +51,8 @@ def _get_ready_outfield_players(
     club_id: str,
     preferred_kit: str,
     project_root: Path,
-    role: str = "attacker"
+    role: str = "attacker",
+    face_mode: Optional[str] = None,
 ) -> List[Tuple[str, str, str]]:
     """
     Ermittelt verfuegbare Feldspieler fuer Ambient-Slots:
@@ -61,11 +62,10 @@ def _get_ready_outfield_players(
       3. Nur wenn weder vorgerenderte Sprites noch SSOT-Spieler fuer `club_id` existieren, greift der Legacy-Fallback.
     Gibt (player_id, resolved_club, resolved_kit) zurueck.
     """
-    from config.path_resolver import normalize_face_mode
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
 
-    face_mode = normalize_face_mode(None)
-    actions_subdir = "actions_stylized" if face_mode == "stylized" else "actions"
-    actions_root = project_root / "assets" / actions_subdir
+    eff_face = normalize_face_mode(face_mode) if face_mode is not None else normalize_face_mode(None)
+    actions_root = resolve_actions_output_dir(project_root, face_mode=eff_face)
 
     # SSOT club.json lookup (leagues/ first, then config/clubs/)
     club_json: Optional[Path] = None
@@ -761,22 +761,23 @@ def inject_ambient_actors(
     raw_away_kit = str(getattr(playbook, "away_kit", "away") or "away")
     atk_kit = raw_home_kit if (home_club and atk_club == home_club) else raw_away_kit
     def_kit = raw_home_kit if (home_club and def_club == home_club) else raw_away_kit
-    if not (project_root / "assets" / "actions_stylized" / atk_club / atk_kit).exists():
-        if (project_root / "assets" / "actions_stylized" / atk_club / "home").exists():
-            atk_kit = "home"
-    if not (project_root / "assets" / "actions_stylized" / def_club / def_kit).exists():
-        if (project_root / "assets" / "actions_stylized" / def_club / "home").exists():
-            def_kit = "home"
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
 
-    atk_pool = _get_ready_outfield_players(atk_club, atk_kit, project_root, role="attacker")
-    def_pool = _get_ready_outfield_players(def_club, def_kit, project_root, role="defender")
-
-    from config.path_resolver import normalize_face_mode
     eff_face_mode = normalize_face_mode(
         (timeline.get("render") or {}).get("face_mode")
         or getattr(playbook, "face_mode", None)
         or "stylized"
     )
+    _amb_actions_root = resolve_actions_output_dir(project_root, face_mode=eff_face_mode)
+    if not (_amb_actions_root / atk_club / atk_kit).exists():
+        if (_amb_actions_root / atk_club / "home").exists():
+            atk_kit = "home"
+    if not (_amb_actions_root / def_club / def_kit).exists():
+        if (_amb_actions_root / def_club / "home").exists():
+            def_kit = "home"
+
+    atk_pool = _get_ready_outfield_players(atk_club, atk_kit, project_root, role="attacker", face_mode=eff_face_mode)
+    def_pool = _get_ready_outfield_players(def_club, def_kit, project_root, role="defender", face_mode=eff_face_mode)
 
     world = timeline.get("world", {})
     view_id = str(

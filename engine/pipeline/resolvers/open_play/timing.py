@@ -3,6 +3,17 @@ from pathlib import Path
 from typing import Any, Dict, Tuple, Optional, List
 import json
 import math
+import os
+
+
+def _resolve_open_play_face_mode(face_mode: Optional[str] = None) -> str:
+    """Resolves face_mode for open-play asset lookups: explicit arg -> OVERTURBO_FACE_MODE -> 'stylized'."""
+    from config.path_resolver import normalize_face_mode
+
+    if face_mode is not None:
+        return normalize_face_mode(face_mode)
+    env_mode = os.environ.get("OVERTURBO_FACE_MODE", "").strip()
+    return normalize_face_mode(env_mode or "stylized")
 
 def load_open_play_timing(project_root: Path) -> Dict[str, Any]:
     """Lädt SSOT Timing-Konstanten aus open_play_timing.json."""
@@ -65,37 +76,68 @@ def load_open_play_timing(project_root: Path) -> Dict[str, Any]:
     }
 
 
-def load_action_contact_timing(project_root: Path, player_id: str, action_id: str, view_id: str = "CAM_back") -> Tuple[float, Dict]:
+def load_action_contact_timing(
+    project_root: Path,
+    player_id: str,
+    action_id: str,
+    view_id: str = "CAM_back",
+    face_mode: Optional[str] = None,
+) -> Tuple[float, Dict]:
     """Liest contact_frame und contact_offset/anchor SSOT-konform direkt aus der Action-Config in config/actions/."""
-    action_cfg_path = project_root / "config" / "actions" / "shoots" / f"{action_id}.json"
-    if not action_cfg_path.exists():
-        candidates = list((project_root / "config" / "actions").rglob(f"{action_id}.json"))
-        if candidates:
-            action_cfg_path = candidates[0]
+    from config.path_resolver import resolve_actions_output_dir
+    from engine.pipeline.core.action_library import get_action_metadata
+    from engine.pipeline.core.action_playback import resolve_source_action
+    from engine.pipeline.core.common import resolve_action_path
+
+    source_action_id = resolve_source_action(action_id)
+    action_cfg_path = resolve_action_path(
+        project_root / "config" / "actions", source_action_id, include_archived=False
+    )
+    cfg: Optional[Dict[str, Any]] = None
+    if action_cfg_path is not None and action_cfg_path.exists():
+        try:
+            cfg = get_action_metadata(action_id, project_root=project_root)
+        except Exception:
+            try:
+                cfg = json.loads(action_cfg_path.read_text(encoding="utf-8-sig"))
+            except Exception:
+                cfg = None
 
     contact_sec = 0.5
     contact_anchor = {}
 
-    if action_cfg_path.exists():
+    if isinstance(cfg, dict) and cfg:
         try:
-            cfg = json.loads(action_cfg_path.read_text(encoding="utf-8-sig"))
             timing = cfg.get("timing", {})
             contact_frame = timing.get("contact_frame") or timing.get("kick_frame")
             fps = float(cfg.get("fps", timing.get("fps", 30.0)))
 
-            # Ersten existierenden PNG-Frame auf Festplatte ermitteln
-            png_dir = project_root / "assets" / "actions" / player_id / action_id / view_id
-            first_png_f = int(timing.get("frame_start", 0))
-            if png_dir.exists():
-                png_files = sorted(list(png_dir.glob("*.png")))
-                if png_files:
+            # Ersten existierenden Sprite-Frame (.webp/.png) im aktiven Dual-Cache ermitteln
+            eff_mode = _resolve_open_play_face_mode(face_mode)
+            actions_root = resolve_actions_output_dir(project_root, face_mode=eff_mode)
+            first_frame = int(timing.get("frame_start", 1))
+            sprite_dir: Optional[Path] = None
+            if actions_root.is_dir():
+                nested = sorted(actions_root.glob(f"*/*/{player_id}/{source_action_id}/{view_id}"))
+                if nested:
+                    sprite_dir = nested[0]
+                else:
+                    flat = actions_root / player_id / source_action_id / view_id
+                    if flat.is_dir():
+                        sprite_dir = flat
+            if sprite_dir is not None and sprite_dir.is_dir():
+                frame_files = sorted(
+                    p for p in sprite_dir.iterdir()
+                    if p.is_file() and p.suffix.lower() in (".webp", ".png")
+                )
+                if frame_files:
                     try:
-                        first_png_f = int(png_files[0].stem)
+                        first_frame = int(frame_files[0].stem)
                     except ValueError:
                         pass
 
             if contact_frame is not None:
-                rel_frame = max(0, float(contact_frame) - float(first_png_f))
+                rel_frame = max(0, float(contact_frame) - float(first_frame))
                 contact_sec = rel_frame / fps
 
             anchors_by_view = cfg.get("anchors_by_view", {})
@@ -154,14 +196,16 @@ def load_turn_anchors(project_root: Path, action_id: str, view_id: str = "CAM_ba
     """Liest die Multi-Anchor-Punkte ('start', 'turn', 'exit') einer Drehungsaktion (turn_to_run_l/r).
     Gibt relative Offsets (dx, dy) bezüglich (512.0, 900.0) zurück.
     """
-    action_cfg_path = project_root / "config" / "actions" / "locomotion" / f"{action_id}.json"
-    if not action_cfg_path.exists():
-        candidates = list((project_root / "config" / "actions").rglob(f"{action_id}.json"))
-        if candidates:
-            action_cfg_path = candidates[0]
+    from engine.pipeline.core.action_playback import resolve_source_action
+    from engine.pipeline.core.common import resolve_action_path
+
+    source_action_id = resolve_source_action(action_id)
+    action_cfg_path = resolve_action_path(
+        project_root / "config" / "actions", source_action_id, include_archived=False
+    )
 
     out: Dict[str, Tuple[float, float]] = {}
-    if action_cfg_path.exists():
+    if action_cfg_path is not None and action_cfg_path.exists():
         try:
             cfg = json.loads(action_cfg_path.read_text(encoding="utf-8-sig"))
             anchors_by_view = cfg.get("anchors_by_view", {})
@@ -186,30 +230,48 @@ def load_turn_anchors(project_root: Path, action_id: str, view_id: str = "CAM_ba
 
 
 def resolve_available_action_view(
-    project_root: Path, player_id: str, action_id: str, requested_view: str
+    project_root: Path,
+    player_id: str,
+    action_id: str,
+    requested_view: str,
+    face_mode: Optional[str] = None,
 ) -> Tuple[str, str]:
     """
-    Prüft, ob die geforderte Action + Kamera-Ansicht im Assets-Ordner existiert.
-    Unterstützt sowohl die moderne geschachtelte Struktur (assets/actions/*/*/<player_id>/<action_id>)
-    als auch die flache Struktur.
+    Prüft, ob die geforderte Action + Kamera-Ansicht im aktiven Dual-Cache existiert.
+    Unterstützt sowohl die geschachtelte Struktur (`<actions_root>/*/*/<player_id>/<source_action>`)
+    als auch die flache Legacy-Struktur und respektiert Reverse-Aliase über `resolve_source_action`.
     Falls der Blickwinkel in der primären Action fehlt (z.B. turn_to_run_r in CAM_back),
     wird erst geprüft, ob die gespiegelte Action (turn_to_run_l) in der gewünschten
     CAM_back Ansicht existiert, damit die Kamera-Perspektive IMMER gewahrt bleibt!
     """
+    from config.path_resolver import resolve_actions_output_dir
+    from engine.pipeline.core.action_playback import resolve_source_action
+
+    eff_mode = _resolve_open_play_face_mode(face_mode)
+    actions_root = resolve_actions_output_dir(project_root, face_mode=eff_mode)
+    source_action_id = resolve_source_action(action_id)
+
+    def _view_has_frames(action_dir: Path, view: str) -> bool:
+        vdir = action_dir / view
+        if not vdir.is_dir():
+            return False
+        try:
+            return any(p.is_file() and p.suffix.lower() in (".webp", ".png") for p in vdir.iterdir())
+        except OSError:
+            return False
+
     # 1. Moderne geschachtelte Struktur prüfen
-    actions_root = project_root / "assets" / "actions"
-    matched_dirs = list(actions_root.glob(f"*/*/{player_id}/{action_id}")) if actions_root.exists() else []
-    if matched_dirs:
-        for md in matched_dirs:
-            if (md / requested_view).exists():
-                return action_id, requested_view
+    matched_dirs = sorted(actions_root.glob(f"*/*/{player_id}/{source_action_id}")) if actions_root.is_dir() else []
+    for md in matched_dirs:
+        if _view_has_frames(md, requested_view) or (md / requested_view).is_dir():
+            return action_id, requested_view
 
     # 2. Flache Struktur prüfen
-    player_action_dir = actions_root / player_id / action_id
-    if player_action_dir.exists() and (player_action_dir / requested_view).exists():
+    player_action_dir = actions_root / player_id / source_action_id
+    if player_action_dir.is_dir() and (player_action_dir / requested_view).is_dir():
         return action_id, requested_view
 
-    # Fallback für gespiegelte Fuß- & Spin-Actions in derselben geforderten Kamera-Ansicht
+    # Fallback für gespiegelte aktive Fuß- & Dreh-Actions in derselben geforderten Kamera-Ansicht
     fallback_map = {
         "pass_l": "pass_r",
         "pass_r": "pass_l",
@@ -217,28 +279,27 @@ def resolve_available_action_view(
         "chip_r": "chip_l",
         "powershot_l": "powershot_r",
         "powershot_r": "powershot_l",
-        "spin_to_l": "spin_to_r",
-        "spin_to_r": "spin_to_l",
         "turn_to_run_l": "turn_to_run_r",
         "turn_to_run_r": "turn_to_run_l",
     }
     fallback_action = fallback_map.get(action_id)
     if fallback_action:
-        fb_matched = list(actions_root.glob(f"*/*/{player_id}/{fallback_action}")) if actions_root.exists() else []
+        fb_source = resolve_source_action(fallback_action)
+        fb_matched = sorted(actions_root.glob(f"*/*/{player_id}/{fb_source}")) if actions_root.is_dir() else []
         for fbm in fb_matched:
-            if (fbm / requested_view).exists():
+            if (fbm / requested_view).is_dir():
                 return fallback_action, requested_view
-        fb_dir = actions_root / player_id / fallback_action
-        if fb_dir.exists() and (fb_dir / requested_view).exists():
+        fb_dir = actions_root / player_id / fb_source
+        if fb_dir.is_dir() and (fb_dir / requested_view).is_dir():
             return fallback_action, requested_view
 
     if matched_dirs:
-        av = [d.name for d in matched_dirs[0].iterdir() if d.is_dir() and d.name.startswith("CAM_")]
+        av = sorted(d.name for d in matched_dirs[0].iterdir() if d.is_dir() and d.name.startswith("CAM_"))
         if av:
             return action_id, av[0]
 
-    if player_action_dir.exists():
-        available_views = [d.name for d in player_action_dir.iterdir() if d.is_dir() and d.name.startswith("CAM_")]
+    if player_action_dir.is_dir():
+        available_views = sorted(d.name for d in player_action_dir.iterdir() if d.is_dir() and d.name.startswith("CAM_"))
         if available_views:
             return action_id, available_views[0]
 
@@ -246,11 +307,16 @@ def resolve_available_action_view(
 
 
 def load_action_event_frame(project_root: Path, action_id: str, event_id: str = "turn_move", default_frame: int = 30) -> int:
-    """Liest den Event-Frame (z.B. turn_move) aus einer Action-Config."""
-    cfg_candidates = list((project_root / "config" / "actions").rglob(f"{action_id}.json"))
-    if cfg_candidates:
+    """Liest den Event-Frame (z.B. turn_move) SSOT-konform aus einer aktiven Action-Config."""
+    from engine.pipeline.core.action_playback import resolve_source_action
+    from engine.pipeline.core.common import resolve_action_path
+
+    cfg_path = resolve_action_path(
+        project_root / "config" / "actions", resolve_source_action(action_id), include_archived=False
+    )
+    if cfg_path is not None and cfg_path.exists():
         try:
-            cfg = json.loads(cfg_candidates[0].read_text(encoding="utf-8-sig"))
+            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
             for ev in cfg.get("events", []):
                 if ev.get("event_id") == event_id and "frame" in ev:
                     return int(ev["frame"])

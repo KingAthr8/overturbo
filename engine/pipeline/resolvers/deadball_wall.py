@@ -139,14 +139,19 @@ def resolve_cached_wall_players(
     ]
     req_order = {pid.lower(): idx for idx, pid in enumerate(req_clean)}
 
+    from config.path_resolver import resolve_actions_output_dir
+
     try:
-        from config.path_resolver import resolve_actions_output_dir
-        primary_root = Path(resolve_actions_output_dir(paths_cfg or {}))
+        primary_root = Path(resolve_actions_output_dir(paths_cfg or base_dir))
     except Exception:
-        primary_root = base_dir / "assets" / "actions_stylized"
+        primary_root = resolve_actions_output_dir(base_dir, face_mode="stylized")
 
     candidate_roots: List[Path] = []
-    for cand in (primary_root, base_dir / "assets" / "actions_stylized", base_dir / "assets" / "actions"):
+    for cand in (
+        primary_root,
+        resolve_actions_output_dir(base_dir, face_mode="stylized"),
+        resolve_actions_output_dir(base_dir, face_mode="photo"),
+    ):
         if cand not in candidate_roots and (cand / str(def_team)).is_dir():
             candidate_roots.append(cand)
 

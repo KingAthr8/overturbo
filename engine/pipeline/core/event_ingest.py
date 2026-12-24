@@ -100,9 +100,15 @@ def _discover_ready_team_players(
             "has_rendered_pool": False,
         }
 
-    eff_face = str(face_mode or _os.environ.get("OVERTURBO_FACE_MODE", "stylized")).strip().lower()
-    primary_root = project_root / "assets" / ("actions_stylized" if eff_face == "stylized" else "actions")
-    fallback_root = project_root / "assets" / ("actions" if eff_face == "stylized" else "actions_stylized")
+    from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+
+    eff_face = normalize_face_mode(
+        face_mode if face_mode is not None else (_os.environ.get("OVERTURBO_FACE_MODE") or "stylized")
+    )
+    primary_root = resolve_actions_output_dir(project_root, face_mode=eff_face)
+    fallback_root = resolve_actions_output_dir(
+        project_root, face_mode="photo" if eff_face == "stylized" else "stylized"
+    )
     actions_root = primary_root if (primary_root / safe_team).is_dir() else (
         fallback_root if (fallback_root / safe_team).is_dir() else primary_root
     )
@@ -353,16 +359,14 @@ def _resolve_open_play_finish_action(
             return fallback, "left"
         ready = _discover_ready_team_players(atk_team, project_root)
         if shooter in ready["outfield_kits"]:
-            from config.path_resolver import resolve_actions_output_dir
+            from engine.pipeline.core.action_library import has_rendered_action_sprite
+            from engine.pipeline.core.action_playback import resolve_source_action
 
             kit = ready["outfield_kits"][shooter]
-            actions_root = resolve_actions_output_dir(project_root)
-            asset_ok = any(
-                (root / atk_team / kit / shooter / candidate).is_dir()
-                for root in (
-                    actions_root,
-                    project_root / "assets" / "actions_stylized",
-                )
+            src_cand = resolve_source_action(candidate)
+            asset_ok = (
+                has_rendered_action_sprite(project_root, atk_team, kit, shooter, src_cand, face_mode="stylized")
+                or has_rendered_action_sprite(project_root, atk_team, kit, shooter, src_cand, face_mode="photo")
             )
             return (candidate if asset_ok else fallback), "left"
         return candidate, "left"

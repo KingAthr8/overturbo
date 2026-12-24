@@ -69,22 +69,44 @@ def find_blender() -> Path:
 
 
 def resolve_action_files(category: Optional[str] = None, action_id: Optional[str] = None) -> List[Path]:
-    """Finds target action JSON files based on filters."""
+    """Finds active target action JSON files based on filters (excludes `_archived` & `preview_pose`)."""
+    from engine.pipeline.core.action_library import (
+        NON_SELECTABLE_UI_ACTIONS,
+        assert_renderable_action,
+        get_archived_action_ids,
+    )
+    from engine.pipeline.core.common import resolve_action_path
+
+    archived_ids = get_archived_action_ids(PROJECT_ROOT)
+
+    def _is_active_action_file(p: Path) -> bool:
+        try:
+            rel_parts = p.relative_to(ACTIONS_DIR).parts
+        except ValueError:
+            rel_parts = p.parts
+        if "_archived" in rel_parts:
+            return False
+        if p.stem in NON_SELECTABLE_UI_ACTIONS or p.stem in archived_ids:
+            return False
+        return True
+
     if action_id:
-        files = list(ACTIONS_DIR.rglob(f"{action_id}.json"))
-        if not files:
+        assert_renderable_action(action_id, project_root=PROJECT_ROOT)
+        resolved = resolve_action_path(ACTIONS_DIR, action_id, include_archived=False)
+        if resolved is None or not resolved.is_file():
             raise FileNotFoundError(f"Action JSON for '{action_id}' not found in {ACTIONS_DIR}")
-        return files
-    
+        return [resolved]
+
     if category:
+        if str(category).strip().lower() == "_archived":
+            raise ValueError("Category '_archived' is excluded from anchor projection.")
         cat_dir = ACTIONS_DIR / category
         if not cat_dir.is_dir():
             raise FileNotFoundError(f"Category directory '{category}' not found in {ACTIONS_DIR}")
-        return sorted(cat_dir.glob("*.json"))
+        return [p for p in sorted(cat_dir.glob("*.json")) if _is_active_action_file(p)]
 
-    # Return all shooting and keeper action files
-    all_files = sorted(ACTIONS_DIR.rglob("*.json"))
-    return all_files
+    # Return all active action files (strictly excluding `_archived` & `preview_pose`)
+    return [p for p in sorted(ACTIONS_DIR.rglob("*.json")) if _is_active_action_file(p)]
 
 
 BLENDER_WORKER_SCRIPT = """

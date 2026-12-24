@@ -1314,8 +1314,14 @@ def _apply_defense_model(
             if (_db_club and _db_home_c and _db_club == _db_home_c)
             else str(getattr(playbook, "away_kit", "away") or "away")
         )
-        if _db_club and not (project_root / "assets" / "actions_stylized" / _db_club / _db_kit).exists():
-            if (project_root / "assets" / "actions_stylized" / _db_club / "home").exists():
+        from config.path_resolver import resolve_actions_output_dir
+
+        _seq_actions_root = resolve_actions_output_dir(
+            project_root,
+            face_mode=getattr(playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode") or "stylized",
+        )
+        if _db_club and not (_seq_actions_root / _db_club / _db_kit).exists():
+            if (_seq_actions_root / _db_club / "home").exists():
                 _db_kit = "home"
         _def_club_cfg_path = project_root / "config" / "clubs" / f"{_db_club}.json"
         _def_pool: List[str] = []
@@ -1407,8 +1413,8 @@ def _apply_defense_model(
                 if (_db_home_c and _db_atk_c == _db_home_c)
                 else str(getattr(playbook, "away_kit", "away") or "away")
             )
-            if not (project_root / "assets" / "actions_stylized" / _db_atk_c / _atk_kit).exists():
-                if (project_root / "assets" / "actions_stylized" / _db_atk_c / "home").exists():
+            if not (_seq_actions_root / _db_atk_c / _atk_kit).exists():
+                if (_seq_actions_root / _db_atk_c / "home").exists():
                     _atk_kit = "home"
             _atk_club_cfg_path = project_root / "config" / "clubs" / f"{_db_atk_c}.json"
             _atk_pool: List[str] = []
@@ -1532,8 +1538,14 @@ def _apply_free_kick_deadball_handling(
                 if (_fk_home_c and _fk_atk_c == _fk_home_c)
                 else str(getattr(playbook, "away_kit", "away") or "away")
             )
-            if not (project_root / "assets" / "actions_stylized" / _fk_atk_c / _fk_atk_kit).exists():
-                if (project_root / "assets" / "actions_stylized" / _fk_atk_c / "home").exists():
+            from config.path_resolver import resolve_actions_output_dir
+
+            _fk_actions_root = resolve_actions_output_dir(
+                project_root,
+                face_mode=getattr(playbook, "face_mode", None) or (getattr(ctx, "bg_ctx", None) or {}).get("face_mode") or "stylized",
+            )
+            if not (_fk_actions_root / _fk_atk_c / _fk_atk_kit).exists():
+                if (_fk_actions_root / _fk_atk_c / "home").exists():
                     _fk_atk_kit = "home"
             _fk_atk_pool: List[str] = []
             _fk_atk_gks: set[str] = set()
