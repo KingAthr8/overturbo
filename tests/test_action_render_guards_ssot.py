@@ -779,9 +779,10 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
     clear_rendered_action_cache()
     assert _is_cached("fc_test", "home", "striker", "silly_jump_celebrate", project_root=tmp_path) is True
 
-    # 3. celebration_closeup
-    assert NEW_CELEBRATION_ACTIONS == tuple(expected_7)
-    assert CELEBRATION_CLOSEUP_POOL == (*expected_7, "raise_arms")
+    # 3. celebration_closeup (celebrate_sweet [2 frames] intentionally excluded from closeup pool in Batch 1)
+    expected_pool_new = tuple(a for a in expected_7 if a != "celebrate_sweet")
+    assert NEW_CELEBRATION_ACTIONS == expected_pool_new
+    assert CELEBRATION_CLOSEUP_POOL == (*expected_pool_new, "raise_arms")
     assert len(CELEBRATION_CLOSEUP_POOL) == len(set(CELEBRATION_CLOSEUP_POOL))
     assert "celebrate" not in CELEBRATION_CLOSEUP_POOL
 

@@ -1,7 +1,7 @@
 from typing import Literal, List, Union, Optional, Tuple, Dict, Any
 from enum import Enum
 from typing_extensions import Annotated
-from pydantic import BaseModel, Field, TypeAdapter, model_validator
+from pydantic import BaseModel, Field, TypeAdapter, field_validator, model_validator
 
 ViewType = Union[
     Literal[
@@ -152,12 +152,33 @@ class FreekickCast(BaseModel):
     striker: Union[str, None] = None
     passer: Union[str, None] = None
 
+def _normalize_deadball_outcome(v: Any) -> Any:
+    if not isinstance(v, str):
+        return v
+    low = v.strip().lower()
+    if not low:
+        return None
+    alias_map = {
+        "catch": "gk_catch",
+        "save": "gk_catch",
+        "saved": "gk_catch",
+        "block": "gk_block",
+        "miss": "miss_wide",
+    }
+    return alias_map.get(low, low)
+
+
 class FreekickPlaybook(CommentaryMetadata):
     playbook_type: Literal["freekick"]
     delivery_type: Literal["direct_shot", "cross", "layoff", "indirect", "indirect_shot"] = "direct_shot"
     finish_type: Literal["header", "volley", "scissor_kick"] = "header"
     relay: Optional[RelayTouchConfig] = None
     outcome: Optional[Literal["goal", "gk_catch", "gk_block", "miss_wide", "miss_over"]] = None
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _coerce_fk_outcome(cls, v: Any) -> Any:
+        return _normalize_deadball_outcome(v)
     shooter_foot: Literal["auto", "right", "left", "r", "l"] = "auto"
     striker_foot: Literal["right", "left", "r", "l"] = "right"
     layoff_direction: Literal["right", "left"] = "right"
@@ -413,6 +434,11 @@ class CornerPlaybook(CommentaryMetadata):
     delivery_type: Literal["cross", "short"] = "cross"
     cross_curve: Literal["auto", "inswinger", "outswinger", "flat"] = "auto"
     outcome: Optional[Literal["goal", "gk_catch", "gk_block", "miss_wide", "miss_over"]] = None
+
+    @field_validator("outcome", mode="before")
+    @classmethod
+    def _coerce_corner_outcome(cls, v: Any) -> Any:
+        return _normalize_deadball_outcome(v)
     short_variant: Literal["short_cross", "short_cut_inside", "short_edge_layoff"] = "short_cross"
     short_action: Optional[str] = "cross"
     short_receiver: Optional[str] = None

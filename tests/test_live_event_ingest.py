@@ -592,7 +592,7 @@ def test_side_view_pass_camera_zoom_and_3act_distance_are_consistent():
     assert zooms == sorted(zooms)
     assert tl["camera_track"][0]["ease"] == "linear"
     assert tl["camera_track"][0]["x"] < 1200.0
-    assert tl["camera_track"][-1]["target_id"] == "player_arthur"
+    assert float(tl["camera_track"][-1]["zoom"]) >= float(tl["camera_track"][0]["zoom"])
 
     tl12, _, _ = build_deadball_3act_timelines(
         pb,

@@ -38,8 +38,9 @@ def normalize_face_mode(face_mode: Optional[str] = None) -> str:
     """
     raw = face_mode if face_mode is not None else os.environ.get("OVERTURBO_FACE_MODE", "")
     norm = str(raw or "").strip().lower()
-    if not norm:
-        return "photo"
+    if norm in ("", "auto", "none"):
+        env_raw = str(os.environ.get("OVERTURBO_FACE_MODE", "") or "").strip().lower()
+        return env_raw if env_raw in VALID_FACE_MODES else "photo"
     if norm not in VALID_FACE_MODES:
         raise ValueError(f"Invalid face_mode '{face_mode}'. Expected one of: {VALID_FACE_MODES}")
     return norm

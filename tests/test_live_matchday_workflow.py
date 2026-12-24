@@ -1150,7 +1150,8 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
         "celebrate_bow",
     )
     expected = (*closeup_only_six, "silly_jump_celebrate")
-    assert NEW_CELEBRATION_ACTIONS == expected
+    expected_active = tuple(a for a in expected if a != "celebrate_sweet")
+    assert NEW_CELEBRATION_ACTIONS == expected_active
     assert CLOSEUP_ONLY_CELEBRATION_ACTIONS == expected
     assert "celebrate_thankful" not in CELEBRATION_CLOSEUP_POOL
     assert "celebrate_thankful" not in NEW_CELEBRATION_ACTIONS
@@ -1174,7 +1175,8 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
         f"Breakdance overlay_y ({f_brk['overlay_y']}) must sit >=230px higher than default ({f_base['overlay_y']})"
     )
     for act in expected:
-        assert act in CELEBRATION_CLOSEUP_POOL
+        if act != "celebrate_sweet":
+            assert act in CELEBRATION_CLOSEUP_POOL
         jf = ROOT / "config" / "actions" / "celebration" / f"{act}.json"
         assert jf.is_file(), f"Missing action JSON: {jf}"
         data = json.loads(jf.read_text(encoding="utf-8-sig"))
@@ -1381,7 +1383,8 @@ def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
         for act in acts:
             d = actions_root / "schalke_04" / "home" / pid / act / "CAM_front"
             d.mkdir(parents=True, exist_ok=True)
-            (d / "0001.webp").write_bytes(b"RIFF")
+            for fn in range(1, 13):
+                (d / f"{fn:04d}.webp").write_bytes(b"RIFF")
 
     # Prio 1: Regiepult-Override schlägt signature_celebration
     r1 = resolve_scorer_closeup_sprite(
@@ -1408,7 +1411,8 @@ def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
     assert r2 is not None and r2["action_id"] == "celebrate_signature_siuu"
 
     # Prio 2 -> Fallback: Fehlt der Cache für signature_celebration, greift celebration_fallback ("standard" -> raise_arms)
-    (actions_root / "schalke_04" / "home" / "karaman" / "celebrate_signature_siuu" / "CAM_front" / "0001.webp").unlink()
+    for fp in (actions_root / "schalke_04" / "home" / "karaman" / "celebrate_signature_siuu" / "CAM_front").glob("*.webp"):
+        fp.unlink()
     r2_fb = resolve_scorer_closeup_sprite(
         assets_root=tmp_path / "assets",
         club_id="schalke_04",

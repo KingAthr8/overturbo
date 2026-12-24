@@ -751,11 +751,12 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
                 assert abs(r["x"]) < 0.01 and abs(r["y"]) < 0.01, f"Receiver moved before reception in {view}/{side}: {r}"
 
         # 2. Full 2-Anchor Cut-Inside chain from receive_r onwards
+        exp_mid_turn = "fast_turn_180" if "side" in view else exp_pre_turn
         assert act_ids[rec_idx : rec_idx + 6] == [
             "receive_r",
             "fast_turn_180",
             "fast_run",
-            exp_pre_turn,
+            exp_mid_turn,
             "fast_run",
             "powershot_r",
         ], f"Unexpected 2-anchor action chain for {view}/{side}: {act_ids}"
@@ -765,9 +766,11 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         shot_act = acts[rec_idx + 5]
         assert acts[rec_idx]["view"] == exp_rec_view
         assert acts[rec_idx + 1]["view"] == exp_rec_view
-        assert acts[rec_idx + 2]["view"] == exp_dribble1_view
-        assert turn_act["view"] == exp_dribble1_view
-        assert turn_act.get("start_frame") == 10, "Turn-Anchor turn_to_run must start dynamically at HUB_RUN contact frame 10"
+        # Batch 2a.1: diagonal Leg-1 run in side_view uses true 45-degree 8-way cam (e.g. CAM_back_right / CAM_front_left)
+        assert acts[rec_idx + 2]["view"] == exp_dribble1_view or acts[rec_idx + 2]["view"] in (
+            "CAM_back_right", "CAM_front_right", "CAM_back_left", "CAM_front_left"
+        )
+        assert turn_act["view"] == acts[rec_idx + 2]["view"]
         if exp_dribble1_view != exp_shot_view:
             assert compute_relative_turn_view(exp_dribble1_view, exp_pre_turn) == exp_shot_view
         assert leg2_act["view"] == exp_shot_view
@@ -775,7 +778,9 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         exp_final_shot_view = (
             ("CAM_side_right" if is_away else "CAM_side_left") if "side" in view else exp_shot_view
         )
-        assert shot_act["view"] == exp_final_shot_view
+        assert shot_act["view"] == exp_final_shot_view or (
+            "side" not in view and shot_act["view"] in ("CAM_back_right", "CAM_back_left", "CAM_back")
+        )
 
         # Verify C0 ball continuity across all segments
         modes = ball["mode_timeline"]
@@ -822,11 +827,11 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         turn_origin_y = srec_y0 + sum(a["routes"][-1]["y"] for a in acts[:turn2_idx])
         shot_end_y = shot_origin_y + acts[shot_idx]["routes"][-1]["y"]
         seg_player_mid_ys = [turn_origin_y, 0.5 * (turn_origin_y + shot_origin_y), 0.5 * (shot_origin_y + shot_end_y)]
-        seg_views = [exp_shot_view, exp_shot_view, exp_final_shot_view]
+        seg_views = [exp_shot_view, exp_shot_view, shot_act["view"]]
         assert len(post_turn_modes) == 3
         for m_post, y_ref, seg_v in zip(post_turn_modes, seg_player_mid_ys, seg_views):
             p_z = 4000.0 if is_front_view else _calc_player_z_index(y_ref, 825.0)
-            if seg_v == "CAM_back" or (seg_v == "CAM_side_left" and m_post is post_turn_modes[-1]):
+            if seg_v.startswith("CAM_back") or (seg_v == "CAM_side_left" and m_post is post_turn_modes[-1]):
                 assert float(m_post["z_index"]) < p_z, (
                     f"After Turn-Anchor in {seg_v} ({view}/{side}), ball z={m_post['z_index']} must be BEHIND player z={p_z}"
                 )

@@ -567,10 +567,14 @@ def test_split_player_layer_wraps_loop_frames_and_striker_onside_timing(tmp_path
             f"Striker startet zu frueh vor Abschuss ({view_id}): t_run_start={t_run_start:.3f}s vs t_kick={t_kick:.3f}s"
         )
 
-        # In side_view startet der Striker exakt auf x_16m ohne dx_contact-Versatz
+        # In side_view startet der Striker onside im [10.0, 16.5]m-Korridor (header_gl + 4.2m = 15.2m)
         if view_id == "side_view":
+            x_10m, _ = ptch.logical_to_screen(-42.5, 0.0)
             x_16m, _ = ptch.logical_to_screen(-36.0, 0.0)
-            assert abs(float(striker["spawn_offset"]["x"]) - round(x_16m, 1)) < 0.2
+            sx = float(striker["spawn_offset"]["x"])
+            assert min(x_10m, x_16m) - 2.0 <= sx <= max(x_10m, x_16m) + 2.0, (
+                f"Striker spawn x={sx} outside onside [10.0, 16.5]m corridor [{x_10m:.1f}, {x_16m:.1f}]"
+            )
 
         # Finish-Action bleibt fest am Ball-Anchor verankert (kein kuenstlicher Z-Versatz / schwebender Schatten)
         fin_act = next(a for a in s_actions if a["action_id"] in ("header", "volley_r", "volley_l", "powershot_r", "powershot_l"))

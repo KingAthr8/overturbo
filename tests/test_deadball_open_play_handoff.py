@@ -2630,10 +2630,13 @@ def test_free_kick_non_goal_outcomes_saved_rebound_miss_and_act3_wall_jump():
     # Ball sails past the away goal line out of bounds (neben_tor -> x > 2145.5)
     assert float(flight_m["anim"]["pos"][-1]["x"]) > 2145.5
 
-    # 4. Act-3 wall_jump preservation across all 4 wall entities
+    # 4. Non-goal Act-3 skip contract (Batch 2b) + Act-3 wall_jump preservation on goal freekick
+    assert tl3_s is None, "Non-goal saved freekick must skip Act-3 Goal Review"
+    _, tl3_g, _ = build_deadball_3act_timelines(_make_fk_pb("goal"), "test_fk_goal")
+    assert tl3_g is not None
     from pipeline.core.action_library import get_action_render_trim
     expected_wall_start = get_action_render_trim("wall_jump")[0]
-    walls_a3 = [e for e in tl3_s["entities"] if e.get("is_wall")]
+    walls_a3 = [e for e in tl3_g["entities"] if e.get("is_wall")]
     assert len(walls_a3) == 4
     for w in walls_a3:
         w_acts = w.get("actions") or []

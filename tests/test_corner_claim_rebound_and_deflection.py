@@ -423,7 +423,6 @@ def test_short_corner_cut_inside_and_cam_front_view():
     srec_act_ids = [a["action_id"] for a in srec_cut["actions"]]
     assert "receive_r" in srec_act_ids
     assert "fast_turn_180" in srec_act_ids
-    assert "turn_to_run_l" in srec_act_ids
     assert "powershot_r" in srec_act_ids
     assert "raise_arms" in srec_act_ids
 

@@ -165,10 +165,11 @@ def test_deflection_chest_block_sync_and_safe_fallback(monkeypatch):
 def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
     mock_assets = tmp_path / "assets"
     cel_dir = mock_assets / "actions" / "vfb_stuttgart" / "away" / "fuehrich" / "raise_arms" / "CAM_front"
-    _write_dummy_sprite(cel_dir / "0001.png", box=(400, 380, 620, 740))
+    for fn in range(1, 13):
+        _write_dummy_sprite(cel_dir / f"{fn:04d}.png", box=(400, 380, 620, 740))
 
     # 1. Without silly_jump_celebrate -> falls back to raise_arms
-    res_fb = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich")
+    res_fb = resolve_scorer_closeup_sprite(mock_assets, "vfb_stuttgart", "away", "fuehrich", face_mode="photo")
     assert res_fb is not None and res_fb["action_id"] == "raise_arms"
 
     # 2. With silly_jump_celebrate (66 frames, jump apex at frame 28 = index 27 with top y=210!)
@@ -183,7 +184,7 @@ def test_silly_jump_celebrate_priority_and_jump_apex_headroom(tmp_path):
         (apex_img if fn in (27, 28, 29) else base_img).save(jump_dir / f"{fn:04d}.png", compress_level=1)
 
     res_jump = resolve_scorer_closeup_sprite(
-        mock_assets, "vfb_stuttgart", "away", "fuehrich", celebration_style="silly_jump_celebrate"
+        mock_assets, "vfb_stuttgart", "away", "fuehrich", celebration_style="silly_jump_celebrate", face_mode="photo"
     )
     assert res_jump is not None
     assert res_jump["action_id"] == "silly_jump_celebrate"

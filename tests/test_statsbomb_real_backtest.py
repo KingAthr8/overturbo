@@ -181,12 +181,12 @@ class TestStatsBomb360Backtest:
 
         ge = timeline.get("goal_event", {})
         t_goal = float(ge.get("t_goal", 2.31))
-        expected_lt_start = round(t_goal + 1.1, 3)
+        expected_lt_start = round(t_goal + 1.55, 3)
 
         bg_ctx = resolve_background({"view_id": "front_view"}, paths_cfg)
         ui_elements = build_creator_broadcast_elements(timeline.get("render", {}), paths_cfg, PROJECT_ROOT / "assets", bg_ctx)
 
-        # 1. Lower Third validation: must start at t_goal + 1.1s (Phase A completely clean)
+        # 1. Lower Third validation: must start at t_goal + 1.55s (after 1.50s Goal-Flash)
         lt_elems = [e for e in ui_elements if e.get("sub_type") == "goal_lower_third"]
         assert len(lt_elems) >= 1, "Expected goal lower third to be generated in 9:16 creator pack"
         for elem in lt_elems:

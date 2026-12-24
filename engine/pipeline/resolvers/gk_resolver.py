@@ -94,9 +94,10 @@ def _resolve_gk_club_and_kit(
 
     root_val = (bg_ctx or {}).get("paths_cfg", {}).get("project_root")
     project_root = Path(root_val) if root_val else Path(__file__).resolve().parents[3]
-    eff_face = normalize_face_mode(
-        pb_get("face_mode", None) or (bg_ctx or {}).get("face_mode") or "stylized"
-    )
+    _raw_face = pb_get("face_mode", None) or (bg_ctx or {}).get("face_mode") or "stylized"
+    if str(_raw_face).strip().lower() in ("", "auto", "none"):
+        _raw_face = "stylized"
+    eff_face = normalize_face_mode(_raw_face)
     act_dirs = [
         resolve_actions_output_dir(project_root, face_mode=eff_face),
         resolve_actions_output_dir(project_root, face_mode="photo" if eff_face == "stylized" else "stylized"),

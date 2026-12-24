@@ -1627,5 +1627,8 @@ console.log(JSON.stringify({{
         assert tl.get("entities"), f"{label}: empty entities from generate_timeline_from_playbook"
         tl_act12, tl_gr, meta = build_deadball_3act_timelines(copy.deepcopy(pb_dict), f"test_{label}")
         assert tl_act12.get("entities"), f"{label}: empty act12 entities"
-        assert tl_gr.get("entities"), f"{label}: empty goal_review entities"
+        if meta.get("skipped_act3_reason") == "non_goal":
+            assert tl_gr is None, f"{label}: non-goal must skip Act-3 goal_review"
+        else:
+            assert tl_gr.get("entities"), f"{label}: empty goal_review entities"
         assert isinstance(meta, dict), f"{label}: missing 3-act metadata"
