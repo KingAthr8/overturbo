@@ -534,3 +534,94 @@ def test_freekick_wall_faces_kicker_in_side_view_home_and_away():
             views = {a.get("view") or we.get("view") for a in we.get("actions", [])}
             assert expected_view in views, f"side_view:{goal_side} expected {expected_view}, got {views}"
             assert "CAM_back_right" not in views and "CAM_back_left" not in views
+
+
+def test_webp_png_cache_multiprocess_concurrent_cold_dir_has_no_permission_error_or_tmp_leftovers(tmp_path):
+    """Two parallel processes converting the same cold WebP folder must never fail with WinError 5 or leave .tmp files."""
+    import json as _json
+    import subprocess
+    import sys
+    from PIL import Image
+
+    src_dir = tmp_path / "mini_webp_seq"
+    src_dir.mkdir(parents=True, exist_ok=True)
+    for i in range(1, 17):
+        img = Image.new("RGBA", (32, 32), (i * 10 % 255, 120, 200, 255))
+        img.save(src_dir / f"{i:04d}.webp", format="WEBP")
+
+    cache_root = tmp_path / "cache"
+    worker_code = (
+        "import sys; from pathlib import Path; "
+        "sys.path.insert(0, r'C:\\overturbo'); sys.path.insert(0, r'C:\\overturbo\\engine'); "
+        "from worker_composite_layers import _ensure_cached_webp_seq_png; "
+        "dst, n = _ensure_cached_webp_seq_png(sys.argv[1], int(sys.argv[2]), int(sys.argv[3]), Path(sys.argv[4])); "
+        "print(dst, n)"
+    )
+
+    p1 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(src_dir), "1", "16", str(cache_root)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    p2 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(src_dir), "1", "16", str(cache_root)],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    out1, err1 = p1.communicate(timeout=60)
+    out2, err2 = p2.communicate(timeout=60)
+    assert p1.returncode == 0, f"Worker 1 failed: {err1}"
+    assert p2.returncode == 0, f"Worker 2 failed: {err2}"
+
+    seq_dirs = list(cache_root.glob("seq_*"))
+    assert len(seq_dirs) == 1
+    seq_dir = seq_dirs[0]
+
+    # Zero leftover .tmp files
+    tmp_files = list(seq_dir.glob("*.tmp"))
+    assert tmp_files == [], f"Unexpected leftover .tmp files: {tmp_files}"
+
+    # All 16 PNGs present and non-empty
+    for i in range(1, 17):
+        png_p = seq_dir / f"{i:04d}.png"
+        assert png_p.is_file() and png_p.stat().st_size > 0
+
+    # .meta.json valid and contains all 16 frame signatures
+    meta_data = _json.loads((seq_dir / ".meta.json").read_text(encoding="utf-8"))
+    for i in range(1, 17):
+        assert f"{i:04d}" in meta_data
+
+
+def test_atomic_replace_with_retry_respects_stale_overwrite_flag(tmp_path, monkeypatch):
+    """On persistent PermissionError, cold writes accept valid existing dst while stale overwrites raise; tmp is always cleaned."""
+    import os
+    import pytest
+    import worker_composite_layers as wcl
+
+    dst = tmp_path / "0001.png"
+    dst.write_bytes(b"valid-png-bytes")
+
+    monkeypatch.setattr(wcl.time, "sleep", lambda _s: None)
+
+    def _always_perm_err(_src, _dst):
+        err = PermissionError("Access denied")
+        err.winerror = 5
+        raise err
+
+    monkeypatch.setattr(os, "replace", _always_perm_err)
+
+    # 1. Cold write (allow_existing_on_conflict=True) accepts valid existing dst and cleans tmp
+    tmp1 = tmp_path / ".0001.1.tmp"
+    tmp1.write_bytes(b"new-bytes")
+    replaced = wcl._atomic_replace_with_retry(str(tmp1), str(dst), allow_existing_on_conflict=True, max_attempts=3)
+    assert replaced is False
+    assert not tmp1.exists()
+
+    # 2. Stale overwrite (allow_existing_on_conflict=False) must NOT silently keep stale dst, and still cleans tmp
+    tmp2 = tmp_path / ".0001.2.tmp"
+    tmp2.write_bytes(b"updated-bytes")
+    with pytest.raises(PermissionError):
+        wcl._atomic_replace_with_retry(str(tmp2), str(dst), allow_existing_on_conflict=False, max_attempts=3)
+    assert not tmp2.exists()

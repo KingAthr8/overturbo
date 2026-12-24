@@ -8,10 +8,12 @@ import hashlib
 import json
 import math
 import os
+import random
 import shutil
 import sys
 import subprocess
 import threading
+import time
 import re
 import uuid
 import zlib
@@ -1202,13 +1204,56 @@ def _evict_webp_cache_if_needed(cache_root: Path) -> None:
         pass
 
 
+def _atomic_replace_with_retry(
+    tmp_p: str,
+    dst_p: str,
+    *,
+    allow_existing_on_conflict: bool = False,
+    max_attempts: int = 5,
+) -> bool:
+    """Windows-safe atomic replace with bounded retry + jitter on WinError 5/32.
+
+    Always cleans up `tmp_p` in `finally` if it still exists.
+    Returns True if `tmp_p` replaced `dst_p`, False if an already-written valid
+    `dst_p` was accepted after a parallel-worker conflict.
+    """
+    delays = (0.02, 0.04, 0.06, 0.10, 0.15)
+    try:
+        for attempt in range(max_attempts):
+            try:
+                os.replace(tmp_p, dst_p)
+                return True
+            except OSError as exc:
+                winerr = getattr(exc, "winerror", None)
+                is_win_lock = isinstance(exc, PermissionError) or winerr in (5, 32)
+                if not is_win_lock:
+                    raise
+                if (
+                    allow_existing_on_conflict
+                    and os.path.isfile(dst_p)
+                    and os.path.getsize(dst_p) > 0
+                ):
+                    return False
+                if attempt + 1 >= max_attempts:
+                    raise
+                base_wait = delays[min(attempt, len(delays) - 1)]
+                time.sleep(base_wait + random.uniform(0.0, 0.015))
+        return False
+    finally:
+        if os.path.exists(tmp_p):
+            try:
+                os.unlink(tmp_p)
+            except OSError:
+                pass
+
+
 def _ensure_cached_webp_seq_png(
     src_dir: str,
     f_min: int,
     f_max: int,
     cache_root: Path,
 ) -> Tuple[str, int]:
-    """Thread-safe, atomic persistent WebP->PNG (compress_level=1) cache in `scratch/cache/webp_png_cache`.
+    """Thread- & multiprocess-safe atomic persistent WebP->PNG (compress_level=1) cache in `scratch/cache/webp_png_cache`.
 
     `compress_level=1` is ~30x smaller than raw/c=0 (~145 MB vs 4.4 GB per match) AND faster for FFmpeg to read.
     Source `assets/actions_stylized/` is strictly read-only. Returns `(dst_dir, n_converted)`.
@@ -1228,7 +1273,7 @@ def _ensure_cached_webp_seq_png(
             except Exception:
                 meta_map = {}
 
-        to_convert: List[Tuple[int, str, str]] = []
+        to_convert: List[Tuple[int, str, str, bool]] = []
         for fn in sorted(os.listdir(src_dir)):
             if not fn.lower().endswith(".webp"):
                 continue
@@ -1242,24 +1287,38 @@ def _ensure_cached_webp_seq_png(
             st = os.stat(src_p)
             sig = f"{st.st_size}_{st.st_mtime_ns}"
             dst_p = os.path.join(dst_dir, f"{stem}.png")
-            if meta_map.get(stem) == sig and os.path.isfile(dst_p):
+            prev_sig = meta_map.get(stem)
+            if prev_sig == sig and os.path.isfile(dst_p):
                 continue
-            to_convert.append((fnum, fn, sig))
+            is_stale_overwrite = prev_sig is not None and prev_sig != sig
+            to_convert.append((fnum, fn, sig, is_stale_overwrite))
 
     if not to_convert:
         return dst_dir, 0
 
-    tid = threading.get_ident()
+    pid = os.getpid()
 
-    def _conv_one(item: Tuple[int, str, str]) -> Tuple[str, str]:
-        _fnum_i, fn_item, sig_item = item
+    def _conv_one(item: Tuple[int, str, str, bool]) -> Tuple[str, str]:
+        _fnum_i, fn_item, sig_item, is_stale_i = item
         stem_i = os.path.splitext(fn_item)[0]
         dst_p = os.path.join(dst_dir, f"{stem_i}.png")
-        tmp_p = os.path.join(dst_dir, f".{stem_i}.{tid}.tmp")
-        with Image.open(os.path.join(src_dir, fn_item)) as _im:
-            _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
-            _rgba.save(tmp_p, format="PNG", compress_level=1)
-        os.replace(tmp_p, dst_p)
+        local_tid = threading.get_ident()
+        tmp_p = os.path.join(dst_dir, f".{stem_i}.{pid}.{local_tid}.tmp")
+        try:
+            with Image.open(os.path.join(src_dir, fn_item)) as _im:
+                _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
+                _rgba.save(tmp_p, format="PNG", compress_level=1)
+            _atomic_replace_with_retry(
+                tmp_p,
+                dst_p,
+                allow_existing_on_conflict=not is_stale_i,
+            )
+        finally:
+            if os.path.exists(tmp_p):
+                try:
+                    os.unlink(tmp_p)
+                except OSError:
+                    pass
         return stem_i, sig_item
 
     from concurrent.futures import ThreadPoolExecutor
@@ -1272,17 +1331,34 @@ def _ensure_cached_webp_seq_png(
             done_pairs = list(_pool.map(_conv_one, to_convert))
 
     with _WEBP_CACHE_LOCK:
-        cur_meta: Dict[str, str] = {}
-        if meta_path.is_file():
+        meta_tid = threading.get_ident()
+        meta_delays = (0.02, 0.04, 0.06, 0.10, 0.15)
+        for attempt in range(5):
+            cur_meta: Dict[str, str] = {}
+            if meta_path.is_file():
+                try:
+                    cur_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                except Exception:
+                    cur_meta = {}
+            for k_s, v_s in done_pairs:
+                cur_meta[k_s] = v_s
+            tmp_m = dst_dir_p / f".meta.{pid}.{meta_tid}.tmp"
             try:
-                cur_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except Exception:
-                cur_meta = {}
-        for k_s, v_s in done_pairs:
-            cur_meta[k_s] = v_s
-        tmp_m = dst_dir_p / f".meta.{tid}.tmp"
-        tmp_m.write_text(json.dumps(cur_meta), encoding="utf-8")
-        os.replace(tmp_m, meta_path)
+                tmp_m.write_text(json.dumps(cur_meta), encoding="utf-8")
+                os.replace(str(tmp_m), str(meta_path))
+                break
+            except OSError as exc:
+                winerr = getattr(exc, "winerror", None)
+                is_win_lock = isinstance(exc, PermissionError) or winerr in (5, 32)
+                if not is_win_lock or attempt + 1 >= 5:
+                    raise
+                time.sleep(meta_delays[min(attempt, len(meta_delays) - 1)] + random.uniform(0.0, 0.015))
+            finally:
+                if tmp_m.exists():
+                    try:
+                        tmp_m.unlink()
+                    except OSError:
+                        pass
         _evict_webp_cache_if_needed(cache_root)
 
     return dst_dir, len(done_pairs)
