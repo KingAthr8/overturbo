@@ -676,7 +676,7 @@ def build_deadball_3act_timelines(
         _is_header_pb = "kopfball" in str((tl_gr_full.get("goal_event") or {}).get("finish_label", "")).lower() or any(
             "header" in str(_s.get("finish_type", "")).lower() for _s in (pb_gr.get("steps") or []) if isinstance(_s, dict)
         )
-        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else (0.70 if pb_type == "corner" else 0.35)
+        _lead_in = (0.85 if _is_header_pb else 0.45) if pb_type == "open_play" else (0.34 if pb_type == "corner" else 0.35)
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
         # Bei mehrstufigen Open-Play-Szenen (z. B. Kopfball-Ablage -> Volley) die eingehende
         # Vorlagen-/Ablage-Ballflugbahn direkt vor t_shot lückenlos mit in Act 3 aufnehmen!
@@ -757,6 +757,7 @@ def build_deadball_3act_timelines(
     # Akt-1-Kamera-Ruhe bei 3-Akt-Ecken mit Close-Up: nach t_goal NICHT mehr zurück auf den
     # Schützen reißen, sondern Tor + Keeper/Ball bis zum Act-2-Cut ruhig im Frame halten!
     if pb_type == "corner" and tl_act12["render"].get("celebration_closeup") and tl_act12.get("camera_track"):
+        tl_act12["render"]["hold_impact_camera_until_cut"] = True
         _cleaned_cam = [
             dict(kf) for kf in tl_act12["camera_track"]
             if not (float(kf.get("t", 0.0)) > act1_t_goal and (kf.get("continuous_follow") or kf.get("target_id")))

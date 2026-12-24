@@ -1701,6 +1701,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     _webp_tmp_obj = _tempfile.TemporaryDirectory(prefix="overturbo_webp_")
     _atexit.register(_webp_tmp_obj.cleanup)
     _webp_dir_cache: Dict[str, str] = {}
+    _webp_converted_frames: Dict[str, set] = {}
     _webp_t0 = _time.perf_counter()
     _webp_frames_total = 0
 
@@ -1891,24 +1892,46 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
             if _src_dir not in _webp_dir_cache:
                 _dst_dir = os.path.join(_webp_tmp_obj.name, f"seq_{len(_webp_dir_cache):04d}").replace("\\", "/")
                 os.makedirs(_dst_dir, exist_ok=True)
-                _webp_files = [
-                    _fn for _fn in sorted(os.listdir(_src_dir))
-                    if _fn.lower().endswith(".webp") and os.path.splitext(_fn)[0].isdigit()
-                ]
-                if _webp_files:
-                    def _conv_one_webp(_fn_item: str, _sdir: str = _src_dir, _ddir: str = _dst_dir) -> None:
-                        _dst_p = os.path.join(_ddir, os.path.splitext(_fn_item)[0] + ".png")
-                        with Image.open(os.path.join(_sdir, _fn_item)) as _im:
-                            _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
-                            _rgba.save(_dst_p, format="PNG", compress_level=0)
-
-                    from concurrent.futures import ThreadPoolExecutor
-                    _n_workers = min(8, max(2, os.cpu_count() or 4), len(_webp_files))
-                    with ThreadPoolExecutor(max_workers=_n_workers) as _pool:
-                        list(_pool.map(_conv_one_webp, _webp_files))
-                    _webp_frames_total += len(_webp_files)
                 _webp_dir_cache[_src_dir] = _dst_dir
+                _webp_converted_frames[_src_dir] = set()
             _dst_dir = _webp_dir_cache[_src_dir]
+            _already_done = _webp_converted_frames[_src_dir]
+            _needs_full_seq = bool(
+                is_loop
+                or (_pb_act and (_action_playback.is_three_phase(_pb_act) or _action_playback.is_reverse_action(_aid, _pb_cfg)))
+                or (meta.get("has_rot") and _pb_bounded)
+            )
+            if _needs_full_seq:
+                _f_min_need, _f_max_need = 0, 999999
+            else:
+                _seg_dur_w = max(0.05, min(canvas_duration, float(meta["te"])) - float(meta["ts"]))
+                _n_fr_need = int(math.ceil(_seg_dur_w * fps)) + 4
+                _f_min_need = max(0, int(start))
+                _f_max_need = int(start) + _n_fr_need
+
+            _webp_files = []
+            for _fn in sorted(os.listdir(_src_dir)):
+                if _fn.lower().endswith(".webp"):
+                    _stem = os.path.splitext(_fn)[0]
+                    if _stem.isdigit():
+                        _fnum = int(_stem)
+                        if _f_min_need <= _fnum <= _f_max_need and _fnum not in _already_done:
+                            _webp_files.append((_fnum, _fn))
+            if _webp_files:
+                def _conv_one_webp(_item: Tuple[int, str], _sdir: str = _src_dir, _ddir: str = _dst_dir) -> int:
+                    _fnum_i, _fn_item = _item
+                    _dst_p = os.path.join(_ddir, os.path.splitext(_fn_item)[0] + ".png")
+                    with Image.open(os.path.join(_sdir, _fn_item)) as _im:
+                        _rgba = _im if _im.mode == "RGBA" else _im.convert("RGBA")
+                        _rgba.save(_dst_p, format="PNG", compress_level=0)
+                    return _fnum_i
+
+                from concurrent.futures import ThreadPoolExecutor
+                _n_workers = min(8, max(2, os.cpu_count() or 4), len(_webp_files))
+                with ThreadPoolExecutor(max_workers=_n_workers) as _pool:
+                    for _done_f in _pool.map(_conv_one_webp, _webp_files):
+                        _already_done.add(_done_f)
+                _webp_frames_total += len(_webp_files)
             png = f"{_dst_dir}/%04d.png"
             test = f"{_dst_dir}/{start:04d}.png"
             meta["test_path"] = test

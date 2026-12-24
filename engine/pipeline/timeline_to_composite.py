@@ -917,6 +917,8 @@ def _apply_side_view_celebration_zoom(
     bg_view = normalize_view_id(str(bg_ctx.get("view_id", "")))
     if "side" not in bg_view:
         return
+    if render.get("hold_impact_camera_until_cut"):
+        return
 
     goal_event = render.get("goal_event") or timeline.get("goal_event")
     if not goal_event:

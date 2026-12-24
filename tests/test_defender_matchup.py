@@ -364,14 +364,39 @@ def test_aerial_challenge_lateral_positioning_delayed_jump_and_cross_view_parity
     assert 0.05 <= delay_s <= 0.14, f"Expected defender jump delay 0.06..0.12 s, got {delay_s:.3f} s"
     assert dis_act is not None and int(dis_act.get("start_frame", 0)) == 48
 
-    # 4. Act 1 camera holds impact framing after t_goal (no snap-back to striker) + Act 3 lead-in >= 0.50 s
+    # 4. Act 1 composite camera holds goal framing after t_goal (no 3.533s left-pan back to striker)
+    #    + Act 3 ball enters 9:16 viewport right after the 0.20s white flash (~0.11s source time)
+    from pipeline.timeline_to_composite import generate_composite_job
+
     t_goal = float(tl12["goal_event"]["t_goal"])
     post_follows = [
         kf for kf in (tl12.get("camera_track") or [])
         if float(kf.get("t", 0.0)) > t_goal and (kf.get("continuous_follow") or kf.get("target_id"))
     ]
     assert not post_follows, f"Act 1 camera snapped back after t_goal: {post_follows}"
-    assert meta["act3_t_goal_rel_sec"] >= 1.00
+    j12 = generate_composite_job(tl12, paths_cfg)
+    j12_post_xs = [
+        float(pk["x"]) for pk in ((j12.get("camera") or {}).get("anim") or {}).get("pos", [])
+        if float(pk.get("t", 0.0)) >= t_goal - 0.01
+    ]
+    assert j12_post_xs and max(j12_post_xs) <= 450.0, f"Act 1 composite camera panned away from goal after t_goal: {j12_post_xs}"
+
+    assert 0.80 <= meta["act3_t_goal_rel_sec"] <= 0.92
+    # Check ball_x at t_rel=0.11s (end of 0.20s white flash at 0.55x slow-mo) is near/inside 9:16 viewport [872..1682]
+    ball_seg0 = next(
+        seg for bp in tl3["props"] if bp.get("prop_entity_id") == "ball"
+        for seg in bp.get("mode_timeline", [])
+        if float(seg.get("t_start", 0.0)) <= 0.11 <= float(seg.get("t_end", 0.0))
+    )
+    bpts = ball_seg0["anim"]["pos"]
+    t_f = 0.11
+    bx_after_flash = bpts[0]["x"]
+    for p0, p1 in zip(bpts, bpts[1:]):
+        if float(p0["t"]) <= t_f <= float(p1["t"]):
+            u = (t_f - float(p0["t"])) / max(1e-6, float(p1["t"]) - float(p0["t"]))
+            bx_after_flash = float(p0["x"]) + u * (float(p1["x"]) - float(p0["x"]))
+            break
+    assert 870.0 <= bx_after_flash <= 1760.0, f"Act 3 ball still off-screen after flash: x={bx_after_flash:.1f}"
 
 
 def test_attach_defender_matchup_in_corner_timeline_unique_and_opponent_kit():
