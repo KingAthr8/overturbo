@@ -20,7 +20,7 @@
     "finish_contact_frames": {
       "finesse": 16,
       "power": 13,
-      "header": 12,
+      "header": 20,
       "volley": 10,
       "chip": 15
     }

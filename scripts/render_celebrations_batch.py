@@ -24,14 +24,12 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-CELEBRATION_ACTIONS: List[str] = [
-    "celebrate_salute",
-    "celebrate_sweet",
-    "celebrate_muskle",
-    "celebrate_breakdance",
-    "celebrate_boxing",
-    "celebrate_bow",
-]
+from engine.pipeline.core.action_library import (
+    get_front_cam_celebrations,
+    has_rendered_action_sprite,
+)
+
+CELEBRATION_ACTIONS: List[str] = list(get_front_cam_celebrations(project_root=ROOT))
 
 
 def _find_blender_exe(override: str = "") -> Path:
@@ -74,9 +72,23 @@ def _get_core_field_players(club_id: str) -> List[str]:
     return out
 
 
-def _is_cached(club_id: str, kit_id: str, player_id: str, action_id: str) -> bool:
-    vdir = ROOT / "assets" / "actions_stylized" / club_id / kit_id / player_id / action_id / "CAM_front"
-    return vdir.is_dir() and any(vdir.glob("*.webp"))
+def _is_cached(
+    club_id: str,
+    kit_id: str,
+    player_id: str,
+    action_id: str,
+    project_root: Path = ROOT,
+    face_mode: str = "stylized",
+) -> bool:
+    return has_rendered_action_sprite(
+        project_root=project_root,
+        club_id=club_id,
+        kit_id=kit_id,
+        player_id=player_id,
+        action_id=action_id,
+        view="CAM_front",
+        face_mode=face_mode,
+    )
 
 
 def build_player_celebration_tasks(

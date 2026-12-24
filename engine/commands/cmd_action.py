@@ -466,6 +466,13 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
     base_kit_id = (job_cfg.get("kit_id") or player.get("kit_id") or "home").strip()
     action_ids = _resolve_action_ids(job_cfg)
 
+    # Fail-Fast SSOT Render Guard: block archived actions and reverse/playback aliases
+    # BEFORE any Blender scene setup, cache cleanup, or target directory creation!
+    from engine.pipeline.core.action_library import assert_renderable_action
+
+    for _guard_aid in action_ids:
+        assert_renderable_action(_guard_aid, project_root=project_root, actions_dir=actions_dir)
+
     # Captain resolution
     club_obj = clubs.get(club_id) or clubs.get(club_id.lower()) or {}
     club_captain = str(club_obj.get("captain") or (club_obj.get("roster") or {}).get("captain") or "").strip().lower()
@@ -590,7 +597,10 @@ def run(job_path: str, paths_path: str, scene_path: str, debug: bool = False):
 
         action_path = os.path.join(actions_dir, f"{action_id}.json")
         if not os.path.exists(action_path):
-            found = list(Path(actions_dir).rglob(f"{action_id}.json"))
+            found = sorted(
+                p for p in Path(actions_dir).rglob(f"{action_id}.json")
+                if "_archived" not in p.parts
+            )
             if found:
                 action_path = str(found[0])
 

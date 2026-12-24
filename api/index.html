@@ -14127,13 +14127,13 @@ function drawMarker(rawX, rawY) {
                     const isStarter = starting11.has(p);
                     const role = isGk ? 'gk' : 'outfield';
                     const icon = isGk ? '🧤' : '🏃';
-                    const label = isGk ? 'GK - 20 Actions' : 'Outfield - 41 Actions';
+                    const label = formatRoleActionLabel(isGk);
                     const starterBadge = isStarter ? '<span style="background:rgba(0,229,255,0.18);color:#00e5ff;border:1px solid rgba(0,229,255,0.4);border-radius:4px;padding:1px 5px;font-size:10px;font-weight:700;margin-left:4px;">STARTELF</span>' : '';
                     return `
                     <div class="form-group checkbox-group" style="margin-bottom:4px;display:flex;align-items:center;justify-content:space-between;padding:2px 4px;border-radius:4px;${isStarter ? 'background:rgba(0,229,255,0.06);' : ''}">
                         <div style="display:flex;align-items:center;gap:6px;">
                             <input type="checkbox" name="pre_player_cb" value="${p}" id="ply_${p}" data-role="${role}" data-starter="${isStarter ? '1' : '0'}">
-                            <label for="ply_${p}">${icon} <b>${p}</b> ${starterBadge} <span style="font-size:11px;color:var(--text-dim);">(${label})</span></label>
+                            <label for="ply_${p}">${icon} <b>${p}</b> ${starterBadge} <span class="pre-role-action-label" data-role="${role}" style="font-size:11px;color:var(--text-dim);">(${label})</span></label>
                         </div>
                     </div>
                     `;
@@ -14182,6 +14182,28 @@ function drawMarker(rawX, rawY) {
         
         // ─── Action Library Audit & Delta Pre-Render ──────────────────────────
         let _lastAuditData = null;
+
+        function getRoleActionCounts() {
+            const c = (_lastAuditData && _lastAuditData.role_action_counts) || {};
+            const outfield8 = Number(c.outfield_8cam) || 31;
+            const outfieldCeleb = Number(c.outfield_front_cam_celebrations) || 7;
+            const outfield = Number(c.outfield) || (outfield8 + outfieldCeleb);
+            const gk = Number(c.gk) || 22;
+            return { outfield, outfield8, outfieldCeleb, gk };
+        }
+
+        function formatRoleActionLabel(isGk) {
+            const c = getRoleActionCounts();
+            if (isGk) return `GK - ${c.gk} Actions`;
+            return `Outfield - ${c.outfield} Actions (${c.outfield8}+${c.outfieldCeleb})`;
+        }
+
+        function refreshPrePlayerRoleLabels() {
+            document.querySelectorAll('.pre-role-action-label').forEach(el => {
+                const isGk = (el.getAttribute('data-role') || '') === 'gk';
+                el.textContent = `(${formatRoleActionLabel(isGk)})`;
+            });
+        }
 
                 async function optimizeActionsToWebP() {
             const club = document.getElementById('pre_club')?.value || 'werder_bremen';
@@ -14235,6 +14257,7 @@ async function refreshActionLibraryAudit() {
                 if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 _lastAuditData = data;
+                refreshPrePlayerRoleLabels();
 
                 const summary = data.summary || {};
                 const pct = summary.completion_percentage || 0;
@@ -14342,9 +14365,10 @@ async function refreshActionLibraryAudit() {
             const player_ids = Array.from(deltaPlayers);
             const action_ids = Array.from(deltaActions);
 
+            const roleCounts = getRoleActionCounts();
             const confirmMsg = `⚡ Delta-Render starten?\n\n` +
-                `Feldspieler (${outfieldCount}): je max. 41 Actions\n` +
-                `Torhüter (${gkCount}): je max. 20 Actions\n` +
+                `Feldspieler (${outfieldCount}): je max. ${roleCounts.outfield} Actions (${roleCounts.outfield8}+${roleCounts.outfieldCeleb})\n` +
+                `Torhüter (${gkCount}): je max. ${roleCounts.gk} Actions\n` +
                 `Gesamt zu rendernde Spieler-Action-Pakete: ${totalPackages}\n\n` +
                 `Fortfahren?`;
 

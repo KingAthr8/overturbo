@@ -59,6 +59,8 @@ from config.path_resolver import (
     normalize_face_mode,
     resolve_actions_output_dir,
 )
+from engine.pipeline.core.action_library import assert_renderable_action, get_action_render_trim
+from engine.pipeline.core.action_playback import resolve_source_action
 from engine.pipeline.core.common import resolve_action_path
 from engine.pipeline.timeline_to_action import resolve_ssot_player_cfg_path
 from engine.scripts.batch_prerender_squad import build_blender_worker_command
@@ -154,8 +156,14 @@ def _effective_kit_for_action(kit_id: str, action_id: str, player_role: str = ""
 
 
 def _expected_action_frames(actions_dir: Path, action_id: str) -> int:
+    source_action_id = resolve_source_action(action_id)
     try:
-        cfg_path = resolve_action_path(actions_dir, action_id)
+        f_start, f_end = get_action_render_trim(source_action_id, project_root=PROJECT_ROOT)
+        return max(1, int(f_end) - int(f_start) + 1)
+    except Exception:
+        pass
+    try:
+        cfg_path = resolve_action_path(actions_dir, source_action_id)
         if cfg_path.is_file():
             data = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
             timing = data.get("timing") or {}
@@ -184,7 +192,8 @@ def group_action_jobs_by_player(
         club_id = str(job.get("club_id") or "").strip()
         kit_id = str(job.get("kit_id") or "home").strip()
         player_id = str(job.get("player_id") or "").strip()
-        action_id = str(job.get("action_id") or "").strip()
+        raw_action_id = str(job.get("action_id") or "").strip()
+        action_id = resolve_source_action(raw_action_id)
         views = [str(v).strip() for v in (job.get("views") or []) if str(v).strip()]
         if not player_id or not action_id:
             continue
@@ -255,10 +264,11 @@ def filter_cached_player_batches(
             pass
 
         needs_render = False
-        for act_id in batch["action_ids"]:
+        for raw_act_id in batch["action_ids"]:
+            act_id = resolve_source_action(raw_act_id)
             eff_kit = _effective_kit_for_action(kit_id, act_id, player_role=player_role)
             expected = _expected_action_frames(actions_dir, act_id)
-            req_views = views_by_action.get(act_id) or batch.get("views") or []
+            req_views = views_by_action.get(raw_act_id) or views_by_action.get(act_id) or batch.get("views") or []
             for v in req_views:
                 cam_dir = (
                     actions_output_dir / club_id / eff_kit / player_id / act_id / v
@@ -300,6 +310,10 @@ def _run_blender_batch(
     env: Dict[str, str],
     debug: bool = False,
 ) -> Tuple[str, float]:
+    # Fail-fast SSOT guard: never write batch job or launch Blender for archived/alias actions
+    for aid in batch.get("action_ids") or []:
+        assert_renderable_action(aid, project_root=PROJECT_ROOT)
+
     t0 = time.perf_counter()
     batch_job_path.parent.mkdir(parents=True, exist_ok=True)
     batch_job_path.write_text(json.dumps(batch, indent=2, ensure_ascii=False), encoding="utf-8")

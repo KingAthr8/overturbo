@@ -30,6 +30,85 @@ class ActionAssetMissingError(FileNotFoundError):
     pass
 
 
+class NonRenderableActionError(ValueError):
+    """Raised by fail-fast render guards when an archived action or reverse playback alias is requested for rendering."""
+    pass
+
+
+NON_SELECTABLE_UI_ACTIONS = frozenset({"preview_pose"})
+
+
+def get_archived_action_ids(
+    project_root: Optional[Path | str] = None,
+    actions_dir: Optional[Path | str] = None,
+) -> set[str]:
+    """Returns all action_ids located under `config/actions/_archived/` (or `<actions_dir>/_archived/`)."""
+    archived: set[str] = set()
+    dirs_to_check: List[Path] = []
+    if actions_dir:
+        dirs_to_check.append(Path(actions_dir) / "_archived")
+    root = _resolve_project_root(project_root)
+    repo_archived = root / "config" / "actions" / "_archived"
+    if repo_archived not in dirs_to_check:
+        dirs_to_check.append(repo_archived)
+    # Also include canonical repo _archived when project_root is a temp test dir
+    canonical_archived = _resolve_project_root(None) / "config" / "actions" / "_archived"
+    if canonical_archived not in dirs_to_check:
+        dirs_to_check.append(canonical_archived)
+
+    for adir in dirs_to_check:
+        if adir.is_dir():
+            for p in adir.rglob("*.json"):
+                archived.add(p.stem)
+    return archived
+
+
+def assert_renderable_action(
+    action_id: str,
+    project_root: Optional[Path | str] = None,
+    actions_dir: Optional[Path | str] = None,
+) -> str:
+    """
+    Fail-fast SSOT guard for Blender render entrypoints and on-demand runners.
+    Blocks:
+      1. Reverse / playback aliases (e.g. `bind_run_to_idle` -> `source_action='bind_idle_to_run'`).
+      2. Archived actions (`config/actions/_archived/*.json`, e.g. `bind_ground_to_run`,
+         `gk_falling`, `bind_gk_idle_to_ball`) whenever no active non-archived JSON exists.
+    Never starts Blender or creates output directories; raises NonRenderableActionError immediately.
+    """
+    from .action_playback import resolve_source_action
+
+    aid = str(action_id or "").strip()
+    if not aid:
+        raise NonRenderableActionError("[GUARD] Leere action_id darf nicht gerendert werden.")
+
+    source_action = resolve_source_action(aid)
+    if source_action != aid:
+        raise NonRenderableActionError(
+            f"[GUARD] Action '{aid}' ist ein Reverse-/Playback-Alias auf "
+            f"source_action='{source_action}' und darf niemals direkt gerendert werden. "
+            f"Bitte stattdessen source_action='{source_action}' verwenden."
+        )
+
+    eff_actions_dir = Path(actions_dir) if actions_dir else (_resolve_project_root(project_root) / "config" / "actions")
+    has_active_json = False
+    if eff_actions_dir.is_dir():
+        for cand in eff_actions_dir.rglob(f"{aid}.json"):
+            if "_archived" not in cand.parts:
+                has_active_json = True
+                break
+
+    if not has_active_json:
+        archived_ids = get_archived_action_ids(project_root=project_root, actions_dir=eff_actions_dir)
+        if aid in archived_ids:
+            raise NonRenderableActionError(
+                f"[GUARD] Action '{aid}' ist archiviert (config/actions/_archived/) "
+                f"und darf niemals gerendert werden."
+            )
+
+    return aid
+
+
 def _resolve_project_root(project_root: Optional[Path | str] = None) -> Path:
     if project_root:
         return Path(project_root).resolve()
@@ -361,8 +440,9 @@ def audit_player_action_library(
     Audits the completeness and freshness of pre-rendered actions for a given player.
     Supports Dual-Cache isolation (`photo` -> assets/actions, `stylized` -> assets/actions_stylized).
     Checks:
-      - All required actions for the player's role (outfield: 38 + 6 front_cam_celebrations, gk: 22)
+      - All required actions for the player's role (outfield: 31 + 7 front_cam_celebrations = 38, gk: 22)
       - WebP/PNG frame completeness from frame_start to frame_end for each required camera
+        (respecting per-action `get_action_views()`, e.g. `CAM_front` only for `front_cam_celebrations`)
       - Metadata freshness (face_mode, face_archetype, boot_color, face_texture, face_sha256, hair_type, frame boundaries, kit_id)
       - When `strict_kit=True`: never falls back to another kit directory (`home`/`away`/etc.)
         and marks cached actions as stale (`kit_mismatch`) if `cache_metadata.json` records a conflicting `kit_id`.
@@ -428,8 +508,12 @@ def audit_player_action_library(
     if not cameras:
         cameras = manifest.get("default_cameras", ["CAM_front", "CAM_back", "CAM_side_left", "CAM_side_right"])
 
-    # Required actions for role
-    required_actions = get_actions_for_role(eff_role, manifest=manifest)
+    # Required actions for role (outfield: 31 8-view + 7 CAM_front celebrations = 38; gk: 22)
+    required_actions = list(get_actions_for_role(eff_role, manifest=manifest))
+    if eff_role == "outfield":
+        for fc_act in get_front_cam_celebrations(manifest=manifest, project_root=root):
+            if fc_act not in required_actions:
+                required_actions.append(fc_act)
 
     # Player texture, appearance & hair signatures
     face_archetype = normalize_archetype_id(player_cfg.get("face_archetype"))
@@ -496,8 +580,14 @@ def audit_player_action_library(
         except Exception:
             f_start, f_end = 1, 1
 
+        act_allowed_views = get_action_views(act_id, manifest=manifest, project_root=root)
+        if act_allowed_views:
+            act_cameras = [c for c in cameras if c in act_allowed_views] or list(act_allowed_views)
+        else:
+            act_cameras = list(cameras)
+
         frames_per_cam = max(1, f_end - f_start + 1)
-        expected_act_frames = frames_per_cam * len(cameras)
+        expected_act_frames = frames_per_cam * len(act_cameras)
         total_frames_required += expected_act_frames
 
         act_dir = base_actions_dir / act_id
@@ -513,7 +603,7 @@ def audit_player_action_library(
                 "frames_ready": 0,
                 "frames_to_render": expected_act_frames,
                 "ready_cameras": [],
-                "missing_cameras": list(cameras),
+                "missing_cameras": list(act_cameras),
                 "reason": "action directory does not exist",
             }
             continue
@@ -531,7 +621,7 @@ def audit_player_action_library(
             except Exception:
                 cached_meta = {}
         if not cached_meta:
-            for cam in cameras:
+            for cam in act_cameras:
                 cam_meta_file = act_dir / cam / "cache_metadata.json"
                 if cam_meta_file.is_file():
                     try:
@@ -590,7 +680,7 @@ def audit_player_action_library(
         missing_cams: List[str] = []
         act_ready_frames = 0
 
-        for cam in cameras:
+        for cam in act_cameras:
             cam_dir = act_dir / cam
             if not cam_dir.is_dir():
                 missing_cams.append(cam)
@@ -621,7 +711,7 @@ def audit_player_action_library(
             stale_actions.append(act_id)
             frames_to_render_for_act = expected_act_frames
             status = "stale"
-        elif len(ready_cams) == len(cameras):
+        elif len(ready_cams) == len(act_cameras):
             ready_actions.append(act_id)
             frames_to_render_for_act = 0
             status = "ready"

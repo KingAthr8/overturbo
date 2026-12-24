@@ -651,6 +651,7 @@
                         <option value="celebrate_breakdance" ${ov.celebration_style === 'celebrate_breakdance' ? 'selected' : ''}>Breakdance</option>
                         <option value="celebrate_boxing" ${ov.celebration_style === 'celebrate_boxing' ? 'selected' : ''}>Boxing</option>
                         <option value="celebrate_bow" ${ov.celebration_style === 'celebrate_bow' ? 'selected' : ''}>Bow</option>
+                        <option value="silly_jump_celebrate" ${ov.celebration_style === 'silly_jump_celebrate' ? 'selected' : ''}>Silly Jump</option>
                         <option value="raise_arms" ${ov.celebration_style === 'raise_arms' ? 'selected' : ''}>Raise Arms</option>
                     </select>
                 </div>

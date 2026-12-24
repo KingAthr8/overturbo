@@ -31,7 +31,7 @@ def load_open_play_timing(project_root: Path) -> Dict[str, Any]:
             "finish_contact_frames": {
                 "finesse": 16,
                 "power": 14,
-                "header": 12,
+                "header": 20,
                 "volley": 10,
                 "chip": 15,
             },
@@ -260,30 +260,47 @@ def load_action_event_frame(project_root: Path, action_id: str, event_id: str = 
 
 
 def load_action_switch_duration(project_root: Path, action_id: str, default_dur: float = 1.0) -> float:
-    """Liest die exakte Dauer der Spin/Turn-Aktion bis zum Action-Switch aus der JSON-Config (z.B. chain_at_frame)."""
-    cfg_candidates = list((project_root / "config" / "actions").rglob(f"{action_id}.json"))
-    if cfg_candidates:
-        try:
-            cfg = json.loads(cfg_candidates[0].read_text(encoding="utf-8-sig"))
-            fps = float(cfg.get("timing", {}).get("fps", 30.0))
+    """
+    Liest die exakte Dauer der Action bis zum Action-Switch SSOT-konform über
+    `action_library.get_action_metadata()` (ohne ungefiltertes `rglob` auf `_archived/`).
+    Berechnet getrimmte Actions exakt als `(frame_end - frame_start + 1) / fps`.
+    """
+    from engine.pipeline.core.action_library import get_action_metadata
 
-            # 1. Event-Check (z.B. event_id == "spin_move" oder "turn_move")
-            for ev in cfg.get("events", []):
-                if "frame" in ev and ev.get("event_id") in ["spin_move", "turn_move", "switch"]:
-                    return round(float(ev["frame"]) / fps, 3)
+    try:
+        cfg = get_action_metadata(action_id, project_root=project_root)
+    except Exception:
+        return default_dur
 
-            # 2. Playbook-Check (chain_at_frame oder use_frames[1])
-            pb = cfg.get("playbook", {})
-            if "chain_at_frame" in pb:
-                return round(float(pb["chain_at_frame"]) / fps, 3)
-            if "use_frames" in pb and len(pb["use_frames"]) > 1:
-                return round(float(pb["use_frames"][1]) / fps, 3)
+    try:
+        timing = cfg.get("timing") or {}
+        fps = float(timing.get("fps", 30.0) or 30.0)
+        if fps <= 0:
+            return default_dur
+        f_start = int(timing.get("frame_start", 1))
 
-            # 3. Timing-Check (frame_end)
-            if "frame_end" in cfg.get("timing", {}):
-                return round(float(cfg["timing"]["frame_end"]) / fps, 3)
-        except Exception:
-            pass
+        # 1. Event-Check (z.B. event_id == "spin_move" oder "turn_move")
+        for ev in cfg.get("events", []):
+            if "frame" in ev and ev.get("event_id") in ["spin_move", "turn_move", "switch"]:
+                ev_f = int(ev["frame"])
+                return round(max(1, ev_f - f_start + 1) / fps, 3)
+
+        # 2. Playbook-Check (chain_at_frame oder use_frames[1])
+        pb = cfg.get("playbook", {})
+        if "chain_at_frame" in pb:
+            chain_f = int(pb["chain_at_frame"])
+            return round(max(1, chain_f - f_start + 1) / fps, 3)
+        if "use_frames" in pb and len(pb["use_frames"]) > 1:
+            u_start = int(pb["use_frames"][0])
+            u_end = int(pb["use_frames"][1])
+            return round(max(1, u_end - u_start + 1) / fps, 3)
+
+        # 3. Timing-Check: getrimmte Dauer (frame_end - frame_start + 1) / fps
+        if "frame_end" in timing:
+            f_end = int(timing["frame_end"])
+            return round(max(1, f_end - f_start + 1) / fps, 3)
+    except Exception:
+        pass
     return default_dur
 
 

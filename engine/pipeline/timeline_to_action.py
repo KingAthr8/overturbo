@@ -13,6 +13,8 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))  # Project root
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))         # engine/
 from config.path_resolver import load_paths_config, normalize_face_mode
+from engine.pipeline.core.action_library import assert_renderable_action
+from engine.pipeline.core.action_playback import resolve_source_action
 from pipeline.core.common import require, resolve_action_path
 
 
@@ -85,11 +87,14 @@ def extract_actions(entity: Dict[str, Any]) -> List[Dict[str, Any]]:
 def build_render_out_name(entity: Dict[str, Any], action_step: Dict[str, Any]) -> str:
     """
     Stable render name without timeline timing/route info.
-    This keeps action outputs reusable across timelines.
+    Resolves reverse/playback aliases to their underlying `source_action` so
+    alias actions (e.g. bind_run_to_idle -> bind_idle_to_run) never produce
+    separate render jobs or sprite directories.
     """
     player_id = require(entity, "player_id", "timeline.entity")
-    action_id = require(action_step, "action_id", "timeline.sequence")
-    return f"{player_id}_{action_id}"
+    raw_action_id = require(action_step, "action_id", "timeline.sequence")
+    source_action_id = resolve_source_action(raw_action_id)
+    return f"{player_id}_{source_action_id}"
 
 
 def build_action_job(
@@ -112,7 +117,8 @@ def build_action_job(
 
     player_id = require(entity, "player_id", "timeline.entity")
     entity_id = require(entity, "entity_id", "timeline.entity")
-    action_id = require(action_step, "action_id", "timeline.sequence")
+    raw_action_id = require(action_step, "action_id", "timeline.sequence")
+    action_id = resolve_source_action(raw_action_id)
 
     club_id = entity.get("club_id") or require(player_cfg, "club_id", "player config")
     kit_id = entity.get("kit_id") or require(player_cfg, "kit_id", "player config")
@@ -130,13 +136,13 @@ def build_action_job(
     job["action_name"] = blender_action
     job["face_mode"] = normalize_face_mode(face_mode)
 
-    # NEU: Sammle exakt die Kameras, die dieser Spieler für diese Action in der Timeline wirklich braucht!
+    # NEU: Sammle exakt die Kameras, die dieser Spieler für diese Action (inkl. Reverse-Aliase!) wirklich braucht!
     needed_views = set()
     for ent in entities:
         if ent.get("player_id") == player_id:
             ent_view = ent.get("view")
             for act in ent.get("actions", []):
-                if act.get("action_id") == action_id:
+                if resolve_source_action(act.get("action_id") or "") == action_id:
                     v = act.get("view") or ent_view
                     if v:
                         needed_views.add(v)
@@ -213,7 +219,9 @@ def main() -> int:
         actions = extract_actions(entity)
 
         for idx, action_step in enumerate(actions):
-            action_id = require(action_step, "action_id", "timeline.sequence")
+            raw_action_id = require(action_step, "action_id", "timeline.sequence")
+            action_id = resolve_source_action(raw_action_id)
+            assert_renderable_action(action_id, project_root=project_root, actions_dir=actions_dir)
             action_cfg_path = resolve_action_path(actions_dir, action_id)
             if not action_cfg_path.exists():
                 raise FileNotFoundError(f"Action config not found: {action_id}.json in {actions_dir} or subdirectories")

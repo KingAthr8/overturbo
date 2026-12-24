@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
+from .action_library import get_front_cam_celebrations
 from pipeline.core.common import resolve_club_logo_path
 from pipeline.resolvers.ui_resolver import (
     calculate_goal_distance_and_finish_label,
@@ -36,21 +37,11 @@ CLOSEUP_DURATION_SEC = 2.20
 DEADBALL_CLOSEUP_DURATION_SEC = 3.50
 DEFAULT_STANDARD_CELEBRATION = "raise_arms"
 
-NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = (
-    "celebrate_salute",
-    "celebrate_sweet",
-    "celebrate_muskle",
-    "celebrate_breakdance",
-    "celebrate_boxing",
-    "celebrate_bow",
-    "silly_jump_celebrate",
-)
+NEW_CELEBRATION_ACTIONS: Tuple[str, ...] = tuple(get_front_cam_celebrations())
 
 CELEBRATION_CLOSEUP_POOL: Tuple[str, ...] = (
     *NEW_CELEBRATION_ACTIONS,
-    "silly_jump_celebrate",
-    "celebrate",
-    "raise_arms",
+    DEFAULT_STANDARD_CELEBRATION,
 )
 
 CELEBRATION_STYLE_MAP: Dict[str, str] = {

@@ -759,6 +759,83 @@ async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, f
     if returncode != 0:
         raise RuntimeError(f"Prozess '{step_name}' fehlerhaft beendet (Exit {returncode}). Siehe Logs oben.")
 
+def _check_on_demand_action_cached(
+    job_data: Dict[str, Any],
+    actions_dir: Path,
+    base_dir: Path = BASE_DIR,
+    force_blender: bool = False,
+) -> tuple[bool, str]:
+    """
+    SSOT pre-flight cache check for on-demand UI action jobs (`run_build_pipeline`).
+    Resolves reverse/playback aliases (e.g. `bind_run_to_idle` -> `bind_idle_to_run`)
+    via `action_playback.resolve_source_action` and frame trim bounds via
+    `action_library.get_action_render_trim` so reverse aliases never trigger Blender.
+    Returns `(is_cached, source_action_id)`.
+    """
+    from engine.pipeline.core.action_library import get_action_render_trim
+    from engine.pipeline.core.action_playback import resolve_source_action
+
+    player_id = str(job_data.get("player_id") or "").strip()
+    raw_action_id = str(job_data.get("action_id") or "").strip()
+    source_action_id = resolve_source_action(raw_action_id)
+    views = list(job_data.get("views") or [])
+
+    if force_blender or not (player_id and source_action_id):
+        return False, source_action_id
+
+    club_id = str(job_data.get("club_id") or "").strip()
+    kit_id = str(job_data.get("kit_id") or "home").strip()
+    player_role = str(job_data.get("role") or "").strip()
+    if not player_role and club_id and player_id:
+        ssot_pdir = _resolve_ssot_players_dir(club_id, base_dir)
+        if ssot_pdir and (ssot_pdir / f"{player_id}.json").is_file():
+            try:
+                _pc = json.loads((ssot_pdir / f"{player_id}.json").read_text(encoding="utf-8-sig"))
+                player_role = str(_pc.get("role") or _pc.get("position") or "")
+            except Exception:
+                pass
+    eff_kit = _effective_kit_for_cache(kit_id, source_action_id, player_role=player_role)
+
+    try:
+        f_start, f_end = get_action_render_trim(source_action_id, project_root=base_dir)
+        expected_min_frames = max(1, int(f_end) - int(f_start) + 1)
+    except Exception:
+        expected_min_frames = 1
+
+    for v in views:
+        cam_found = False
+        candidates: List[Path] = []
+        if club_id:
+            kit_cands = [eff_kit, kit_id]
+            if (
+                eff_kit.startswith("gk")
+                or kit_id.startswith("gk")
+                or source_action_id.startswith("gk_")
+                or source_action_id.startswith("bind_gk_")
+                or source_action_id.startswith("roll_to_sit_")
+            ):
+                kit_cands.append("gk_home")
+            kit_cands.append("home")
+            for cand_kit in dict.fromkeys(kit_cands):
+                if cand_kit:
+                    candidates.append(actions_dir / club_id / cand_kit / player_id / source_action_id / v)
+        else:
+            candidates.append(actions_dir / player_id / source_action_id / v)
+
+        for check_dir in candidates:
+            if check_dir and check_dir.is_dir():
+                frame_count = sum(
+                    1 for file_p in check_dir.iterdir() if file_p.suffix.lower() in (".png", ".webp")
+                )
+                if frame_count >= expected_min_frames:
+                    cam_found = True
+                    break
+        if not cam_found:
+            return False, source_action_id
+
+    return True, source_action_id
+
+
 async def run_build_pipeline(
     timeline: dict,
     job_id: str,
@@ -824,91 +901,56 @@ async def run_build_pipeline(
         force_blender = os.environ.get("OVERTURBO_FORCE", "0") == "1"
         action_files = list(action_out.glob("*.json"))
 
+        from engine.pipeline.core.action_library import assert_renderable_action
+
         for i, action_job_path in enumerate(action_files, 1):
             with open(action_job_path, "r", encoding="utf-8") as f:
                 job_data = json.load(f)
-                
-            player_id = job_data.get("player_id", "")
-            action_id = job_data.get("action_id", "")
-            views = job_data.get("views", [])
-            
-            # Schneller Python Cache-Check: wenn WebP/PNGs für ALLE angefragten Views existieren, sparen wir uns den Blender-Startup!
-            is_cached = not force_blender and bool(player_id and action_id)
-            club_id = (job_data.get("club_id") or "").strip()
-            kit_id = (job_data.get("kit_id") or "home").strip()
-            player_role = str(job_data.get("role") or "").strip()
-            if not player_role and club_id and player_id:
-                ssot_pdir = _resolve_ssot_players_dir(club_id, BASE_DIR)
-                if ssot_pdir and (ssot_pdir / f"{player_id}.json").is_file():
-                    try:
-                        _pc = json.loads((ssot_pdir / f"{player_id}.json").read_text(encoding="utf-8-sig"))
-                        player_role = str(_pc.get("role") or _pc.get("position") or "")
-                    except Exception:
-                        pass
-            eff_kit = _effective_kit_for_cache(kit_id, action_id, player_role=player_role)
-            expected_min_frames = 1
-            if not force_blender and bool(player_id and action_id):
-                try:
-                    from engine.pipeline.core.common import resolve_action_path
-                    act_cfg_path = resolve_action_path(BASE_DIR / "config" / "actions", action_id)
-                    with open(act_cfg_path, "r", encoding="utf-8") as af:
-                        act_cfg = json.load(af)
-                    t_cfg = act_cfg.get("timing", {})
-                    expected_min_frames = max(
-                        1, int(t_cfg.get("frame_end", 1)) - int(t_cfg.get("frame_start", 1)) + 1
-                    )
-                except Exception:
-                    expected_min_frames = 1
 
-            def _check_action_cached() -> bool:
-                if force_blender or not (player_id and action_id):
-                    return False
-                for v in views:
-                    cam_found = False
-                    candidates = []
-                    if club_id:
-                        kit_cands = [eff_kit, kit_id]
-                        if eff_kit.startswith("gk") or kit_id.startswith("gk") or action_id.startswith("gk_"):
-                            kit_cands.append("gk_home")
-                        kit_cands.append("home")
-                        for cand_kit in dict.fromkeys(kit_cands):
-                            if cand_kit:
-                                candidates.append(actions_dir / club_id / cand_kit / player_id / action_id / v)
-                    else:
-                        candidates.append(actions_dir / player_id / action_id / v)
+            player_id = str(job_data.get("player_id") or "").strip()
+            action_id = str(job_data.get("action_id") or "").strip()
 
-                    for check_dir in candidates:
-                        if check_dir and check_dir.is_dir():
-                            frame_count = sum(
-                                1 for file_p in check_dir.iterdir() if file_p.suffix.lower() in (".png", ".webp")
-                            )
-                            if frame_count >= expected_min_frames:
-                                cam_found = True
-                                break
-                    if not cam_found:
-                        return False
-                return True
-
-            if _check_action_cached():
-                print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) bereits im Cache ({eff_face_mode}) – Blender übersprungen!", flush=True)
+            # SSOT Cache-Check (löst Reverse-Aliase wie bind_run_to_idle -> bind_idle_to_run auf!)
+            is_cached, source_action_id = _check_on_demand_action_cached(
+                job_data,
+                actions_dir=actions_dir,
+                base_dir=BASE_DIR,
+                force_blender=force_blender,
+            )
+            if is_cached:
+                alias_note = f" (via source_action='{source_action_id}')" if source_action_id != action_id else ""
+                print(
+                    f"   ⏩ [{job_id}] Action '{player_id}_{action_id}'{alias_note} "
+                    f"({i}/{len(action_files)}) bereits im Cache ({eff_face_mode}) – Blender übersprungen!",
+                    flush=True,
+                )
                 continue
-                
+
+            # Fail-Fast Guard: Reverse-Aliase und archivierte Actions dürfen NIEMALS Blender starten!
+            assert_renderable_action(action_id, project_root=BASE_DIR)
+
             # Eindeutiger Schlüssel für diese spezifische Action (z.B. "ronaldo_idle")
-            action_key = f"{player_id}_{action_id}"
-            
+            action_key = f"{player_id}_{source_action_id}"
+
             # Hole den Lock für DIESE Action. Andere Actions können parallel laufen.
             async with await ACTION_LOCK_MANAGER.get_lock(action_key):
                 # TOCTOU-Guard: Cache nach Lock-Erwerb erneut prüfen (falls paralleler Job gerade fertig wurde)
-                if _check_action_cached():
+                is_cached_locked, _ = _check_on_demand_action_cached(
+                    job_data,
+                    actions_dir=actions_dir,
+                    base_dir=BASE_DIR,
+                    force_blender=force_blender,
+                )
+                if is_cached_locked:
                     print(f"   ⏩ [{job_id}] Action '{player_id}_{action_id}' ({i}/{len(action_files)}) nach Lock im Cache – Blender übersprungen!", flush=True)
                     continue
                 step_msg = f"Blender rendert {action_job_path.stem} ({i}/{len(action_files)})..."
                 print(f"   ⏳ [{job_id}] {step_msg}", flush=True)
                 JOB_STORE[track_id] = {"status": "processing", "step": step_msg}
-                
+
                 await run_and_stream([
                     str(blender_exe), str(blend_file), "--background", "--factory-startup",
-                    "--python", str(run_job_py), "--", "--job", str(action_job_path), 
+                    "--python", str(run_job_py), "--", "--job", str(action_job_path),
                     "--paths", str(PATHS_JSON), "--scene", str(scene_map)
                 ], job_id, f"Blender-{action_job_path.stem}", track_id, log_file_path, face_mode=eff_face_mode)
 
@@ -1940,6 +1982,17 @@ async def export_playbook_to_colab(req: dict):
             exported_players.append(pid)
 
         if action_ids:
+            from engine.pipeline.core.action_library import (
+                NonRenderableActionError,
+                assert_renderable_action,
+            )
+
+            for aid in action_ids:
+                try:
+                    assert_renderable_action(aid, project_root=BASE_DIR)
+                except NonRenderableActionError as exc:
+                    raise HTTPException(status_code=400, detail=str(exc)) from exc
+
             for sub_name in ("actions", "action"):
                 (target_dir / sub_name).mkdir(parents=True, exist_ok=True)
             for aid in action_ids:
@@ -2317,7 +2370,10 @@ async def get_clubs(face_mode: Optional[str] = None):
 
 @app.get("/api/v1/actions")
 async def get_actions():
-    """Returns all available blender actions for pre-rendering (excluding _archived)."""
+    """Returns all selectable blender actions for UI/pre-rendering (excluding _archived, preview_pose, and reverse aliases)."""
+    from engine.pipeline.core.action_library import NON_SELECTABLE_UI_ACTIONS
+    from engine.pipeline.core.action_playback import resolve_source_action
+
     actions_dir = BASE_DIR / "config" / "actions"
     actions = []
     categorized = {}
@@ -2326,6 +2382,10 @@ async def get_actions():
             if "_archived" in f.parts:
                 continue
             stem = f.stem
+            if stem in NON_SELECTABLE_UI_ACTIONS:
+                continue
+            if resolve_source_action(stem) != stem:
+                continue
             actions.append(stem)
             category = f.parent.name
             if category not in categorized:
@@ -2348,10 +2408,24 @@ def get_action_library_audit(
     face_mode: Optional[str] = None,
 ):
     """Prüft den Bereitschaftsgrad der vorgerenderten PNG/WebP-Actions für einen Spieler oder Verein."""
-    from pipeline.core.action_library import audit_player_action_library, get_actions_for_role
+    from pipeline.core.action_library import (
+        audit_player_action_library,
+        get_actions_for_role,
+        get_front_cam_celebrations,
+    )
     eff_face_mode = get_default_face_mode(face_mode)
     paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
     root = Path(paths_cfg.get("project_root", Path(__file__).resolve().parent.parent))
+
+    outfield_8cam_count = len(get_actions_for_role("outfield"))
+    front_cam_celeb_count = len(get_front_cam_celebrations(project_root=_resolve_manifest_root(root)))
+    gk_action_count = len(get_actions_for_role("gk"))
+    role_action_counts = {
+        "outfield": outfield_8cam_count + front_cam_celeb_count,
+        "outfield_8cam": outfield_8cam_count,
+        "outfield_front_cam_celebrations": front_cam_celeb_count,
+        "gk": gk_action_count,
+    }
 
     target_club = club_id or "werder_bremen"
     cams_list = [c.strip() for c in cameras.split(",") if c.strip()] if cameras else None
@@ -2372,6 +2446,7 @@ def get_action_library_audit(
         stale = audit.get("stale_actions_count", 0)
         pct = round((ready / total_req * 100.0) if total_req > 0 else 100.0, 1)
         audit["face_mode"] = eff_face_mode
+        audit["role_action_counts"] = role_action_counts
         audit["summary"] = {
             "total_required_actions": total_req,
             "ready_actions_count": ready,
@@ -2476,6 +2551,7 @@ def get_action_library_audit(
         "club_id": target_club,
         "kit_type": kit_type,
         "face_mode": eff_face_mode,
+        "role_action_counts": role_action_counts,
         "summary": {
             "total_players": len(player_audits),
             "total_required_actions": total_req,
@@ -2519,6 +2595,72 @@ async def optimize_actions_endpoint(req: dict):
     }
 
 
+def _resolve_manifest_root(project_root: Optional[Path] = None) -> Path:
+    cand = project_root or BASE_DIR
+    if (cand / "config" / "engine" / "action_library.json").is_file():
+        return cand
+    return BASE_DIR
+
+
+def _get_prerender_actions_for_role(role: str, project_root: Optional[Path] = None) -> List[str]:
+    """
+    Returns renderable SSOT actions for the given role:
+      - outfield: 31 8-view actions + 7 CAM_front celebrations (38 total)
+      - gk: 22 GK actions
+    Excludes preview_pose, archived actions, and reverse/playback aliases.
+    """
+    from pipeline.core.action_library import (
+        NON_SELECTABLE_UI_ACTIONS,
+        get_actions_for_role,
+        get_archived_action_ids,
+        get_front_cam_celebrations,
+        normalize_role,
+    )
+    from pipeline.core.action_playback import resolve_source_action
+
+    root = _resolve_manifest_root(project_root)
+    eff_role = normalize_role(role)
+    actions = list(get_actions_for_role(eff_role))
+    if eff_role == "outfield":
+        for fc_act in get_front_cam_celebrations(project_root=root):
+            if fc_act not in actions:
+                actions.append(fc_act)
+
+    archived_ids = get_archived_action_ids(project_root=root)
+    actions_dir = root / "config" / "actions"
+    filtered: List[str] = []
+    for aid in actions:
+        if aid in NON_SELECTABLE_UI_ACTIONS:
+            continue
+        if resolve_source_action(aid) != aid:
+            continue
+        if aid in archived_ids:
+            has_active = actions_dir.is_dir() and any(
+                "_archived" not in p.parts for p in actions_dir.rglob(f"{aid}.json")
+            )
+            if not has_active:
+                continue
+        filtered.append(aid)
+    return filtered
+
+
+def _build_views_by_action(
+    action_ids: List[str],
+    views: List[str],
+    project_root: Optional[Path] = None,
+) -> Dict[str, List[str]]:
+    """Intersects requested views with per-action SSOT views so front_cam_celebrations stay CAM_front only."""
+    from pipeline.core.action_library import get_action_views
+
+    root = _resolve_manifest_root(project_root)
+    views_by_action: Dict[str, List[str]] = {}
+    for aid in action_ids:
+        allowed_views = get_action_views(aid, project_root=root)
+        matched = [v for v in views if v in allowed_views]
+        views_by_action[aid] = matched if matched else (list(allowed_views) if allowed_views else list(views))
+    return views_by_action
+
+
 @app.post("/api/v1/prerender")
 async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
     """
@@ -2541,7 +2683,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
     if not is_delta and not action_ids:
         raise HTTPException(status_code=400, detail="action_ids cannot be empty unless delta mode is active")
         
-    from pipeline.core.action_library import get_actions_for_role, normalize_role, audit_player_action_library
+    from pipeline.core.action_library import normalize_role, audit_player_action_library
     from pipeline.physics.player_physics import load_player_config
 
     paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
@@ -2552,7 +2694,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
         p_cfg = load_player_config(pid) or {}
         raw_role = p_cfg.get("role") or p_cfg.get("position")
         eff_role = normalize_role(raw_role)
-        ordered_allowed = get_actions_for_role(eff_role)
+        ordered_allowed = _get_prerender_actions_for_role(eff_role, project_root=root)
         allowed_actions = set(ordered_allowed)
 
         if action_ids:
@@ -2577,6 +2719,8 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
 
         planned_jobs_by_player[pid] = player_actions
 
+    all_planned_actions = list(dict.fromkeys(aid for acts in planned_jobs_by_player.values() for aid in acts))
+    planned_views_by_action = _build_views_by_action(all_planned_actions, views, project_root=root)
     total_actions = sum(len(acts) for acts in planned_jobs_by_player.values())
     job_id = f"prerender_{int(time.time() * 1000)}"
 
@@ -2586,6 +2730,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
             "status": "completed",
             "job_id": job_id,
             "player_jobs": planned_jobs_by_player,
+            "views_by_action": planned_views_by_action,
             "total_actions": 0,
             "force": is_force,
             "face_mode": eff_face_mode,
@@ -2607,6 +2752,7 @@ async def batch_prerender(req: dict, bg_tasks: BackgroundTasks):
         "status": "processing",
         "job_id": job_id,
         "player_jobs": planned_jobs_by_player,
+        "views_by_action": planned_views_by_action,
         "total_actions": total_actions,
         "force": is_force,
         "face_mode": eff_face_mode,
@@ -2651,7 +2797,7 @@ async def run_prerender_pipeline(
             stale_j.unlink(missing_ok=True)
 
         from pipeline.physics.player_physics import load_player_config
-        from pipeline.core.action_library import get_actions_for_role, normalize_role
+        from pipeline.core.action_library import normalize_role
 
         if isinstance(player_data, dict):
             player_jobs = player_data
@@ -2669,7 +2815,7 @@ async def run_prerender_pipeline(
                 p_cfg = load_player_config(pid) or {}
                 raw_role = p_cfg.get("role") or p_cfg.get("position")
                 eff_role = normalize_role(raw_role)
-                allowed = set(get_actions_for_role(eff_role))
+                allowed = set(_get_prerender_actions_for_role(eff_role, project_root=BASE_DIR))
                 player_jobs[pid] = [aid for aid in legacy_aids if aid in allowed]
 
         # 1. Group all requested actions per player into Single-Session Batch JSONs (1 Blender start per player!)
@@ -2680,13 +2826,16 @@ async def run_prerender_pipeline(
             p_cfg = load_player_config(pid) or {}
             p_club = effective_club or p_cfg.get("club_id", "")
             p_role = normalize_role(p_cfg.get("role") or p_cfg.get("position"))
-            allowed_actions = set(get_actions_for_role(p_role))
+            allowed_actions = set(_get_prerender_actions_for_role(p_role, project_root=BASE_DIR))
+
+            from engine.pipeline.core.action_library import assert_renderable_action
 
             valid_actions = []
             for aid in p_actions:
                 if aid not in allowed_actions:
                     print(f"Skipping role-incompatible action {aid} for {pid} ({p_role})")
                     continue
+                assert_renderable_action(aid, project_root=BASE_DIR)
                 valid_actions.append(aid)
 
             if not valid_actions:
@@ -2698,12 +2847,15 @@ async def run_prerender_pipeline(
             else:
                 target_kit = "away" if effective_kit == "away" else "home"
 
+            views_by_action = _build_views_by_action(valid_actions, list(actual_views), project_root=BASE_DIR)
+
             job_cfg = {
                 "player_id": pid,
                 "action_ids": valid_actions,
                 "club_id": p_club,
                 "kit_id": target_kit,
                 "views": actual_views,
+                "views_by_action": views_by_action,
                 "face_mode": eff_face_mode,
                 "badge_mode": "stylized",
                 "force": bool(is_force),

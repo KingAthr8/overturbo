@@ -1086,8 +1086,8 @@ def resolve_freeze_frame_ambient_actors(
                     {"t": dur_p3, "x": 0.0, "y": 0.0},
                 ],
             }
-            if act_p3 == "raise_arms":
-                act_p3_dict["start_frame"] = 28
+            # SSOT: raise_arms startet seit Katalog-Trim direkt an frame_start=32 (HUB_IDLE);
+            # player_segments.py nutzt timing.frame_start automatisch, ohne den start_frame>1 Freeze-Guard auszulösen.
             actions.append(act_p3_dict)
 
             spawn_s = s0
@@ -1183,8 +1183,8 @@ def resolve_freeze_frame_ambient_actors(
                     {"t": dur_p2, "x": 0.0, "y": 0.0},
                 ],
             }
-            if act_p2 == "raise_arms":
-                act_p2_dict["start_frame"] = 28
+            # SSOT: raise_arms startet seit Katalog-Trim direkt an frame_start=32 (HUB_IDLE);
+            # player_segments.py nutzt timing.frame_start automatisch, ohne den start_frame>1 Freeze-Guard auszulösen.
             actions.append(act_p2_dict)
 
             spawn_s = s0

@@ -13,7 +13,15 @@ from typing import Any, Dict, List, Literal, Optional, Tuple
 
 from pydantic import BaseModel, Field
 
+from .action_library import get_front_cam_celebrations
 from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+
+VALID_CELEBRATION_STYLES: Tuple[str, ...] = (
+    "auto",
+    *get_front_cam_celebrations(),
+    "raise_arms",
+)
+CelebrationStyle = Literal.__getitem__(VALID_CELEBRATION_STYLES)
 
 
 TARGET_GRID_MAP: Dict[str, Tuple[str, float, float]] = {
@@ -74,16 +82,7 @@ class DirectorOverrideRequest(BaseModel):
     # 5. Kommentator-Regiehinweis & Energie-Tag + Act-2 Jubel-Stil
     commentary_note: str = Field(default="", max_length=240)
     commentary_energy: Optional[Literal["standard", "traumtor", "last_minute"]] = None
-    celebration_style: Optional[Literal[
-        "auto",
-        "celebrate_salute",
-        "celebrate_sweet",
-        "celebrate_muskle",
-        "celebrate_breakdance",
-        "celebrate_boxing",
-        "celebrate_bow",
-        "raise_arms",
-    ]] = None
+    celebration_style: Optional[CelebrationStyle] = None
 
 
 def _load_club_number_lookup(club_id: Optional[str], project_root: Optional[Path | str] = None) -> Dict[str, str]:

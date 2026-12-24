@@ -598,9 +598,20 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         if block_dir == "ins_feld" and has_followup:
             if followup_action == "header":
                 f_act_id = "header"
-                f_act_dur = get_action_duration("header", 2.333)
-                f_contact_sec = 30.0 / 30.0
-                base_reb_dur = 1.25
+                from engine.pipeline.core.action_library import get_action_metadata
+                try:
+                    _hdr_meta = get_action_metadata("header", project_root=base_dir)
+                except Exception:
+                    _hdr_meta = {}
+                _hdr_t = _hdr_meta.get("timing") or {}
+                _hdr_fps = max(1.0, float(_hdr_t.get("fps", 30.0) or 30.0))
+                _hdr_f_start = int(_hdr_t.get("frame_start", 1))
+                _hdr_f_end = int(_hdr_t.get("frame_end", 35))
+                _hdr_contact_f = int(_hdr_t.get("contact_frame", 20))
+                _hdr_dur_ssot = round(max(1, _hdr_f_end - _hdr_f_start + 1) / _hdr_fps, 3)
+                f_act_dur = get_action_duration("header", _hdr_dur_ssot)
+                f_contact_sec = round(max(0, _hdr_contact_f - _hdr_f_start) / _hdr_fps, 3)
+                base_reb_dur = round(max(0.85, f_contact_sec + 0.25), 2)
                 deflect_speed = 9.5
             elif followup_action == "receive":
                 f_act_id = "receive_r"
@@ -625,10 +636,11 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
                     reb_dist_m = math.hypot(rx_log - gx_log, ry_log - gy_log)
                     calc_dur = round(reb_dist_m / deflect_speed, 2)
                     if followup_action == "header":
-                        # Header contact occurs at frame 30 (1.0s into action).
-                        # Rebound ball must arc high into the air and hang long enough for
-                        # the attacker to leap after seeing the goalkeeper's block.
-                        t_reb_dur = max(1.20, min(1.45, max(calc_dur, base_reb_dur)))
+                        # Header contact derived dynamically from SSOT header.json (contact_frame=20 -> ~0.633s).
+                        # Rebound ball arcs high and hangs long enough for the attacker to leap after seeing the GK block.
+                        min_hdr_reb = round(max(0.85, f_contact_sec + 0.22), 2)
+                        max_hdr_reb = round(max(min_hdr_reb + 0.25, f_contact_sec + 0.50), 2)
+                        t_reb_dur = max(min_hdr_reb, min(max_hdr_reb, max(calc_dur, base_reb_dur)))
                     else:
                         t_reb_dur = max(0.80, min(1.35, calc_dur))
                 except Exception:

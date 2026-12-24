@@ -58,9 +58,14 @@ def normalize_view_id(view_id: str) -> str:
         normalized = normalized[4:]
     return VIEW_ID_ALIASES.get(normalized, normalized)
 
-def resolve_action_path(actions_dir: Path, action_id: str) -> Path:
+def resolve_action_path(
+    actions_dir: Path,
+    action_id: str,
+    include_archived: bool = False,
+) -> Path:
     """
     Sucht rekursiv in actions_dir nach einer JSON-Datei mit dem Namen action_id.json.
+    Schließt `_archived/` standardmäßig aus (`include_archived=False`).
     Gibt den exakten Path zurück, wenn gefunden, andernfalls den Fallback-Pfad.
     """
     if action_id == "free_kick":
@@ -68,11 +73,18 @@ def resolve_action_path(actions_dir: Path, action_id: str) -> Path:
 
     if not actions_dir.exists():
         return actions_dir / f"{action_id}.json"
-        
-    for file_path in actions_dir.rglob("*.json"):
-        if file_path.stem == action_id:
-            return file_path
-            
+
+    matches = sorted(
+        (
+            file_path
+            for file_path in actions_dir.rglob(f"{action_id}.json")
+            if include_archived or "_archived" not in file_path.parts
+        ),
+        key=lambda p: ("_archived" in p.parts, str(p)),
+    )
+    if matches:
+        return matches[0]
+
     return actions_dir / f"{action_id}.json"
 
 
