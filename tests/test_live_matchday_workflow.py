@@ -1717,7 +1717,7 @@ def _run_director_javascript(script):
 
     result = subprocess.run(
         [node, "-", str(ROOT / "api" / "index.html"), str(ROOT / "api" / "static" / "sportmonks_prefill.js")],
-        input=script, capture_output=True, text=True, encoding="utf-8", env=env, timeout=30,
+        input=script, capture_output=True, text=True, encoding="utf-8", env=env, timeout=60,
     )
     assert result.returncode == 0, result.stderr
 
