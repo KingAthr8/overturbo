@@ -341,17 +341,15 @@ def build_corner_defense_entities(
     corner_side: str | None = None,
     attacker_positions: list[tuple[float, float]] | None = None,
     project_root: Optional[Path] = None,
+    set_piece_type: str = "corner",
+    max_defenders: Optional[int] = None,
 ) -> list[dict[str, Any]]:
-    """Decoupled Set-Piece Corner Defense Builder (6-7 staggered defenders, NO back4 line!).
+    """Decoupled Set-Piece Zonal Defense Builder (staggered box defenders, NO back4 line!).
 
-    Roles (staggered across 5m-box, 11m-zone, and 16m-edge in canonical FIFA meters):
-      1. near_post        (~2.6 m depth, near 5m post): anchors near post, minimal shift
-      2. six_yard_center  (~5.2 m depth, 5m center): shifts compactly toward ball zone (tallest)
-      3. far_post         (~5.6 m depth, far 5m post): guards back post (aerial priority)
-      4. pen_spot_near    (~9.4 m depth, near 11m): marks near penalty-spot corridor (aerial)
-      5. pen_spot_far     (~10.6 m depth, far 11m): marks far penalty-spot corridor (aerial)
-      6. box_edge_near    (~13.8 m depth, near 16m edge): steps out on 2nd-ball clearance
-      7. box_edge_center  (~15.2 m depth, central 16m edge): secures central Rückraum / rebound
+    Supports `set_piece_type`:
+      - "corner" (default): 7 staggered slots (`near_post` .. `box_edge_center`)
+      - "freekick_cross": 6 staggered box/offside-line slots (no `near_post` at 2.6 m, 9.15 m ball clearance)
+      - "freekick_direct": 4 lean rebound/edge slots (wall stays exclusively with `deadball_wall.py`)
     """
     offset_m = clamp_defense_line_offset(line_offset_m)
     dur = max(1.0, float(duration_sec or 4.0))
@@ -402,15 +400,46 @@ def build_corner_defense_entities(
     )
 
     # (role, depth_m, lateral_m, reaction_delay_s, depth_shift_gain, lat_shift_gain, max_shift_m)
-    corner_roles: list[tuple[str, float, float, float, float, float, float]] = [
-        ("near_post",       2.6,  side_sign * 4.4,  0.12, 0.04, 0.05, 0.6),
-        ("six_yard_center", 5.2, -side_sign * 0.6,  0.08, 0.14, 0.18, 2.2),
-        ("far_post",        5.6, -side_sign * 4.6,  0.14, 0.12, 0.16, 2.0),
-        ("pen_spot_near",   9.4,  side_sign * 2.8,  0.08, 0.18, 0.22, 2.8),
-        ("pen_spot_far",   10.6, -side_sign * 3.2,  0.18, 0.16, 0.20, 2.5),
-        ("box_edge_near",  13.8,  side_sign * 5.2,  0.10, 0.22, 0.28, 2.2),
-        ("box_edge_center",15.2, -side_sign * 1.4,  0.22, 0.20, 0.24, 1.4),
-    ]
+    sp_type = str(set_piece_type or "corner").strip().lower()
+    if sp_type == "freekick_cross":
+        # Hold the offside line relative to deepest striker, strictly goal-side of the ball
+        _fk_offside_d = 14.5
+        if attacker_positions:
+            _att_depths = [abs(ax - effective_goal_x) for ax, _ in attacker_positions if abs(ax - effective_goal_x) <= 42.0]
+            if _att_depths:
+                _fk_offside_d = max(11.0, min(28.0, min(_att_depths) + 0.1))
+        if ball_keyframes:
+            _b0_lx_c, _ = _sample_ball_logical(ball_keyframes, pitch, 0.0)
+            _fk_ball_d = abs(_b0_lx_c - effective_goal_x)
+            _fk_offside_d = min(_fk_offside_d, max(11.0, _fk_ball_d - 0.8))
+        corner_roles: list[tuple[str, float, float, float, float, float, float]] = [
+            ("six_yard_center", _fk_offside_d,       -side_sign * 2.2,  0.08, 0.35, 0.22, 4.5),
+            ("far_post",        _fk_offside_d + 0.1, -side_sign * 5.2,  0.12, 0.35, 0.20, 4.5),
+            ("pen_spot_near",   _fk_offside_d + 0.2, -side_sign * 8.2,  0.08, 0.35, 0.22, 4.5),
+            ("pen_spot_far",    _fk_offside_d + 0.3, -side_sign * 11.4, 0.16, 0.30, 0.20, 4.0),
+            ("box_edge_near",   _fk_offside_d + 0.4, -side_sign * 14.6, 0.10, 0.28, 0.24, 3.5),
+            ("box_edge_center", _fk_offside_d + 0.5,  side_sign * 17.6, 0.20, 0.25, 0.20, 3.0),
+        ]
+    elif sp_type == "freekick_direct":
+        corner_roles = [
+            ("pen_spot_near",  10.2,  side_sign * 5.4,  0.10, 0.12, 0.14, 1.8),
+            ("pen_spot_far",   11.2, -side_sign * 5.2,  0.16, 0.12, 0.14, 1.8),
+            ("box_edge_near",  14.2,  side_sign * 7.8,  0.12, 0.16, 0.18, 1.8),
+            ("box_edge_center",15.6, -side_sign * 7.2,  0.20, 0.16, 0.18, 1.4),
+        ]
+    else:
+        corner_roles = [
+            ("near_post",       2.8,  side_sign * 5.0,  0.12, 0.04, 0.05, 0.6),
+            ("six_yard_center", 5.4, -side_sign * 1.4,  0.08, 0.14, 0.18, 2.2),
+            ("far_post",        5.8, -side_sign * 5.8,  0.14, 0.12, 0.16, 2.0),
+            ("pen_spot_near",   9.6,  side_sign * 3.8,  0.08, 0.18, 0.22, 2.6),
+            ("box_edge_near",  13.8,  side_sign * 5.6,  0.10, 0.22, 0.28, 2.2),
+            ("pen_spot_far",   10.8, -side_sign * 5.2,  0.18, 0.16, 0.20, 2.4),
+            ("box_edge_center",15.2, -side_sign * 2.2,  0.22, 0.20, 0.24, 1.4),
+        ]
+
+    if max_defenders is not None and int(max_defenders) > 0:
+        corner_roles = corner_roles[:int(max_defenders)]
 
     raw_chosen = available[:len(corner_roles)]
     chosen_players = _assign_corner_players_by_height(
@@ -427,9 +456,10 @@ def build_corner_defense_entities(
 
     def _clamp_corner_grass(sx_val: float, sy_val: float) -> tuple[float, float]:
         if is_front:
+            max_y_front = 1360.0 if sp_type.startswith("freekick") else 1140.0
             return (
                 round(max(140.0, min(2420.0, float(sx_val))), 2),
-                round(max(715.0, min(1140.0, float(sy_val))), 2),
+                round(max(715.0, min(max_y_front, float(sy_val))), 2),
             )
         return (
             round(max(80.0, min(2480.0, float(sx_val))), 2),
@@ -445,17 +475,42 @@ def build_corner_defense_entities(
         ly0 = round(max(-30.0, min(30.0, base_ly)), 2)
         if shot_corridor_world is not None and role_name != "near_post":
             (cx1, cy1), (cx2, cy2) = shot_corridor_world
-            if _point_seg_dist(lx0, ly0, cx1, cy1, cx2, cy2) < 1.8:
+            corr_clear = 2.8 if sp_type == "freekick_cross" else 1.8
+            if _point_seg_dist(lx0, ly0, cx1, cy1, cx2, cy2) < corr_clear:
                 nudge_dir = 1.0 if (ly0 - cy1) >= 0.0 else -1.0
-                ly0 = round(max(-30.0, min(30.0, ly0 + nudge_dir * 2.0)), 2)
+                ly0 = round(max(-30.0, min(30.0, ly0 + nudge_dir * (corr_clear + 0.6))), 2)
         if attacker_positions and role_name != "near_post":
             lx0, ly0 = _nudge_away_from_attackers(
                 lx0, ly0, attacker_positions, effective_goal_x, outward_sign, min_clear_m=1.40
             )
+            if sp_type == "freekick_cross" and abs(lx0 - effective_goal_x) < _fk_offside_d - 0.5:
+                lx0 = round(effective_goal_x + outward_sign * _fk_offside_d, 2)
+        if sp_type.startswith("freekick") and ball_keyframes:
+            b0_lx_fk, b0_ly_fk = _sample_ball_logical(ball_keyframes, pitch, 0.0)
+            d_fk = math.hypot(lx0 - b0_lx_fk, ly0 - b0_ly_fk)
+            if d_fk < 9.8:
+                if sp_type == "freekick_cross":
+                    # Preserve offside line (lx0): shift laterally away from ball to clear 9.15 m + shot corridor
+                    dx_fk = lx0 - b0_lx_fk
+                    need_dy = math.sqrt(max(1.0, 10.2 * 10.2 - dx_fk * dx_fk))
+                    lat_dir = -1.0 if b0_ly_fk >= 0.0 else 1.0
+                    ly_cand = b0_ly_fk + lat_dir * need_dy
+                    if abs(ly_cand) > 29.0:
+                        ly_cand = b0_ly_fk - lat_dir * need_dy
+                    ly0 = round(max(-29.0, min(29.0, ly_cand)), 2)
+                else:
+                    if d_fk > 1e-4:
+                        ux_fk, uy_fk = (lx0 - b0_lx_fk) / d_fk, (ly0 - b0_ly_fk) / d_fk
+                    else:
+                        ux_fk, uy_fk = -outward_sign, 0.5
+                    lx0 = round(b0_lx_fk + ux_fk * 9.8, 2)
+                    ly0 = round(max(-30.0, min(30.0, b0_ly_fk + uy_fk * 9.8)), 2)
+                    if abs(lx0 - effective_goal_x) < 4.0:
+                        lx0 = round(effective_goal_x + outward_sign * 4.0, 2)
         init_world.append([lx0, ly0])
 
-    # 2. Iterative pairwise separation (up to 6 passes, >= 1.55 m so dodging A never pushes into B)
-    min_pair_m = 1.55
+    # 2. Iterative pairwise separation (up to 6 passes, >= 2.05 m for corners so box stays uncluttered in 9:16)
+    min_pair_m = 2.05 if sp_type == "corner" else 1.55
     for _ in range(6):
         any_moved = False
         for i in range(len(init_world)):
@@ -527,6 +582,13 @@ def build_corner_defense_entities(
             if _rn == "near_post":
                 return _lx0, _ly0
             bx, by = _sample_ball_logical(ball_keyframes, pitch, tq)
+            if sp_type == "freekick_cross":
+                # Track back toward own goal as the cross flies in
+                prog = max(0.0, min(1.0, (tq - pre_dur) / max(0.2, t_active_end - pre_dur)))
+                drop_m = min(_ms, max(1.8, (_d0 - 6.0) * _dg) * prog)
+                nd = max(5.5, _d0 - drop_m)
+                ny = max(-26.0, min(26.0, _ly0 + max(-_ms, min(_ms, (by - _ly0) * _yg * prog))))
+                return round(effective_goal_x + outward_sign * nd, 2), round(ny, 2)
             dd = max(-_ms, min(_ms, (abs(bx - effective_goal_x) - _d0) * _dg))
             dy_m = max(-_ms, min(_ms, (by - _ly0) * _yg))
             if _rn.startswith("box_edge"):
@@ -543,18 +605,27 @@ def build_corner_defense_entities(
             start_lx=lx0,
             start_ly=ly0,
             target_fn=_corner_target_at,
-            max_speed_mps=MAX_JOCKEY_SPEED_MPS,
+            max_speed_mps=MAX_FAST_RUN_SPEED_MPS if sp_type == "freekick_cross" else MAX_JOCKEY_SPEED_MPS,
             attacker_positions=attacker_positions if role_name != "near_post" else None,
             effective_goal_x=effective_goal_x,
             outward_sign=outward_sign,
         )
 
+        # Stagger post-goal reaction per slot (+0.08..0.43 s) so defenders never snap
+        # simultaneously on the exact t_goal frame into idle/CAM_back.
+        slot_post_stagger = round(0.08 + 0.07 * idx, 3) if t_goal_clamped is not None else 0.0
+        t_slot_active_end = (
+            round(min(dur - 0.15, t_active_end + slot_post_stagger), 3)
+            if (t_goal_clamped is not None and (dur - t_active_end) > 0.20)
+            else t_active_end
+        )
+
         act_id = (
-            "jockey_defend"
+            ("fast_run" if sp_type == "freekick_cross" else "jockey_defend")
             if (role_name != "near_post" and move_m >= DEFENSE_MICRO_MOVE_DEADZONE_M)
             else "idle"
         )
-        active_dur = round(max(0.15, t_active_end - pre_dur), 3)
+        active_dur = round(max(0.15, t_slot_active_end - pre_dur), 3)
         if act_id == "idle":
             active_routes = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": active_dur, "x": 0.0, "y": 0.0}]
             sx1, sy1 = sx0, sy0
@@ -563,9 +634,15 @@ def build_corner_defense_entities(
             active_routes, sx1, sy1 = _world_path_to_screen_routes(
                 world_pts, pre_dur, sx0, sy0, pitch, _clamp_corner_grass
             )
+            if active_routes[-1]["t"] < active_dur - 1e-3:
+                active_routes.append({
+                    "t": active_dur,
+                    "x": active_routes[-1]["x"],
+                    "y": active_routes[-1]["y"],
+                })
             # jockey_defend ALWAYS faces the ball via resolve_face_the_ball_view (hysteresis)
             move_view = _ball_facing_view(0.5 * (sx0 + sx1), 0.5 * (sy0 + sy1), mid_t, prev_v=pre_view, last_sw_t=0.0)
-        post_view = _ball_facing_view(sx1, sy1, t_active_end, prev_v=move_view, last_sw_t=mid_t)
+        post_view = _ball_facing_view(sx1, sy1, t_slot_active_end, prev_v=move_view, last_sw_t=mid_t)
 
         actions: list[dict[str, Any]] = []
         if pre_dur > 0.05:
@@ -583,7 +660,7 @@ def build_corner_defense_entities(
             "loop_allowed": True,
             "routes": active_routes,
         })
-        post_dur = round(dur - t_active_end, 3)
+        post_dur = round(dur - t_slot_active_end, 3)
         if t_goal_clamped is not None and post_dur > 0.05:
             actions.append({
                 "action_id": "idle",
@@ -595,8 +672,9 @@ def build_corner_defense_entities(
 
         assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 
+        ent_prefix = "defense_fk_defender" if sp_type.startswith("freekick") else "defense_corner"
         entities.append({
-            "entity_id": f"defense_corner_{idx}",
+            "entity_id": f"{ent_prefix}_{idx}",
             "entity_type": "player",
             "player_id": pid,
             "club_id": defending_club,
@@ -633,6 +711,8 @@ def build_defense_behavior_entities(
     corner_side: str | None = None,
     attacker_positions: list[tuple[float, float]] | None = None,
     project_root: Optional[Path] = None,
+    set_piece_type: str = "corner",
+    max_defenders: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """Generate deterministic, non-overlapping Layer-3 defensive chain entities."""
     norm_model = normalize_defense_behavior_model(model, default="compact_back4")
@@ -657,6 +737,8 @@ def build_defense_behavior_entities(
             corner_side=corner_side,
             attacker_positions=attacker_positions,
             project_root=project_root,
+            set_piece_type=set_piece_type,
+            max_defenders=max_defenders,
         )
 
     offset_m = clamp_defense_line_offset(line_offset_m)
@@ -1006,3 +1088,279 @@ def build_defense_behavior_entities(
         })
 
     return entities
+
+
+def _pt_seg_dist_and_normal(
+    px: float, py: float, x1: float, y1: float, x2: float, y2: float
+) -> tuple[float, float, float]:
+    dx, dy = x2 - x1, y2 - y1
+    l2 = dx * dx + dy * dy
+    if l2 < 1e-9:
+        d = math.hypot(px - x1, py - y1)
+        return d, ((px - x1) / d if d > 1e-6 else 0.0), ((py - y1) / d if d > 1e-6 else 1.0)
+    u = max(0.0, min(1.0, ((px - x1) * dx + (py - y1) * dy) / l2))
+    cx, cy = x1 + u * dx, y1 + u * dy
+    vx, vy = px - cx, py - cy
+    d = math.hypot(vx, vy)
+    if d > 1e-6:
+        return d, vx / d, vy / d
+    seg_len = math.sqrt(l2)
+    return 0.0, -dy / seg_len, dx / seg_len
+
+
+def attach_defense_behavior_to_timeline(
+    timeline: dict[str, Any],
+    playbook: Any,
+    pitch: Any,
+    *,
+    view_id: str,
+    is_front: bool,
+    is_away_goal: bool = False,
+    total_duration: float = 4.0,
+    set_piece_type: str = "corner",
+    t_kick: float = 0.0,
+    t_goal: float | None = None,
+    corner_side: str | None = None,
+    project_root: Optional[Path] = None,
+) -> list[str]:
+    """Attaches Layer-3 `defense_behavior` entities to a Corner/Freekick timeline.
+
+    Honors `playbook.defense_behavior_model` strictly:
+      - Explicit `"none"` -> spawns 0 `is_defense_chain` entities.
+      - Explicit `"corner_box_defense"` / `"compact_back4"` / `"low_block"` / `"high_press_recovery"` -> builds that exact model.
+      - `None` (unset) -> defaults to `"corner_box_defense"` when `ambient_crowd != "off"`, or skips when `ambient_crowd == "off"`.
+    """
+    raw_model = getattr(playbook, "defense_behavior_model", None)
+    if raw_model is None:
+        amb = str(getattr(playbook, "ambient_crowd", "off") or "off").strip().lower()
+        if amb in ("off", "none", "false", ""):
+            return []
+        eff_model = "corner_box_defense"
+    else:
+        eff_model = normalize_defense_behavior_model(raw_model, default="corner_box_defense")
+        if eff_model == "none":
+            return []
+
+    home_c = str(getattr(playbook, "home_team", "") or "").strip().lower()
+    away_c = str(getattr(playbook, "away_team", "") or "").strip().lower()
+    atk_c = str(getattr(playbook, "attacking_team", "") or home_c or "").strip().lower()
+    def_club = str(getattr(playbook, "defending_team", "") or "").strip().lower()
+    if def_club == "portugal" and away_c and away_c != "portugal":
+        def_club = away_c
+    if not def_club or (atk_c and def_club == atk_c):
+        def_club = (away_c if (atk_c == home_c and away_c) else (home_c or away_c)) or "vfb_stuttgart"
+
+    def_kit = (
+        str(getattr(playbook, "home_kit", "home") or "home")
+        if (home_c and def_club == home_c)
+        else str(getattr(playbook, "away_kit", "away") or "away")
+    )
+
+    root = Path(project_root) if project_root is not None else Path(__file__).resolve().parents[3]
+    try:
+        from config.path_resolver import normalize_face_mode, resolve_actions_output_dir
+        eff_face_mode = normalize_face_mode(
+            (timeline.get("render") or {}).get("face_mode")
+            or getattr(playbook, "face_mode", None)
+            or "stylized"
+        )
+        act_root = resolve_actions_output_dir(root, face_mode=eff_face_mode)
+        if def_club and not (act_root / def_club / def_kit).exists():
+            if (act_root / def_club / "home").exists():
+                def_kit = "home"
+    except Exception:
+        eff_face_mode = "stylized"
+
+    # Candidate pool: prefer ready sprite roster from ambient_actors, fallback to club.json
+    cand_pool: list[str] = []
+    try:
+        from pipeline.resolvers.ambient_actors import _get_ready_outfield_players
+        ready = _get_ready_outfield_players(def_club, def_kit, root, role="defender", face_mode=eff_face_mode)
+        for pid, _, _ in ready:
+            if pid and pid not in cand_pool:
+                cand_pool.append(str(pid))
+    except Exception:
+        pass
+    if not cand_pool:
+        roster, _, _ = load_club_defense_roster_and_heights(def_club, project_root=root)
+        cand_pool = list(roster)
+    if not cand_pool:
+        return []
+
+    used_pids: set[str] = set()
+    attacker_positions: list[tuple[float, float]] = []
+    for ent in (timeline.get("entities") or []):
+        pid = str(ent.get("player_id") or "").strip().lower()
+        if pid:
+            used_pids.add(pid)
+        ent_club = str(ent.get("club_id") or "").strip().lower()
+        eid_l = str(ent.get("entity_id") or "").strip().lower()
+        is_atk_ent = (
+            (ent_club and ent_club != def_club)
+            or any(k in eid_l for k in ("striker", "shooter", "kicker", "passer", "attacker"))
+        )
+        if ent.get("entity_type") == "player" and is_atk_ent and "gk" not in eid_l and "wall" not in eid_l:
+            sp = ent.get("spawn_offset") or {}
+            if "x" in sp and "y" in sp:
+                try:
+                    alx, aly = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+                    attacker_positions.append((round(float(alx), 2), round(float(aly), 2)))
+                except Exception:
+                    pass
+    cast = getattr(playbook, "cast", None)
+    if cast:
+        for attr in ("shooter", "gk", "passer", "striker", "kicker", "defender", "attacker"):
+            pv = getattr(cast, attr, None)
+            if pv:
+                used_pids.add(str(pv).strip().lower())
+        for attr in ("wall", "defenders"):
+            arr = getattr(cast, attr, None)
+            if isinstance(arr, list):
+                for pv in arr:
+                    if pv:
+                        used_pids.add(str(pv).strip().lower())
+
+    ball_kfs: list[dict[str, Any]] = []
+    flight_segments: list[tuple[float, float, float, float]] = []
+    for pr in (timeline.get("props") or []):
+        if pr.get("prop_entity_id") == "ball" or str(pr.get("prop_id", "")).startswith("ball"):
+            for seg in (pr.get("mode_timeline") or []):
+                seg_t0 = float(seg.get("t_start", 0.0))
+                pts = (seg.get("anim") or {}).get("pos") or []
+                for bk in pts:
+                    ball_kfs.append({
+                        "t": round(seg_t0 + float(bk.get("t", 0.0)), 3),
+                        "x": float(bk["x"]),
+                        "y": float(bk["y"]),
+                    })
+                if seg.get("prop_mode_id") in ("ball_flight", "ball_cross_arc"):
+                    for i in range(len(pts) - 1):
+                        x1, y1 = float(pts[i]["x"]), float(pts[i]["y"])
+                        x2, y2 = float(pts[i + 1]["x"]), float(pts[i + 1]["y"])
+                        if math.hypot(x2 - x1, y2 - y1) > 1.0:
+                            flight_segments.append((x1, y1, x2, y2))
+            break
+
+    goal_x = -52.5 if is_front else (52.5 if is_away_goal else -52.5)
+    ge = timeline.get("goal_event") or {}
+    eff_t_goal = t_goal if t_goal is not None else (float(ge["t_goal"]) if ge.get("t_goal") else None)
+    line_offset = clamp_defense_line_offset(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
+
+    shot_corridor_world: tuple[tuple[float, float], tuple[float, float]] | None = None
+    if ball_kfs:
+        b0_lx, b0_ly = _sample_ball_logical(ball_kfs, pitch, 0.0)
+        shot_corridor_world = ((b0_lx, b0_ly), (goal_x, 0.0))
+
+    has_matchup_ent = any(e.get("is_defender_matchup") for e in (timeline.get("entities") or []))
+    eff_max_defenders: Optional[int] = None
+    if eff_model == "corner_box_defense" and str(set_piece_type or "").lower() == "corner":
+        # 5 core zonal slots when a 1v1 defender_matchup is already in the box (6 defenders total,
+        # preventing 9:16 right-side crowding & keeping composite layer count lean), else 6.
+        eff_max_defenders = 5 if has_matchup_ent else 6
+
+    new_ents = build_defense_behavior_entities(
+        model=eff_model,
+        line_offset_m=line_offset,
+        pitch=pitch,
+        ball_keyframes=ball_kfs,
+        duration_sec=total_duration,
+        defending_club=def_club,
+        defending_kit=def_kit,
+        used_player_ids=used_pids,
+        candidate_pool=cand_pool,
+        goal_x=goal_x,
+        is_front=is_front,
+        view_id=view_id,
+        shot_corridor_world=shot_corridor_world,
+        t_kick=t_kick,
+        t_goal=eff_t_goal,
+        corner_side=corner_side,
+        attacker_positions=attacker_positions or None,
+        project_root=root,
+        set_piece_type=set_piece_type,
+        max_defenders=eff_max_defenders,
+    )
+
+    # Ensure no defense chain defender spawns directly on a ball flight segment (< 95 px)
+    # OR overlaps any existing hero/matchup entity or sibling defender (< 44 px screen distance).
+    if new_ents:
+        fixed_pts: list[tuple[float, float]] = []
+        for ex in (timeline.get("entities") or []):
+            if ex.get("entity_type") == "player":
+                ex_sp = ex.get("spawn_offset") or {}
+                if "x" in ex_sp and "y" in ex_sp:
+                    fixed_pts.append((float(ex_sp["x"]), float(ex_sp["y"])))
+
+        min_y_scr = 720.0 if is_front else 440.0
+        if is_front and str(set_piece_type or "").lower() == "freekick_cross":
+            # Never push a freekick-cross defender upward (closer to goal) past the offside line
+            for ex in (timeline.get("entities") or []):
+                if str(ex.get("entity_id") or "").lower() == "player_striker":
+                    _st_sp = ex.get("spawn_offset") or {}
+                    if "y" in _st_sp:
+                        min_y_scr = max(min_y_scr, float(_st_sp["y"]) - 12.0)
+                    break
+        max_y_scr = (1360.0 if str(set_piece_type or "").lower().startswith("freekick") else 1140.0) if is_front else 1260.0
+        for _ in range(6):
+            moved_any = False
+            # 1. Ball flight corridor clearance (>= 95 px)
+            if flight_segments:
+                for ent in new_ents:
+                    sp = ent.get("spawn_offset")
+                    if not isinstance(sp, dict):
+                        continue
+                    sx, sy = float(sp.get("x", 0.0)), float(sp.get("y", 0.0))
+                    worst_d = 1e9
+                    worst_nx, worst_ny = 0.0, 1.0
+                    for x1, y1, x2, y2 in flight_segments:
+                        d_seg, nx, ny = _pt_seg_dist_and_normal(sx, sy, x1, y1, x2, y2)
+                        if d_seg < worst_d:
+                            worst_d, worst_nx, worst_ny = d_seg, nx, ny
+                    if worst_d < 95.0:
+                        push = 98.0 - worst_d
+                        sp["x"] = round(max(100.0, min(2460.0, sx + worst_nx * push)), 2)
+                        sp["y"] = round(max(min_y_scr, min(max_y_scr, sy + worst_ny * push)), 2)
+                        moved_any = True
+            # 2. Clearance from fixed hero/GK/wall/matchup entities (>= 46 px)
+            for ent in new_ents:
+                sp = ent.get("spawn_offset")
+                if not isinstance(sp, dict):
+                    continue
+                sx, sy = float(sp.get("x", 0.0)), float(sp.get("y", 0.0))
+                for fx, fy in fixed_pts:
+                    d = math.hypot(sx - fx, sy - fy)
+                    if d < 46.0:
+                        ux = (sx - fx) / d if d > 1e-4 else 0.0
+                        uy = (sy - fy) / d if d > 1e-4 else 1.0
+                        push = 48.0 - d
+                        sx = max(100.0, min(2460.0, sx + ux * push))
+                        sy = max(min_y_scr, min(max_y_scr, sy + uy * push))
+                        sp["x"] = round(sx, 2)
+                        sp["y"] = round(sy, 2)
+                        moved_any = True
+            # 3. Pairwise clearance between defense chain entities (>= 46 px)
+            for i in range(len(new_ents)):
+                spi = new_ents[i].get("spawn_offset")
+                if not isinstance(spi, dict):
+                    continue
+                for j in range(i + 1, len(new_ents)):
+                    spj = new_ents[j].get("spawn_offset")
+                    if not isinstance(spj, dict):
+                        continue
+                    dx = float(spj["x"]) - float(spi["x"])
+                    dy = float(spj["y"]) - float(spi["y"])
+                    d = math.hypot(dx, dy)
+                    if d < 46.0:
+                        ux = dx / d if d > 1e-4 else 0.0
+                        uy = dy / d if d > 1e-4 else 1.0
+                        half_push = (48.0 - d) * 0.52
+                        spi["x"] = round(max(100.0, min(2460.0, float(spi["x"]) - ux * half_push)), 2)
+                        spi["y"] = round(max(min_y_scr, min(max_y_scr, float(spi["y"]) - uy * half_push)), 2)
+                        spj["x"] = round(max(100.0, min(2460.0, float(spj["x"]) + ux * half_push)), 2)
+                        spj["y"] = round(max(min_y_scr, min(max_y_scr, float(spj["y"]) + uy * half_push)), 2)
+                        moved_any = True
+            if not moved_any:
+                break
+
+    timeline.setdefault("entities", []).extend(new_ents)
+    return [str(e.get("player_id") or "").strip().lower() for e in new_ents if e.get("player_id")]

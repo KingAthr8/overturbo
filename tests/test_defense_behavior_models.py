@@ -4,6 +4,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 for p in (str(ROOT), str(ROOT / "engine")):
     if p not in sys.path:
@@ -401,4 +403,256 @@ def test_corner_defense_iterative_separation_keeps_all_pairs_apart():
         for j in range(i + 1, len(end_pts)):
             d = math.hypot(end_pts[i][0] - end_pts[j][0], end_pts[i][1] - end_pts[j][1])
             assert d >= 1.40, f"Corner defenders {i} and {j} collapsed to {d:.2f}m (< 1.40m)"
+
+
+def test_corner_timeline_defense_model_none_spawns_zero_auto_defenders():
+    """Explicit defense_behavior_model='none' must spawn 0 chain defenders and 0 ambient defenders."""
+    from pipeline.playbook_models import CornerPlaybook
+    from pipeline.resolvers.corner_timeline import build_corner_timeline
+
+    pitch = _make_pitch("side_view")
+    pb = CornerPlaybook(
+        playbook_type="corner",
+        delivery_type="cross",
+        view="side_view",
+        home_team="bayern_munich",
+        away_team="werder_bremen",
+        attacking_team="bayern_munich",
+        defending_team="werder_bremen",
+        cast={"kicker": "kimmich", "shooter": "upamecano", "gk": "backhaus"},
+        ambient_crowd="full",
+        defense_behavior_model="none",
+    )
+    tl = build_corner_timeline(pb, pitch, "side_view", {})
+    chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain")]
+    assert len(chain_ents) == 0, f"Expected 0 chain defenders for 'none', got {len(chain_ents)}"
+    amb_defenders = [
+        e for e in tl["entities"]
+        if e.get("is_ambient") and (
+            "defender" in str(e.get("entity_id") or "").lower()
+            or e.get("is_aerial_challenger")
+        )
+    ]
+    assert len(amb_defenders) == 0, (
+        f"ambient_actors silently spawned defenders despite defense_behavior_model='none': "
+        f"{[e.get('entity_id') for e in amb_defenders]}"
+    )
+
+
+def test_corner_timeline_corner_box_defense_zonal_slots_no_clones_and_cross_view_parity():
+    """corner_box_defense builds staggered zonal slots with zero clones and Act1<->Act3 parity."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    pb_dict = {
+        "playbook_type": "corner",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "corner_side": "right",
+        "view": "side_view",
+        "home_team": "bayern_munich",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_munich",
+        "defending_team": "werder_bremen",
+        "cast": {"kicker": "kimmich", "shooter": "upamecano", "gk": "backhaus"},
+        "defender_matchups": [{"defender_id": "friedl", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "ambient_crowd": "full",
+        "defense_behavior_model": "corner_box_defense",
+    }
+    tl12, tl3, _meta = build_deadball_3act_timelines(pb_dict, base_out_name="test_corner_box_parity")
+    pids_12 = [str(e.get("player_id")).lower() for e in tl12["entities"] if e.get("player_id")]
+    assert len(pids_12) == len(set(pids_12)), f"Duplicate player_ids in Act 1+2: {pids_12}"
+
+    chain_12 = [e for e in tl12["entities"] if e.get("is_defense_chain")]
+    assert len(chain_12) >= 5
+    assert all(e.get("defense_behavior_model") == "corner_box_defense" for e in chain_12)
+    roles_12 = {e.get("corner_role") for e in chain_12}
+    assert "six_yard_center" in roles_12 and "box_edge_near" in roles_12
+    assert "friedl" not in {str(e.get("player_id")).lower() for e in chain_12}
+
+    chain_12_pids = {str(e.get("player_id")).lower() for e in chain_12}
+    chain_3_pids = {str(e.get("player_id")).lower() for e in tl3["entities"] if e.get("is_defense_chain")}
+    assert chain_3_pids == chain_12_pids, (
+        f"Act 3 chain player_ids drifted from Act 1: act1={chain_12_pids}, act3={chain_3_pids}"
+    )
+
+
+@pytest.mark.parametrize("model_name", ["compact_back4", "low_block"])
+def test_corner_timeline_respects_explicit_compact_back4_and_low_block(model_name):
+    """Explicit compact_back4 / low_block on corner must build that exact model."""
+    from pipeline.playbook_models import CornerPlaybook
+    from pipeline.resolvers.corner_timeline import build_corner_timeline
+
+    pitch = _make_pitch("side_view")
+    pb = CornerPlaybook(
+        playbook_type="corner",
+        delivery_type="cross",
+        view="side_view",
+        home_team="bayern_munich",
+        away_team="werder_bremen",
+        attacking_team="bayern_munich",
+        defending_team="werder_bremen",
+        cast={"kicker": "kimmich", "shooter": "upamecano", "gk": "backhaus"},
+        ambient_crowd="full",
+        defense_behavior_model=model_name,
+    )
+    tl = build_corner_timeline(pb, pitch, "side_view", {})
+    chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain")]
+    assert len(chain_ents) >= 4
+    assert all(e.get("defense_behavior_model") == model_name for e in chain_ents)
+
+
+@pytest.mark.parametrize("delivery", ["cross", "direct_shot"])
+def test_freekick_timeline_corner_box_defense_cross_vs_direct_keeps_wall_and_915m(delivery):
+    """Freekick with corner_box_defense keeps wall intact, no clones, and respects 9.15m clearance."""
+    import math
+    from pipeline.playbook_models import FreekickPlaybook
+    from pipeline.resolvers.freekick_timeline import build_freekick_timeline
+
+    pitch = _make_pitch("front_view")
+    pb = FreekickPlaybook(
+        playbook_type="freekick",
+        delivery_type=delivery,
+        view="front_view",
+        home_team="bayern_munich",
+        away_team="werder_bremen",
+        attacking_team="bayern_munich",
+        defending_team="werder_bremen",
+        cast={"shooter": "kimmich", "striker": "upamecano", "gk": "backhaus", "wall": ["stark", "pieper", "friedl"]},
+        ambient_crowd="full",
+        defense_behavior_model="corner_box_defense",
+    )
+    tl = build_freekick_timeline(pb, pitch, "front_view", {})
+    pids = [str(e.get("player_id")).lower() for e in tl["entities"] if e.get("player_id")]
+    assert len(pids) == len(set(pids)), f"Duplicate player_ids in freekick ({delivery}): {pids}"
+
+    chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain")]
+    assert len(chain_ents) >= 3
+    assert all(e.get("defense_behavior_model") == "corner_box_defense" for e in chain_ents)
+    if delivery == "cross":
+        assert all(e.get("corner_role") != "near_post" for e in chain_ents)
+
+    # Wall remains untouched
+    wall_pids = {str(e.get("player_id")).lower() for e in tl["entities"] if "wall" in str(e.get("entity_id", "")).lower()}
+    if delivery == "direct_shot":
+        assert len(wall_pids) == 3
+        assert {"pieper", "friedl"}.issubset(wall_pids)
+
+    # 9.15m clearance from initial ball position for all chain defenders
+    ball_prop = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball" or str(p.get("prop_id", "")).startswith("ball"))
+    b0 = ball_prop["mode_timeline"][0]["anim"]["pos"][0]
+    b0_lx, b0_ly = pitch.screen_to_logical(float(b0["x"]), float(b0["y"]))
+    for ent in chain_ents:
+        sp = ent["spawn_offset"]
+        elx, ely = pitch.screen_to_logical(float(sp["x"]), float(sp["y"]))
+        d_m = math.hypot(elx - b0_lx, ely - b0_ly)
+        assert d_m >= 9.0, f"Freekick ({delivery}) defender {ent['player_id']} too close to ball: {d_m:.2f}m"
+
+
+def test_index_html_contains_corner_box_defense_option():
+    """api/index.html must expose corner_box_defense in f_defense_behavior_model."""
+    html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    assert 'value="corner_box_defense"' in html
+    assert "Raumdeckung (Ecke / Freistoß)" in html
+
+
+def test_act3_corner_ball_trajectory_continuous_around_t_goal():
+    """Act-3 ball trajectory must have zero X-teleport or mirror-flip around t_goal."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    pb_dict = {
+        "playbook_type": "corner",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "corner_side": "left",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "target": "goal_left_down",
+        "view": "front_to_closeup_to_goal_replay",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "cast": {"kicker": "olise", "striker": "upamecano", "gk": "hein"},
+        "defender_matchups": [{"defender_id": "friedl", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "ambient_crowd": "full",
+        "defense_behavior_model": "corner_box_defense",
+    }
+    _tl12, tl3, _meta = build_deadball_3act_timelines(pb_dict, base_out_name="test_act3_ball_cont")
+    t_goal = float((tl3.get("goal_event") or {}).get("t_goal") or 0.85)
+
+    ball_pts = []
+    for prop in tl3.get("props") or []:
+        if "ball" in str(prop.get("prop_entity_id") or "").lower():
+            for seg in prop.get("mode_timeline") or []:
+                t0 = float(seg.get("t_start", 0.0))
+                for pt in (seg.get("anim") or {}).get("pos") or []:
+                    ball_pts.append((round(t0 + float(pt.get("t", 0.0)), 4), float(pt["x"]), float(pt["y"])))
+            break
+    assert len(ball_pts) >= 20
+
+    # Check continuity around t_goal (no sudden mirror flip or teleport)
+    near_goal = [p for p in ball_pts if (t_goal - 0.15) <= p[0] <= (t_goal + 0.50)]
+    assert len(near_goal) >= 5
+    for a, b in zip(near_goal, near_goal[1:]):
+        dx = abs(b[1] - a[1])
+        assert dx <= 35.0, f"Ball X-jump around t_goal={t_goal}: {a} -> {b} (|dx|={dx:.1f}px)"
+    # Must stay on the left side of goal center (1280.0) for goal_left_down
+    post_goal_xs = [p[1] for p in ball_pts if p[0] >= t_goal]
+    assert all(x < 1200.0 for x in post_goal_xs), f"Ball flipped to right side after t_goal: {post_goal_xs[:5]}"
+
+
+def test_act3_defense_chain_post_goal_staggered_and_position_continuous():
+    """is_defense_chain post-goal idle transitions must be staggered (not 1-frame snap) and position-continuous."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    pb_dict = {
+        "playbook_type": "corner",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "corner_side": "left",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "target": "goal_left_down",
+        "view": "front_to_closeup_to_goal_replay",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "cast": {"kicker": "olise", "striker": "upamecano", "gk": "hein"},
+        "defender_matchups": [{"defender_id": "friedl", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "ambient_crowd": "full",
+        "defense_behavior_model": "corner_box_defense",
+    }
+    _tl12, tl3, _meta = build_deadball_3act_timelines(pb_dict, base_out_name="test_act3_stagger")
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp3 = generate_composite_job(tl3, paths_cfg)
+
+    chain_layers_by_eid: dict[str, list[dict]] = {}
+    for layer in comp3.get("layers") or []:
+        eid = str(layer.get("entity_id") or "")
+        if eid.startswith("defense_corner_"):
+            chain_layers_by_eid.setdefault(eid, []).append(layer)
+
+    assert len(chain_layers_by_eid) == 5, f"Expected 5 core corner chain slots with matchup, got {len(chain_layers_by_eid)}"
+
+    switch_times = []
+    for eid, layers in chain_layers_by_eid.items():
+        layers.sort(key=lambda L: float(L.get("t_start", 0.0)))
+        if len(layers) >= 2:
+            switch_times.append(round(float(layers[1]["t_start"]), 3))
+            p_prev_end = layers[0]["anim"]["pos"][-1]
+            p_next_start = layers[1]["anim"]["pos"][0]
+            assert abs(float(p_next_start["x"]) - float(p_prev_end["x"])) <= 0.05, (
+                f"{eid}: X-jump at transition {p_prev_end} -> {p_next_start}"
+            )
+            assert abs(float(p_next_start["y"]) - float(p_prev_end["y"])) <= 0.05, (
+                f"{eid}: Y-jump at transition {p_prev_end} -> {p_next_start}"
+            )
+
+    assert len(set(switch_times)) >= 3, (
+        f"Expected staggered post-goal transitions across defenders, got synchronized {switch_times}"
+    )
+
+
 

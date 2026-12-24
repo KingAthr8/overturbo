@@ -2014,22 +2014,23 @@ window.onerror = function(msg, url, line, col, error) {
                             </div>
                         </details>
                     </div>
-                    <div class="form-row" style="margin-bottom:6px;align-items:center;">
-                        <div class="form-group" style="margin-bottom:0;flex:1.4;">
+                    <div class="form-row" style="margin-bottom:6px;align-items:center;gap:8px;">
+                        <div class="form-group" style="margin-bottom:0;flex:1.8;min-width:0;">
                             <label for="f_defense_behavior_model">Verhaltensmodell</label>
-                            <select id="f_defense_behavior_model" onchange="this.dataset.userEdited='1'; const h=document.getElementById('defense_behavior_hint'); if(h){const m={none:'Keine automatische Kette — nur manuelle Spieler-Spuren.',compact_back4:'4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel & kontrolliertem Fallenlassen.',low_block:'Enger 4+1-Strafraumriegel (16–18 m) stellt zentrale Schusskorridore zu.',high_press_recovery:'Hohe Linie (35–40 m) sprintet bei Balldurchbruch geschlossen zurück Richtung Tor.'}; h.textContent=m[this.value]||'';} updateJsonPreview();">
+                            <select id="f_defense_behavior_model" style="width:100%;" onchange="this.dataset.userEdited='1'; if(window.updateDefenseBehaviorHint){window.updateDefenseBehaviorHint(this.value);} updateJsonPreview();">
                                 <option value="none">Aus (Nur manuelle Tracks)</option>
-                                <option value="compact_back4" selected>4er-Kette kompakt</option>
+                                <option value="corner_box_defense" ${(type === 'corner' || type === 'freekick' || type === 'free_kick') ? 'selected' : ''}>Raumdeckung (Ecke / Freistoß)</option>
+                                <option value="compact_back4" ${(type === 'corner' || type === 'freekick' || type === 'free_kick') ? '' : 'selected'}>4er-Kette kompakt</option>
                                 <option value="low_block">Tiefer Block (16er-Riegel)</option>
                                 <option value="high_press_recovery">Hohes Pressing / Konter-Rücklauf</option>
                             </select>
                         </div>
-                        <div class="form-group" style="margin-bottom:0;flex:1;">
+                        <div class="form-group" style="margin-bottom:0;flex:0.95;min-width:110px;">
                             <label for="f_defense_line_offset_m">Linienhöhe (<span id="defense_line_offset_val">Standard</span>)</label>
                             <input type="range" id="f_defense_line_offset_m" min="-4" max="4" step="1" value="0" oninput="const v=parseFloat(this.value)||0; const lbl=document.getElementById('defense_line_offset_val'); if(lbl) lbl.textContent=v<0?('Tiefer ('+v+' m)'):(v>0?('Höher (+'+v+' m)'):'Standard'); updateJsonPreview();">
                         </div>
                     </div>
-                    <div id="defense_behavior_hint" style="font-size:10px;color:var(--text-dim);">4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel &amp; kontrolliertem Fallenlassen.</div>
+                    <div id="defense_behavior_hint" style="font-size:10px;color:var(--text-dim);">${(type === 'corner' || type === 'freekick' || type === 'free_kick') ? 'Gestaffelte Raumdeckung im Strafraum (5er/11er/16er) — Standard für Ecke &amp; Freistoß.' : '4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel &amp; kontrolliertem Fallenlassen.'}</div>
                 </div>
 
                 <!-- 🔊 AUDIO-SFX & AMBIENT ENGINE (SSOT) -->
@@ -3731,11 +3732,27 @@ window.onerror = function(msg, url, line, col, error) {
             `;
         }
 
+        window.updateDefenseBehaviorHint = function(val) {
+            const h = document.getElementById('defense_behavior_hint');
+            if (!h) return;
+            const m = {
+                none: 'Keine automatische Abwehrkette — nur manuelle Spieler-Spuren & 1v1-Matchups.',
+                corner_box_defense: 'Gestaffelte Raumdeckung im Strafraum (5er/11er/16er) — Standard für Ecke & Freistoß.',
+                compact_back4: '4er-Kette (~24 m) verschiebt ballorientiert mit Abwehrsichel & kontrolliertem Fallenlassen.',
+                low_block: 'Enger 4+1-Strafraumriegel (16–18 m) stellt zentrale Schusskorridore zu.',
+                high_press_recovery: 'Hohe Linie (35–40 m) sprintet bei Balldurchbruch geschlossen zurück Richtung Tor.',
+            };
+            h.textContent = m[val] || '';
+        };
+
         function renderForm(options = {}) {
             const skipViewChange = Boolean(options && options.skipViewChange);
             const suppressDefaultTemplate = Boolean(options && options.suppressDefaultTemplate);
             const type = document.getElementById('playbookType').value;
             const container = document.getElementById('dynamicForm');
+            const _prevDefEl = document.getElementById('f_defense_behavior_model');
+            const _prevDefUserEdited = Boolean(_prevDefEl && _prevDefEl.dataset && _prevDefEl.dataset.userEdited === '1');
+            const _prevDefVal = _prevDefUserEdited ? _prevDefEl.value : null;
             // Preserve user-entered Match Context (score, match minute, commentary) across form rebuilds
             const _prevMc = {
                 home_score: document.getElementById('mc_home_score')?.value,
@@ -3789,6 +3806,16 @@ window.onerror = function(msg, url, line, col, error) {
             if (_prevMc.commentary_energy !== undefined && _prevMc.commentary_energy !== '') {
                 const el = document.getElementById('f_commentary_energy');
                 if (el) el.value = _prevMc.commentary_energy;
+            }
+            const _newDefEl = document.getElementById('f_defense_behavior_model');
+            if (_newDefEl) {
+                if (_prevDefUserEdited && _prevDefVal) {
+                    _newDefEl.value = _prevDefVal;
+                    if (_newDefEl.dataset) _newDefEl.dataset.userEdited = '1';
+                }
+                if (typeof window.updateDefenseBehaviorHint === 'function') {
+                    window.updateDefenseBehaviorHint(_newDefEl.value);
+                }
             }
             if (type === 'lineup') {
                 updateSquadSlots('home', true);
@@ -6384,7 +6411,7 @@ function drawMarker(rawX, rawY) {
                 away_gk_kit: awayGkKit,
                 gk_kit: (teamRoles.defId === homeTeam) ? homeGkKit : awayGkKit,
                 ambient_crowd: document.getElementById('f_ambient_crowd')?.value || 'full',
-                defense_behavior_model: document.getElementById('f_defense_behavior_model')?.value || 'compact_back4',
+                defense_behavior_model: document.getElementById('f_defense_behavior_model')?.value || ((type === 'corner' || type === 'freekick') ? 'corner_box_defense' : 'compact_back4'),
                 defense_line_offset_m: parseFloat(document.getElementById('f_defense_line_offset_m')?.value || '0') || 0,
                 defender_matchups: (() => {
                     const out = [];
@@ -15285,6 +15312,9 @@ async function refreshActionLibraryAudit() {
             if (defEl) {
                 defEl.value = String(pb.defense_behavior_model);
                 if (defEl.dataset) defEl.dataset.userEdited = '1';
+                if (typeof window.updateDefenseBehaviorHint === 'function') {
+                    window.updateDefenseBehaviorHint(defEl.value);
+                }
             }
         }
         if (pb.defense_line_offset_m !== undefined && pb.defense_line_offset_m !== null) {

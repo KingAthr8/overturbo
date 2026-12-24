@@ -2355,6 +2355,16 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             is_away_goal=is_away_goal, total_duration=total_duration,
         )
 
+    from pipeline.resolvers.defense_behavior import attach_defense_behavior_to_timeline
+    _fk_delivery = str(getattr(playbook, "delivery_type", "direct_shot") or "direct_shot").strip().lower()
+    _fk_sp_type = "freekick_cross" if _fk_delivery == "cross" else "freekick_direct"
+    attach_defense_behavior_to_timeline(
+        timeline, playbook, pitch, view_id=view_id, is_front=is_front,
+        is_away_goal=is_away_goal, total_duration=total_duration,
+        set_piece_type=_fk_sp_type,
+        t_kick=float(t_kick),
+    )
+
     if getattr(playbook, "ambient_crowd", "off") != "off":
         from pipeline.resolvers.ambient_actors import inject_ambient_actors
         inject_ambient_actors(timeline, playbook, pitch, bg_ctx)

@@ -557,10 +557,15 @@
                 delete defModelEl.dataset.userEdited;
             }
             if (!defModelEl.dataset?.userEdited) {
+                const pbTypeLow = String(pb.playbook_type || '').toLowerCase();
+                const isSetPiece = pbTypeLow === 'corner' || pbTypeLow === 'freekick' || pbTypeLow === 'free_kick';
                 const pattern = String(pb.play_pattern || '').toLowerCase();
                 const isCounter = pattern.includes('counter') || (Array.isArray(pb.steps) && pb.steps.some(s => s && s.step_type === 'tackle'));
-                const suggested = pb.defense_behavior_model || (isCounter ? 'high_press_recovery' : 'compact_back4');
+                const suggested = pb.defense_behavior_model || (isSetPiece ? 'corner_box_defense' : (isCounter ? 'high_press_recovery' : 'compact_back4'));
                 setSelectValue('f_defense_behavior_model', suggested);
+                if (typeof window !== 'undefined' && typeof window.updateDefenseBehaviorHint === 'function') {
+                    window.updateDefenseBehaviorHint(suggested);
+                }
             }
         }
     }

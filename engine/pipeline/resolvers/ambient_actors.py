@@ -743,10 +743,27 @@ def inject_ambient_actors(
                 if v:
                     used_player_ids.add(str(v))
 
-    # Weg B Ownership: Wenn defense_behavior.py bereits eine deterministische Abwehrkette erzeugt hat,
-    # dürfen keine konkurrierenden Legacy-Ambient-Spieler/Verteidiger in den Strafraum geklumpt werden.
-    if any(e.get("is_defense_chain") for e in timeline.get("entities", [])):
+    # Weg B Ownership:
+    # - Open Play: Wenn defense_behavior.py bereits eine deterministische Abwehrkette erzeugt hat,
+    #   keine Legacy-Ambient-Spieler mehr in den Strafraum klumpen.
+    # - Standards (Corner/Freekick) oder explizit `defense_behavior_model == "none"`:
+    #   Alle konkurrierenden Ambient-Verteidiger / `is_aerial_challenger`-Slots unterdrücken,
+    #   offensives Umfeld (`role == "attacker"`) bleibt aber erhalten.
+    _raw_def_model = getattr(playbook, "defense_behavior_model", None)
+    _def_model_is_none = (
+        _raw_def_model is not None
+        and str(_raw_def_model).strip().lower() == "none"
+    )
+    _has_defense_chain = any(e.get("is_defense_chain") for e in timeline.get("entities", []))
+    if _has_defense_chain and playbook_type == "open_play":
         return timeline
+    _suppress_ambient_defenders = _has_defense_chain or _def_model_is_none
+    if _suppress_ambient_defenders:
+        slots = [
+            s for s in slots
+            if str(s.get("role", "attacker")).strip().lower() != "defender"
+            and not bool(s.get("is_aerial_challenger", False))
+        ]
 
     # 2. Kader-Pools (Team- & Kit-SSOT: home_kit/away_kit strikt am jeweiligen Club ausrichten)
     home_club = str(getattr(playbook, "home_team", "") or "").strip().lower()
@@ -894,8 +911,8 @@ def inject_ambient_actors(
         if "x" in sp and "y" in sp:
             ex_x, ex_y = float(sp["x"]), float(sp["y"])
             existing_spawn_positions.append((ex_x, ex_y))
-            # Auch Endpositionen von Hero-Akteuren (z.B. abfälschender Verteidiger) schützen
-            if not ent.get("is_ambient"):
+            # Auch Endpositionen von Hero-Akteuren & deterministischer Abwehrkette schützen
+            if not ent.get("is_ambient") or ent.get("is_defense_chain"):
                 cx, cy = ex_x, ex_y
                 eid_l = str(ent.get("entity_id", "")).lower()
                 is_gk_ent = ("gk" in eid_l) or (str(ent.get("entity_type", "")).lower() == "goalkeeper")
@@ -1008,6 +1025,12 @@ def inject_ambient_actors(
             shooter_world_override=final_shooter_world,
         )
         slots = unified_plan["slots"]
+        if _suppress_ambient_defenders:
+            slots = [
+                s for s in slots
+                if str(s.get("role", "attacker")).strip().lower() != "defender"
+                and not bool(s.get("is_aerial_challenger", False))
+            ]
 
     placed: List[Dict[str, Any]] = []
     placed_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
@@ -1017,6 +1040,11 @@ def inject_ambient_actors(
         # Akteure ausserhalb des goal_review-Bildausschnitts werden sauber gecullt.
         for item in shared_world_plan:
             if not isinstance(item, dict):
+                continue
+            if _suppress_ambient_defenders and (
+                str(item.get("role", "defender")).strip().lower() == "defender"
+                or bool((item.get("slot") or {}).get("is_aerial_challenger", False))
+            ):
                 continue
             if isinstance(item.get("segments"), list) and len(item["segments"]) > 0:
                 pid_w = str(item.get("pid") or f"ambient_{len(shared_trajectory_items) + 1}")
@@ -1535,7 +1563,7 @@ def inject_ambient_actors(
     _existing_end_screen_pts: List[Tuple[float, float]] = list(initial_hero_screen_pts)
     _existing_end_world_pts: List[Tuple[float, float]] = list(unified_plan["hero_pts"]) if unified_plan else []
     for _ent0 in timeline.get("entities", []):
-        if _ent0.get("is_ambient"):
+        if _ent0.get("is_ambient") and not _ent0.get("is_defense_chain"):
             continue
         _sp0 = _ent0.get("spawn_offset") or {}
         if "x" not in _sp0 or "y" not in _sp0:

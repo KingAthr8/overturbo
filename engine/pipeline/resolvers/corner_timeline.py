@@ -2515,6 +2515,15 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             is_away_goal=is_away_goal, total_duration=total_duration,
         )
 
+    from pipeline.resolvers.defense_behavior import attach_defense_behavior_to_timeline
+    attach_defense_behavior_to_timeline(
+        tl, playbook, pitch, view_id=view_id, is_front=is_front,
+        is_away_goal=is_away_goal, total_duration=total_duration,
+        set_piece_type="corner",
+        t_kick=float(t_kick),
+        corner_side=str(getattr(playbook, "corner_side", "") or "").strip().lower() or None,
+    )
+
     if getattr(playbook, "ambient_crowd", "off") != "off":
         from pipeline.resolvers.ambient_actors import inject_ambient_actors
         inject_ambient_actors(tl, playbook, pitch, bg_ctx)
