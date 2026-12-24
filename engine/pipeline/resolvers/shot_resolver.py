@@ -244,6 +244,29 @@ def resolve_shot_physics(
             approach_scale=app_scale,
             use_projection_scale=use_proj_for_view,
         )
+        # C0-Übergang: Wenn das finale Approach-Segment direkt an t_kick einen bodenaufliegenden
+        # Ball mit Radius-Lift (y = ground_y - r) übergibt, startet ball_flight nahtlos dort.
+        if _dribble_segments:
+            _last_seg = _dribble_segments[-1]
+            _last_pos = (_last_seg.get("anim") or {}).get("pos") or []
+            if (
+                _last_pos
+                and abs(float(_last_seg.get("t_end", -999.0)) - float(t_kick)) < 0.05
+                and abs(float(ball_sy) - float(ball_sy_ground)) < 1.0
+            ):
+                _lk = _last_pos[-1]
+                _lk_x = float(_lk.get("x", ball_sx))
+                _lk_y = float(_lk.get("y", ball_sy))
+                _lk_gy = float(_lk.get("ground_y", _lk_y))
+                if abs(_lk_x - float(ball_sx)) < 15.0 and 0.0 < (_lk_gy - _lk_y) <= 30.0:
+                    ball_sx = _lk_x
+                    ball_sy = _lk_y
+                    ball_sy_ground = _lk_gy
+                    scale_start = get_ball_scale(ball_sy_ground, bg_ctx)
+                    if _use_3d_world_flight and pitch is not None:
+                        _start_lx, _start_ly = pitch.screen_to_logical(ball_sx, ball_sy_ground)
+                        _, _, _start_ppm = pitch.project_world_to_screen(_start_lx, _start_ly, 0.0)
+                        _start_z_m = max(0.0, (ball_sy_ground - ball_sy) / max(10.0, _start_ppm))
     elif approach_route:
         # Legacy: einfache Route ohne Segment-Logik
         _dribble_pos, _dribble_scale, _dribble_rot = generate_ball_dribble_keys(

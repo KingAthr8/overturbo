@@ -508,6 +508,7 @@ def generate_ball_approach_keys(
     out_segments: List[Dict] = []
     rot_deg = 0.0  # akkumuliert über Segmente — kein Modulo (FFmpeg interpol. korrekt)
     last_end_ball_pos = None
+    last_end_ball_ground_pos = None
 
     if dribble_physics is None:
         dribble_physics = {}
@@ -633,15 +634,20 @@ def generate_ball_approach_keys(
                     target_proj_y = float(target_proj_y)
 
                     eff_x0 = last_end_ball_pos[0] if (last_end_ball_pos is not None and abs(x0 - last_end_ball_pos[0]) < 100.0) else x0
-                    eff_gy0 = last_end_ball_pos[1] if (last_end_ball_pos is not None and abs(ground_y_start - last_end_ball_pos[1]) < 100.0 and "start_z_px" in seg and float(seg["start_z_px"]) == 0.0) else start_proj_y
+                    _prev_gy = last_end_ball_ground_pos[1] if last_end_ball_ground_pos is not None else (last_end_ball_pos[1] if last_end_ball_pos is not None else None)
+                    eff_gy0 = _prev_gy if (_prev_gy is not None and abs(ground_y_start - _prev_gy) < 100.0 and "start_z_px" in seg and float(seg["start_z_px"]) == 0.0) else start_proj_y
                     start_offset_x = eff_x0 - start_proj_x
                     start_offset_y = eff_gy0 - start_proj_y
                     end_offset_x = x1 - target_proj_x
 
                     start_z = float(seg.get("start_z_px", start_proj_y - y0))
+                    if start_z == 0.0 and last_end_ball_pos is not None and last_end_ball_ground_pos is not None and abs(x0 - last_end_ball_pos[0]) < 100.0:
+                        start_z = max(0.0, float(last_end_ball_ground_pos[1]) - float(last_end_ball_pos[1]))
                     end_z  = float(seg.get("end_z_px", target_proj_y - y1))
                 else:
                     start_z = float(seg.get("start_z_px", ground_y_start - y0))
+                    if start_z == 0.0 and last_end_ball_pos is not None and last_end_ball_ground_pos is not None and abs(x0 - last_end_ball_pos[0]) < 100.0:
+                        start_z = max(0.0, float(last_end_ball_ground_pos[1]) - float(last_end_ball_pos[1]))
                     end_z  = float(seg.get("end_z_px", ground_y_end - y1))
 
                 curve_px = float(seg.get("curve_px", 0.0))
@@ -671,7 +677,8 @@ def generate_ball_approach_keys(
                         ground_y_pt = proj_y_ground + contact_offset_y
                     else:
                         start_flank_x = last_end_ball_pos[0] if (last_end_ball_pos is not None and abs(x0 - last_end_ball_pos[0]) < 100.0) else x0
-                        start_flank_y = last_end_ball_pos[1] if (last_end_ball_pos is not None and abs(y0 - last_end_ball_pos[1]) < 100.0) else ground_y_start
+                        _prev_gy_nl = last_end_ball_ground_pos[1] if last_end_ball_ground_pos is not None else (last_end_ball_pos[1] if last_end_ball_pos is not None else None)
+                        start_flank_y = _prev_gy_nl if (_prev_gy_nl is not None and abs(y0 - _prev_gy_nl) < 100.0) else ground_y_start
                         xs_base = start_flank_x + (x1 - start_flank_x) * p
                         ground_y_pt = start_flank_y + (ground_y_end - start_flank_y) * p
 
@@ -833,9 +840,10 @@ def generate_ball_approach_keys(
                             p_turn  = (x0 + anc_turn[0] * p_sc,  y0 + anc_turn[1] * p_sc)
                             p_exit  = (x0 + anc_exit[0] * p_sc,  y0 + anc_exit[1] * p_sc)
 
-                            # Nahtlos von vorheriger Ballposition anbinden (C0-Übergang)
-                            if last_end_ball_pos is not None and math.hypot(last_end_ball_pos[0] - p_start[0], last_end_ball_pos[1] - p_start[1]) <= 120.0 * max(0.25, p_sc):
-                                start_bx, start_by = last_end_ball_pos
+                            # Nahtlos von vorheriger Ball-Bodenposition anbinden (C0-Übergang ohne Double-Lift)
+                            _prev_turn_g = last_end_ball_ground_pos if last_end_ball_ground_pos is not None else last_end_ball_pos
+                            if _prev_turn_g is not None and math.hypot(_prev_turn_g[0] - p_start[0], _prev_turn_g[1] - p_start[1]) <= 120.0 * max(0.25, p_sc):
+                                start_bx, start_by = _prev_turn_g
                             else:
                                 start_bx, start_by = p_start
 
@@ -871,7 +879,7 @@ def generate_ball_approach_keys(
                                     z_bounce = 0.0
 
                                 ground_y_pt = cur_y
-                                ball_y_screen = cur_y - z_bounce
+                                ball_y_screen = cur_y - z_bounce - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                                 dyn_s = approach_scale * get_ball_scale(ground_y_pt, bg_ctx) if not use_projection_scale else 1.0
                                 rot_delta = frac * 180.0 * turn_dir
 
@@ -883,14 +891,16 @@ def generate_ball_approach_keys(
                                     break
                                 t_curr = min(t_curr + step, t_end)
 
-                            last_end_ball_pos = p_exit
+                            last_end_ball_pos = (pos_keys[-1]["x"], pos_keys[-1]["y"])
+                            last_end_ball_ground_pos = (pos_keys[-1]["x"], pos_keys[-1]["ground_y"])
                             rot_deg += 180.0 * turn_dir
                         else:
                             is_idle = (action == "idle" or profile_name == "idle" or action in ("chip_r", "chip_l"))
+                            _prev_idle_g = last_end_ball_ground_pos if last_end_ball_ground_pos is not None else last_end_ball_pos
                             if is_idle:
-                                if last_end_ball_pos is not None and "x_offset" in seg and float(seg.get("x_offset", 0.0)) == 0.0 and float(seg.get("y_offset", 0.0)) == 0.0:
-                                    bx_pt = last_end_ball_pos[0]
-                                    ys_pt = last_end_ball_pos[1]
+                                if _prev_idle_g is not None and "x_offset" in seg and float(seg.get("x_offset", 0.0)) == 0.0 and float(seg.get("y_offset", 0.0)) == 0.0:
+                                    bx_pt = _prev_idle_g[0]
+                                    ys_pt = _prev_idle_g[1]
                                 else:
                                     bx_pt = round(x0 + float(seg.get("x_offset", 0.0)) * p_sc, 2)
                                     ys_pt = round(y0 + float(seg.get("y_offset", 0.0)) * p_sc, 2)
@@ -903,11 +913,17 @@ def generate_ball_approach_keys(
                             for t_pt in (t_start, t_end):
                                 rel_t = t_pt - t_start
                                 ground_y_pt = float(seg.get("ground_y", ys_pt))
+                                ys_screen = (
+                                    ys_pt - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
+                                    if is_flat
+                                    else ys_pt
+                                )
                                 dyn_s = approach_scale * get_ball_scale(ground_y_pt, bg_ctx) if not use_projection_scale else 1.0
-                                pos_keys.append(  {"t": round(rel_t, 4), "x": bx_pt, "y": ys_pt, "ground_y": round(ground_y_pt, 2)})
+                                pos_keys.append(  {"t": round(rel_t, 4), "x": bx_pt, "y": round(ys_screen, 2), "ground_y": round(ground_y_pt, 2)})
                                 scale_keys.append({"t": round(rel_t, 4), "s": round(dyn_s, 4)})
                                 rot_keys.append(  {"t": round(rel_t, 4), "r": round(cur_rot, 2)})
-                            last_end_ball_pos = (bx_pt, ys_pt)
+                            last_end_ball_pos = (pos_keys[-1]["x"], pos_keys[-1]["y"])
+                            last_end_ball_ground_pos = (pos_keys[-1]["x"], pos_keys[-1]["ground_y"])
                 else:
                     # Bewegung mit statischem Offset
                     pitch = bg_ctx.get("pitch")
@@ -948,9 +964,10 @@ def generate_ball_approach_keys(
                             ground_y_pt = ground_y_start + (ground_y_end - ground_y_start) * p
 
                         if is_flat:
-                            if last_end_ball_pos is not None and math.hypot(x0 - last_end_ball_pos[0], y0 - last_end_ball_pos[1]) <= 120.0:
-                                xs = last_end_ball_pos[0] + (x1 - last_end_ball_pos[0]) * p
-                                ys_raw = last_end_ball_pos[1] + (y1 - last_end_ball_pos[1]) * p
+                            _prev_flat_g = last_end_ball_ground_pos if last_end_ball_ground_pos is not None else last_end_ball_pos
+                            if _prev_flat_g is not None and math.hypot(x0 - _prev_flat_g[0], y0 - _prev_flat_g[1]) <= 120.0:
+                                xs = _prev_flat_g[0] + (x1 - _prev_flat_g[0]) * p
+                                ys_raw = _prev_flat_g[1] + (y1 - _prev_flat_g[1]) * p
                             else:
                                 xs = xs_base
                                 ys_raw = ys_base
@@ -1165,19 +1182,20 @@ def generate_ball_approach_keys(
                         ys = ys_base + perp_y * osc_amp + ny * fwd_amp + y_bounce + seg_y_off_s
 
                         if is_flat:
+                            _prev_run_g = last_end_ball_ground_pos if last_end_ball_ground_pos is not None else last_end_ball_pos
                             if profile_name == "flat_dribble":
                                 ys_raw = ys_base + ny * fwd_amp + seg_y_off_s
                                 ground_y_pt = ys_raw
-                                if last_end_ball_pos is not None and t_rel < 0.15 and math.hypot(xs - last_end_ball_pos[0], ys_raw - last_end_ball_pos[1]) > 1.0:
+                                if _prev_run_g is not None and t_rel < 0.15 and math.hypot(xs - _prev_run_g[0], ys_raw - _prev_run_g[1]) > 1.0:
                                     blend = min(1.0, t_rel / 0.15)
-                                    xs = (1.0 - blend) * last_end_ball_pos[0] + blend * xs
-                                    ys_raw = (1.0 - blend) * last_end_ball_pos[1] + blend * ys_raw
+                                    xs = (1.0 - blend) * _prev_run_g[0] + blend * xs
+                                    ys_raw = (1.0 - blend) * _prev_run_g[1] + blend * ys_raw
                                     ground_y_pt = ys_raw
                                 ys = ys_raw - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
-                            elif last_end_ball_pos is not None and t_rel < 0.20 and math.hypot(x0 - last_end_ball_pos[0], y0 - last_end_ball_pos[1]) > 1.0:
+                            elif _prev_run_g is not None and t_rel < 0.20 and math.hypot(x0 - _prev_run_g[0], y0 - _prev_run_g[1]) > 1.0:
                                 blend = min(1.0, t_rel / 0.20)
-                                xs = (1.0 - blend) * last_end_ball_pos[0] + blend * xs
-                                ys_raw = (1.0 - blend) * last_end_ball_pos[1] + blend * ys
+                                xs = (1.0 - blend) * _prev_run_g[0] + blend * xs
+                                ys_raw = (1.0 - blend) * _prev_run_g[1] + blend * ys
                                 ground_y_pt = ys_raw
                                 ys = ys_raw - 0.5 * get_visible_ball_diameter_px(ground_y_pt, bg_ctx)
                             else:
@@ -1216,6 +1234,7 @@ def generate_ball_approach_keys(
             
         if pos_keys and (pos_keys[-1]["x"] > -1000.0):
             last_end_ball_pos = (pos_keys[-1]["x"], pos_keys[-1]["y"])
+            last_end_ball_ground_pos = (pos_keys[-1]["x"], pos_keys[-1].get("ground_y", pos_keys[-1]["y"]))
 
         out_segments.append(out_seg)
 

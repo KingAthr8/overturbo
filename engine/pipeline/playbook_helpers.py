@@ -456,7 +456,8 @@ def build_celebration_camera_keyframes(
             target_entity = f"player_{_sc_pid}"
 
     t_g = round(float(t_goal), 3)
-    t_hold_end = round(min(total_duration - 0.15, t_g + min(0.35, max(0.25, float(impact_hold_sec)))), 3)
+    max_hold_sec = 0.55 if is_side_view else 0.35
+    t_hold_end = round(min(total_duration - 0.15, t_g + min(max_hold_sec, max(0.25, float(impact_hold_sec)))), 3)
     # Snappy arrival >= 0.65s BEFORE Act-1 celebration wipe cut (t_goal + ~1.65s), so long-range
     # direct free kicks finish panning onto the scorer and hold them centered well before the wipe!
     t_arrive = round(min(total_duration - 0.05, t_hold_end + 0.60), 3)

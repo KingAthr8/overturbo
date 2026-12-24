@@ -73,12 +73,15 @@ def test_side_view_corner_flag_positioning_and_camera_facing(side_home_ctx, side
         corner_side="left",
         cast=CornerCast(kicker="default_home", striker="default_home", gk="default_away"),
     )
+    from engine.pipeline.physics.ball_physics import get_visible_ball_diameter_px
+
     tl_hl = build_corner_timeline(pb_home_left, p_home, "side_view", side_home_ctx)
     kicker_hl = next(e for e in tl_hl["entities"] if e["entity_id"] == "player_kicker")
     ball_hl = next(pr for pr in tl_hl["props"] if pr.get("prop_entity_id") == "ball")
     b0 = ball_hl["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(b0["x"] - 78.0) < 5.0, f"Expected home left corner ball X ~ 78, got {b0['x']}"
-    assert abs(b0["y"] - 1210.0) < 5.0, f"Expected home left corner ball Y ~ 1210, got {b0['y']}"
+    assert abs(b0["ground_y"] - 1210.0) < 5.0, f"Expected home left corner ball ground_y ~ 1210, got {b0['ground_y']}"
+    assert abs((b0["ground_y"] - b0["y"]) - 0.5 * get_visible_ball_diameter_px(b0["ground_y"], side_home_ctx)) < 0.5
     assert kicker_hl["view"] == "CAM_back", f"Expected CAM_back for bottom flag, got {kicker_hl['view']}"
 
     # 2. Side View Home - Right Corner (Top flag Y ~ 681, X ~ 604)
@@ -96,7 +99,8 @@ def test_side_view_corner_flag_positioning_and_camera_facing(side_home_ctx, side
     ball_hr = next(pr for pr in tl_hr["props"] if pr.get("prop_entity_id") == "ball")
     b0_r = ball_hr["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(b0_r["x"] - 604.0) < 5.0, f"Expected home right corner ball X ~ 604, got {b0_r['x']}"
-    assert abs(b0_r["y"] - 681.0) < 5.0, f"Expected home right corner ball Y ~ 681, got {b0_r['y']}"
+    assert abs(b0_r["ground_y"] - 681.0) < 5.0, f"Expected home right corner ball ground_y ~ 681, got {b0_r['ground_y']}"
+    assert abs((b0_r["ground_y"] - b0_r["y"]) - 0.5 * get_visible_ball_diameter_px(b0_r["ground_y"], side_home_ctx)) < 0.5
     assert kicker_hr["view"] == "CAM_front", f"Expected CAM_front for top flag, got {kicker_hr['view']}"
 
     # 3. Side View Away - Left Corner (Attacking +X: Left wing is Top flag Y ~ 681, X ~ 1955)
@@ -114,7 +118,8 @@ def test_side_view_corner_flag_positioning_and_camera_facing(side_home_ctx, side
     ball_al = next(pr for pr in tl_al["props"] if pr.get("prop_entity_id") == "ball")
     b0_al = ball_al["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(b0_al["x"] - 1955.0) < 5.0, f"Expected away left corner ball X ~ 1955, got {b0_al['x']}"
-    assert abs(b0_al["y"] - 681.0) < 5.0, f"Expected away left corner ball Y ~ 681, got {b0_al['y']}"
+    assert abs(b0_al["ground_y"] - 681.0) < 5.0, f"Expected away left corner ball ground_y ~ 681, got {b0_al['ground_y']}"
+    assert abs((b0_al["ground_y"] - b0_al["y"]) - 0.5 * get_visible_ball_diameter_px(b0_al["ground_y"], side_away_ctx)) < 0.5
     assert kicker_al["view"] == "CAM_front", f"Expected CAM_front for top flag, got {kicker_al['view']}"
 
     # 4. Side View Away - Right Corner (Attacking +X: Right wing is Bottom flag Y ~ 1210, X ~ 2481)
@@ -132,7 +137,8 @@ def test_side_view_corner_flag_positioning_and_camera_facing(side_home_ctx, side
     ball_ar = next(pr for pr in tl_ar["props"] if pr.get("prop_entity_id") == "ball")
     b0_ar = ball_ar["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(b0_ar["x"] - 2481.0) < 5.0, f"Expected away right corner ball X ~ 2481, got {b0_ar['x']}"
-    assert abs(b0_ar["y"] - 1210.0) < 5.0, f"Expected away right corner ball Y ~ 1210, got {b0_ar['y']}"
+    assert abs(b0_ar["ground_y"] - 1210.0) < 5.0, f"Expected away right corner ball ground_y ~ 1210, got {b0_ar['ground_y']}"
+    assert abs((b0_ar["ground_y"] - b0_ar["y"]) - 0.5 * get_visible_ball_diameter_px(b0_ar["ground_y"], side_away_ctx)) < 0.5
     assert kicker_ar["view"] == "CAM_back", f"Expected CAM_back for bottom flag, got {kicker_ar['view']}"
 
 

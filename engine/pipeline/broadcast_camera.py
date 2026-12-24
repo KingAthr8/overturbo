@@ -4,6 +4,7 @@ import math
 from typing import Any
 
 from pipeline.playbook_helpers import clamp_camera_center_to_canvas
+from pipeline.core.tactical_ambient import compute_side_view_9_16_goal_framing
 
 
 def _sample_keys(keys: list[dict[str, Any]], t: float) -> tuple[float, float] | None:
@@ -69,6 +70,9 @@ def _sample_actor(entity: dict[str, Any], t: float) -> tuple[float, float]:
 
 def _simplify_track(track: list[dict[str, Any]]) -> list[dict[str, Any]]:
     keep = {0, len(track) - 1}
+    for i, pt in enumerate(track):
+        if pt.get("pin_camera"):
+            keep.add(i)
     pending = [(0, len(track) - 1)]
     while pending:
         first, last = pending.pop()
@@ -158,13 +162,40 @@ def build_broadcast_camera(
         ball_pos, ball_end = _sample_ball(ball, t)
         if ball_pos is None:
             raise ValueError("Der Kamera-Balltrack enthält keine Positions-Keyframes.")
+        requested_zoom = step.get("zoom")
+        if requested_zoom is None:
+            requested_zoom = 1.15 if step.get("step_type") == "tackle" else (
+                1.10 if step.get("step_type") in ("finish", "lob_finish") else 1.0
+            )
+        target_zoom = max(1.0, min(10.0, float(requested_zoom) * float(zoom_multiplier)))
+        tau = 0.30
+        pin_side_goal_kf = False
         if focus in ("auto", "ball"):
             target_x, target_y = ball_pos
             if focus == "auto" and step.get("step_type") in ("finish", "lob_finish"):
                 if not goal:
                     raise ValueError("Für den Kamera-Torblick fehlt der Toranker.")
-                target_x += 0.25 * (float(goal["x"]) - target_x)
-                target_y += 0.25 * (float(goal["y"]) - target_y)
+                step_t = float(step.get("t", 0.0))
+                if _is_side_bc and t_goal > 0.0 and t >= max(step_t, t_goal - 1.15):
+                    # Side-View 9:16 Early-Arrive Tor-Framing: weich auf sicheren Tor-+Netz-Ausschnitt
+                    # einschwenken, damit Torlinie & Netz schon bei t_goal - 0.15s voll im Bild sind.
+                    side_framing = compute_side_view_9_16_goal_framing(
+                        goal_x_side=float(goal["x"]),
+                        goal_y_side=float(goal["y"]),
+                        kick_bx=float(ball_pos[0]),
+                        t_kick=step_t,
+                        t_goal=t_goal,
+                        user_zoom=target_zoom,
+                        is_away_cam=float(goal["x"]) > 1280.0,
+                    )
+                    target_x = float(side_framing["impact_cam_x"])
+                    target_y = float(side_framing["impact_cam_y"])
+                    target_zoom = max(1.0, min(10.0, float(side_framing["impact_zoom"]) * float(zoom_multiplier)))
+                    tau = 0.09
+                    pin_side_goal_kf = (t >= t_goal - 0.25)
+                else:
+                    target_x += 0.25 * (float(goal["x"]) - target_x)
+                    target_y += 0.25 * (float(goal["y"]) - target_y)
             elif focus == "auto" and ball_end and step.get("step_type") in ("pass", "flank"):
                 target_x += 0.25 * (ball_end[0] - target_x)
                 target_y += 0.25 * (ball_end[1] - target_y)
@@ -176,16 +207,10 @@ def build_broadcast_camera(
             target_x, target_y = _sample_actor(actors[focus[6:]], t)
         else:
             raise ValueError(f"Unbekannter Kamera-Fokus: {focus}")
-        requested_zoom = step.get("zoom")
-        if requested_zoom is None:
-            requested_zoom = 1.15 if step.get("step_type") == "tackle" else (
-                1.10 if step.get("step_type") in ("finish", "lob_finish") else 1.0
-            )
-        target_zoom = max(1.0, min(10.0, float(requested_zoom) * float(zoom_multiplier)))
         if not track:
             cx, cy, zoom = target_x, target_y, target_zoom
         else:
-            alpha = 1.0 - math.exp(-(t - previous_t) / 0.30)
+            alpha = 1.0 - math.exp(-(t - previous_t) / tau)
             cx += alpha * (target_x - cx)
             cy += alpha * (target_y - cy)
             zoom += alpha * (target_zoom - zoom)
@@ -194,7 +219,10 @@ def build_broadcast_camera(
         half_w, half_h = 405.0 / zoom, 720.0 / zoom
         cx = max(math.ceil(half_w * 100) / 100, min(math.floor((2560 - half_w) * 100) / 100, cx))
         cy = max(math.ceil(half_h * 100) / 100, min(math.floor((1440 - half_h) * 100) / 100, cy))
-        track.append({"t": round(t, 3), "x": cx, "y": cy, "zoom": zoom, "ease": "linear"})
+        kf_entry: dict[str, Any] = {"t": round(t, 3), "x": cx, "y": cy, "zoom": zoom, "ease": "linear"}
+        if pin_side_goal_kf:
+            kf_entry["pin_camera"] = True
+        track.append(kf_entry)
         previous_t = t
     def _clamp_kf(kf: dict[str, Any]) -> None:
         z = max(1.0, min(10.0, float(kf.get("zoom", 1.0))))

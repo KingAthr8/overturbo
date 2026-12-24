@@ -332,10 +332,12 @@ def resolve_player_number(
 def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root: Path | None = None, base_dir: Path | None = None) -> Path | None:
     """
     Ermittelt den Pfad zum freigestellten Spieler-Portraet (Cutout-Head/Avatar).
-    3-Stufen-Fallback-Kette:
-    1. assets/heads/<club_id>/<player_id>.png (inkl. Umlaut- & Namensvarianten)
-    2. assets/heads/*/<player_id>.png (club-uebergreifend)
-    3. assets/actions/<club_id>/preview/<player_id>.png & assets/characters/previews/...
+    Fallback-Kette:
+    1. leagues/*/<club_id>/assets/heads/<player_id>.png (SSOT Club-Ordner)
+    2. leagues/*/*/assets/heads/<player_id>.png (SSOT club-uebergreifend)
+    3. assets/heads/<club_id>/<player_id>.png (Legacy inkl. Umlaut- & Namensvarianten)
+    4. assets/heads/*/<player_id>.png (Legacy club-uebergreifend)
+    5. assets/actions/<club_id>/preview/<player_id>.png & assets/characters/previews/...
     """
     if not assets_root:
         assets_root = Path("assets")
@@ -357,6 +359,30 @@ def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root:
         v = pid.replace(pair[0], pair[1])
         if v not in variants:
             variants.append(v)
+
+    project_root = Path(base_dir) if base_dir else (assets_root.parent if assets_root.name == "assets" else Path.cwd())
+    leagues_dir = project_root / "leagues"
+    if leagues_dir.exists():
+        if club_id:
+            for league_dir in sorted(leagues_dir.iterdir()):
+                if not league_dir.is_dir():
+                    continue
+                club_heads = league_dir / club_id / "assets" / "heads"
+                if club_heads.is_dir():
+                    for v in variants:
+                        cand = club_heads / f"{v}.png"
+                        if cand.exists():
+                            return cand
+        for league_dir in sorted(leagues_dir.iterdir()):
+            if not league_dir.is_dir():
+                continue
+            for cdir in sorted(league_dir.iterdir()):
+                club_heads = cdir / "assets" / "heads"
+                if club_heads.is_dir():
+                    for v in variants:
+                        cand = club_heads / f"{v}.png"
+                        if cand.exists():
+                            return cand
 
     if club_id:
         for v in variants:

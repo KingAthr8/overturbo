@@ -771,6 +771,13 @@ def inject_ambient_actors(
     atk_pool = _get_ready_outfield_players(atk_club, atk_kit, project_root, role="attacker")
     def_pool = _get_ready_outfield_players(def_club, def_kit, project_root, role="defender")
 
+    from config.path_resolver import normalize_face_mode
+    eff_face_mode = normalize_face_mode(
+        (timeline.get("render") or {}).get("face_mode")
+        or getattr(playbook, "face_mode", None)
+        or "stylized"
+    )
+
     world = timeline.get("world", {})
     view_id = str(
         timeline.get("view_id")
@@ -1118,22 +1125,26 @@ def inject_ambient_actors(
             min_p_res = (2.00 if is_chal_slot else 2.20) if playbook_type == "corner" else 2.5
             min_c_res = (1.25 if is_chal_slot else 1.50) if playbook_type == "corner" else 2.4
             slot_min_gd = slot.get("min_goal_dist_m") if playbook_type == "corner" else None
+            # Für Open Play mit Unified-World-Plan ist die Welt-Meter-Entflechtung (min_p_chk=2.2m)
+            # view-invariant; 2D-Pixel-Nachverschiebung nur für Corner-Box-Packing ausführen,
+            # damit front_view und side_view exakt identische Weltkoordinaten behalten!
+            use_screen_packing = (playbook_type == "corner")
             needs_world_resolve = (
                 any(math.hypot(pos_l[0] - ox, pos_l[1] - oy) < min_p_chk for ox, oy in placed_world_pts)
-                or not _cor_arc_ok(pos_l[0], pos_l[1])
+                or (use_screen_packing and not _cor_arc_ok(pos_l[0], pos_l[1]))
             )
             if needs_world_resolve:
                 pos_l = enforce_world_anti_clumping(
                     pos_l[0], pos_l[1], placed_world_pts, unified_plan["world_corridors"],
                     goal_x, direction, min_player_dist_m=min_p_res, min_corridor_dist_m=min_c_res,
-                    extra_validator=_cor_arc_ok,
+                    extra_validator=_cor_arc_ok if use_screen_packing else None,
                     min_goal_dist_m=slot_min_gd,
                 )
                 safe_sx, safe_sy = pitch.logical_to_screen(pos_l[0], pos_l[1])
 
-            # Harte finale Pixel-Invariante: redundanten Ambient-Slot eher überspringen als stapeln!
+            # Harte finale Pixel-Invariante bei Corner-Packing: redundanten Slot eher überspringen als stapeln!
             _min_final_px = 46.0 if is_front else 38.0
-            if any(math.hypot(safe_sx - ex, safe_sy - ey) < _min_final_px for ex, ey in existing_spawn_positions):
+            if use_screen_packing and any(math.hypot(safe_sx - ex, safe_sy - ey) < _min_final_px for ex, ey in existing_spawn_positions):
                 continue
 
             placed_world_pts.append(pos_l)
@@ -1474,7 +1485,7 @@ def inject_ambient_actors(
                 coord_system="screen",
                 use_eight_way=True,
             )
-            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv):
+            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv, face_mode=eff_face_mode):
                 jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
     elif playbook_type == "corner":
         # Bei Ecken: 1-2 nächste Raum-/Manndecker nutzen jockey_defend ab t_kick,
@@ -1499,7 +1510,7 @@ def inject_ambient_actors(
                 coord_system="logical",
                 use_eight_way=True,
             )
-            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv_hdr):
+            if has_rendered_action_sprite(project_root, cp["club"], cp["kit"], cp["pid"], "jockey_defend", view=iv_hdr, face_mode=eff_face_mode):
                 jockey_rank_by_placed[c_idx] = len(jockey_rank_by_placed)
 
     # Paket H2.5: Bei Ecken mit Nachschuss (`rebound_l`) die 2 nächstgelegenen Verteidiger
@@ -1660,7 +1671,8 @@ def inject_ambient_actors(
             jdx = round(tx_s - (p["sx"] + trk.off[0]), 2)
             jdy = round(ty_s - (p["sy"] + trk.off[1]), 2)
             dist_px = math.hypot(jdx, jdy)
-            if not prefer_fast_run and dist_px < 42.0:
+            min_jog_px = 14.0 if playbook_type == "corner" else 42.0
+            if not prefer_fast_run and dist_px < min_jog_px:
                 return False
             if playbook_type == "corner" and _end_collision(tx_s, ty_s, idx):
                 return False
@@ -1677,7 +1689,7 @@ def inject_ambient_actors(
                 trk.run_to(t_start_j, tgt_l_c, speed_mps, t_latest_end=t_end_j, run_action_override="fast_run")
                 return True
 
-            if not has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "jog", view=move_view):
+            if not has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "jog", view=move_view, face_mode=eff_face_mode):
                 return False
 
             if t_start_j > trk.t + 0.05:
@@ -1738,7 +1750,7 @@ def inject_ambient_actors(
                     fallback_view=idle_view,
                     use_eight_way=True,
                 )
-                if has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "jockey_defend", view=jock_view):
+                if has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "jockey_defend", view=jock_view, face_mode=eff_face_mode):
                     dur_j = round(max(0.45, t_cnt_end - trk.t), 3)
                     raw_tx = p["pos_l"][0] + float(shift_m[0])
                     raw_ty = max(-28.0, min(28.0, p["pos_l"][1] + float(shift_m[1])))
@@ -1794,11 +1806,25 @@ def inject_ambient_actors(
             # Segment 3 (Phase C): raise_arms / disappointed -> strikt <= 3 Segmente & kein fast_run!
             is_aerial_chal = bool(slot.get("is_aerial_challenger", False))
             if is_aerial_chal:
-                # Synchronisiere Sprung auf t_contact (= Kopfball-Kontaktpunkt, +0.08s knapper Rückstand!)
+                # Synchronisiere Sprung dynamisch auf t_contact aus SSOT header.json (+0.05s knapper Rückstand!)
+                from engine.pipeline.core.action_library import get_action_metadata
+                try:
+                    _hdr_meta = get_action_metadata("header", project_root=project_root)
+                except Exception:
+                    _hdr_meta = {}
+                _hdr_t = _hdr_meta.get("timing") or {}
+                _hdr_fps = max(1.0, float(_hdr_t.get("fps", 30.0) or 30.0))
+                _hdr_f_start = int(_hdr_t.get("frame_start", 1))
+                _hdr_f_end = int(_hdr_t.get("frame_end", 35))
+                _hdr_contact_f = int(_hdr_t.get("contact_frame", 20))
+                _hdr_contact_sec = max(0.0, (_hdr_contact_f - _hdr_f_start) / _hdr_fps)
+                _hdr_full_dur = round(max(0.30, (_hdr_f_end - _hdr_f_start + 1) / _hdr_fps), 3)
+                _chal_lead_sec = max(0.25, round(_hdr_contact_sec - 0.05, 3))
+                _chal_min_dur = round(min(_hdr_full_dur, max(0.45, _hdr_contact_sec + 0.25)), 3)
+
                 t_hdr_ref = t_contact if (t_contact > t_kick + 0.3) else (t_kick + 1.35)
-                # header-Action hat contact_frame=30; start_frame=4 startet direkt aus dem Stand-Absprung
-                # (verhindert unnötige bind_idle_to_run/bind_run_to_idle-Brücken -> strikt <= 3 Segmente!)
-                t_chal_start = round(max(0.25, min(t_goal - 0.60, t_hdr_ref - 0.82)), 3)
+                # header.json nutzt HUB_IDLE -> HUB_IDLE ab frame_start=1 (keine bind_*-Brücken, kein künstlicher Start-Offset nötig)
+                t_chal_start = round(max(0.25, min(t_goal - 0.45, t_hdr_ref - _chal_lead_sec)), 3)
                 t_chal_end = round(min(t_goal, total_duration - 0.35), 3)
                 chal_view = resolve_actor_view_from_vectors(
                     pos_start=p["pos_l"],
@@ -1809,9 +1835,9 @@ def inject_ambient_actors(
                     fallback_view=idle_view,
                     use_eight_way=True,
                 )
-                if has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "header", view=chal_view):
+                if has_rendered_action_sprite(project_root, p["club"], p["kit"], p["pid"], "header", view=chal_view, face_mode=eff_face_mode):
                     trk.hold_until(t_chal_start)
-                    dur_chal = round(max(1.20, min(2.25, t_chal_end - trk.t)), 3)
+                    dur_chal = round(max(_chal_min_dur, min(_hdr_full_dur, t_chal_end - trk.t)), 3)
                     # Leichter Einrück-Schritt Richtung Kopfball-Spot (~0.65 m)
                     hdr_l = unified_plan["shot_l"] if unified_plan else flight_look
                     vx_h = hdr_l[0] - p["pos_l"][0]
@@ -1829,7 +1855,7 @@ def inject_ambient_actors(
                         else:
                             trk.pos_l = tgt_h
                     trk.view = chal_view
-                    trk._append("header", dur_chal, chal_view, dx=cdx, dy=cdy, loop=False, start_frame=4)
+                    trk._append("header", dur_chal, chal_view, dx=cdx, dy=cdy, loop=False)
                 else:
                     trk.hold_until(t_chal_end, look_target=flight_look)
             else:

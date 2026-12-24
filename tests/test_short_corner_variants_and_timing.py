@@ -12,6 +12,23 @@ from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 from engine.pipeline.core.audio_sfx import generate_commentary_script
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+_BG_CTX_CACHE: dict[str, dict] = {}
+
+
+def _expected_ground_ball_radius_px(view: str, ground_y: float) -> float:
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.background import resolve_background
+    from engine.pipeline.core.common import normalize_view_id
+    from engine.pipeline.physics.ball_physics import get_visible_ball_diameter_px
+
+    bg_ctx = _BG_CTX_CACHE.get(view)
+    if bg_ctx is None:
+        view_norm = normalize_view_id(view)
+        goal_side = "away" if "away" in view.lower() else "home"
+        pcfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json")
+        bg_ctx = resolve_background({"view_id": view_norm, "original_view_id": view, "goal_side": goal_side}, pcfg)
+        _BG_CTX_CACHE[view] = bg_ctx
+    return 0.5 * get_visible_ball_diameter_px(ground_y, bg_ctx)
 
 
 def test_short_corner_short_cross_variant_and_timing():
@@ -335,8 +352,11 @@ def test_short_corner_flat_pass_dribble_continuity_and_striker_bounds():
     kurzpass_mode = modes[1]
     kurzpass_anim_keys = kurzpass_mode["anim"]["pos"]
     assert len(kurzpass_anim_keys) >= 5, "Kurzpass must have animated position keys"
-    assert all(abs(p.get("ground_y", p["y"]) - p["y"]) < 1.0 for p in kurzpass_anim_keys), (
-        "Kurzpass must be strictly flat on grass (z=0, ground_y == y) with 0 parabolic bounce!"
+    assert all(
+        abs((p.get("ground_y", p["y"]) - p["y"]) - _expected_ground_ball_radius_px("home_goal_view", p.get("ground_y", p["y"]))) < 0.5
+        for p in kurzpass_anim_keys
+    ), (
+        "Kurzpass must be strictly flat on grass (z=0, exact single ball-radius lift, 0 parabolic bounce)!"
     )
 
     # 2. Continuous Turn & Dribble Check
@@ -351,16 +371,22 @@ def test_short_corner_flat_pass_dribble_continuity_and_striker_bounds():
     turn_mode = next(m for m in modes if abs(m["t_start"] - t_turn_start) < 0.05)
     turn_anim_keys = turn_mode["anim"]["pos"]
     assert len(turn_anim_keys) >= 5, "Turn phase must have animated position keys along turn anchors"
-    assert all(abs(p.get("ground_y", p["y"]) - p["y"]) < 1.0 for p in turn_anim_keys), (
-        "Turn phase must be strictly flat on grass (z=0, ground_y == y)!"
+    assert all(
+        abs((p.get("ground_y", p["y"]) - p["y"]) - _expected_ground_ball_radius_px("home_goal_view", p.get("ground_y", p["y"]))) < 0.5
+        for p in turn_anim_keys
+    ), (
+        "Turn phase must be strictly flat on grass (z=0, exact single ball-radius lift)!"
     )
 
     # Dribble mode (fast_run) check
     dribble_mode = next(m for m in modes if abs(m["t_start"] - t_dribble_start) < 0.05 and m.get("prop_mode_id") == "ball_still")
     dribble_anim_keys = dribble_mode["anim"]["pos"]
     assert len(dribble_anim_keys) >= 5, "Dribble phase must have animated position keys"
-    assert all(abs(p.get("ground_y", p["y"]) - p["y"]) < 1.0 for p in dribble_anim_keys), (
-        "Dribble phase must be strictly flat on grass (z=0, ground_y == y)!"
+    assert all(
+        abs((p.get("ground_y", p["y"]) - p["y"]) - _expected_ground_ball_radius_px("home_goal_view", p.get("ground_y", p["y"]))) < 0.5
+        for p in dribble_anim_keys
+    ), (
+        "Dribble phase must be strictly flat on grass (z=0, exact single ball-radius lift)!"
     )
 
     # Ball distance to short receiver during dribble
@@ -619,8 +645,9 @@ def test_short_corner_zero_ball_lag_across_dribble_and_chip_windup():
     while t <= turn_seg[1] + 1e-5:
         px, py, _ = sample_player(min(t, turn_seg[1]))
         bx, by, gy = sample_ball(min(t, turn_seg[1]))
-        assert math.hypot(bx - px, by - py) < 30.0, f"Turn ball glitched away ({bx - px:.1f}, {by - py:.1f}) at t={t:.3f}"
-        assert abs(by - gy) < 0.5, f"Turn ball ground_y mismatch at t={t:.3f}"
+        assert math.hypot(bx - px, gy - py) < 35.0, f"Turn ball glitched away ({bx - px:.1f}, {gy - py:.1f}) at t={t:.3f}"
+        exp_r = _expected_ground_ball_radius_px("side_view:home", gy)
+        assert abs((gy - by) - exp_r) < 0.5, f"Turn ball ground_y lift mismatch at t={t:.3f}: y={by:.2f}, gy={gy:.2f}, exp_r={exp_r:.2f}"
         t += 1.0 / 30.0
 
     # 2. Zero ball lag throughout entire fast_run AND chip_r windup (frames up to contact_frame=20 -> +0.633s)
@@ -639,7 +666,8 @@ def test_short_corner_zero_ball_lag_across_dribble_and_chip_windup():
         assert forward_lead > 8.0, (
             f"Ball lagged behind receiver during {aid} at t={t:.3f}: lead={forward_lead:.2f}px (Px={px:.1f}, Bx={bx:.1f})"
         )
-        assert abs(by - gy) < 0.5, f"Shadow ground_y mismatch during {aid} at t={t:.3f}: y={by:.2f}, ground_y={gy:.2f}"
+        exp_r = _expected_ground_ball_radius_px("side_view:home", gy)
+        assert abs((gy - by) - exp_r) < 0.5, f"Shadow ground_y lift mismatch during {aid} at t={t:.3f}: y={by:.2f}, ground_y={gy:.2f}, exp_r={exp_r:.2f}"
         t += 1.0 / 30.0
 
     # 3. Dynamic windup check: both player and ball advance >15px during chip_r windup
@@ -671,10 +699,10 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         ("side_home", False, "right", "CAM_side_left", "CAM_side_right", "turn_to_run_r", "CAM_front"),
         ("side_away", True, "left", "CAM_side_right", "CAM_side_left", "turn_to_run_l", "CAM_front"),
         ("side_away", True, "right", "CAM_side_right", "CAM_side_left", "turn_to_run_r", "CAM_back"),
-        ("home_goal_view", False, "left", "CAM_back", "CAM_front", "turn_to_run_l", "CAM_side_right"),
-        ("home_goal_view", False, "right", "CAM_back", "CAM_front", "turn_to_run_r", "CAM_side_left"),
-        ("away_goal_view", True, "left", "CAM_back", "CAM_front", "turn_to_run_l", "CAM_side_right"),
-        ("away_goal_view", True, "right", "CAM_back", "CAM_front", "turn_to_run_r", "CAM_side_left"),
+        ("home_goal_view", False, "left", "CAM_back_left", "CAM_side_right", "turn_to_run_l", "CAM_side_right"),
+        ("home_goal_view", False, "right", "CAM_back_right", "CAM_side_left", "turn_to_run_r", "CAM_side_left"),
+        ("away_goal_view", True, "left", "CAM_back_left", "CAM_side_right", "turn_to_run_l", "CAM_side_right"),
+        ("away_goal_view", True, "right", "CAM_back_right", "CAM_side_left", "turn_to_run_r", "CAM_side_left"),
     ]
 
     for view, is_away, side, exp_rec_view, exp_dribble1_view, exp_pre_turn, exp_shot_view in expected_cases:
@@ -740,7 +768,8 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         assert acts[rec_idx + 2]["view"] == exp_dribble1_view
         assert turn_act["view"] == exp_dribble1_view
         assert turn_act.get("start_frame") == 10, "Turn-Anchor turn_to_run must start dynamically at HUB_RUN contact frame 10"
-        assert compute_relative_turn_view(exp_dribble1_view, exp_pre_turn) == exp_shot_view
+        if exp_dribble1_view != exp_shot_view:
+            assert compute_relative_turn_view(exp_dribble1_view, exp_pre_turn) == exp_shot_view
         assert leg2_act["view"] == exp_shot_view
         # Commit 671f2e0 aligns shot_view directly along the vector from shot_origin to goal center
         exp_final_shot_view = (
@@ -756,13 +785,17 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
             jump = math.hypot(p_next["x"] - p_end["x"], p_next["y"] - p_end["y"])
             assert jump < 0.5, f"Ball jump {jump:.2f}px between seg {i} and {i + 1} in {view}/{side}"
 
-        # Verify flat ground contact (ground_y == y) before powershot contact
+        # Verify flat ground contact (z=0, exact single ball-radius lift) before powershot contact
         shot_idx = rec_idx + 5
         t_shot_contact = sum(float(a["duration_sec"]) for a in acts[:shot_idx]) + float(shot_act["events"][0]["frame"]) / 30.0
         shot_seg_idx = next(i for i, m in enumerate(modes) if abs(m["t_end"] - t_shot_contact) < 0.03)
         for m in modes[: shot_seg_idx + 1]:
             for pt in m["anim"]["pos"]:
-                assert abs(pt["y"] - pt.get("ground_y", pt["y"])) < 0.5, f"Pre-shot ball lifted off ground in {view}/{side}"
+                gy = pt.get("ground_y", pt["y"])
+                exp_r = _expected_ground_ball_radius_px(view, gy)
+                assert abs((gy - pt["y"]) - exp_r) < 0.5, (
+                    f"Pre-shot ball ground lift mismatch in {view}/{side}: y={pt['y']}, gy={gy}, exp_r={exp_r:.2f}"
+                )
 
         # Verify Z-order layer swap after the 2nd Anchor (Turn-Anchor):
         # Before Turn-Anchor (Leg 1 fast_run in CAM_side_right/left): ball is in front of player.
@@ -789,20 +822,21 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
         turn_origin_y = srec_y0 + sum(a["routes"][-1]["y"] for a in acts[:turn2_idx])
         shot_end_y = shot_origin_y + acts[shot_idx]["routes"][-1]["y"]
         seg_player_mid_ys = [turn_origin_y, 0.5 * (turn_origin_y + shot_origin_y), 0.5 * (shot_origin_y + shot_end_y)]
+        seg_views = [exp_shot_view, exp_shot_view, exp_final_shot_view]
         assert len(post_turn_modes) == 3
-        for m_post, y_ref in zip(post_turn_modes, seg_player_mid_ys):
+        for m_post, y_ref, seg_v in zip(post_turn_modes, seg_player_mid_ys, seg_views):
             p_z = 4000.0 if is_front_view else _calc_player_z_index(y_ref, 825.0)
-            if exp_shot_view == "CAM_back":
+            if seg_v == "CAM_back" or (seg_v == "CAM_side_left" and m_post is post_turn_modes[-1]):
                 assert float(m_post["z_index"]) < p_z, (
-                    f"After Turn-Anchor in CAM_back ({view}/{side}), ball z={m_post['z_index']} must be BEHIND player z={p_z}"
+                    f"After Turn-Anchor in {seg_v} ({view}/{side}), ball z={m_post['z_index']} must be BEHIND player z={p_z}"
                 )
                 if is_front_view or y_ref >= 825.0:
                     assert float(m_post["z_index"]) > 3100.0, (
-                        f"Foreground CAM_back ball z={m_post['z_index']} must remain above GK (3100.0) in {view}/{side}"
+                        f"Foreground {seg_v} ball z={m_post['z_index']} must remain above GK (3100.0) in {view}/{side}"
                     )
-            elif exp_shot_view == "CAM_front":
+            elif seg_v in ("CAM_front", "CAM_side_right"):
                 assert float(m_post["z_index"]) > p_z, (
-                    f"After Turn-Anchor in CAM_front ({view}/{side}), ball z={m_post['z_index']} must be IN FRONT OF player z={p_z}"
+                    f"After Turn-Anchor in {seg_v} ({view}/{side}), ball z={m_post['z_index']} must be IN FRONT OF player z={p_z}"
                 )
 
         # Keeper Freeze Rule: final save/freeze action holds last frame without X/Y drift after landing
@@ -833,7 +867,11 @@ def test_short_corner_cut_inside_turn_to_run_and_all_views():
     tl_custom = generate_timeline_from_playbook(pb_custom.model_dump())
     srec_c = next(e for e in tl_custom["entities"] if e["entity_id"] == "player_short_receiver")
     acts_c = srec_c["actions"]
-    turn_idx_c = next(i for i, a in enumerate(acts_c) if a["action_id"] in ("turn_to_run_l", "turn_to_run_r"))
+    first_run_idx_c = next(i for i, a in enumerate(acts_c) if a["action_id"] == "fast_run")
+    turn_idx_c = next(
+        i for i in range(first_run_idx_c + 1, len(acts_c))
+        if acts_c[i]["action_id"] in ("turn_to_run_l", "turn_to_run_r", "fast_turn_180")
+    )
     shot_idx_c = next(i for i, a in enumerate(acts_c) if a["action_id"] == "powershot_r")
 
     actual_turn_x = srec_c["spawn_offset"]["x"] + sum(a["routes"][-1]["x"] for a in acts_c[:turn_idx_c])

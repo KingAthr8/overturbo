@@ -1405,14 +1405,18 @@ def test_corner_free_kick_ssot_contact_timing_and_anchor_alignment():
             for kf in (seg.get("anim") or {}).get("pos") or []:
                 assert math.hypot(float(kf["x"]) - float(b0_c["x"]), float(kf["y"]) - float(b0_c["y"])) == 0.0
 
-    # At contact_frame (t = ball_launch_c), kicker's contact_anchor must touch the corner ball
+    # At contact_frame (t = ball_launch_c), kicker's contact_anchor must touch the corner ball's ground contact point,
+    # while ball center `y` is lifted by the visible ball radius above `ground_y` (commit b01ad25d / Batch B).
     dx_anc_c, dy_anc_c = get_action_contact_screen_offset(
         fk_act_id, fk_act_c["view"], float(kicker["scale_mul"]), actions_dir
     )
-    anchor_err_c = math.hypot((k_root_x + dx_anc_c) - float(b0_c["x"]), (k_root_y + dy_anc_c) - float(b0_c["y"]))
+    b0_c_gy = float(b0_c.get("ground_y", b0_c["y"]))
+    anchor_err_c = math.hypot((k_root_x + dx_anc_c) - float(b0_c["x"]), (k_root_y + dy_anc_c) - b0_c_gy)
     assert anchor_err_c < 1.0, (
-        f"corner_timeline: contact_anchor misaligned from ball ({b0_c['x']}, {b0_c['y']}): err={anchor_err_c:.2f}px"
+        f"corner_timeline: contact_anchor misaligned from ball ground ({b0_c['x']}, {b0_c_gy}): err={anchor_err_c:.2f}px"
     )
+    lift_c = b0_c_gy - float(b0_c["y"])
+    assert 0.0 < lift_c <= 15.0, f"corner_timeline: expected positive single-radius ball lift, got {lift_c:.2f}px"
 
 
 def test_face_the_ball_before_volley_and_hysteresis_anti_flip():
@@ -2329,7 +2333,7 @@ def test_side_view_3act_free_kick_wall_orthogonal_915m_clearance_and_act1_zoom()
         f"Wall looks like horizontal X-polonaise in side_view: screen dX={screen_dx:.1f}px, dY={screen_dy:.1f}px"
     )
     for w in walls:
-        assert w.get("view") == "CAM_side_left", f"Wall player should face kicker left, got {w.get('view')}"
+        assert w.get("view") == "CAM_front_left", f"Wall player should face kicker (away goal -> CAM_front_left), got {w.get('view')}"
 
     # 2. 9.15m Clearance in finaler side_view Act-1-Timeline (inkl. Defense-Bots & Ambient)
     checked_def = 0
@@ -2621,6 +2625,8 @@ def test_free_kick_non_goal_outcomes_saved_rebound_miss_and_act3_wall_jump():
     assert float(flight_m["anim"]["pos"][-1]["x"]) > 2145.5
 
     # 4. Act-3 wall_jump preservation across all 4 wall entities
+    from pipeline.core.action_library import get_action_render_trim
+    expected_wall_start = get_action_render_trim("wall_jump")[0]
     walls_a3 = [e for e in tl3_s["entities"] if e.get("is_wall")]
     assert len(walls_a3) == 4
     for w in walls_a3:
@@ -2629,8 +2635,8 @@ def test_free_kick_non_goal_outcomes_saved_rebound_miss_and_act3_wall_jump():
             f"Act-3 wall entity {w['entity_id']} missing active wall_jump: {w_acts}"
         )
         if w_acts and w_acts[0].get("freeze"):
-            assert int(w_acts[0].get("start_frame", 1)) == 1, (
-                f"Pre-jump freeze on Act-3 wall should remain on frame 1, got {w_acts[0]}"
+            assert int(w_acts[0].get("start_frame", 1)) == expected_wall_start, (
+                f"Pre-jump freeze on Act-3 wall should remain on SSOT frame {expected_wall_start}, got {w_acts[0]}"
             )
 
 

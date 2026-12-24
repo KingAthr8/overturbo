@@ -93,6 +93,33 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
     else:
         pass_start_pos = user_start
 
+    # Wenn der Passgeber bereits einen eröffnenden Lauf absolviert hat bevor der erste
+    # Ball-Segment-Eintrag entstand (z.B. `run` -> `pass` im Doppelpass), startet der Pass
+    # erst bei Ankunft des Passgebers (`entity_end_times[passer]`) statt bei t=0.0!
+    passer_ready_t = round(float(state.entity_end_times.get(passer, 0.0)), 3)
+    if (not state.mode_timeline) and passer_ready_t > float(t_start) + 1e-3:
+        lead_start_pos = state.entity_spawns.get(passer, pass_start_pos)
+        lead_end_pos = pass_start_pos
+        lead_dist = math.hypot(lead_end_pos[0] - lead_start_pos[0], lead_end_pos[1] - lead_start_pos[1])
+        lead_steps = max(2, min(20, int(round(passer_ready_t * 10.0))))
+        lead_pos = []
+        lead_scale = []
+        lead_rot = []
+        lead_dir = -1.0 if (lead_end_pos[0] - lead_start_pos[0]) < -5.0 else 1.0
+        for _li in range(lead_steps + 1):
+            _lp = float(_li) / float(lead_steps)
+            _lt = round(_lp * passer_ready_t, 4)
+            _lx = lead_start_pos[0] + _lp * (lead_end_pos[0] - lead_start_pos[0])
+            _ly = lead_start_pos[1] + _lp * (lead_end_pos[1] - lead_start_pos[1])
+            lead_pos.append({"t": _lt, "x": round(_lx, 2), "y": round(_ly, 2), "ground_y": round(_ly, 2)})
+            lead_scale.append({"t": _lt, "s": round(get_step_ball_scale(_ly, ctx), 3)})
+            lead_rot.append({"t": _lt, "r": round(lead_dir * _lp * (lead_dist / 0.7), 1) if lead_dist > 2.0 else 0.0})
+        state.add_ball_segment(0.0, passer_ready_t, lead_pos, lead_scale, lead_rot, prop_mode_id="ball_still")
+        state.ball_pos = lead_end_pos
+        state.ball_carrier = passer
+        t_start = passer_ready_t
+        state.current_time = passer_ready_t
+
     # Kompakterer Flanken-/Passgeber-Spawn in side_view (nur beim initialen stehenden Start-Pass,
     # niemals mitten in einer Kette nach einem Carry!):
     # Vorgeschaltete Passgeber max. 28 m vor der Torlinie (statt Mittelkreis), damit Passgeber,
@@ -631,7 +658,10 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         # Wenn vor diesem Pass bereits andere Spielzüge liefen (z. B. corner_kick + clearance),
         # darf der Stürmer erst ab seinem eigentlichen Anlauf-Fenster (nahe t_start) loslaufen —
         # davor hält er sauber Position (idle) statt frühzeitig zu tief in den 5er zu driften.
-        waiting_from_earlier_steps = (rec_free_time + 0.25 < t_start)
+        # Ausnahme: Doppelpass (Give-and-Go), wenn der Empfänger soeben selbst den Pass gespielt hat!
+        _prev_rec_acts = state.entity_actions.get(receiver) or []
+        _is_give_and_go = bool(_prev_rec_acts) and str(_prev_rec_acts[-1].get("action_id", "")).startswith("pass_")
+        waiting_from_earlier_steps = (rec_free_time + 0.25 < t_start) and (not _is_give_and_go)
 
         _has_explicit_track_spawn = False
         _pb_tracks = getattr(ctx.playbook, "player_tracks", None) or {}

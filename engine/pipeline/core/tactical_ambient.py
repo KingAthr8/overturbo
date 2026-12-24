@@ -577,13 +577,10 @@ def build_unified_ambient_world_plan(
     def _sightline_ok(px: float, py: float) -> bool:
         if playbook_type != "open_play" or is_deflected:
             return True
-        if _is_front_view:
-            return not is_in_shooter_sightline(
-                px, py, shot_l, direction, half_width_m=0.95, depth_m=3.5, is_front=True,
-            )
+        # View-invarianter Schusskorridor-Check in Welt-Metern, damit front_view & side_view
+        # exakt dieselben Weltkoordinaten für alle Ambient-Spieler erzeugen (kein Y-Drift!).
         return not is_in_shooter_sightline(
-            px, py, shot_l, direction,
-            half_width_m=2.05, depth_m=6.5, is_front=False, cam_depth_sign=_cam_depth_sign,
+            px, py, shot_l, direction, half_width_m=0.95, depth_m=3.5, is_front=True,
         )
 
     for sl in raw_slots:
@@ -635,7 +632,7 @@ def build_unified_ambient_world_plan(
                     corridors_world=world_corridors,
                     goal_x=goal_x,
                     direction=direction,
-                    min_player_dist_m=1.55,
+                    min_player_dist_m=2.15,
                     min_corridor_dist_m=1.5,
                     extra_validator=lambda px, py: abs(goal_x - px) <= offside_def_line_dist + 0.05,
                     min_goal_dist_m=op_min_def_gd,
@@ -766,6 +763,15 @@ def enforce_all_players_min_separation(
                     ux, uy = 0.0, 1.0
                 else:
                     ux, uy = (lx2 - lx1) / dist, (ly2 - ly1) / dist
+                if d_contact < d_spawn and d_spawn > 1e-3:
+                    svx = spawn_world[j][0] - spawn_world[i][0]
+                    svy = spawn_world[j][1] - spawn_world[i][1]
+                    if (ux * svx + uy * svy) < 0.0:
+                        # Überkreuzende Laufwege: quer zum Spawn-Vektor trennen, damit d_spawn niemals schrumpft!
+                        px_u, py_u = -svy / d_spawn, svx / d_spawn
+                        if (px_u * ux + py_u * uy) < 0.0:
+                            px_u, py_u = -px_u, -py_u
+                        ux, uy = px_u, py_u
                 need = (min_dist_m + 0.15) - dist
 
                 def _shift_candidate(idx_m: int, dlx: float, dly: float) -> None:

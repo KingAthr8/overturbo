@@ -157,10 +157,13 @@ def test_side_view_freekick_position_matching_canvas_click(pitch_side_home, pitc
         is_goal=True,
         target="goal_right_corner",
     )
+    from engine.pipeline.physics.ball_physics import get_visible_ball_diameter_px
+
     tl_away = build_freekick_timeline(pb_away, pitch_side_away, "side_view", bg_ctx_side_away)
     ball_pos_away = tl_away["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(ball_pos_away["x"] - 1351.0) < 1.0, f"Away freekick ball X={ball_pos_away['x']}, expected 1351.0"
-    assert abs(ball_pos_away["y"] - 871.0) < 1.0, f"Away freekick ball Y={ball_pos_away['y']}, expected 871.0"
+    assert abs(ball_pos_away["ground_y"] - 871.0) < 1.0, f"Away freekick ball ground_y={ball_pos_away['ground_y']}, expected 871.0"
+    assert abs((ball_pos_away["ground_y"] - ball_pos_away["y"]) - 0.5 * get_visible_ball_diameter_px(ball_pos_away["ground_y"], bg_ctx_side_away)) < 0.5
 
     # 2. Home Goal (Left side)
     pb_home = FreekickPlaybook(
@@ -176,7 +179,8 @@ def test_side_view_freekick_position_matching_canvas_click(pitch_side_home, pitc
     tl_home = build_freekick_timeline(pb_home, pitch_side_home, "side_view", bg_ctx_side_home)
     ball_pos_home = tl_home["props"][0]["mode_timeline"][0]["anim"]["pos"][0]
     assert abs(ball_pos_home["x"] - 1208.0) < 1.0, f"Home freekick ball X={ball_pos_home['x']}, expected 1208.0"
-    assert abs(ball_pos_home["y"] - 871.0) < 1.0, f"Home freekick ball Y={ball_pos_home['y']}, expected 871.0"
+    assert abs(ball_pos_home["ground_y"] - 871.0) < 1.0, f"Home freekick ball ground_y={ball_pos_home['ground_y']}, expected 871.0"
+    assert abs((ball_pos_home["ground_y"] - ball_pos_home["y"]) - 0.5 * get_visible_ball_diameter_px(ball_pos_home["ground_y"], bg_ctx_side_home)) < 0.5
 
 
 def test_side_view_goal_impact_net_penetration(pitch_side_home, pitch_side_away, bg_ctx_side_home, bg_ctx_side_away):
