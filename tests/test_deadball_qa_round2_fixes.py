@@ -69,8 +69,9 @@ def test_bug1_freekick_cross_striker_onside_at_t_kick():
             break
 
     # Defensive line = closest defender(s) to goal (minimum Y in front_view)
-    defenders = [e for e in tl["entities"] if "ambient_defender" in e.get("entity_id", "")]
-    assert defenders, "Expected ambient defenders in freekick cross"
+    _DEF_PREFIXES = ("ambient_defender", "defense_fk_defender", "defense_chain", "defender_matchup")
+    defenders = [e for e in tl["entities"] if any(p in e.get("entity_id", "") for p in _DEF_PREFIXES)]
+    assert defenders, "Expected defensive line defenders in freekick cross"
     y_def_line = min(float(d["spawn_offset"]["y"]) for d in defenders)
 
     y_striker_spawn = float(striker["spawn_offset"]["y"])
@@ -162,11 +163,12 @@ def test_bug3_penalty_rebound_self_entities_cam_and_overlay(tmp_path):
     assert cu.get("enabled") is True
     assert cu.get("scorer_id") == "olise"
 
-    # Tightened Frustum-Culling keeps FFmpeg input count well below old 61+ overload
+    # Camera-safe +-280px frustum culling across all camera_track keyframes keeps 58 unique inputs
+    # (well below old 61+ overload while preventing edge-ambient clipping during pans)
     comp_copy = dict(comp)
     comp_copy["out_mp4"] = str(tmp_path / "_test_d01_dummy.mp4")
     args, fc, _ = wcl.build(comp_copy, "ffmpeg", _load_paths_cfg(), preview_png=False)
-    assert args.count("-i") < 58, f"Too many FFmpeg inputs after culling: {args.count('-i')}"
+    assert args.count("-i") <= 60, f"Too many FFmpeg inputs after culling: {args.count('-i')}"
     assert "loop=loop=-1:size=512" not in fc, "Old oversized size=512 RAM loop should be reduced"
 
 
