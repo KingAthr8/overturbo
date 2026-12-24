@@ -515,6 +515,39 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         cross_flight_dur = 1.3
         t_header_contact = t_kick + cross_flight_dur
 
+        # ── Optionales 2-Kontakt-Relay (1. Pfosten -> 2. Pfosten) über Shared-Helper ──
+        from pipeline.resolvers.deadball_relay import resolve_deadball_relay_touch
+        _raw_fk_relay = getattr(playbook, "relay", None)
+        has_fk_relay = _raw_fk_relay is not None
+        fk_relay_info: Dict[str, Any] = {}
+        if has_fk_relay:
+            _fk_def_near_ly = math.copysign(4.2, y0) if abs(y0) > 0.1 else -4.2
+            _fk_st_view_pre = ("CAM_side_right" if is_away_goal else "CAM_side_left") if is_side_view else rotate_cam_view("CAM_back", view_id)
+            fk_relay_info = resolve_deadball_relay_touch(
+                _raw_fk_relay,
+                playbook=playbook,
+                pitch=pitch,
+                bg_ctx=bg_ctx,
+                view_id=view_id,
+                is_front=is_front,
+                is_away_goal=is_away_goal,
+                kicker_lx=x0,
+                kicker_ly=y0,
+                header_lx=header_lx,
+                header_ly=header_ly,
+                px_target_x=px_target_x,
+                px_target_y=px_target_y,
+                striker_view=_fk_st_view_pre,
+                t_kick=t_kick,
+                fps=fps,
+                get_action_timing=get_action_timing,
+                actions_dir=actions_dir,
+                project_root=base_dir,
+                default_near_post_ly=_fk_def_near_ly,
+            )
+            t_header_contact = fk_relay_info["t_header_contact"]
+            cross_flight_dur = round(fk_relay_info["relay_flight_dur"] + fk_relay_info["relay_to_striker_dur"], 3)
+
         raw_finish = getattr(playbook, "finish_type", "header").lower()
         raw_foot = str(getattr(playbook, "striker_foot", "right")).lower()
         is_left_foot = raw_foot in ["left", "l"]
@@ -528,6 +561,9 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             finish_action = "header"
 
         finish_contact_offset, finish_dur = get_action_timing(finish_action, 1.0, 2.3333)
+        if finish_action == "header":
+            # SSOT wie corner_timeline.py: Header-Sprung-Scheitel liegt 2 Frames vor contact_frame
+            finish_contact_offset = round(max(0.10, finish_contact_offset - (2.0 / fps)), 3)
         from pipeline.physics.player_physics import load_player_config
         striker_id = getattr(playbook.cast, "striker", None) if hasattr(playbook, "cast") and playbook.cast else None
         striker_cfg = load_player_config(striker_id, base_dir) if striker_id else None
@@ -1311,6 +1347,13 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             gk_ly = -gk_ly
         gk_base_s = pitch.logical_to_screen(goal_x, gk_ly)
 
+    _fk_raw_outcome = str(getattr(playbook, "outcome", None) or "").strip().lower()
+    if _fk_raw_outcome in ("miss_wide", "miss_over", "gk_catch", "gk_block"):
+        playbook.is_goal = False
+    elif _fk_raw_outcome == "goal":
+        playbook.is_goal = True
+
+    from pipeline.resolvers.deadball_relay import apply_deadball_miss_outcome
     bt = resolve_ball_target(
         target_lower=target_lower,
         is_away_goal=is_away_goal,
@@ -1321,8 +1364,9 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
         fallback_ty=pitch.logical_to_screen(x0 + D_x, y0 + D_y)[1],
         gk_base_x=float(gk_base_s[0]),
     )
-    ball_tx    = bt["ball_tx"]
-    ball_ty    = bt["ball_ty"]
+    ball_tx, ball_ty, _fk_is_miss_outcome = apply_deadball_miss_outcome(
+        _fk_raw_outcome, bt, pitch.goal_targets, is_front=is_front, is_away_goal=is_away_goal
+    )
     target_side = bt["target_side"]
     is_corner  = bt["is_corner"]
     is_lange_ecke = not bt.get("is_in_gk_corner", True)
@@ -1704,46 +1748,130 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             t_rebound_contact = round(t_goal + 0.75, 3)
 
     if is_cross:
-        approach_segments = [
-            {
-                "action": "idle",
-                "view": shooter_view,
-                "t_start": 0.0,
-                "t_end": t_kick,
-                "x0": ball_sx,
-                "y0": ball_sy,
-                "x1": ball_sx,
-                "y1": ball_sy,
-                "x_offset": 0.0,
-                "y_offset": 0.0,
-                "ground_y": ball_sy,
-                "visible": True,
-                "bounce_profile": "idle",
-                "z_index": idle_ball_z
-            },
-            {
-                "action": shooter_action_id,
-                "view": shooter_view,
-                "t_start": t_kick,
-                "t_end": t_header_contact,
-                "x0": ball_sx,
-                "y0": ball_sy,
-                "x1": header_contact_x,
-                "y1": px_target_y,
-                "x0_log": x0,
-                "y0_log": y0,
-                "x1_log": header_lx,
-                "y1_log": header_ly,
-                "ground_y_start": ball_sy,
-                "ground_y_end": px_target_y,
-                "end_z_px": abs(dy_contact),
-                "visible": True,
-                "bounce_profile": "flank_arc",
-                "zenith_px": float(_fk_cfg.get("cross", {}).get("zenith_px", 320.0)),
-                "curve_px": (float(_fk_cfg.get("cross", {}).get("curve_px", 45.0)) if (header_contact_x > ball_sx) else -float(_fk_cfg.get("cross", {}).get("curve_px", 45.0))),
-                "z_index": Z_BALL
-            }
-        ]
+        _has_fk_rel = bool(locals().get("has_fk_relay", False) and locals().get("fk_relay_info"))
+        if _has_fk_rel:
+            _ri = fk_relay_info
+            approach_segments = [
+                {
+                    "action": "idle",
+                    "view": shooter_view,
+                    "t_start": 0.0,
+                    "t_end": t_kick,
+                    "x0": ball_sx,
+                    "y0": ball_sy,
+                    "x1": ball_sx,
+                    "y1": ball_sy,
+                    "x_offset": 0.0,
+                    "y_offset": 0.0,
+                    "ground_y": ball_sy,
+                    "visible": True,
+                    "bounce_profile": "idle",
+                    "z_index": idle_ball_z,
+                },
+                {
+                    "action": shooter_action_id,
+                    "view": shooter_view,
+                    "t_start": t_kick,
+                    "t_end": _ri["t_relay_contact"],
+                    "x0": ball_sx,
+                    "y0": ball_sy,
+                    "x1": _ri["relay_contact_x"],
+                    "y1": _ri["relay_px_y"],
+                    "x0_log": x0,
+                    "y0_log": y0,
+                    "x1_log": _ri["relay_lx"],
+                    "y1_log": _ri["relay_ly"],
+                    "ground_y_start": ball_sy,
+                    "ground_y_end": _ri["relay_px_y"],
+                    "start_z_px": 0.0,
+                    "end_z_px": _ri["relay_start_z_px"],
+                    "visible": True,
+                    "bounce_profile": "flank_arc",
+                    "zenith_px": float(_fk_cfg.get("cross", {}).get("zenith_px", 240.0)) * 0.8,
+                    "curve_px": (35.0 if (_ri["relay_contact_x"] > ball_sx) else -35.0),
+                    "z_index": Z_BALL,
+                },
+                {
+                    "action": _ri["relay_action"],
+                    "view": _ri["relay_view"],
+                    "t_start": _ri["t_relay_contact"],
+                    "t_end": t_header_contact,
+                    "x0": _ri["relay_contact_x"],
+                    "y0": _ri["relay_px_y"],
+                    "x1": header_contact_x,
+                    "y1": px_target_y,
+                    "x0_log": _ri["relay_lx"],
+                    "y0_log": _ri["relay_ly"],
+                    "x1_log": header_lx,
+                    "y1_log": header_ly,
+                    "ground_y_start": _ri["relay_px_y"],
+                    "ground_y_end": px_target_y,
+                    "start_z_px": _ri["relay_start_z_px"],
+                    "end_z_px": abs(dy_contact),
+                    "visible": True,
+                    "bounce_profile": "flank_arc",
+                    "zenith_px": max(0.0, _ri["relay_zenith_px"]),
+                    "z_index": Z_BALL,
+                },
+            ]
+            from pipeline.resolvers.deadball_relay import build_deadball_relay_entity
+            timeline["entities"].append(
+                build_deadball_relay_entity(
+                    _ri,
+                    playbook=playbook,
+                    pitch=pitch,
+                    bg_ctx=bg_ctx,
+                    view_id=view_id,
+                    is_front=is_front,
+                    is_away_goal=is_away_goal,
+                    atk_kit_id=kit_id,
+                    total_duration=total_duration,
+                    fps=fps,
+                    project_root=base_dir,
+                )
+            )
+            timeline.setdefault("world_positions", {})["t_relay_contact"] = round(_ri["t_relay_contact"], 3)
+        else:
+            approach_segments = [
+                {
+                    "action": "idle",
+                    "view": shooter_view,
+                    "t_start": 0.0,
+                    "t_end": t_kick,
+                    "x0": ball_sx,
+                    "y0": ball_sy,
+                    "x1": ball_sx,
+                    "y1": ball_sy,
+                    "x_offset": 0.0,
+                    "y_offset": 0.0,
+                    "ground_y": ball_sy,
+                    "visible": True,
+                    "bounce_profile": "idle",
+                    "z_index": idle_ball_z
+                },
+                {
+                    "action": shooter_action_id,
+                    "view": shooter_view,
+                    "t_start": t_kick,
+                    "t_end": t_header_contact,
+                    "x0": ball_sx,
+                    "y0": ball_sy,
+                    "x1": header_contact_x,
+                    "y1": px_target_y,
+                    "x0_log": x0,
+                    "y0_log": y0,
+                    "x1_log": header_lx,
+                    "y1_log": header_ly,
+                    "ground_y_start": ball_sy,
+                    "ground_y_end": px_target_y,
+                    "end_z_px": abs(dy_contact),
+                    "visible": True,
+                    "bounce_profile": "flank_arc",
+                    "zenith_px": float(_fk_cfg.get("cross", {}).get("zenith_px", 320.0)),
+                    "curve_px": (float(_fk_cfg.get("cross", {}).get("curve_px", 45.0)) if (header_contact_x > ball_sx) else -float(_fk_cfg.get("cross", {}).get("curve_px", 45.0))),
+                    "z_index": Z_BALL
+                }
+            ]
 
         shot_context = {
             "t_cross_kick": t_kick,
@@ -2372,6 +2500,18 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "scoring_player": scoring_pid,
             "distance_m": dist_m,
             "finish_label": finish_lbl,
+        }
+        if "render" in timeline:
+            timeline["render"]["goal_event"] = timeline["goal_event"]
+    elif _fk_is_miss_outcome:
+        timeline["goal_event"] = {
+            "is_goal": False,
+            "outcome": _fk_raw_outcome,
+            "t_goal": round(t_goal, 3),
+            "t_shot": round(t_header_contact if is_cross else t_kick, 3),
+            "target": getattr(playbook, "target", "goal_left_corner"),
+            "scoring_team": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
+            "scoring_player": getattr(playbook.cast, "striker", None) or getattr(playbook.cast, "shooter", ""),
         }
         if "render" in timeline:
             timeline["render"]["goal_event"] = timeline["goal_event"]

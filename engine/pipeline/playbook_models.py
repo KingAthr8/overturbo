@@ -135,6 +135,16 @@ class LineupPlaybook(CommentaryMetadata):
     player_display_overrides: Optional[Dict[str, Dict[str, Any]]] = None
     team_display_overrides: Optional[Dict[str, str]] = None
 
+class RelayTouchConfig(BaseModel):
+    """Optionaler Zwischenkontakt (z. B. 1. Pfosten Kopfball-Verlängerung -> 2. Pfosten Abschluss)."""
+    actor: Optional[str] = None
+    action: Literal["header", "volley", "pass"] = "header"
+    foot: Literal["auto", "left", "right"] = "auto"
+    pos: Optional[Dict[str, float]] = None
+    flight_to_striker_sec: Optional[float] = None
+    zenith_m: float = 0.85
+
+
 class FreekickCast(BaseModel):
     shooter: str
     gk: str
@@ -146,6 +156,8 @@ class FreekickPlaybook(CommentaryMetadata):
     playbook_type: Literal["freekick"]
     delivery_type: Literal["direct_shot", "cross", "layoff", "indirect", "indirect_shot"] = "direct_shot"
     finish_type: Literal["header", "volley", "scissor_kick"] = "header"
+    relay: Optional[RelayTouchConfig] = None
+    outcome: Optional[Literal["goal", "gk_catch", "gk_block", "miss_wide", "miss_over"]] = None
     shooter_foot: Literal["auto", "right", "left", "r", "l"] = "auto"
     striker_foot: Literal["right", "left", "r", "l"] = "right"
     layoff_direction: Literal["right", "left"] = "right"
@@ -367,15 +379,6 @@ class PenaltyPlaybook(CommentaryMetadata):
     shared_shot_seed: Optional[str] = None
     face_mode: Optional[str] = None
 
-class RelayTouchConfig(BaseModel):
-    """Optionaler Zwischenkontakt (z. B. 1. Pfosten Kopfball-Verlängerung -> 2. Pfosten Abschluss)."""
-    actor: Optional[str] = None
-    action: Literal["header", "volley", "pass"] = "header"
-    foot: Literal["auto", "left", "right"] = "auto"
-    pos: Optional[Dict[str, float]] = None
-    flight_to_striker_sec: Optional[float] = None
-    zenith_m: float = 0.85
-
 
 class CornerCast(BaseModel):
     kicker: str
@@ -408,6 +411,8 @@ class CornerPlaybook(CommentaryMetadata):
     attacking_players: Optional[List[Union[str, Dict[str, Any]]]] = None
     run_mode: Literal["test_mode", "competitive_mode"] = "competitive_mode"
     delivery_type: Literal["cross", "short"] = "cross"
+    cross_curve: Literal["auto", "inswinger", "outswinger", "flat"] = "auto"
+    outcome: Optional[Literal["goal", "gk_catch", "gk_block", "miss_wide", "miss_over"]] = None
     short_variant: Literal["short_cross", "short_cut_inside", "short_edge_layoff"] = "short_cross"
     short_action: Optional[str] = "cross"
     short_receiver: Optional[str] = None

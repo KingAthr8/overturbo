@@ -293,17 +293,22 @@ def resolve_shot_physics(
         return float(keys[-1].get(field, default))
 
     # Geschlossene C1-Apex-Begrenzung vorab über die gesamte Kurve (kein p>=0.45-Sprung/Flatterball!)
-    # Ausnahme: Direkter Freistoß über die Mauer darf im Mittelfeld/über der Mauer (p < 0.85)
-    # höher als die Latte (2.44m) fliegen und erst vor der Torlinie (p >= 0.85) unter die Latte abtauchen!
+    # Ausnahme: Direkter Freistoß über die Mauer darf im Mittelfeld/über der Mauer (p < 0.90)
+    # höher als die Latte (2.44m) fliegen und erst vor der Torlinie (p >= 0.90) unter die Latte abtauchen!
+    # Vorgezogenes apex_p=0.35 (nur bei is_free_kick_over_wall=True & Default apex_p=0.5) hebt ball_z(p_wall)
+    # klar über die springende 2.45m-Mauer, ohne _safe_max_z global anzutasten.
     eff_zenith_m = zenith_meters
     is_fk_over_wall = bool(shot_context.get("is_free_kick_over_wall", False))
+    if is_fk_over_wall and abs(apex_p - 0.5) < 1e-3:
+        apex_p = 0.35
+        apex_a = apex_p / (1.0 - apex_p)
     if is_goal_val and _use_3d_world_flight:
         _g2_meta = getattr(pitch, "goal_2", None) or {}
         _cb_z_m = float(_g2_meta.get("z_max", 2.63))
         _safe_max_z = max(_end_z_m, _cb_z_m - 0.22)
         for _pi in range(21):
             _pp = _pi / 20.0
-            if is_fk_over_wall and _pp < 0.85:
+            if is_fk_over_wall and _pp < 0.90:
                 continue
             _qq = _pp / (_pp + apex_a * (1.0 - _pp)) if (_pp + apex_a * (1.0 - _pp)) > 0 else 0.0
             _cs = 4.0 * _qq * (1.0 - _qq)

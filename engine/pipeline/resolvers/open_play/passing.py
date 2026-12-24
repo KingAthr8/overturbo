@@ -122,8 +122,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
 
     # Kompakterer Flanken-/Passgeber-Spawn in side_view (nur beim initialen stehenden Start-Pass,
     # niemals mitten in einer Kette nach einem Carry!):
-    # Vorgeschaltete Passgeber max. 28 m vor der Torlinie (statt Mittelkreis), damit Passgeber,
-    # Kopfball-Ablage und Vollstrecker eine geschlossene Sequenz im Kamerabild bilden.
+    # Flanken bleiben auf <= 28 m geclampt; Konter-/Steckpässe dürfen bis 48 m vor dem Tor starten!
     if (
         not ctx.is_front
         and not state.mode_timeline
@@ -136,8 +135,10 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             _goal_lx = 52.5 if ctx.is_away_goal else -52.5
             _dir_to_goal = 1.0 if _goal_lx > 0 else -1.0
             _dist_to_goal = abs(_goal_lx - _ps_lx)
-            if _dist_to_goal > 28.0:
-                _clamped_lx = _goal_lx - _dir_to_goal * 28.0
+            _is_initial_flank = (step.step_type == "flank" or (step.pass_style or "") == "cross")
+            _max_start_dist_m = 28.0 if _is_initial_flank else 48.0
+            if _dist_to_goal > _max_start_dist_m:
+                _clamped_lx = _goal_lx - _dir_to_goal * _max_start_dist_m
                 pass_start_pos = ctx.pitch.logical_to_screen(_clamped_lx, _ps_ly)
         except Exception:
             pass
@@ -237,7 +238,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             pass_action = "chip_l" if _s_lat > _t_lat else "chip_r"
 
     elif style == "through_ball":
-        flight_dur = float(step.flight_dur or 0.65)
+        flight_dur = float(step.flight_dur or (min(1.35, max(0.65, round(pass_dist / 520.0, 2))) if pass_dist > 350.0 else 0.65))
         pass_action = "pass_r" if dx_p >= 0 else "pass_l"
         apex_height = 0.0
     elif style == "square_pass":
@@ -249,7 +250,7 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         pass_action = "pass_r" if dx_p >= 0 else "pass_l"
         apex_height = 0.0
     else:  # flat
-        flight_dur = float(step.flight_dur or 0.55)
+        flight_dur = float(step.flight_dur or (min(1.35, max(0.55, round(pass_dist / 520.0, 2))) if pass_dist > 350.0 else 0.55))
         pass_action = "pass_r"
         apex_height = 0.0
 

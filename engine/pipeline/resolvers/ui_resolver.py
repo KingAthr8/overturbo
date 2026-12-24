@@ -1321,7 +1321,7 @@ def build_creator_broadcast_elements(
             elif raw_out in ("miss_post", "post", "crossbar"):
                 ng_head, ng_sub = "ALUMINIUM!", "PFOSTEN / LATTE"
                 use_gk_actor = False
-            elif raw_out in ("miss_wide", "miss", "wide", "over"):
+            elif raw_out in ("miss_wide", "miss_over", "miss", "wide", "over"):
                 ng_head, ng_sub = "VORBEI!", "FEHLSCHUSS"
                 use_gk_actor = False
             else:

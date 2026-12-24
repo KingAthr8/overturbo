@@ -589,9 +589,15 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         t_header_contact = t_kick + corner_flight_dur
 
     # ── Optionales 2-Kontakt-Relay (1. Pfosten Verlängerung -> 2. Pfosten Abschluss) ──
+    from pipeline.resolvers.deadball_relay import (
+        apply_deadball_miss_outcome,
+        build_deadball_relay_entity,
+        resolve_corner_cross_curve,
+        resolve_deadball_relay_touch,
+    )
     _raw_relay = None if is_short_corner else getattr(playbook, "relay", None)
     has_relay = _raw_relay is not None
-    relay_cfg = (_raw_relay.model_dump() if hasattr(_raw_relay, "model_dump") else dict(_raw_relay)) if has_relay else {}
+    relay_info: Dict[str, Any] = {}
     t_relay_contact = 0.0
     relay_flight_dur = 0.0
     relay_to_striker_dur = 0.0
@@ -609,102 +615,67 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     relay_actor_id = ""
 
     if has_relay:
-        _r_pos = relay_cfg.get("pos")
-        if isinstance(_r_pos, dict) and "x" in _r_pos and "y" in _r_pos:
-            _rx, _ry = float(_r_pos["x"]), float(_r_pos["y"])
-            if abs(_rx) <= 60.0 and abs(_ry) <= 40.0:
-                if is_front and is_away_goal and _rx > 0.0:
-                    relay_lx, relay_ly = -_rx, -_ry
-                else:
-                    relay_lx, relay_ly = _rx, _ry
-            else:
-                relay_lx, relay_ly = pitch.screen_to_logical(_rx, _ry)
-        else:
-            # Auto-Default nahe dem 1. Pfosten auf der Seite der Ecke (Vorzeichen aus corner_ly!)
-            relay_lx = 46.5 if is_pos_x_goal else -46.5
-            relay_ly = math.copysign(4.2, corner_ly) if abs(corner_ly) > 0.1 else (-4.2 if corner_side == "left" else 4.2)
-
-        relay_px_x, relay_px_y = pitch.logical_to_screen(relay_lx, relay_ly)
-        _r_act_kind = str(relay_cfg.get("action") or "header").strip().lower()
-        _r_foot = str(relay_cfg.get("foot") or "auto").strip().lower()
-        _r_left = _r_foot in ("left", "l")
-        if _r_act_kind == "volley":
-            relay_action = "volley_l" if _r_left else "volley_r"
-        elif _r_act_kind == "pass":
-            relay_action = "pass_l" if _r_left else "pass_r"
-        else:
-            relay_action = "header"
-
-        relay_contact_offset, relay_act_dur = get_action_timing(relay_action, 0.633, 1.167)
-        if relay_action == "header":
-            relay_contact_offset = round(max(0.10, relay_contact_offset - (2.0 / fps)), 3)
-
-        # Akteur für 1. Pfosten bestimmen (explizit oder Auto != kicker/striker)
-        _excl_relay = {
-            str(getattr(playbook.cast, "kicker", "") or "").strip().lower(),
-            str(getattr(playbook.cast, "striker", "") or "").strip().lower(),
-        }
-        relay_actor_id = str(relay_cfg.get("actor") or "").strip()
-        if not relay_actor_id or relay_actor_id.lower() in _excl_relay:
-            _atk_c = getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", "")
-            _c_json = _cfg_root.parent / "config" / "clubs" / f"{_atk_c}.json"
-            if _c_json.is_file():
-                try:
-                    _cd = json.loads(_c_json.read_text(encoding="utf-8-sig"))
-                    _pool = (_cd.get("roster", {}).get("attackers", []) or []) + (_cd.get("roster", {}).get("field_players", []) or [])
-                    for _cand in _pool:
-                        if str(_cand).strip().lower() not in _excl_relay:
-                            relay_actor_id = str(_cand)
-                            break
-                except Exception:
-                    pass
-        if not relay_actor_id:
-            relay_actor_id = str(getattr(playbook.cast, "striker", None) or "default_germany")
-
-        _r_cfg_p = load_player_config(relay_actor_id, _cfg_root.parent)
-        relay_scale = get_player_scale(relay_px_y, bg_ctx, player_cfg=_r_cfg_p)
-        relay_view = resolve_actor_view_from_vectors(
-            pos_start=(relay_px_x, relay_px_y),
-            pos_end=(px_target_x, px_target_y),
-            camera_view=view_id,
-            coord_system="screen",
-            fallback_view=striker_view,
-            use_eight_way=True,
-        )
-        _r_dx_c, _r_dy_c = get_action_contact_screen_offset(
-            action_id=relay_action,
-            view_id=relay_view,
-            p_scale=relay_scale,
+        _def_near_ly = math.copysign(4.2, corner_ly) if abs(corner_ly) > 0.1 else (-4.2 if corner_side == "left" else 4.2)
+        relay_info = resolve_deadball_relay_touch(
+            _raw_relay,
+            playbook=playbook,
+            pitch=pitch,
+            bg_ctx=bg_ctx,
+            view_id=view_id,
+            is_front=is_front,
+            is_away_goal=is_away_goal,
+            kicker_lx=corner_lx,
+            kicker_ly=corner_ly,
+            header_lx=header_lx,
+            header_ly=header_ly,
+            px_target_x=px_target_x,
+            px_target_y=px_target_y,
+            striker_view=striker_view,
+            t_kick=t_kick,
+            fps=fps,
+            get_action_timing=get_action_timing,
             actions_dir=actions_dir,
+            project_root=_cfg_root.parent,
+            default_near_post_ly=_def_near_ly,
         )
-        # Realistische Kontakthöhe (header ~2.0-2.3m, volley ~0.8-1.0m, pass ~0.0m)
-        if relay_action == "header":
-            _min_rz = (95.0 if is_front else 46.0) * max(0.5, float(relay_scale))
-            _r_dy_c = min(float(_r_dy_c), -_min_rz)
-        elif relay_action in ("volley_l", "volley_r"):
-            _min_rz = (48.0 if is_front else 22.0) * max(0.5, float(relay_scale))
-            _r_dy_c = min(float(_r_dy_c), -_min_rz)
-        else:
-            _r_dy_c = 0.0
-        relay_contact_x = round(relay_px_x, 2)
-        relay_contact_y = round(relay_px_y + _r_dy_c, 2)
-        relay_arr_x = round(relay_px_x - _r_dx_c, 1)
-        relay_arr_y = round(relay_px_y, 1)
-        relay_start_z_px = round(abs(_r_dy_c), 2)
-
-        _r_dist_m = math.hypot(header_lx - relay_lx, header_ly - relay_ly)
-        _req_r_dur = relay_cfg.get("flight_to_striker_sec")
-        if _req_r_dur is not None:
-            relay_to_striker_dur = round(max(0.50, min(0.95, float(_req_r_dur))), 3)
-        else:
-            relay_to_striker_dur = round(max(0.50, min(0.95, _r_dist_m / 13.5)), 3)
+        # Preserve corner-specific flight_dur calibration for existing corner relay tests
+        _r_dist_m = math.hypot(header_lx - relay_info["relay_lx"], header_ly - relay_info["relay_ly"])
+        _raw_r_dict = _raw_relay.model_dump() if hasattr(_raw_relay, "model_dump") else dict(_raw_relay)
+        _req_r_dur = _raw_r_dict.get("flight_to_striker_sec")
+        relay_to_striker_dur = round(max(0.50, min(0.95, float(_req_r_dur) if _req_r_dur is not None else (_r_dist_m / 13.5))), 3)
         relay_flight_dur = round(max(0.85, min(1.25, float(_corner_timing.get("corner_flight_dur_sec", 1.4)) * 0.78)), 3)
         t_relay_contact = round(t_kick + relay_flight_dur, 3)
         t_header_contact = round(t_relay_contact + relay_to_striker_dur, 3)
         corner_flight_dur = round(relay_flight_dur + relay_to_striker_dur, 3)
+        relay_info["relay_flight_dur"] = relay_flight_dur
+        relay_info["relay_to_striker_dur"] = relay_to_striker_dur
+        relay_info["t_relay_contact"] = t_relay_contact
+        relay_info["t_header_contact"] = t_header_contact
+        relay_lx = relay_info["relay_lx"]
+        relay_ly = relay_info["relay_ly"]
+        relay_px_x = relay_info["relay_px_x"]
+        relay_px_y = relay_info["relay_px_y"]
+        relay_contact_x = relay_info["relay_contact_x"]
+        relay_contact_y = relay_info["relay_contact_y"]
+        relay_arr_x = relay_info["relay_arr_x"]
+        relay_arr_y = relay_info["relay_arr_y"]
+        relay_start_z_px = relay_info["relay_start_z_px"]
+        relay_zenith_px = relay_info["relay_zenith_px"]
+        relay_action = relay_info["relay_action"]
+        relay_view = relay_info["relay_view"]
+        relay_contact_offset = relay_info["relay_contact_offset"]
+        relay_act_dur = relay_info["relay_act_dur"]
+        relay_scale = relay_info["relay_scale"]
+        relay_actor_id = relay_info["relay_actor_id"]
 
-        _r_zen_m = 0.0 if _r_act_kind == "pass" else max(0.0, float(relay_cfg.get("zenith_m", 0.85)))
-        relay_zenith_px = round(_r_zen_m * (52.0 if is_front else 26.0) * max(0.5, float(relay_scale)), 1)
+    _corner_curve_info = resolve_corner_cross_curve(
+        cross_curve=str(getattr(playbook, "cross_curve", "auto") or "auto"),
+        corner_side=corner_side,
+        kicker_foot=kicker_foot,
+        is_front=is_front,
+        is_away_goal=is_away_goal,
+        base_zenith_px=220.0 if has_relay else 260.0,
+    )
 
     raw_finish = getattr(playbook, "finish_type", "header").lower()
     raw_foot = str(getattr(playbook, "striker_foot", "right")).lower()
@@ -768,6 +739,12 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     rp = pitch.goal_targets.get("right_post_goalline", {}) if hasattr(pitch, "goal_targets") else {}
     goal_mid_x = (float(lp.get("x", 1090.5)) + float(rp.get("x", 1468.0))) / 2.0 if ("x" in lp and "x" in rp) else float(pitch.goal_targets.get("goal_middle", {}).get("x", 1280.0) if hasattr(pitch, "goal_targets") else 1280.0)
 
+    _raw_outcome = str(getattr(playbook, "outcome", None) or "").strip().lower()
+    if _raw_outcome in ("miss_wide", "miss_over", "gk_catch", "gk_block"):
+        playbook.is_goal = False
+    elif _raw_outcome == "goal":
+        playbook.is_goal = True
+
     bt = resolve_ball_target(
         target_lower=target_lower,
         is_away_goal=is_away_goal,
@@ -778,8 +755,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
         fallback_ty=720.0,
         gk_base_x=goal_mid_x,
     )
-    ball_tx = bt["ball_tx"]
-    ball_ty = bt["ball_ty"]
+    ball_tx, ball_ty, _is_miss_outcome = apply_deadball_miss_outcome(
+        _raw_outcome, bt, pitch.goal_targets, is_front=is_front, is_away_goal=is_away_goal
+    )
 
     # ── Block & Rebound Follow-Up Resolution (SSOT) ─────────────────────────
     block_dir = getattr(playbook, "block_direction", "ins_feld")
@@ -1464,7 +1442,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "end_z_px": relay_start_z_px,
                 "visible": True,
                 "bounce_profile": "flank_arc",
-                "zenith_px": 220.0,
+                "zenith_px": _corner_curve_info["zenith_px"],
+                "curve_px": _corner_curve_info["curve_px"],
+                "auto_curve": _corner_curve_info["auto_curve"],
             },
             {
                 "action": relay_action,
@@ -1522,7 +1502,9 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "end_z_px": abs(dy_contact),
                 "visible": True,
                 "bounce_profile": "flank_arc",
-                "zenith_px": 260.0
+                "zenith_px": _corner_curve_info["zenith_px"],
+                "curve_px": _corner_curve_info["curve_px"],
+                "auto_curve": _corner_curve_info["auto_curve"],
             }
         ]
 
@@ -2293,74 +2275,24 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
 
     # ── Relay Entity (1. Pfosten Verlängerung -> 2. Pfosten Abschluss) ───────
     if has_relay:
-        _r_run_dur = 0.55
-        _r_act_start = round(max(0.0, t_relay_contact - relay_contact_offset), 3)
-        _r_idle_pre = round(max(0.0, _r_act_start - _r_run_dur), 3)
-        _r_spawn_lx = relay_lx + (-2.4 if is_pos_x_goal else 2.4)
-        _r_spawn_x, _r_spawn_y = pitch.logical_to_screen(_r_spawn_lx, relay_ly)
-        _r_spawn_x = round(_r_spawn_x, 1)
-        _r_spawn_y = round(_r_spawn_y, 1)
-        _r_dx = round(relay_arr_x - _r_spawn_x, 2)
-        _r_dy = round(relay_arr_y - _r_spawn_y, 2)
-        _r_run_view = resolve_actor_view_from_vectors(
-            pos_start=(_r_spawn_x, _r_spawn_y),
-            pos_end=(relay_arr_x, relay_arr_y),
-            camera_view=view_id,
-            coord_system="screen",
-            fallback_view=relay_view,
-            use_eight_way=True,
+        tl["entities"].append(
+            build_deadball_relay_entity(
+                relay_info,
+                playbook=playbook,
+                pitch=pitch,
+                bg_ctx=bg_ctx,
+                view_id=view_id,
+                is_front=is_front,
+                is_away_goal=is_away_goal,
+                atk_kit_id=_atk_kit_id,
+                total_duration=total_duration,
+                fps=fps,
+                project_root=_cfg_root.parent,
+            )
         )
-        _r_actions = []
-        if _r_idle_pre > 0.01:
-            _r_actions.append({
-                "action_id": "idle",
-                "view": relay_view,
-                "duration_sec": _r_idle_pre,
-                "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _r_idle_pre, "x": 0.0, "y": 0.0}],
-            })
-        if _r_act_start > _r_idle_pre + 0.05:
-            _r_eff_run = round(_r_act_start - _r_idle_pre, 3)
-            _r_actions.append({
-                "action_id": "jog" if math.hypot(_r_dx, _r_dy) < 120.0 else "fast_run",
-                "view": _r_run_view,
-                "duration_sec": _r_eff_run,
-                "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _r_eff_run, "x": _r_dx, "y": _r_dy}],
-            })
-        else:
-            _r_spawn_x, _r_spawn_y = relay_arr_x, relay_arr_y
-        _r_actions.append({
-            "action_id": relay_action,
-            "view": relay_view,
-            "duration_sec": round(relay_act_dur, 3),
-            "loop_allowed": False,
-            "events": [{"event_id": "kick_contact", "frame": int(round(relay_contact_offset * fps))}],
-            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(relay_act_dur, 3), "x": 0.0, "y": 0.0}],
-        })
-        _r_post_idle = round(max(0.5, total_duration - (_r_act_start + relay_act_dur)), 3)
-        _r_actions.append({
-            "action_id": "idle",
-            "view": relay_view,
-            "duration_sec": _r_post_idle,
-            "loop_allowed": True,
-            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _r_post_idle, "x": 0.0, "y": 0.0}],
-        })
-        tl["entities"].append({
-            "entity_id": "player_relay",
-            "entity_type": "player",
-            "player_id": relay_actor_id,
-            "club_id": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
-            "kit_id": _atk_kit_id,
-            "view": relay_view,
-            "spawn_offset": {"x": _r_spawn_x, "y": _r_spawn_y},
-            "scale_mul": get_player_scale(_r_spawn_y, bg_ctx, player_cfg=load_player_config(relay_actor_id, _cfg_root.parent)),
-            "t_offset": 0.0,
-            "use_projection_scale": True,
-            "z_index": Z_SHOOTER if is_front else round((1500.0 if float(_r_spawn_y) < min([float(v["y"]) for k, v in getattr(pitch, "goal_targets", {}).items() if "post_goalline" in k] or [825.0]) else 3200.0) + float(_r_spawn_y) * 0.1, 2),
-            "actions": _r_actions,
-        })
         tl.setdefault("world_positions", {})["t_relay_contact"] = round(t_relay_contact, 3)
+    if not is_short_corner:
+        tl.setdefault("world_positions", {})["cross_curve"] = dict(_corner_curve_info)
 
     # ── Follow-Up Entity (Attacker or Defender running in) ───────────────────
     if not playbook.is_goal and block_dir == "ins_feld" and has_followup and followup_actor != "striker":
@@ -2777,6 +2709,17 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
             "distance_m": round(float(f_dist_m), 1),
             "finish_label": f_lbl,
             "is_rebound_goal": True,
+        }
+        tl["render"]["goal_event"] = tl["goal_event"]
+    elif _is_miss_outcome:
+        tl["goal_event"] = {
+            "is_goal": False,
+            "outcome": _raw_outcome,
+            "t_goal": round(t_goal, 3),
+            "t_shot": round(t_header_contact, 3),
+            "target": getattr(playbook, "target", "goal_middle"),
+            "scoring_team": getattr(playbook, "attacking_team", "") or getattr(playbook, "home_team", ""),
+            "scoring_player": getattr(playbook.cast, "striker", "") or getattr(playbook.cast, "kicker", ""),
         }
         tl["render"]["goal_event"] = tl["goal_event"]
 
