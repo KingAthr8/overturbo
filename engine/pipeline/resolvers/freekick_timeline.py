@@ -1789,7 +1789,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                     "bounce_profile": "flank_arc",
                     "zenith_px": float(_fk_cfg.get("cross", {}).get("zenith_px", 240.0)) * 0.8,
                     "curve_px": (35.0 if (_ri["relay_contact_x"] > ball_sx) else -35.0),
-                    "z_index": Z_BALL,
+                    "z_index": Z_BALL if is_front else 3400.0,
                 },
                 {
                     "action": _ri["relay_action"],
@@ -1811,7 +1811,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                     "visible": True,
                     "bounce_profile": "flank_arc",
                     "zenith_px": max(0.0, _ri["relay_zenith_px"]),
-                    "z_index": Z_BALL,
+                    "z_index": Z_BALL if is_front else 3400.0,
                 },
             ]
             from pipeline.resolvers.deadball_relay import build_deadball_relay_entity
@@ -1869,7 +1869,7 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
                     "bounce_profile": "flank_arc",
                     "zenith_px": float(_fk_cfg.get("cross", {}).get("zenith_px", 320.0)),
                     "curve_px": (float(_fk_cfg.get("cross", {}).get("curve_px", 45.0)) if (header_contact_x > ball_sx) else -float(_fk_cfg.get("cross", {}).get("curve_px", 45.0))),
-                    "z_index": Z_BALL
+                    "z_index": Z_BALL if is_front else 3400.0
                 }
             ]
 

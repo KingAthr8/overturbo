@@ -1445,6 +1445,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "zenith_px": _corner_curve_info["zenith_px"],
                 "curve_px": _corner_curve_info["curve_px"],
                 "auto_curve": _corner_curve_info["auto_curve"],
+                "z_index": Z_BALL if is_front else 3400.0,
             },
             {
                 "action": relay_action,
@@ -1466,6 +1467,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "visible": True,
                 "bounce_profile": "flank_arc",
                 "zenith_px": max(0.0, relay_zenith_px),
+                "z_index": Z_BALL if is_front else 3400.0,
             },
         ]
     else:
@@ -1505,6 +1507,7 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 "zenith_px": _corner_curve_info["zenith_px"],
                 "curve_px": _corner_curve_info["curve_px"],
                 "auto_curve": _corner_curve_info["auto_curve"],
+                "z_index": Z_BALL if is_front else 3400.0,
             }
         ]
 

@@ -603,7 +603,7 @@ class PlayStep(BaseModel):
     flight_dur: Optional[float] = None     # optionale Ballflug-Dauer
     apex_height: Optional[float] = None    # optionale Parabel-Bogenhöhe / Zenith in Pixeln
     flank_type: Optional[str] = "high_cross" # 'high_cross', 'half_space_cross', 'chip_cross'
-    skill_type: Optional[str] = "spin_to_r"
+    skill_type: Optional[str] = "turn_to_run_r"
     finish_type: Optional[str] = "finesse"
     finish_foot: Optional[str] = "auto"
     finish_target: Optional[str] = "goal_left_corner"
@@ -868,7 +868,7 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
     f_type = getattr(playbook, "finish_type", "finesse")
 
     # 1. Vorbereitungs-Schritt (Passer)
-    if setup != "none" and passer_id:
+    if setup not in ("none", "solo_dribble") and passer_id:
         p_start = getattr(playbook, "passer_anchor_start", None) or getattr(playbook, "passer_anchor", None)
         p_cross = getattr(playbook, "passer_anchor_cross", None) or p_start
         p_target = getattr(playbook, "passer_anchor_target", None)
@@ -889,12 +889,12 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
                 start_pos=p_cross,
                 target_pos=p_target,
             ))
-        elif setup == "through_ball":
+        elif setup in ("through_ball", "square_pass", "cutback"):
             steps.append(PlayStep(
                 step_type="pass",
                 actor=passer_id,
                 secondary_actor=striker_id,
-                pass_style="through_ball",
+                pass_style=setup,
                 start_pos=p_start,
                 target_pos=p_target,
             ))
@@ -908,7 +908,7 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
         steps.append(PlayStep(
             step_type="skill",
             actor=striker_id,
-            skill_type="spin_to_r",
+            skill_type="turn_to_run_r",
             start_pos=s_start,
             target_pos=s_spin,
         ))
@@ -929,14 +929,19 @@ def convert_legacy_to_steps(playbook: OpenPlayPlaybook) -> List[PlayStep]:
             ))
 
     # 3. Abschluss (Finish)
+    _def_beh = str(getattr(playbook, "defender_behavior", "none") or "none").lower()
+    _def_id = getattr(getattr(playbook, "cast", None), "defender", None) if _def_beh != "none" else None
     steps.append(PlayStep(
         step_type="finish",
         actor=striker_id,
+        secondary_actor=_def_id,
         finish_type=f_type,
         finish_foot=getattr(playbook, "shooting_foot", "auto"),
         finish_target=getattr(playbook, "target", "goal_left_corner"),
         outcome=getattr(playbook, "outcome", "goal"),
+        gk_behavior=getattr(playbook, "gk_behavior", None),
         block_direction=getattr(playbook, "block_direction", "ins_feld"),
+        rebound_pos=getattr(playbook, "rebound_anchor", None),
     ))
 
     return steps

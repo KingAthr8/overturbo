@@ -59,7 +59,11 @@ def _load_active_catalog_actions() -> Set[str]:
 
 
 def _iter_resolver_py_files() -> List[Path]:
-    return sorted(p for p in RESOLVERS_DIR.rglob("*.py") if "__pycache__" not in p.parts)
+    files = sorted(p for p in RESOLVERS_DIR.rglob("*.py") if "__pycache__" not in p.parts)
+    pm = PROJECT_ROOT / "engine" / "pipeline" / "playbook_models.py"
+    if pm.is_file():
+        files.append(pm)
+    return files
 
 
 def _extract_emitted_action_id_literals(py_path: Path) -> List[Tuple[int, str]]:
