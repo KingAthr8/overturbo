@@ -1,0 +1,536 @@
+"""Layer 1/2: Explicit defender-vs-attacker matchup resolver (`DefenderMatchup`).
+
+Separates explicit 1v1 defender assignments (tight press, chasing recovery,
+or lost marker) from Layer 3 rest-defense chains (`defense_behavior.py`).
+Active duels (`aerial_challenge`, `failed_clearance`, `tackle_duel`) remain
+handled by the existing open-play primitives (`aerial_duel`, `clearance_fail`,
+`tackle`).
+"""
+from __future__ import annotations
+
+import json
+import math
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
+
+from pydantic import BaseModel
+
+VALID_MATCHUP_MODES = ("auto", "tight_press", "chase_trailing", "lost_marker")
+PRIMITIVE_DUEL_MODES = ("aerial_challenge", "failed_clearance", "tackle_duel")
+VALID_TARGET_ROLES = ("shooter", "passer", "striker", "taker")
+
+MAX_JOCKEY_SPEED_MPS: float = 4.2
+MAX_FAST_RUN_SPEED_MPS: float = 6.8
+MATCHUP_MIN_SEPARATION_M: float = 1.0
+MATCHUP_DEADZONE_M: float = 0.90
+
+_FORBIDDEN_AUTONOMOUS_ACTIONS = frozenset({
+    "tackle", "slide_tackle", "clean_tackle", "get_tackled",
+})
+
+_OCTANTS_CW = (
+    "CAM_back",
+    "CAM_back_right",
+    "CAM_side_right",
+    "CAM_front_right",
+    "CAM_front",
+    "CAM_front_left",
+    "CAM_side_left",
+    "CAM_back_left",
+)
+
+
+class DefenderMatchup(BaseModel):
+    """Explicit Layer-1/2 defender matchup against a target attacking role."""
+
+    defender_id: Optional[str] = None
+    target_role: Literal["shooter", "passer", "striker", "taker"] = "shooter"
+    mode: Literal["auto", "tight_press", "chase_trailing", "lost_marker"] = "auto"
+
+
+def is_primitive_duel_mode(mode: Optional[str]) -> bool:
+    """Returns True if mode maps to an existing open-play duel primitive."""
+    return str(mode or "").strip().lower() in PRIMITIVE_DUEL_MODES
+
+
+def load_club_defense_roster_and_heights(
+    club_id: str,
+    project_root: Optional[Path] = None,
+) -> Tuple[List[str], Dict[str, int], Dict[str, int]]:
+    """Loads ordered roster `(ordered_pids, line_priority_map, height_cm_map)` from SSOT `leagues/**` or `config/`.
+
+    `line_priority_map` maps `player_id -> 0 (defense) | 1 (midfield) | 2 (attack) | 3 (other)`.
+    `height_cm_map` maps `player_id -> height_cm` (default 180 when missing).
+    """
+    cid = str(club_id or "").strip().lower()
+    if not cid:
+        return [], {}, {}
+
+    root = Path(project_root) if project_root else Path(__file__).resolve().parents[3]
+    club_json: Optional[Path] = None
+    players_dir: Optional[Path] = None
+
+    leagues_dir = root / "leagues"
+    if leagues_dir.is_dir():
+        matches = sorted(leagues_dir.glob(f"*/{cid}/configs/club.json"))
+        if matches:
+            club_json = matches[0]
+            cand_pdir = club_json.parent / "players"
+            if cand_pdir.is_dir():
+                players_dir = cand_pdir
+
+    if club_json is None:
+        legacy_club = root / "config" / "clubs" / f"{cid}.json"
+        if legacy_club.is_file():
+            club_json = legacy_club
+    if players_dir is None:
+        legacy_pdir = root / "config" / "players" / cid
+        if legacy_pdir.is_dir():
+            players_dir = legacy_pdir
+
+    ordered_pids: List[str] = []
+    line_priority: Dict[str, int] = {}
+    gk_ids: set[str] = set()
+
+    if club_json is not None and club_json.is_file():
+        try:
+            cdata = json.loads(club_json.read_text(encoding="utf-8-sig"))
+            squad = cdata.get("squad") or {}
+            raw_gk = squad.get("gk") or squad.get("goalkeeper")
+            if isinstance(raw_gk, str) and raw_gk.strip():
+                gk_ids.add(raw_gk.strip().lower())
+            elif isinstance(raw_gk, list):
+                for g in raw_gk:
+                    if isinstance(g, str) and g.strip():
+                        gk_ids.add(g.strip().lower())
+
+            for prio, group_keys in (
+                (0, ("defense", "defenders")),
+                (1, ("midfield", "midfielders")),
+                (2, ("attack", "attackers")),
+            ):
+                for gkey in group_keys:
+                    for p in (squad.get(gkey) or []):
+                        if isinstance(p, str) and p.strip():
+                            pid = p.strip().lower()
+                            if pid not in gk_ids and pid not in line_priority:
+                                line_priority[pid] = prio
+                                ordered_pids.append(pid)
+
+            roster = cdata.get("roster") or {}
+            if isinstance(roster, dict):
+                for prio, rkey in ((0, "defenders"), (1, "midfielders"), (2, "attackers"), (3, "field_players")):
+                    for p in (roster.get(rkey) or []):
+                        if isinstance(p, str) and p.strip():
+                            pid = p.strip().lower()
+                            if pid not in gk_ids and pid not in line_priority:
+                                line_priority[pid] = prio
+                                ordered_pids.append(pid)
+            for p in (cdata.get("core_15") or []):
+                if isinstance(p, str) and p.strip():
+                    pid = p.strip().lower()
+                    if pid not in gk_ids and pid not in line_priority:
+                        line_priority[pid] = 3
+                        ordered_pids.append(pid)
+        except Exception:
+            pass
+
+    height_map: Dict[str, int] = {}
+    if players_dir is not None and players_dir.is_dir():
+        for pf in sorted(players_dir.glob("*.json")):
+            try:
+                pdata = json.loads(pf.read_text(encoding="utf-8-sig"))
+                pid = str(pdata.get("player_id") or pdata.get("id") or pf.stem).strip().lower()
+                h_val = pdata.get("height_cm")
+                if h_val is not None:
+                    height_map[pid] = int(round(float(h_val)))
+            except Exception:
+                continue
+
+    return ordered_pids, line_priority, height_map
+
+
+def _sample_entity_screen_pos(entity: Dict[str, Any], t_query: float) -> Tuple[float, float]:
+    """Samples an entity's screen `(x, y)` position at time `t_query`."""
+    sp = entity.get("spawn_offset") or {}
+    cur_x = float(sp.get("x", 1280.0))
+    cur_y = float(sp.get("y", 720.0))
+    t_acc = float(entity.get("t_offset", 0.0) or 0.0)
+    for act in entity.get("actions") or []:
+        dur = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
+        routes = act.get("routes") or []
+        if t_query <= t_acc:
+            return cur_x, cur_y
+        if t_query < t_acc + dur and dur > 1e-6:
+            rel_t = t_query - t_acc
+            if routes:
+                if rel_t <= float(routes[0].get("t", 0.0)):
+                    return cur_x + float(routes[0].get("x", 0.0)), cur_y + float(routes[0].get("y", 0.0))
+                for r0, r1 in zip(routes, routes[1:]):
+                    rt0, rt1 = float(r0.get("t", 0.0)), float(r1.get("t", 0.0))
+                    if rt0 <= rel_t <= rt1:
+                        u = (rel_t - rt0) / max(1e-6, rt1 - rt0)
+                        dx = float(r0.get("x", 0.0)) + u * (float(r1.get("x", 0.0)) - float(r0.get("x", 0.0)))
+                        dy = float(r0.get("y", 0.0)) + u * (float(r1.get("y", 0.0)) - float(r0.get("y", 0.0)))
+                        return cur_x + dx, cur_y + dy
+                return cur_x + float(routes[-1].get("x", 0.0)), cur_y + float(routes[-1].get("y", 0.0))
+            return cur_x, cur_y
+        if routes:
+            cur_x += float(routes[-1].get("x", 0.0))
+            cur_y += float(routes[-1].get("y", 0.0))
+        t_acc += dur
+    return cur_x, cur_y
+
+
+def sample_entity_world_trajectory(
+    entity: Dict[str, Any],
+    pitch: Any,
+    duration_sec: float,
+    dt: float = 0.30,
+) -> List[Tuple[float, float, float]]:
+    """Samples `(t, lx, ly)` in FIFA world meters along `entity`'s resolved actions/routes."""
+    dur = max(0.3, float(duration_sec or 3.0))
+    step = max(0.15, float(dt))
+    n_steps = max(2, int(math.ceil(dur / step)))
+    out: List[Tuple[float, float, float]] = []
+    for i in range(n_steps + 1):
+        tq = round(min(dur, i * dur / n_steps), 3)
+        sx, sy = _sample_entity_screen_pos(entity, tq)
+        lx, ly = pitch.screen_to_logical(sx, sy)
+        out.append((tq, float(lx), float(ly)))
+    return out
+
+
+def _resolve_target_entity(
+    entities: List[Dict[str, Any]],
+    target_role: str,
+    defending_club: str,
+    scorer_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    """Finds the target attacking entity in `entities` matching `target_role`."""
+    def_c = str(defending_club or "").strip().lower()
+    attackers: List[Dict[str, Any]] = []
+    for e in entities:
+        if e.get("entity_type") != "player":
+            continue
+        eid = str(e.get("entity_id") or "").lower()
+        if "gk" in eid or e.get("is_ambient") or e.get("is_defense_chain") or e.get("is_wall"):
+            continue
+        if def_c and str(e.get("club_id") or "").strip().lower() == def_c:
+            continue
+        attackers.append(e)
+
+    if not attackers:
+        return None
+
+    role = str(target_role or "shooter").strip().lower()
+    sc_low = str(scorer_id or "").strip().lower()
+    if role in ("shooter", "striker"):
+        for e in attackers:
+            eid = str(e.get("entity_id") or "").lower()
+            pid = str(e.get("player_id") or "").lower()
+            if sc_low and (eid == sc_low or pid == sc_low or eid == f"player_{sc_low}"):
+                return e
+        for e in attackers:
+            eid = str(e.get("entity_id") or "").lower()
+            if any(tok in eid for tok in ("striker", "shooter")):
+                return e
+        return attackers[0]
+
+    # passer / taker
+    for e in attackers:
+        eid = str(e.get("entity_id") or "").lower()
+        if any(tok in eid for tok in ("passer", "kicker", "taker")):
+            return e
+    for e in attackers:
+        eid = str(e.get("entity_id") or "").lower()
+        pid = str(e.get("player_id") or "").lower()
+        if sc_low and (eid == sc_low or pid == sc_low or eid == f"player_{sc_low}"):
+            continue
+        return e
+    return attackers[0]
+
+
+def _pick_8way_view(dx_scr: float, dy_scr: float, fallback: str) -> str:
+    if math.hypot(dx_scr, dy_scr) < 8.0:
+        return fallback
+    angle_deg = math.degrees(math.atan2(dx_scr, -dy_scr))
+    return _OCTANTS_CW[int(round(angle_deg / 45.0)) % 8]
+
+
+def build_defender_matchup_entity(
+    *,
+    matchup: DefenderMatchup | Dict[str, Any],
+    entities: List[Dict[str, Any]],
+    pitch: Any,
+    duration_sec: float,
+    defending_club: str,
+    defending_kit: str,
+    used_player_ids: Iterable[str],
+    candidate_pool: Optional[List[str]] = None,
+    goal_x: float = -52.5,
+    is_front: bool = True,
+    view_id: str = "front_view",
+    t_goal: Optional[float] = None,
+    scorer_id: Optional[str] = None,
+    project_root: Optional[Path] = None,
+    matchup_index: int = 0,
+) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
+    """Builds a single Layer-1/2 defender entity tracking the target attacker's trajectory.
+
+    Returns `(entity_dict, chosen_player_id)`. If no valid defender or target exists,
+    returns `(None, None)`.
+    """
+    m = matchup if isinstance(matchup, DefenderMatchup) else DefenderMatchup(**matchup)
+    blocked = {str(p).strip().lower() for p in used_player_ids if p}
+
+    # 1. Select defender player_id (explicit or auto from squad.defense -> candidate_pool)
+    chosen_pid: Optional[str] = None
+    if m.defender_id and str(m.defender_id).strip().lower() not in blocked:
+        chosen_pid = str(m.defender_id).strip().lower()
+    else:
+        ordered_roster, _, _ = load_club_defense_roster_and_heights(defending_club, project_root=project_root)
+        search_pool = list(ordered_roster) + [
+            str(p).strip().lower() for p in (candidate_pool or []) if str(p).strip()
+        ]
+        for cand in search_pool:
+            if cand and cand not in blocked:
+                chosen_pid = cand
+                break
+
+    if not chosen_pid:
+        return None, None
+
+    # 2. Resolve target attacker entity & sample world trajectory
+    target_ent = _resolve_target_entity(entities, m.target_role, defending_club, scorer_id=scorer_id)
+    if target_ent is None:
+        return None, None
+
+    dur = max(0.8, float(duration_sec or 4.0))
+    t_goal_clamped = (
+        max(0.25, min(dur, float(t_goal)))
+        if (t_goal is not None and float(t_goal) > 0.0)
+        else None
+    )
+    t_active_end = t_goal_clamped if t_goal_clamped is not None else dur
+
+    if is_front:
+        try:
+            g_lx, _ = pitch.screen_to_logical(1280.0, 706.0)
+            eff_goal_x = float(g_lx)
+        except Exception:
+            eff_goal_x = -52.5
+    else:
+        eff_goal_x = float(goal_x)
+    outward_sign = 1.0 if eff_goal_x < 0.0 else -1.0
+
+    traj = sample_entity_world_trajectory(target_ent, pitch, t_active_end, dt=0.30)
+    if len(traj) < 2:
+        return None, None
+
+    # 3. Resolve effective mode
+    att_travel_m = math.hypot(traj[-1][1] - traj[0][1], traj[-1][2] - traj[0][2])
+    eff_mode = m.mode
+    if eff_mode == "auto":
+        eff_mode = "chase_trailing" if att_travel_m >= 6.0 else "tight_press"
+
+    # Mode parameters: (target_dist_m, reaction_delay_s, goal_side_factor, lat_offset_m, prefer_run)
+    lat_sign = 1.0 if (traj[0][2] <= 0.0) else -1.0
+    if eff_mode == "tight_press":
+        target_dist_m = 1.60
+        reaction_delay = 0.10
+        goal_side_dir = -outward_sign  # between attacker and goal
+        lat_off_m = lat_sign * 0.45
+        prefer_fast_run = False
+    elif eff_mode == "chase_trailing":
+        target_dist_m = 2.05
+        reaction_delay = 0.22
+        goal_side_dir = outward_sign   # trailing behind attacker (away from goal)
+        lat_off_m = lat_sign * 0.85
+        prefer_fast_run = True
+    else:  # lost_marker
+        target_dist_m = 3.80
+        reaction_delay = 0.45
+        goal_side_dir = outward_sign * 0.75
+        lat_off_m = lat_sign * 2.20
+        prefer_fast_run = False
+
+    def _desired_world_pt(att_lx: float, att_ly: float) -> Tuple[float, float]:
+        # Offset vector from attacker with guaranteed >= MATCHUP_MIN_SEPARATION_M
+        vx = goal_side_dir * target_dist_m
+        vy = lat_off_m
+        vn = math.hypot(vx, vy)
+        if vn > 1e-4:
+            vx = vx / vn * target_dist_m
+            vy = vy / vn * target_dist_m
+        dlx = att_lx + vx
+        dly = max(-31.0, min(31.0, att_ly + vy))
+        # Stay at least 4.5 m outside own goal line
+        if abs(dlx - eff_goal_x) < 4.5:
+            dlx = eff_goal_x + outward_sign * 4.5
+        # Hard minimum separation >= 1.0 m from target attacker
+        sep = math.hypot(dlx - att_lx, dly - att_ly)
+        if sep < MATCHUP_MIN_SEPARATION_M + 0.05:
+            ux = (dlx - att_lx) / sep if sep > 1e-4 else -outward_sign
+            uy = (dly - att_ly) / sep if sep > 1e-4 else lat_sign
+            dlx = att_lx + ux * (MATCHUP_MIN_SEPARATION_M + 0.15)
+            dly = max(-31.0, min(31.0, att_ly + uy * (MATCHUP_MIN_SEPARATION_M + 0.15)))
+        return round(dlx, 2), round(dly, 2)
+
+    # 4. Build speed-capped multi-point world path
+    start_lx, start_ly = _desired_world_pt(traj[0][1], traj[0][2])
+    path_pts: List[Tuple[float, float, float]] = [(0.0, start_lx, start_ly)]
+    cur_lx, cur_ly = start_lx, start_ly
+    max_speed_mps = MAX_FAST_RUN_SPEED_MPS if prefer_fast_run else MAX_JOCKEY_SPEED_MPS
+    max_req_speed = 0.0
+
+    for (tq, att_lx, att_ly) in traj[1:]:
+        dt_seg = max(1e-3, tq - path_pts[-1][0])
+        if tq <= reaction_delay:
+            path_pts.append((tq, cur_lx, cur_ly))
+            continue
+        des_lx, des_ly = _desired_world_pt(att_lx, att_ly)
+        step_d = math.hypot(des_lx - cur_lx, des_ly - cur_ly)
+        req_v = step_d / dt_seg
+        if req_v > max_req_speed:
+            max_req_speed = req_v
+        cap_v = MAX_FAST_RUN_SPEED_MPS if (prefer_fast_run or (eff_mode == "tight_press" and req_v > MAX_JOCKEY_SPEED_MPS)) else max_speed_mps
+        if step_d > cap_v * dt_seg and step_d > 1e-4:
+            u = (cap_v * dt_seg) / step_d
+            cur_lx = round(cur_lx + (des_lx - cur_lx) * u, 2)
+            cur_ly = round(cur_ly + (des_ly - cur_ly) * u, 2)
+        else:
+            cur_lx, cur_ly = des_lx, des_ly
+
+        # Re-check hard >= 1.0 m separation after speed clamping
+        sep_after = math.hypot(cur_lx - att_lx, cur_ly - att_ly)
+        if sep_after < MATCHUP_MIN_SEPARATION_M:
+            ux = (cur_lx - att_lx) / sep_after if sep_after > 1e-4 else -outward_sign
+            uy = (cur_ly - att_ly) / sep_after if sep_after > 1e-4 else lat_sign
+            cur_lx = round(att_lx + ux * (MATCHUP_MIN_SEPARATION_M + 0.08), 2)
+            cur_ly = round(max(-31.0, min(31.0, att_ly + uy * (MATCHUP_MIN_SEPARATION_M + 0.08))), 2)
+        path_pts.append((tq, cur_lx, cur_ly))
+
+    total_move_m = math.hypot(path_pts[-1][1] - start_lx, path_pts[-1][2] - start_ly)
+
+    def _clamp_scr(sx_v: float, sy_v: float) -> Tuple[float, float]:
+        if is_front:
+            return round(max(120.0, min(2440.0, float(sx_v))), 2), round(max(720.0, min(1150.0, float(sy_v))), 2)
+        return round(max(60.0, min(2500.0, float(sx_v))), 2), round(max(420.0, min(1290.0, float(sy_v))), 2)
+
+    sx0, sy0 = _clamp_scr(*pitch.logical_to_screen(start_lx, start_ly))
+    default_view = "CAM_front" if is_front else ("CAM_side_right" if outward_sign > 0 else "CAM_side_left")
+
+    from pipeline.resolvers.open_play_primitives import (
+        FACE_BALL_HYSTERESIS_DEG,
+        FACE_BALL_MIN_HOLD_SEC,
+        resolve_face_the_ball_view,
+    )
+
+    def _face_target(def_x: float, def_y: float, t_q: float, prev_v: Optional[str] = None, last_sw: Optional[float] = None) -> str:
+        att_scr = _sample_entity_screen_pos(target_ent, t_q)
+        return resolve_face_the_ball_view(
+            (def_x, def_y),
+            att_scr,
+            camera_view=view_id,
+            prev_view=prev_v,
+            last_switch_t=last_sw,
+            current_t=t_q,
+            hysteresis_deg=FACE_BALL_HYSTERESIS_DEG,
+            min_hold_sec=FACE_BALL_MIN_HOLD_SEC,
+            fallback_view=default_view,
+            use_eight_way=True,
+        )
+
+    pre_view = _face_target(sx0, sy0, 0.0)
+    actions: List[Dict[str, Any]] = []
+
+    if total_move_m < MATCHUP_DEADZONE_M:
+        actions.append({
+            "action_id": "idle",
+            "duration_sec": round(t_active_end, 3),
+            "view": pre_view,
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": 0.0, "y": 0.0}],
+        })
+        sx_end, sy_end = sx0, sy0
+        end_view = pre_view
+    else:
+        t_wait = round(min(max(0.0, t_active_end - 0.30), reaction_delay), 3)
+        if t_wait > 0.05:
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": t_wait,
+                "view": pre_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_wait, "x": 0.0, "y": 0.0}],
+            })
+        move_dur = round(max(0.20, t_active_end - t_wait), 3)
+        avg_speed = total_move_m / max(0.20, move_dur)
+        if prefer_fast_run or avg_speed > MAX_JOCKEY_SPEED_MPS:
+            move_act = "fast_run"
+        else:
+            move_act = "jockey_defend"
+
+        routes: List[Dict[str, float]] = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+        for (tq, plx, ply) in path_pts:
+            if tq <= t_wait + 1e-4:
+                continue
+            psx, psy = _clamp_scr(*pitch.logical_to_screen(plx, ply))
+            routes.append({
+                "t": round(min(move_dur, tq - t_wait), 3),
+                "x": round(psx - sx0, 2),
+                "y": round(psy - sy0, 2),
+            })
+        if routes[-1]["t"] < move_dur - 1e-3:
+            routes.append({"t": move_dur, "x": routes[-1]["x"], "y": routes[-1]["y"]})
+
+        sx_end = round(sx0 + routes[-1]["x"], 2)
+        sy_end = round(sy0 + routes[-1]["y"], 2)
+        if move_act == "jockey_defend":
+            move_view = _face_target(
+                0.5 * (sx0 + sx_end),
+                0.5 * (sy0 + sy_end),
+                round(t_wait + 0.5 * move_dur, 3),
+                prev_v=pre_view,
+                last_sw=0.0,
+            )
+        else:
+            move_view = _pick_8way_view(routes[-1]["x"], routes[-1]["y"], pre_view)
+
+        actions.append({
+            "action_id": move_act,
+            "duration_sec": move_dur,
+            "view": move_view,
+            "loop_allowed": True,
+            "routes": routes,
+        })
+        end_view = move_view
+
+    post_dur = round(dur - t_active_end, 3)
+    if t_goal_clamped is not None and post_dur > 0.05:
+        actions.append({
+            "action_id": "idle",
+            "duration_sec": post_dur,
+            "view": _face_target(sx_end, sy_end, t_active_end, prev_v=end_view, last_sw=0.0),
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+        })
+
+    assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
+
+    entity: Dict[str, Any] = {
+        "entity_id": f"defender_matchup_{matchup_index}",
+        "entity_type": "player",
+        "player_id": chosen_pid,
+        "club_id": defending_club,
+        "kit_id": defending_kit,
+        "view": actions[0]["view"] if actions else pre_view,
+        "is_ambient": False,
+        "is_defender_matchup": True,
+        "matchup_mode": eff_mode,
+        "matchup_target_role": m.target_role,
+        "spawn_offset": {"x": sx0, "y": sy0},
+        "actions": actions,
+    }
+    return entity, chosen_pid

@@ -83,6 +83,24 @@ class DirectorOverrideRequest(BaseModel):
     commentary_note: str = Field(default="", max_length=240)
     commentary_energy: Optional[Literal["standard", "traumtor", "last_minute"]] = None
     celebration_style: Optional[CelebrationStyle] = None
+    # 6. Optionale Schicht-1/2-Verteidiger-Matchups (rückwärtskompatibel, None = Auto/unverändert)
+    defender_id: Optional[str] = None
+    defender_mode: Optional[Literal[
+        "auto",
+        "tight_press",
+        "chase_trailing",
+        "lost_marker",
+        "aerial_challenge",
+        "failed_clearance",
+        "tackle_duel",
+    ]] = None
+    secondary_defender_id: Optional[str] = None
+    secondary_defender_mode: Optional[Literal[
+        "auto",
+        "tight_press",
+        "chase_trailing",
+        "lost_marker",
+    ]] = None
 
 
 def _load_club_number_lookup(club_id: Optional[str], project_root: Optional[Path | str] = None) -> Dict[str, str]:
@@ -850,7 +868,10 @@ def build_director_override_playbook(
         if fixture_ctx.get("stadium"):
             pb_dict.setdefault("match_context", {})["stadium"] = fixture_ctx["stadium"]
 
-    mc = pb_dict.setdefault("match_context", {})
+    mc = pb_dict.get("match_context")
+    if not isinstance(mc, dict):
+        mc = {}
+        pb_dict["match_context"] = mc
     if note:
         mc["commentary_note"] = note
         pb_dict["commentary_note"] = note
@@ -858,6 +879,39 @@ def build_director_override_playbook(
     pb_dict["commentary_energy"] = energy
     pb_dict["celebration_style"] = str(effective_ov.celebration_style or "auto")
     pb_dict["director_overrides"] = raw_ov
+
+    # Schicht-1/2-Matchups nur ergänzen, wenn explizit im Override gesetzt (rückwärtskompatibel!)
+    from pipeline.resolvers.defender_matchup import VALID_MATCHUP_MODES
+
+    matchup_entries: List[Dict[str, Any]] = []
+    if effective_ov.defender_id or (
+        effective_ov.defender_mode and effective_ov.defender_mode in VALID_MATCHUP_MODES
+    ):
+        m_mode = (
+            effective_ov.defender_mode
+            if effective_ov.defender_mode in VALID_MATCHUP_MODES
+            else "auto"
+        )
+        matchup_entries.append({
+            "defender_id": effective_ov.defender_id,
+            "target_role": "shooter",
+            "mode": m_mode,
+        })
+    if effective_ov.secondary_defender_id or (
+        effective_ov.secondary_defender_mode and effective_ov.secondary_defender_mode in VALID_MATCHUP_MODES
+    ):
+        m2_mode = (
+            effective_ov.secondary_defender_mode
+            if effective_ov.secondary_defender_mode in VALID_MATCHUP_MODES
+            else "auto"
+        )
+        matchup_entries.append({
+            "defender_id": effective_ov.secondary_defender_id,
+            "target_role": "passer",
+            "mode": m2_mode,
+        })
+    if matchup_entries:
+        pb_dict["defender_matchups"] = matchup_entries
     if formula_warning:
         warnings = list(pb_dict.get("ingest_warnings") or [])
         warnings.append(formula_warning)

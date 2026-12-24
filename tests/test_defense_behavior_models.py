@@ -210,3 +210,195 @@ def test_front_view_defense_chain_visible_and_drops_back_for_both_goal_sides():
                     dropped_count += 1
             assert in_cam_count >= 2, f"Expected >=2 defenders in 9:16 camera window ({goal_side}/{model}), got {in_cam_count}"
             assert dropped_count >= 2, f"Expected >=2 defenders dropping toward goal (|dy|>5px) in ({goal_side}/{model}), got {dropped_count}"
+
+
+def test_corner_defense_sorts_by_squad_defense_and_height_cm(tmp_path):
+    """Tallest squad.defense players fill six_yard_center, pen_spot_near, pen_spot_far, far_post."""
+    import json
+    from pipeline.resolvers.defense_behavior import build_corner_defense_entities
+
+    cfg_dir = tmp_path / "leagues" / "bundesliga" / "test_fc" / "configs"
+    (cfg_dir / "players").mkdir(parents=True)
+    (cfg_dir / "club.json").write_text(
+        json.dumps({
+            "club_id": "test_fc",
+            "squad": {
+                "defense": ["cb_tall", "cb_mid", "fb_short", "cb_giant"],
+                "midfield": ["cm_tall", "cm_short"],
+                "attack": ["st_giant"],
+            },
+        }),
+        encoding="utf-8",
+    )
+    heights = {
+        "cb_giant": 196,
+        "cb_tall": 191,
+        "cb_mid": 185,
+        "fb_short": 176,
+        "cm_tall": 188,
+        "cm_short": 174,
+        "st_giant": 198,
+    }
+    for pid, h in heights.items():
+        (cfg_dir / "players" / f"{pid}.json").write_text(
+            json.dumps({"player_id": pid, "height_cm": h}),
+            encoding="utf-8",
+        )
+
+    pitch = _make_pitch("front_view")
+    bx0, by0 = pitch.logical_to_screen(-52.5, 34.0)
+    bx1, by1 = pitch.logical_to_screen(-44.0, 2.0)
+    ents = build_corner_defense_entities(
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=[{"t": 0.0, "x": bx0, "y": by0}, {"t": 2.5, "x": bx1, "y": by1}],
+        duration_sec=3.0,
+        defending_club="test_fc",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["st_giant", "fb_short", "cm_short", "cb_mid", "cb_tall", "cm_tall", "cb_giant"],
+        goal_x=-52.5,
+        is_front=True,
+        view_id="front_view",
+        t_kick=0.9,
+        project_root=tmp_path,
+    )
+    by_slot = {e.get("corner_role", ""): e["player_id"] for e in ents}
+    # Aerial priority slots get tallest squad.defense first (before attack/midfield)
+    assert by_slot["six_yard_center"] == "cb_giant"
+    assert by_slot["pen_spot_near"] == "cb_tall"
+    assert by_slot["pen_spot_far"] == "cb_mid"
+    assert by_slot["far_post"] == "fb_short"
+
+
+def test_defense_multipoint_speed_caps_deadzone_and_ball_facing():
+    """Verify speed caps (<=4.2 m/s jockey, <=6.8 m/s fast_run), meter deadzone, and ball-facing jockey."""
+    import math
+    from pipeline.resolvers.defense_behavior import (
+        MAX_JOCKEY_SPEED_MPS,
+        MAX_FAST_RUN_SPEED_MPS,
+    )
+
+    pitch = _make_pitch("side_view")
+    # Fast zigzag ball trajectory to stress multi-point sampling & speed caps
+    b_pts = [
+        (0.0, -15.0, -14.0),
+        (0.8, -28.0, 14.0),
+        (1.6, -42.0, -10.0),
+        (2.4, -46.0, 6.0),
+    ]
+    ball_kfs = [
+        {"t": t, "x": pitch.logical_to_screen(lx, ly)[0], "y": pitch.logical_to_screen(lx, ly)[1]}
+        for t, lx, ly in b_pts
+    ]
+    ents = build_defense_behavior_entities(
+        model="compact_back4",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=ball_kfs,
+        duration_sec=2.4,
+        defending_club="vfb_stuttgart",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["chabot", "jeltsch", "mittelstaedt", "vagnoman"],
+        goal_x=-52.5,
+        is_front=False,
+        view_id="side_view",
+        project_root=ROOT,
+    )
+    assert len(ents) == 4
+    saw_multipoint = False
+    for ent in ents:
+        sx0 = float(ent["spawn_offset"]["x"])
+        sy0 = float(ent["spawn_offset"]["y"])
+        actions = ent.get("actions") or []
+        moving = [a for a in actions if a["action_id"] in ("jockey_defend", "fast_run")]
+        for act in moving:
+            rt = act.get("routes") or []
+            if len(rt) >= 3:
+                saw_multipoint = True
+            for i in range(1, len(rt)):
+                dt = float(rt[i]["t"]) - float(rt[i - 1]["t"])
+                if dt > 0.05:
+                    w0 = pitch.screen_to_logical(sx0 + float(rt[i - 1]["x"]), sy0 + float(rt[i - 1]["y"]))
+                    w1 = pitch.screen_to_logical(sx0 + float(rt[i]["x"]), sy0 + float(rt[i]["y"]))
+                    spd = math.hypot(w1[0] - w0[0], w1[1] - w0[1]) / dt
+                    cap = MAX_JOCKEY_SPEED_MPS if act["action_id"] == "jockey_defend" else MAX_FAST_RUN_SPEED_MPS
+                    assert spd <= cap + 0.35, f"{act['action_id']} speed {spd:.2f} m/s exceeded cap {cap} m/s"
+    assert saw_multipoint, "Expected multi-point route waypoints (>=3) on zigzag ball trajectory"
+
+    # Meter deadzone: no moving action may have sub-deadzone displacement (< 0.90m), and idle has 0.0m
+    from pipeline.resolvers.defense_behavior import DEFENSE_MICRO_MOVE_DEADZONE_M
+
+    bx0, by0 = pitch.logical_to_screen(-44.0, 20.0)
+    bx1, by1 = pitch.logical_to_screen(-44.2, 20.2)
+    ents_still = build_defense_behavior_entities(
+        model="corner_box_defense",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=[{"t": 0.0, "x": bx0, "y": by0}, {"t": 2.0, "x": bx1, "y": by1}],
+        duration_sec=2.0,
+        defending_club="vfb_stuttgart",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["chabot", "jeltsch", "mittelstaedt", "vagnoman", "karazor", "stiller"],
+        goal_x=-52.5,
+        is_front=False,
+        view_id="side_view",
+        t_kick=0.7,
+        project_root=ROOT,
+    )
+    for ent in ents_still:
+        sx0_e = float(ent["spawn_offset"]["x"])
+        sy0_e = float(ent["spawn_offset"]["y"])
+        for act in ent["actions"]:
+            rts = act.get("routes") or []
+            if act["action_id"] == "idle":
+                assert not rts or math.hypot(float(rts[-1]["x"]), float(rts[-1]["y"])) == 0.0
+            else:
+                w0_e = pitch.screen_to_logical(sx0_e, sy0_e)
+                w1_e = pitch.screen_to_logical(sx0_e + float(rts[-1]["x"]), sy0_e + float(rts[-1]["y"]))
+                disp_m = math.hypot(w1_e[0] - w0_e[0], w1_e[1] - w0_e[1])
+                assert disp_m >= DEFENSE_MICRO_MOVE_DEADZONE_M - 1e-2, (
+                    f"Micro-move {disp_m:.2f}m < {DEFENSE_MICRO_MOVE_DEADZONE_M}m not suppressed"
+                )
+
+
+def test_corner_defense_iterative_separation_keeps_all_pairs_apart():
+    """All corner defenders must keep >= 1.4m pairwise separation at end of trajectory."""
+    import math
+    from pipeline.resolvers.defense_behavior import build_corner_defense_entities
+
+    pitch = _make_pitch("front_view")
+    bx0, by0 = pitch.logical_to_screen(-52.5, 34.0)
+    bx1, by1 = pitch.logical_to_screen(-45.5, 0.0)
+    ents = build_corner_defense_entities(
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=[{"t": 0.0, "x": bx0, "y": by0}, {"t": 2.2, "x": bx1, "y": by1}],
+        duration_sec=2.8,
+        defending_club="vfb_stuttgart",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["chabot", "jeltsch", "mittelstaedt", "vagnoman", "stiller", "karazor", "hendriks"],
+        goal_x=-52.5,
+        is_front=True,
+        view_id="front_view",
+        t_kick=0.8,
+        project_root=ROOT,
+    )
+    end_pts = []
+    for ent in ents:
+        sx = float(ent["spawn_offset"]["x"])
+        sy = float(ent["spawn_offset"]["y"])
+        for act in ent["actions"]:
+            rt = act.get("routes") or []
+            if rt:
+                sx += float(rt[-1]["x"])
+                sy += float(rt[-1]["y"])
+        end_pts.append(pitch.screen_to_logical(sx, sy))
+    for i in range(len(end_pts)):
+        for j in range(i + 1, len(end_pts)):
+            d = math.hypot(end_pts[i][0] - end_pts[j][0], end_pts[i][1] - end_pts[j][1])
+            assert d >= 1.40, f"Corner defenders {i} and {j} collapsed to {d:.2f}m (< 1.40m)"
+

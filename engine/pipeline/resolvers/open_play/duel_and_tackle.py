@@ -13,7 +13,11 @@ from pipeline.core.vector_math import (
     project_3d_ball_to_canvas,
     compute_smart_camera_framing,
 )
-from pipeline.physics.ball_physics import get_ball_scale, get_action_view_offset
+from pipeline.physics.ball_physics import (
+    get_ball_scale,
+    get_action_view_offset,
+    get_visible_ball_diameter_px,
+)
 from pipeline.physics.player_physics import get_player_scale, load_player_config
 from pipeline.playbook_helpers import (
     rotate_cam_view,
@@ -213,6 +217,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             contact_ly,
         )
     from pipeline.playbook_helpers import get_action_duration
+    from pipeline.core.action_library import get_action_metadata, get_action_render_trim
+
     tackle_style = getattr(step, "tackle_style", "stand") or "stand"
     if tackle_style == "stand":
         ball_side_sign = -side_sign
@@ -221,16 +227,31 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
             if step.action_override in ("pass_l", "pass_r")
             else ("pass_l" if ball_side_sign > 0 else "pass_r")
         )
-        frame_sequence = list(range(8, 16)) + list(range(14, 8, -1))
+        _trim_start, _trim_end = get_action_render_trim(tackle_action)
+        _pass_meta = get_action_metadata(tackle_action) or {}
+        _sf = int(_trim_start) if _trim_start is not None else 8
+        _raw_cf = _pass_meta.get("contact_frame")
+        _cf = int(_raw_cf) if isinstance(_raw_cf, (int, float)) else (_sf + 7)
+        if _cf <= _sf:
+            _cf = _sf + 7
+        frame_sequence = list(range(_sf, _cf + 1)) + list(range(_cf - 1, _sf, -1))
         tackle_action_dur = len(frame_sequence) / ctx.fps
-        contact_offset = 7.0 / ctx.fps
+        contact_offset = max(1, _cf - _sf) / ctx.fps
         recovery_sec = 0.35
     else:
         tackle_action = step.action_override or "slide_tackle"
         if tackle_action in ("slide_tackle_l", "slide_tackle_r"):
             tackle_action = "slide_tackle"
+        _slide_meta = get_action_metadata(tackle_action) or {}
+        _slide_trim_start, _ = get_action_render_trim(tackle_action)
+        _slide_sf = int(_slide_trim_start) if _slide_trim_start is not None else 1
+        _slide_cf = _slide_meta.get("contact_frame")
         frame_sequence = None
-        contact_offset = 18.0 / ctx.fps
+        contact_offset = (
+            max(1, int(_slide_cf) - _slide_sf) / ctx.fps
+            if isinstance(_slide_cf, (int, float)) and int(_slide_cf) > _slide_sf
+            else 18.0 / ctx.fps
+        )
         recovery_sec = 0.70
         tackle_action_dur = contact_offset + recovery_sec
 
@@ -397,18 +418,22 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         ball_lx, ball_ly = ctx.pitch.screen_to_logical(*tackle_pos)
         ball_end_pos = ctx.pitch.logical_to_screen(ball_lx + ctx.direction * 1.5, ball_ly)
 
+    def _lifted_y(gy: float) -> float:
+        return round(float(gy) - 0.5 * get_visible_ball_diameter_px(float(gy), ctx.bg_ctx), 2)
+
     b_sc = get_step_ball_scale(tackle_pos[1], ctx)
     ball_pos_keys = [
-        {"t": t_start, "x": ball_pre_contact_pos[0], "y": ball_pre_contact_pos[1], "ground_y": ball_pre_contact_pos[1]},
-        {"t": t_contact, "x": tackle_pos[0], "y": tackle_pos[1], "ground_y": tackle_pos[1]},
-        {"t": t_recover, "x": ball_end_pos[0], "y": ball_end_pos[1], "ground_y": ball_end_pos[1]},
+        {"t": t_start, "x": ball_pre_contact_pos[0], "y": _lifted_y(ball_pre_contact_pos[1]), "ground_y": ball_pre_contact_pos[1]},
+        {"t": t_contact, "x": tackle_pos[0], "y": _lifted_y(tackle_pos[1]), "ground_y": tackle_pos[1]},
+        {"t": t_recover, "x": ball_end_pos[0], "y": _lifted_y(ball_end_pos[1]), "ground_y": ball_end_pos[1]},
     ]
     ball_scale_keys = [
         {"t": t_start, "s": b_sc},
         {"t": t_contact, "s": b_sc},
         {"t": t_recover, "s": get_step_ball_scale(ball_end_pos[1], ctx)},
     ]
-    dx_tackle = tackle_pos[0] - state.ball_pos[0]
+    ref_bx = float(state.ball_pos[0]) if state.ball_pos is not None else float(ball_pre_contact_pos[0])
+    dx_tackle = tackle_pos[0] - ref_bx
     tackle_rot_dir = -1.0 if dx_tackle < -5.0 else 1.0
     ball_rot_keys = [
         {"t": t_start, "r": 0.0},
@@ -460,8 +485,8 @@ def resolve_tackle_step(step: PlayStep, state: PlayState, ctx: StepContext, next
         )
 
         pass_pos_keys = [
-            {"t": t_recover, "x": ball_end_pos[0], "y": ball_end_pos[1], "ground_y": ball_end_pos[1]},
-            {"t": t_arrive, "x": next_start[0], "y": next_start[1], "ground_y": next_start[1]},
+            {"t": t_recover, "x": ball_end_pos[0], "y": _lifted_y(ball_end_pos[1]), "ground_y": ball_end_pos[1]},
+            {"t": t_arrive, "x": next_start[0], "y": _lifted_y(next_start[1]), "ground_y": next_start[1]},
         ]
         pass_scale_keys = [
             {"t": t_recover, "s": get_step_ball_scale(ball_end_pos[1], ctx)},

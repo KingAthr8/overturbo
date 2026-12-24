@@ -1549,11 +1549,12 @@ def test_back4_deterministic_phase_desync_staggered_reaction_and_deadzone(tmp_pa
     from pipeline.core.pitch import Pitch
     from pipeline.core.player_segments import build_player_layers
     from pipeline.resolvers.defense_behavior import (
-        DEFENSE_MICRO_MOVE_DEADZONE_PX,
+        DEFENSE_MICRO_MOVE_DEADZONE_M,
         DEFENSE_REACTION_MAX_SEC,
         DEFENSE_REACTION_MIN_SEC,
         build_defense_behavior_entities,
     )
+    assert DEFENSE_MICRO_MOVE_DEADZONE_M > 0.0
 
     anchors_cfg = json.loads((ROOT / "config" / "pitch_anchors.json").read_text(encoding="utf-8-sig"))
     bg_ctx = {
@@ -1648,8 +1649,13 @@ def test_back4_deterministic_phase_desync_staggered_reaction_and_deadzone(tmp_pa
             if act["action_id"] == "idle":
                 assert disp == 0.0, f"Idle defender must have 0 displacement, got {disp}"
             else:
-                assert disp >= DEFENSE_MICRO_MOVE_DEADZONE_PX, (
-                    f"Micro-movement {disp:.2f}px < {DEFENSE_MICRO_MOVE_DEADZONE_PX}px was not suppressed on {d['player_id']}"
+                sx0_d = float(d["spawn_offset"]["x"])
+                sy0_d = float(d["spawn_offset"]["y"])
+                w0_d = pitch.screen_to_logical(sx0_d, sy0_d)
+                w1_d = pitch.screen_to_logical(sx0_d + float(rts[-1]["x"]), sy0_d + float(rts[-1]["y"]))
+                disp_m = math.hypot(w1_d[0] - w0_d[0], w1_d[1] - w0_d[1])
+                assert disp_m >= DEFENSE_MICRO_MOVE_DEADZONE_M - 1e-2, (
+                    f"Micro-movement {disp_m:.2f}m < {DEFENSE_MICRO_MOVE_DEADZONE_M}m was not suppressed on {d['player_id']}"
                 )
 
 

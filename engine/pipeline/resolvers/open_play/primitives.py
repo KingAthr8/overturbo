@@ -770,8 +770,13 @@ def resolve_primitive_actor_club_and_kit(
     def_team = getattr(playbook, "defending_team", "") or getattr(playbook, "away_team", "vfb_stuttgart")
 
     if role == "defense":
+        from config.path_resolver import resolve_actions_output_dir
+
         eff_club = def_team or p_cfg.get("club_id") or "vfb_stuttgart"
-        act_root = project_root / "assets" / "actions"
+        act_root = resolve_actions_output_dir(
+            project_root,
+            face_mode=getattr(playbook, "face_mode", None),
+        )
         has_in_def = (act_root / eff_club).is_dir() and any(
             (act_root / eff_club / k / actor_id).is_dir()
             for k in (getattr(playbook, "away_kit", "away"), getattr(playbook, "home_kit", "home"), "away", "home")

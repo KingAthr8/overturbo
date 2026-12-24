@@ -1677,11 +1677,12 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     assert timeline["metadata"]["preflight_warnings"]
     ball_segment = timeline["props"][0]["mode_timeline"][0]
     assert ball_segment["anim"]["pos"][0]["x"] == 1200
-    assert ball_segment["anim"]["pos"][0]["y"] == 900
+    assert ball_segment["anim"]["pos"][0]["ground_y"] == 900
+    assert 0.0 < (ball_segment["anim"]["pos"][0]["ground_y"] - ball_segment["anim"]["pos"][0]["y"]) <= 15.0
     slide_contact = ball_segment["anim"]["pos"][1]
     slide_end = ball_segment["anim"]["pos"][-1]
-    contact_world = pitch.screen_to_logical(slide_contact["x"], slide_contact["y"])
-    end_world = pitch.screen_to_logical(slide_end["x"], slide_end["y"])
+    contact_world = pitch.screen_to_logical(slide_contact["x"], slide_contact["ground_y"])
+    end_world = pitch.screen_to_logical(slide_end["x"], slide_end["ground_y"])
     assert abs(abs(end_world[0] - contact_world[0]) - 1.5) < 0.05
     assert abs(end_world[1] - contact_world[1]) < 0.05
 
@@ -1695,7 +1696,8 @@ def test_open_play_ball_spawn_and_tackle_counter_spacing():
     bound_timeline = generate_timeline_from_playbook(bound_payload)
     bound_ball_segment = bound_timeline["props"][0]["mode_timeline"][0]
     assert bound_ball_segment["anim"]["pos"][0]["x"] == 1200
-    assert bound_ball_segment["anim"]["pos"][0]["y"] == 900
+    assert bound_ball_segment["anim"]["pos"][0]["ground_y"] == 900
+    assert 0.0 < (bound_ball_segment["anim"]["pos"][0]["ground_y"] - bound_ball_segment["anim"]["pos"][0]["y"]) <= 25.0
 
 
 def _run_director_javascript(script):
@@ -1989,11 +1991,11 @@ def test_tackle_uses_ball_carrier_as_opponent_and_ground_pass(source, style):
     assert players["posch"]["spawn_offset"]["x"] > 1685
     passes = [segment for segment in timeline["props"][0]["mode_timeline"] if segment.get("pass_type") == "ground"]
     assert len(passes) == 1
-    assert all(key["y"] == key["ground_y"] for key in passes[0]["anim"]["pos"])
+    assert all(0.0 < (float(key["ground_y"]) - float(key["y"])) <= 15.0 for key in passes[0]["anim"]["pos"])
     duration = passes[0]["t_end"] - passes[0]["t_start"]
     for i in range(11):
         _, y, ground_y = _sample_pos_at_t(passes[0], duration * i / 10)
-        assert y == ground_y
+        assert 0.0 < (ground_y - y) <= 15.0
 
 
 def test_untracked_ball_spawn_actor_is_visible_without_tackle():
@@ -2334,7 +2336,7 @@ def test_front_view_tackle_ball_spawn_stays_midfield_and_ground_pass():
     for segment in ground_pass_segments:
         assert segment.get("z") == 0.0
         assert all(
-            abs(float(pos["y"]) - float(pos["ground_y"])) <= 0.01
+            0.0 < (float(pos["ground_y"]) - float(pos["y"])) <= 25.0
             for pos in segment["anim"]["pos"]
         )
 
@@ -2405,7 +2407,7 @@ def test_ball_spawn_actor_tackle_shares_exact_contact_anchor():
         for pos in segment.get("anim", {}).get("pos", [])
         if abs(float(pos.get("t", -1.0)) - t_contact) <= 0.01
     )
-    assert abs(float(contact_key["y"]) - float(contact_key["ground_y"])) <= 0.01
+    assert 0.0 < (float(contact_key["ground_y"]) - float(contact_key["y"])) <= 15.0
 
     t_recover = round(t_contact + 0.35, 3)
     ground_pass_segment = next(
@@ -2413,7 +2415,7 @@ def test_ball_spawn_actor_tackle_shares_exact_contact_anchor():
         if abs(float(segment.get("t_start", -1.0)) - t_recover) <= 0.02
     )
     assert all(
-        abs(float(pos["y"]) - float(pos["ground_y"])) <= 0.01
+        0.0 < (float(pos["ground_y"]) - float(pos["y"])) <= 15.0
         for pos in ground_pass_segment["anim"]["pos"]
     )
 
@@ -2477,10 +2479,10 @@ def test_tackle_contact_drives_victim_and_auto_ground_pass_to_counter_actor():
     )
     pass_pos_keys = ground_pass_segment["anim"]["pos"]
     assert all(
-        abs(float(key["y"]) - float(key["ground_y"])) <= 0.01
+        0.0 < (float(key["ground_y"]) - float(key["y"])) <= 15.0
         for key in pass_pos_keys
     )
-    assert pass_pos_keys[-1]["y"] == pass_pos_keys[-1]["ground_y"]
+    assert 0.0 < (float(pass_pos_keys[-1]["ground_y"]) - float(pass_pos_keys[-1]["y"])) <= 15.0
 
 
 def test_standing_tackle_ping_pong_and_recovery_handoff():
@@ -2583,8 +2585,8 @@ def test_standing_tackle_ping_pong_and_recovery_handoff():
 
     ball_segment = timeline["props"][0]["mode_timeline"][0]
     assert abs(ball_segment["anim"]["pos"][1]["t"] - t_contact) <= 0.01
-    assert ball_segment["anim"]["pos"][1]["y"] == ball_segment["anim"]["pos"][1]["ground_y"]
-    assert ball_segment["anim"]["pos"][-1]["y"] == ball_segment["anim"]["pos"][-1]["ground_y"]
+    assert 0.0 < (float(ball_segment["anim"]["pos"][1]["ground_y"]) - float(ball_segment["anim"]["pos"][1]["y"])) <= 15.0
+    assert 0.0 < (float(ball_segment["anim"]["pos"][-1]["ground_y"]) - float(ball_segment["anim"]["pos"][-1]["y"])) <= 15.0
 
 
 def test_open_play_tackle_preflight_warning_surfaces_in_canvas_anchors():

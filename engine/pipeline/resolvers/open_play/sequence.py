@@ -1284,12 +1284,13 @@ def _apply_defense_model(
 
     _def_model = getattr(playbook, "defense_behavior_model", None)
     _def_offset_m = float(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
+    _defender_matchups = list(getattr(playbook, "defender_matchups", None) or [])
     _should_run_defense_model = (
         _def_model is not None
         and str(_def_model).strip().lower() != "none"
         and "defense_behavior_model" in _explicit_fields
     )
-    if _should_run_defense_model:
+    if _should_run_defense_model or _defender_matchups:
         # Intentional lazy import: defense_behavior.py imports from open_play_primitives (L241/L617)
         from pipeline.resolvers.defense_behavior import build_defense_behavior_entities
         from pipeline.core.common import load_json
@@ -1385,28 +1386,87 @@ def _apply_defense_model(
             )
             else None
         )
-        _def_chain_entities = build_defense_behavior_entities(
-            model=_eff_def_model,
-            line_offset_m=_def_offset_m,
-            pitch=pitch,
-            ball_keyframes=_ball_kfs,
-            duration_sec=total_duration,
-            defending_club=_db_club,
-            defending_kit=_db_kit,
-            used_player_ids=_used_pids,
-            candidate_pool=_def_pool,
-            goal_x=_eff_db_goal_x,
-            is_front=ctx.is_front,
-            view_id=view_id_str,
-            shot_corridor_world=_shot_corridor_w,
-            t_kick=_t_kick_def,
-            t_goal=_t_goal_def,
-            corner_side=getattr(steps[0], "corner_side", None) if _starts_with_corner else None,
-        )
-        tl["entities"].extend(_def_chain_entities)
+
+        # ── Schicht 1/2: Explizite Defender-Matchups VOR Schicht 3 (Restverteidigung) ──
+        if _defender_matchups and _db_club:
+            from pipeline.resolvers.defender_matchup import (
+                DefenderMatchup,
+                build_defender_matchup_entity,
+            )
+
+            for _m_idx, _m_raw in enumerate(_defender_matchups):
+                try:
+                    _m_obj = _m_raw if isinstance(_m_raw, DefenderMatchup) else DefenderMatchup.model_validate(_m_raw)
+                except Exception:
+                    continue
+                _m_ent, _m_pid = build_defender_matchup_entity(
+                    matchup=_m_obj,
+                    entities=tl.get("entities", []),
+                    pitch=pitch,
+                    duration_sec=total_duration,
+                    defending_club=_db_club,
+                    defending_kit=_db_kit,
+                    used_player_ids=_used_pids,
+                    candidate_pool=_def_pool,
+                    goal_x=_eff_db_goal_x,
+                    is_front=ctx.is_front,
+                    view_id=view_id_str,
+                    t_goal=_t_goal_def,
+                    scorer_id=shooter,
+                    project_root=project_root,
+                    matchup_index=_m_idx,
+                )
+                if _m_ent is not None:
+                    tl["entities"].append(_m_ent)
+                if _m_pid:
+                    _used_pids.add(str(_m_pid).strip().lower())
+
+        # ── Angreifer-Positionen fuer Schicht 3 (Restverteidigung) sammeln ──
+        _attacker_world_pts: List[Tuple[float, float]] = []
+        for _e in tl.get("entities", []):
+            _eid = str(_e.get("entity_id") or "")
+            if _eid.startswith(("gk", "ref", "def_wall", "def_chain", "def_matchup")):
+                continue
+            if _db_club and str(_e.get("club_id") or "").strip().lower() == _db_club:
+                continue
+            _acts = _e.get("actions") or []
+            if not _acts:
+                continue
+            for _a_sample in (_acts[0], _acts[-1]):
+                _rt = _a_sample.get("route") or []
+                if _rt:
+                    _pt = _rt[0] if _a_sample is _acts[0] else _rt[-1]
+                    try:
+                        _alx, _aly = pitch.screen_to_logical(float(_pt["x"]), float(_pt["y"]))
+                        _attacker_world_pts.append((float(_alx), float(_aly)))
+                    except Exception:
+                        pass
+
+        if _should_run_defense_model:
+            _def_chain_entities = build_defense_behavior_entities(
+                model=_eff_def_model,
+                line_offset_m=_def_offset_m,
+                pitch=pitch,
+                ball_keyframes=_ball_kfs,
+                duration_sec=total_duration,
+                defending_club=_db_club,
+                defending_kit=_db_kit,
+                used_player_ids=_used_pids,
+                candidate_pool=_def_pool,
+                goal_x=_eff_db_goal_x,
+                is_front=ctx.is_front,
+                view_id=view_id_str,
+                shot_corridor_world=_shot_corridor_w,
+                t_kick=_t_kick_def,
+                t_goal=_t_goal_def,
+                corner_side=getattr(steps[0], "corner_side", None) if _starts_with_corner else None,
+                attacker_positions=_attacker_world_pts or None,
+                project_root=project_root,
+            )
+            tl["entities"].extend(_def_chain_entities)
 
         # Eigenständige Attacking-Support-Bots bei Ecken (3-4 gestaffelte Off-Ball-Angreifer)
-        if _starts_with_corner and _db_atk_c:
+        if _should_run_defense_model and _starts_with_corner and _db_atk_c:
             from pipeline.resolvers.attack_support import build_corner_attack_support_entities
             _atk_kit = (
                 str(getattr(playbook, "home_kit", "home") or "home")

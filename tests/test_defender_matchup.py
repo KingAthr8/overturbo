@@ -1,0 +1,275 @@
+"""Focused unit tests for Layer 1/2 defender matchups, director overrides, and companion SSOT fixes."""
+from __future__ import annotations
+
+import math
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+for p in (str(ROOT), str(ROOT / "engine")):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from config.path_resolver import load_paths_config
+from pipeline.core.background import resolve_background
+from pipeline.core.director_overrides import (
+    DirectorOverrideRequest,
+    build_director_override_playbook,
+)
+from pipeline.core.pitch import Pitch
+from pipeline.physics.ball_physics import get_visible_ball_diameter_px
+from pipeline.playbook_models import OpenPlayPlaybook, PlayStep
+from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+from pipeline.resolvers.defender_matchup import (
+    DefenderMatchup,
+    build_defender_matchup_entity,
+    sample_entity_world_trajectory,
+)
+from pipeline.resolvers.open_play.duel_and_tackle import resolve_tackle_step
+from pipeline.resolvers.open_play.primitives import resolve_primitive_actor_club_and_kit
+from pipeline.resolvers.open_play.state import PlayState, StepContext
+
+
+def _make_pitch_and_bg(view_id: str = "front_view"):
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    bg_ctx = resolve_background(
+        {"view_id": view_id, "original_view_id": view_id, "goal_side": "home"},
+        paths_cfg,
+    )
+    bg_ctx["paths_cfg"] = paths_cfg
+    return Pitch(bg_ctx=bg_ctx), bg_ctx
+
+
+def _make_attacker_entity(pitch: Pitch, start_w: tuple[float, float], end_w: tuple[float, float], dur: float = 3.0):
+    sx0, sy0 = pitch.logical_to_screen(*start_w)
+    sx1, sy1 = pitch.logical_to_screen(*end_w)
+    return {
+        "entity_id": "undav",
+        "entity_type": "player",
+        "player_id": "undav",
+        "club_id": "vfb_stuttgart",
+        "kit_id": "home",
+        "spawn_offset": {"x": sx0, "y": sy0},
+        "actions": [
+            {
+                "action_id": "fast_run",
+                "duration_sec": dur,
+                "view": "CAM_front",
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": dur, "x": sx1 - sx0, "y": sy1 - sy0},
+                ],
+            }
+        ],
+    }
+
+
+def _entity_world_pos_at(entity: dict, pitch: Pitch, t: float) -> tuple[float, float]:
+    from pipeline.resolvers.defender_matchup import _sample_entity_screen_pos
+    sx, sy = _sample_entity_screen_pos(entity, t)
+    lx, ly = pitch.screen_to_logical(sx, sy)
+    return float(lx), float(ly)
+
+
+@pytest.mark.parametrize("mode,min_d,max_d", [
+    ("tight_press", 1.0, 2.8),
+    ("chase_trailing", 1.0, 3.6),
+    ("lost_marker", 2.4, 6.2),
+])
+def test_defender_matchup_modes_track_attacker_with_expected_separation(mode, min_d, max_d):
+    pitch, _ = _make_pitch_and_bg("side_view")
+    attacker = _make_attacker_entity(pitch, (-22.0, -4.0), (-34.0, -1.0), dur=3.0)
+    bx0, by0 = pitch.logical_to_screen(-22.0, -4.0)
+    bx1, by1 = pitch.logical_to_screen(-34.0, -1.0)
+    ball_kfs = [{"t": 0.0, "x": bx0, "y": by0}, {"t": 3.0, "x": bx1, "y": by1}]
+
+    ent, pid = build_defender_matchup_entity(
+        matchup=DefenderMatchup(defender_id="chabot", target_role="shooter", mode=mode),
+        entities=[attacker],
+        pitch=pitch,
+        duration_sec=3.0,
+        defending_club="werder_bremen",
+        defending_kit="away",
+        used_player_ids={"undav"},
+        candidate_pool=["chabot", "jeltsch", "mittelstaedt"],
+        goal_x=-52.5,
+        is_front=False,
+        view_id="side_view",
+        scorer_id="undav",
+        project_root=ROOT,
+    )
+    assert ent is not None
+    assert pid == "chabot"
+    assert ent["player_id"] == "chabot"
+    assert ent["actions"], "Matchup defender must produce actions"
+    # No autonomous tackles
+    for act in ent["actions"]:
+        assert act["action_id"] not in ("slide_tackle", "get_tackled")
+
+    # Check separation at start & mid-trajectory
+    for t_chk in (0.0, 1.5, 2.8):
+        ax, ay = _entity_world_pos_at(attacker, pitch, t_chk)
+        dx, dy = _entity_world_pos_at(ent, pitch, t_chk)
+        dist = math.hypot(dx - ax, dy - ay)
+        assert dist >= 0.99, f"{mode}: defender too close at t={t_chk}s ({dist:.2f}m < 1.0m)"
+    # At t=0.0, verify mode-specific target spacing band
+    ax0, ay0 = _entity_world_pos_at(attacker, pitch, 0.0)
+    dx0, dy0 = _entity_world_pos_at(ent, pitch, 0.0)
+    d0 = math.hypot(dx0 - ax0, dy0 - ay0)
+    assert min_d <= d0 <= max_d, f"{mode}: initial dist {d0:.2f}m outside [{min_d}, {max_d}]"
+
+
+def test_defender_matchup_blocks_duplicate_player_id_with_layer3():
+    playbook = {
+        "playbook_id": "test_matchup_no_layer3_clone",
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "home_team": "vfb_stuttgart",
+        "away_team": "werder_bremen",
+        "attacking_team": "vfb_stuttgart",
+        "defending_team": "werder_bremen",
+        "defense_behavior_model": "compact_back4",
+        "defender_matchups": [
+            {"defender_id": "friedl", "target_role": "shooter", "mode": "tight_press"}
+        ],
+        "steps": [
+            {
+                "step_type": "carry",
+                "actor": "undav",
+                "start_pos": [-24.0, 2.0],
+                "target_pos": [-34.0, 0.5],
+            },
+            {
+                "step_type": "finish",
+                "actor": "undav",
+                "target_zone": "bottom_left",
+                "outcome": "goal",
+            },
+        ],
+    }
+    tl = generate_timeline_from_playbook(playbook)
+    matchup_ents = [e for e in tl["entities"] if e.get("is_defender_matchup") or str(e.get("entity_id", "")).startswith("defender_matchup_")]
+    chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain") or str(e.get("entity_id", "")).startswith("defense_chain_")]
+    assert len(matchup_ents) == 1
+    assert matchup_ents[0]["player_id"] == "friedl"
+    chain_pids = {str(e.get("player_id") or "").lower() for e in chain_ents}
+    assert "friedl" not in chain_pids, f"Layer 3 cloned matchup defender 'friedl': {chain_pids}"
+
+
+def test_director_overrides_backwards_compatibility_and_matchup_emission():
+    # Backwards compatibility: default None fields omit defender_matchups
+    req_default = DirectorOverrideRequest()
+    assert req_default.defender_id is None
+    assert req_default.defender_mode is None
+    assert req_default.secondary_defender_id is None
+    assert req_default.secondary_defender_mode is None
+
+    _, pb_default = build_director_override_playbook(
+        {"playbook_type": "open_play", "home_team": "vfb_stuttgart", "away_team": "werder_bremen", "steps": []},
+        req_default,
+    )
+    assert not pb_default.get("defender_matchups")
+
+    # Explicit matchup fields populate defender_matchups cleanly
+    req_with_def = DirectorOverrideRequest(
+        defender_id="chabot",
+        defender_mode="tight_press",
+        secondary_defender_id="jeltsch",
+        secondary_defender_mode="lost_marker",
+    )
+    _, pb_with_def = build_director_override_playbook(
+        {"playbook_type": "open_play", "home_team": "vfb_stuttgart", "away_team": "werder_bremen", "steps": []},
+        req_with_def,
+    )
+    assert len(pb_with_def["defender_matchups"]) == 2
+    assert pb_with_def["defender_matchups"][0] == {
+        "defender_id": "chabot",
+        "target_role": "shooter",
+        "mode": "tight_press",
+    }
+    assert pb_with_def["defender_matchups"][1] == {
+        "defender_id": "jeltsch",
+        "target_role": "passer",
+        "mode": "lost_marker",
+    }
+
+
+def test_primitives_resolve_actor_club_and_kit_uses_stylized_root(tmp_path):
+    # Create a fake project_root with stylized assets only (no legacy assets/actions/)
+    (tmp_path / "config").mkdir(parents=True)
+    (tmp_path / "assets" / "actions_stylized" / "werder_bremen" / "away" / "friedl").mkdir(parents=True)
+    (tmp_path / "config" / "paths_config.json").write_text(
+        '{"face_mode_default": "stylized", "actions_dir": "assets/actions", "actions_stylized_dir": "assets/actions_stylized"}',
+        encoding="utf-8",
+    )
+    pb = SimpleNamespace(
+        attacking_team="vfb_stuttgart",
+        defending_team="werder_bremen",
+        home_team="vfb_stuttgart",
+        away_team="werder_bremen",
+        home_kit="home",
+        away_kit="away",
+        face_mode="stylized",
+    )
+    eff_club, eff_kit, _ = resolve_primitive_actor_club_and_kit(
+        actor_id="friedl",
+        team_roles={"friedl": "defense"},
+        playbook=pb,
+        project_root=tmp_path,
+        default_kit_resolver=lambda root, club, pid, pcfg, p: "away",
+    )
+    assert eff_club == "werder_bremen"
+    assert eff_kit == "away"
+
+
+def test_duel_and_tackle_handles_none_ball_pos_and_single_radius_lift():
+    pitch, bg_ctx = _make_pitch_and_bg("side_view")
+    pb = OpenPlayPlaybook(
+        playbook_id="tackle_none_ball_test",
+        home_team="vfb_stuttgart",
+        away_team="werder_bremen",
+        attacking_team="vfb_stuttgart",
+        defending_team="werder_bremen",
+        steps=[
+            PlayStep(
+                step_type="tackle",
+                actor="chabot",
+                opponent="ducksch",
+                tackle_style="stand",
+                outcome="win",
+                target_pos=[-28.0, 2.0],
+            )
+        ],
+    )
+    ctx = StepContext(
+        pitch=pitch,
+        bg_ctx=bg_ctx,
+        playbook=pb,
+        project_root=ROOT,
+        fps=30.0,
+        view_id_str="side_view",
+        is_front=False,
+        is_away_goal=False,
+        direction=-1.0,
+    )
+    state = PlayState(
+        current_time=0.0,
+        ball_pos=None,
+        ball_carrier="ducksch",
+    )
+    # Must NOT raise TypeError when state.ball_pos is None
+    resolve_tackle_step(pb.steps[0], next_step=None, state=state, ctx=ctx)
+
+    assert state.mode_timeline, "Expected ball segment from resolve_tackle_step"
+    pos_keys = state.mode_timeline[0]["anim"]["pos"]
+    assert len(pos_keys) >= 3
+    for pk in pos_keys:
+        gy = float(pk["ground_y"])
+        expected_y = round(gy - 0.5 * get_visible_ball_diameter_px(gy, bg_ctx), 2)
+        assert abs(float(pk["y"]) - expected_y) <= 0.02, (
+            f"Expected single-radius lift y={expected_y} for ground_y={gy}, got y={pk['y']}"
+        )
