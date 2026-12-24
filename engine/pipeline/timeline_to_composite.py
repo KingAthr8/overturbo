@@ -1369,6 +1369,106 @@ def _resolve_dynamic_front_view_player_z_sorting(
     return player_layers
 
 
+def _extract_front_goal_plane(
+    bg_ctx: dict[str, Any],
+    player_layers: list[dict[str, Any]],
+    view_id: str,
+) -> tuple[Optional[float], float, float]:
+    """
+    Liefert `(goal_line_y, goal_x_min, goal_x_max)` für `front_view` / `goal_review`
+    aus `bg_ctx['anchors']` mit sicherem Fallback auf `player_gk`-`ground_y`.
+    """
+    anchors = (bg_ctx.get("anchors") or {}) if isinstance(bg_ctx, dict) else {}
+    lp = anchors.get("left_post_goalline") or anchors.get("goal_left")
+    rp = anchors.get("right_post_goalline") or anchors.get("goal_right")
+    goal_line_y: Optional[float] = None
+    is_gr = "goal_review" in str(view_id or "").lower()
+    gx_min = 780.0 if is_gr else 1000.0
+    gx_max = 1780.0 if is_gr else 1560.0
+
+    if isinstance(lp, dict) and isinstance(rp, dict) and "x" in lp and "x" in rp:
+        try:
+            x1, x2 = float(lp["x"]), float(rp["x"])
+            gx_min, gx_max = min(x1, x2) - 25.0, max(x1, x2) + 25.0
+            if "y" in lp and "y" in rp:
+                goal_line_y = 0.5 * (float(lp["y"]) + float(rp["y"]))
+        except (TypeError, ValueError):
+            pass
+
+    if goal_line_y is None:
+        gk_ys: list[float] = []
+        for P in player_layers:
+            eid = str(P.get("entity_id") or "").lower()
+            if "gk" in eid or eid in ("player_gk", "home_player_0", "away_player_0"):
+                pos = (P.get("anim") or {}).get("pos") or []
+                if pos:
+                    gk_ys.append(float(pos[0].get("ground_y", pos[0].get("y", 0.0))))
+        if gk_ys:
+            goal_line_y = min(gk_ys)
+
+    return goal_line_y, gx_min, gx_max
+
+
+def _slice_ball_layer_segment(
+    layer: dict[str, Any],
+    sub_t0: float,
+    sub_t1: float,
+    sub_z: float,
+    sub_idx: int,
+    is_split: bool,
+    fps: float = 30.0,
+) -> dict[str, Any]:
+    """Erzeugt ein zeitlich sauber geschnittenes Ball-Sub-Layer mit interpolierten Rand-Keyframes."""
+    import copy
+
+    orig_t0 = float(layer.get("t_start", 0.0))
+    sub = copy.deepcopy(layer) if is_split else layer
+    sub["t_start"] = round(sub_t0, 4)
+    sub["t_end"] = round(sub_t1, 4)
+    if is_split:
+        orig_name = str(layer.get("name") or "ball")
+        sub["name"] = f"{orig_name}_z{sub_idx}"
+
+    pos = list((layer.get("anim") or {}).get("pos") or [])
+    if is_split and pos:
+        x0, y0, gy0 = _sample_pos_at_t(layer, sub_t0)
+        x1, y1, gy1 = _sample_pos_at_t(layer, sub_t1)
+        has_gy = any("ground_y" in p for p in pos)
+
+        def _make_kf(t_val: float, xv: float, yv: float, gyv: float) -> dict[str, Any]:
+            kf: dict[str, Any] = {"t": round(t_val, 4), "x": round(xv, 2), "y": round(yv, 2)}
+            if has_gy:
+                kf["ground_y"] = round(gyv, 2)
+            return kf
+
+        inner = [copy.deepcopy(p) for p in pos if sub_t0 + 1e-4 < float(p.get("t", 0.0)) < sub_t1 - 1e-4]
+        sliced = [_make_kf(sub_t0, x0, y0, gy0)] + inner + [_make_kf(sub_t1, x1, y1, gy1)]
+        sub.setdefault("anim", {})["pos"] = sliced
+
+        # Sequenz-Startframe bei animierten Ball-Sprites konsistent weiterführen
+        elapsed_f = max(0, int(round((sub_t0 - orig_t0) * fps)))
+        if elapsed_f > 0:
+            src_dict = sub.get("src") if isinstance(sub.get("src"), dict) else None
+            if src_dict and src_dict.get("type") in ("png_seq", "webp_seq"):
+                base_sn = int(src_dict.get("start_number", sub.get("start_number", 1)))
+                fc = int(src_dict.get("frame_count") or 0)
+                if fc > 0 and bool(src_dict.get("loop", True)):
+                    new_sn = base_sn + (elapsed_f % fc)
+                else:
+                    new_sn = base_sn + elapsed_f
+                src_dict["start_number"] = new_sn
+                if "start_number" in sub:
+                    sub["start_number"] = new_sn
+            elif "start_number" in sub:
+                sub["start_number"] = int(sub["start_number"]) + elapsed_f
+
+    placement = sub.setdefault("placement", {})
+    placement["z_index"] = round(sub_z, 2)
+    if "z" in sub:
+        sub["z"] = placement["z_index"]
+    return sub
+
+
 def _resolve_dynamic_ball_z_sorting(
     prop_layers: list[dict[str, Any]],
     player_layers: list[dict[str, Any]],
@@ -1377,23 +1477,22 @@ def _resolve_dynamic_ball_z_sorting(
     goal_event: Optional[dict[str, Any]] = None,
 ) -> list[dict[str, Any]]:
     """
-    Dynamisches Z-Sorting für den Ball relativ zu ballführenden Spielern & Spieltiefe:
-    - Unterscheidet echte Rasen-Tiefe (ground_y) von der gedachten Z-Achse (3D-Höhe über dem Rasen).
-    - Berechnet grundlegende Tiefenschichtung via calculate_scene_depth(ground_y, view_id, is_ball=True).
-    - Verhindert fälschliche Zuordnung von Ambient-Spielern / Statisten als Ballführer.
-    - Behandelt Ballführer bei Ballkontakt (Kicken, CAM_front, CAM_back, side_view).
-    - Bei Nahdistanz-Schüssen in front_view nach Schussabgabe (t > t_shot / CAM_back-Schussflug)
-      mit Ball hinter dem Schützen (b_gy < p_gy - 3.0) bleibt z_ball strikt auf der regulären ground_y-Tiefe
-      (z_ball < z_shooter), statt vor dem Schützen zu kleben.
-    - Behandelt Hindernis-Spieler (Obstacles) anhand der gedachten Z-Achse (altitude = ground_y - y):
-        * Fliegt der Ball hoch über den Kopf des Spielers (by <= p_gy - 135.0 & altitude >= 85.0), wird er davor gerendert (z_ball > z_player).
-        * Fliegt/rollt der Ball flach auf Körperhöhe, verdeckt der im Vordergrund stehende Spieler den Ball (z_ball < z_player).
-    - Im Tornetz (z_index < net_threshold) bleibt der Ball hinter Torlinie/Netzmaske (1900.0 front, 2900.0 side).
+    Universelles, deterministisches Depth-Rank-Z-Sorting + Segment-Splitting für alle Ball-Layer:
+    - Tiefe basiert immer auf der projizierten Rasen-Tiefe `ball_ground_y(t)` (niemals Luft-Pixelhöhe `sprite_y`).
+    - Vergleicht `ball_ground_y(t)` gegen `ground_y(t)` JEDES überlappenden Spielers (Stürmer, Matchup,
+      Abwehrkette, Ambient, GK — keine hardcoded Rollenliste, kein fehlerhafter Altitude-Vordergrund-Override).
+    - Kreuzt der Ball in `front_view`/`goal_review` innerhalb des Torrahmens die Torlinien-Ebene
+      (`ball_ground_y <= goal_line_y + 1.5`), fällt `z_ball` sofort hinter Torrahmen (`1950`) & GK (`2000`)
+      auf `1900.0` (bleibt vor dem Rücknetz `1750`).
+    - Ändert sich während eines Ball-Flugs die Tiefen-Rangfolge (Spieler-Überlappung oder Torlinie),
+      wird das Segment sauber an den Übergängen in Sub-Segmente aufgeteilt (mit Kontakt-Schutz `±2 Frames`,
+      Mindest-Splitdauer und Max-Split-Limit gegen FFmpeg-Input-Explosion).
     """
     view_id = str(bg_ctx.get("view_id") or bg_ctx.get("view") or "front_view")
     _norm_v2 = normalize_view_id(view_id)
     is_front_view = ("front" in _norm_v2 or "goal_review" in _norm_v2)
-    is_side_view = ("side" in normalize_view_id(view_id))
+    is_side_view = ("side" in _norm_v2)
+    is_away = bool(bg_ctx.get("is_away_goal", False)) or str(bg_ctx.get("goal_side", "")).lower() == "away"
 
     t_shot_ref: Optional[float] = None
     if isinstance(goal_event, dict) and goal_event.get("t_shot") is not None:
@@ -1408,10 +1507,23 @@ def _resolve_dynamic_ball_z_sorting(
             t_shot_ref = None
 
     net_threshold = 2000.0 if is_front_view else 2950.0
+    goal_line_y, goal_x_min, goal_x_max = (
+        _extract_front_goal_plane(bg_ctx, player_layers, view_id)
+        if is_front_view
+        else (None, 0.0, 0.0)
+    )
+
+    CONTACT_GUARD_SEC = 0.067
+    MIN_SPLIT_DUR_SEC = 0.067
+    MAX_SPLITS_PER_SEGMENT = 3
+    SAMPLE_DT = 1.0 / 30.0
+
+    out_prop_layers: list[dict[str, Any]] = []
 
     for L in prop_layers:
         name = str(L.get("name", "")).lower()
         if not (name.startswith("ball") or "ball" in str(L.get("prop_entity_id", "")).lower()):
+            out_prop_layers.append(L)
             continue
 
         placement = L.setdefault("placement", {})
@@ -1419,67 +1531,25 @@ def _resolve_dynamic_ball_z_sorting(
 
         # Ball bereits im Tornetz (hinter Torpfosten / Netzmaske)
         if cur_z < net_threshold:
+            out_prop_layers.append(L)
             continue
 
         t0 = float(L.get("t_start", 0.0))
         t1 = float(L.get("t_end", duration_sec))
-        t_mid = (t0 + t1) / 2.0
-
-        bx, by, b_ground_y = _sample_pos_at_t(L, t_mid)
+        seg_dur = max(0.0, t1 - t0)
         bx0, by0, b_gy0 = _sample_pos_at_t(L, t0)
         _, _, b_gy1 = _sample_pos_at_t(L, t1)
-        base_ball_z = calculate_scene_depth(b_ground_y, view_id=view_id, is_ball=True)
-        altitude = max(0.0, b_ground_y - by)
+        is_receding_front = is_front_view and (b_gy1 < b_gy0 - 5.0)
 
-        # Erkennt einen abgegebenen Schuss in front_view, der sich vom Schützen weg Richtung Tor bewegt
-        is_post_shot_receding_front = (
-            is_front_view
-            and (b_gy1 < b_gy0 - 5.0)
-            and (t_shot_ref is not None and t_mid > t_shot_ref + 1e-4)
-        )
-
-        def _is_ball_behind_back_shooter(player_layer: dict[str, Any], p_gy_val: float) -> bool:
-            if not is_front_view or not (b_ground_y < p_gy_val - 3.0) or not (b_gy1 < b_gy0 - 5.0):
+        def _is_ball_behind_back_shooter(player_layer: dict[str, Any], p_gy_val: float, b_gy_val: float, t_q: float) -> bool:
+            if not is_receding_front or not (b_gy_val < p_gy_val - 3.0):
                 return False
             pv = str(player_layer.get("view") or player_layer.get("view_id") or "").strip().lower()
-            # Nach Schusskontakt (t > t_shot) ODER bei direktem CAM_back-Schuss Richtung Tor
-            # bewegt sich der Ball bereits hinter dem Schützen -> niemals vor ihn ziehen!
-            if is_post_shot_receding_front:
+            if t_shot_ref is not None and t_q > t_shot_ref + 1e-4:
                 return True
-            if pv == "cam_back":
-                return True
-            return False
+            return pv == "cam_back"
 
-        # 1. Suche nach dem echten ballführenden Feldspieler zur Zeit t_mid
-        # Strikte Exklusion: Keine GKs und keine Ambient-Bystander / Statisten!
-        carrier_layer: Optional[dict[str, Any]] = None
-        carrier_dist: float = 999999.0
-
-        for P in player_layers:
-            eid = str(P.get("entity_id", "")).lower()
-            if "gk" in eid or eid in ("player_gk", "home_player_0", "away_player_0"):
-                continue
-            if any(k in eid for k in ("ambient", "crowd", "referee", "statist")):
-                continue
-            pt0 = float(P.get("t_start", 0.0))
-            pt1 = float(P.get("t_end", duration_sec))
-            if not (pt0 - 0.05 <= t_mid <= pt1 + 0.05):
-                continue
-
-            px, py, p_gy = _sample_pos_at_t(P, t_mid)
-            # Ballführer muss am Boden am Ball sein (nicht wenn Ball hoch in der Luft fliegt)
-            if altitude > 35.0:
-                continue
-            # Nach Schusskontakt bewegt sich der Ball bereits hinter dem Schützen Richtung Tor -> kein Carrier mehr!
-            if _is_ball_behind_back_shooter(P, p_gy):
-                continue
-            if abs(px - bx) <= 65.0 and abs(p_gy - b_ground_y) <= 35.0:
-                d = math.hypot(px - bx, py - by)
-                if d < carrier_dist:
-                    carrier_dist = d
-                    carrier_layer = P
-
-        # 2. Prüfe auch den Spieler, der den Ball zum Startzeitpunkt t0 geschlagen hat (Kicker / Passer)
+        # Kicker zum Startzeitpunkt t0 ermitteln (für Kontakt-Schutz in den ersten 2 Frames)
         kicker_layer: Optional[dict[str, Any]] = None
         for P in player_layers:
             eid = str(P.get("entity_id", "")).lower()
@@ -1495,98 +1565,175 @@ def _resolve_dynamic_ball_z_sorting(
             if math.hypot(px0 - bx0, py0 - by0) <= 90.0:
                 p_action = str(P.get("action_id") or P.get("action") or "").lower()
                 if any(k in p_action for k in ("pass", "powershot", "chip", "kick", "finish", "direct_shot", "cross", "corner", "penalty")):
-                    if not _is_ball_behind_back_shooter(P, p_gy0):
+                    if not _is_ball_behind_back_shooter(P, p_gy0, b_gy0, t0):
                         kicker_layer = P
                     break
 
-        # 3. Layer-Z Zuweisung
-        if carrier_layer is not None and carrier_dist <= 65.0:
-            p_view = str(carrier_layer.get("view") or carrier_layer.get("view_id") or "").lower()
-            p_action = str(carrier_layer.get("action_id") or carrier_layer.get("action") or "").lower()
-            p_z = float(carrier_layer.get("placement", {}).get("z_index", carrier_layer.get("z", base_ball_z)))
+        def _eval_depth_state(t_q: float) -> tuple[float, tuple[Any, ...]]:
+            """Berechnet `(z_index, rank_signature)` für den Ball zum Zeitpunkt `t_q`."""
+            bx, by, b_gy = _sample_pos_at_t(L, t_q)
+            altitude = max(0.0, b_gy - by)
+            base_z = calculate_scene_depth(b_gy, view_id=view_id, pos_x=bx, is_away=is_away, is_ball=True)
 
-            is_kick = any(k in p_action for k in ("pass", "powershot", "chip", "kick", "finish", "direct_shot", "cross", "corner", "penalty"))
-            _, _, p_gy = _sample_pos_at_t(carrier_layer, t_mid)
-            at_contact_moment = (t_shot_ref is not None and abs(t_mid - t_shot_ref) <= 0.035)
-            # Paket F1.6: In front_view darf ein bodennaher Ball, der in der 2.5D-Tiefe HINTER der Fußlinie
-            # eines vom Zuschauer wegblickenden Schützen liegt (CAM_back: b_ground_y < p_gy - 3.0,
-            # diagonal CAM_back_l/r: b_ground_y < p_gy - 8.0), während der Ausholphase KEINEN pauschalen
-            # z_index-Boost über das Ausholbein erhalten!
-            back_depth_margin = 3.0 if p_view == "cam_back" else 8.0
-            ball_physically_behind_kicker = (
+            # 1. Torlinien-/Netz-Übergang in front_view / goal_review
+            if (
                 is_front_view
-                and ("back" in p_view)
-                and (b_ground_y < p_gy - back_depth_margin)
-                and (altitude < 85.0)
-                and not at_contact_moment
-            )
-            if is_kick:
-                if ball_physically_behind_kicker:
-                    placement["z_index"] = round(min(base_ball_z, p_z - 2.0), 2)
-                else:
-                    # Bei Front-/Side-Ansicht, seitlichem Kontakt oder exaktem Treffpunkt vor dem Fuß
-                    placement["z_index"] = round(p_z + 2.0, 2)
-            elif "back" in p_view:
-                # CAM_back / CAM_back_right / CAM_back_left:
-                # Wenn der Ball sich weiter oben im Bild befindet als der Spieler (b_ground_y < p_gy - 5.0),
-                # verdeckt der Spielerkörper den Ball zur Kamera hin
-                if b_ground_y < p_gy - 5.0:
-                    placement["z_index"] = round(p_z - 2.0, 2)
-                else:
-                    placement["z_index"] = round(p_z + 2.0, 2)
-            elif "front" in p_view:
-                # CAM_front / CAM_front_right / CAM_front_left:
-                # Spieler blickt zur Kamera -> Ball liegt vor den Füßen des Spielers!
-                placement["z_index"] = round(p_z + 2.0, 2)
-            elif is_side_view:
-                # In Side View liegt der Ball am Fuß des Ballführers im Vordergrund
-                placement["z_index"] = round(p_z + 1.0, 2)
-            else:
-                placement["z_index"] = round(base_ball_z, 2)
-        else:
-            # 4. Freier Ballflug / Pass / Torschuss:
-            final_z = base_ball_z
+                and goal_line_y is not None
+                and goal_x_min <= bx <= goal_x_max
+                and b_gy <= goal_line_y + 1.5
+                and (is_receding_front or b_gy <= goal_line_y - 1.5)
+            ):
+                return 1900.0, ("in_net",)
 
-            # Schutz beim Verlassen des Kicker-Fußes: Ball bleibt vor dem Kicker
-            # (nicht aktiv bei Nahdistanz-Schüssen in front_view, die bereits hinter dem Schützen Richtung Tor fliegen)
-            if kicker_layer is not None:
-                kz = float(kicker_layer.get("placement", {}).get("z_index", kicker_layer.get("z", base_ball_z)))
+            # 2. Aktiver Ballführer am Boden (ohne GK / Statisten)
+            carrier_layer: Optional[dict[str, Any]] = None
+            carrier_dist: float = 999999.0
+            if altitude <= 35.0:
+                for P in player_layers:
+                    eid = str(P.get("entity_id", "")).lower()
+                    if "gk" in eid or eid in ("player_gk", "home_player_0", "away_player_0"):
+                        continue
+                    if any(k in eid for k in ("ambient", "crowd", "referee", "statist")):
+                        continue
+                    pt0 = float(P.get("t_start", 0.0))
+                    pt1 = float(P.get("t_end", duration_sec))
+                    if not (pt0 - 0.05 <= t_q <= pt1 + 0.05):
+                        continue
+                    px, py, p_gy = _sample_pos_at_t(P, t_q)
+                    if _is_ball_behind_back_shooter(P, p_gy, b_gy, t_q):
+                        continue
+                    if abs(px - bx) <= 65.0 and abs(p_gy - b_gy) <= 35.0:
+                        d = math.hypot(px - bx, py - by)
+                        if d < carrier_dist:
+                            carrier_dist = d
+                            carrier_layer = P
+
+            if carrier_layer is not None and carrier_dist <= 65.0:
+                p_view = str(carrier_layer.get("view") or carrier_layer.get("view_id") or "").lower()
+                p_action = str(carrier_layer.get("action_id") or carrier_layer.get("action") or "").lower()
+                p_z = float(carrier_layer.get("placement", {}).get("z_index", carrier_layer.get("z", base_z)))
+                is_kick = any(k in p_action for k in ("pass", "powershot", "chip", "kick", "finish", "direct_shot", "cross", "corner", "penalty"))
+                _, _, p_gy = _sample_pos_at_t(carrier_layer, t_q)
+                at_contact_moment = (t_shot_ref is not None and abs(t_q - t_shot_ref) <= 0.035)
+                back_depth_margin = 3.0 if p_view == "cam_back" else 8.0
+                ball_physically_behind_kicker = (
+                    is_front_view
+                    and ("back" in p_view)
+                    and (b_gy < p_gy - back_depth_margin)
+                    and (altitude < 85.0)
+                    and not at_contact_moment
+                )
+                if is_kick:
+                    cz = min(base_z, p_z - 2.0) if ball_physically_behind_kicker else (p_z + 2.0)
+                elif "back" in p_view:
+                    cz = (p_z - 2.0) if (b_gy < p_gy - 5.0) else (p_z + 2.0)
+                elif "front" in p_view:
+                    cz = p_z + 2.0
+                elif is_side_view:
+                    cz = p_z + 1.0
+                else:
+                    cz = base_z
+                return round(cz, 2), ("carrier", str(carrier_layer.get("entity_id") or ""), cz < p_z)
+
+            # 3. Freier Ballflug / Pass / Torschuss: reine ground_y-Tiefen-Rangfolge gegen ALLE überlappenden Spieler
+            final_z = base_z
+            if kicker_layer is not None and (t_q <= t0 + CONTACT_GUARD_SEC):
+                kz = float(kicker_layer.get("placement", {}).get("z_index", kicker_layer.get("z", base_z)))
                 final_z = max(final_z, kz + 2.0)
 
-            # 5. Hindernis-Erkennung im 2.5D-Raum (Gedachte Z-Achse & Tiefenstaffelung)
+            behind_ids: list[str] = []
+            front_ids: list[str] = []
             for P in player_layers:
                 pt0 = float(P.get("t_start", 0.0))
                 pt1 = float(P.get("t_end", duration_sec))
-                if not (pt0 - 0.05 <= t_mid <= pt1 + 0.05):
+                if not (pt0 - 0.02 <= t_q <= pt1 + 0.02):
                     continue
-
-                px, py, p_gy = _sample_pos_at_t(P, t_mid)
-                # Horizontale Nähe auf dem Bildschirm (gleicher sichtbarer Korridor)
-                if abs(px - bx) > 55.0:
+                eid = str(P.get("entity_id", "")).lower()
+                is_gk_p = ("gk" in eid or eid in ("player_gk", "home_player_0", "away_player_0"))
+                x_tol = 140.0 if is_gk_p else 85.0
+                px, _, p_gy = _sample_pos_at_t(P, t_q)
+                if abs(px - bx) > x_tol:
                     continue
 
                 pz = float(P.get("placement", {}).get("z_index", P.get("z", 0.0)))
-                # Prüfe, ob der Spieler auf dem Rasen näher an der Kamera steht als der Ball-Bodenschatten
-                if p_gy > b_ground_y + 8.0:
-                    # Nach Schuss-/Kopfballkontakt in front_view/goal_review fliegt der Ball weg von der Kamera
-                    # hinter dem Schützen ins Tor: niemals über die Rücken-Silhouette des Schützen ziehen!
-                    if _is_ball_behind_back_shooter(P, p_gy):
-                        final_z = min(final_z, pz - 1.0)
-                    # Gedachte Z-Achse: Nur bei echter Flughöhe über Kopfhöhe (altitude >= 85px)
-                    # und by <= p_gy - 135.0 überfliegt der Ball den Vordergrundspieler!
-                    elif by <= p_gy - 135.0 and altitude >= 85.0:
-                        # Ball fliegt über den Kopf des Spielers hinweg -> sichtbar im Vordergrund!
-                        final_z = max(final_z, pz + 1.0)
-                    elif by <= p_gy + 25.0:
-                        # Ball fliegt/rollt flach auf Körperhöhe -> wird vom Vordergrundspieler verdeckt!
-                        final_z = min(final_z, pz - 1.0)
+                if b_gy < p_gy - 2.0:
+                    # Ball liegt räumlich HINTER Spieler P -> zwingend hinter P rendern (kein Altitude-Hack!)
+                    final_z = min(final_z, pz - 1.0)
+                    behind_ids.append(eid or str(id(P)))
+                elif b_gy > p_gy + 2.0 and not is_gk_p:
+                    # Ball liegt räumlich VOR Feldspieler P
+                    final_z = max(final_z, pz + 1.0)
+                    front_ids.append(eid or str(id(P)))
 
-            placement["z_index"] = round(final_z, 2)
+            sig = ("flight", tuple(sorted(set(behind_ids))))
+            return round(final_z, 2), sig
 
-        if "z" in L:
-            L["z"] = placement["z_index"]
+        # Kurze oder statische Segmente ohne Split direkt auswerten
+        if seg_dur < (2.0 * MIN_SPLIT_DUR_SEC + 0.02):
+            z_single, _ = _eval_depth_state(0.5 * (t0 + t1))
+            out_prop_layers.append(_slice_ball_layer_segment(L, t0, t1, z_single, 0, is_split=False))
+            continue
 
-    return prop_layers
+        # Über das Segment in 30fps-Schritten samplen und echte Tiefen-Rangwechsel finden
+        n_steps = max(2, int(math.ceil(seg_dur / SAMPLE_DT)))
+        sample_ts = [min(t1, t0 + i * (seg_dur / n_steps)) for i in range(n_steps + 1)]
+        samples = [(ts, *_eval_depth_state(ts)) for ts in sample_ts]
+
+        split_times: list[float] = []
+        last_sig = samples[0][2]
+        last_z = samples[0][1]
+        last_cut = t0
+        for ts, z_val, sig in samples[1:]:
+            if sig != last_sig:
+                # Übergang nur dann splitten, wenn nicht im Kontakt-Schutzfenster und Mindestdauer erfüllt
+                in_net_flip = (sig[0] == "in_net") != (last_sig[0] == "in_net")
+                z_changed = abs(z_val - last_z) >= 1.5 or in_net_flip
+                if (
+                    z_changed
+                    and (ts - last_cut) >= MIN_SPLIT_DUR_SEC
+                    and (t1 - ts) >= MIN_SPLIT_DUR_SEC
+                    and (ts - t0) >= CONTACT_GUARD_SEC
+                    and (in_net_flip or (t1 - ts) >= CONTACT_GUARD_SEC)
+                ):
+                    split_times.append(round(ts, 4))
+                    last_cut = ts
+                    last_sig = sig
+                    last_z = z_val
+                    if len(split_times) >= MAX_SPLITS_PER_SEGMENT:
+                        break
+            else:
+                last_z = z_val
+
+        boundaries = [t0] + split_times + [t1]
+        raw_segs: list[tuple[float, float, float]] = []
+        for st0, st1 in zip(boundaries, boundaries[1:]):
+            sub_samples = [z_v for (ts_v, z_v, sg_v) in samples if st0 - 1e-4 <= ts_v < st1 - 1e-4]
+            sub_sigs = [sg_v for (ts_v, _, sg_v) in samples if st0 - 1e-4 <= ts_v < st1 - 1e-4]
+            if not sub_samples:
+                sub_samples = [z_v for (ts_v, z_v, sg_v) in samples if st0 - 1e-4 <= ts_v <= st1 + 1e-4]
+                sub_sigs = [sg_v for (ts_v, _, sg_v) in samples if st0 - 1e-4 <= ts_v <= st1 + 1e-4]
+            if any(sg[0] == "in_net" for sg in sub_sigs):
+                sub_z = 1900.0
+            elif sub_samples:
+                z_mid, _ = _eval_depth_state(0.5 * (st0 + st1))
+                # Wenn irgendein Sample im Sub-Segment hinter einem Spieler liegt, dieses tiefere z respektieren
+                behind_zs = [z_v for (ts_v, z_v, sg_v) in samples if st0 - 1e-4 <= ts_v < st1 - 1e-4 and sg_v[0] == "flight" and sg_v[1]]
+                sub_z = min(behind_zs) if behind_zs else z_mid
+            else:
+                sub_z, _ = _eval_depth_state(0.5 * (st0 + st1))
+            # Benachbarte Sub-Segmente mit identischem z_index sauber zusammenführen (keine redundanten FFmpeg-Inputs)
+            if raw_segs and abs(raw_segs[-1][2] - sub_z) < 1.5:
+                raw_segs[-1] = (raw_segs[-1][0], st1, min(raw_segs[-1][2], sub_z))
+            else:
+                raw_segs.append((st0, st1, sub_z))
+
+        is_split = len(raw_segs) > 1
+        for sub_idx, (st0, st1, sub_z) in enumerate(raw_segs):
+            out_prop_layers.append(
+                _slice_ball_layer_segment(L, st0, st1, sub_z, sub_idx, is_split=is_split)
+            )
+
+    return out_prop_layers
 
 
 def _resolve_dynamic_side_view_player_z_sorting(

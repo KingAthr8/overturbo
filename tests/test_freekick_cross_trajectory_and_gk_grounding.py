@@ -408,3 +408,145 @@ def test_freekick_3act_act1_camera_holds_on_goal_without_shooter_pan_back():
         assert kf.get("target_id") != "player_shooter", f"Unexpected shooter pan-back after t_goal: {kf}"
     # Final hold keyframe stays on the goal impact X (~1144), not back on shooter (~1388)
     assert float(post_goal_kfs[-1]["x"]) < 1220.0, f"Expected camera to hold on goal, got x={post_goal_kfs[-1]['x']}"
+
+
+def test_freekick_cross_3act_replay_keeps_logical_anchor_and_striker_on_screen():
+    """Bug 1 regression: freekick_cross_anchor_target in logical meters must not be projected as screen pixels in Act 3."""
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    pb = {
+        "playbook_type": "freekick",
+        "out_name": "test_st05_fk_cross_3act",
+        "view": "front_to_closeup_to_goal_replay",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "face_mode": "stylized",
+        "home_team": "bayern_muenchen",
+        "away_team": "bayer_leverkusen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "bayer_leverkusen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "gk_kit": "gk_home",
+        "cast": {
+            "shooter": "kimmich",
+            "striker": "tah",
+            "gk": "flekken",
+            "wall": ["andrich", "garcia"],
+        },
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "spot_pos": [-24.94, -17.0],
+        "freekick_cross_anchor_target": {"x": -46.81, "y": 1.7},
+        "target": "goal_left_down",
+        "is_goal": True,
+        "defense_behavior_model": "corner_box_defense",
+        "defender_matchups": [{"defender_id": "bade", "target_role": "shooter", "mode": "aerial_challenge"}],
+        "ambient_crowd": "light",
+        "commentary_enabled": False,
+        "audio_enabled": False,
+    }
+
+    _tl12, tl3, _meta = build_deadball_3act_timelines(
+        playbook_data=pb,
+        base_out_name="test_st05_fk_cross_3act",
+        eff_face_mode="stylized",
+    )
+
+    ge3 = tl3.get("goal_event") or {}
+    assert float(ge3.get("distance_m") or 999.0) < 40.0, f"Goal distance exploded: {ge3}"
+    assert float(tl3.get("duration_sec") or 99.0) <= 2.9, f"Act 3 source duration too long: {tl3.get('duration_sec')}"
+
+    striker = next(e for e in tl3["entities"] if e.get("entity_id") == "player_striker")
+    sx = float(striker["spawn_offset"]["x"])
+    sy = float(striker["spawn_offset"]["y"])
+    for a in striker.get("actions") or []:
+        if a.get("action_id") == "header":
+            break
+        rt = a.get("routes") or []
+        if rt:
+            sx += float(rt[-1].get("x", 0.0))
+            sy += float(rt[-1].get("y", 0.0))
+    assert 200.0 <= sx <= 2360.0 and 500.0 <= sy <= 1350.0, f"Striker header pos off-screen in Act 3: ({sx}, {sy})"
+
+    # Verify striker is onside at t_kick in Act 1 AND defender_matchup_0 jumps within <= 1.6 m in both Act 1 & Act 3
+    import math as _m
+    from engine.pipeline.core.pitch import Pitch
+
+    def _end_at_header(ent: dict) -> tuple[float, float]:
+        x = float(ent["spawn_offset"]["x"])
+        y = float(ent["spawn_offset"]["y"])
+        for a in ent.get("actions") or []:
+            if a.get("action_id") == "header":
+                break
+            rt = a.get("routes") or []
+            if rt:
+                x += float(rt[-1].get("x", 0.0))
+                y += float(rt[-1].get("y", 0.0))
+        return x, y
+
+    s1 = next(e for e in _tl12["entities"] if e.get("entity_id") == "player_striker")
+    fk_defs1 = [e for e in _tl12["entities"] if str(e.get("entity_id", "")).startswith("defense_fk_defender_")]
+    assert fk_defs1, "Expected defense_fk_defender_* in Act 1"
+    min_def_y1 = min(float(d["spawn_offset"]["y"]) for d in fk_defs1)
+    assert float(s1["spawn_offset"]["y"]) >= min_def_y1 - 1.0, (
+        f"Striker spawned offside: y={s1['spawn_offset']['y']} < def_line={min_def_y1}"
+    )
+
+    for tag, tl_cur, vid in (("act12", _tl12, "front_view"), ("act3", tl3, "goal_review")):
+        p_cur = Pitch({"view_id": vid, "goal_side": "home", "canvas": {"w": 2560, "h": 1440}, "anchors": {}})
+        st_e = next(e for e in tl_cur["entities"] if e.get("entity_id") == "player_striker")
+        dm_e = next(e for e in tl_cur["entities"] if e.get("entity_id") == "defender_matchup_0")
+        assert any(a.get("action_id") == "header" for a in dm_e.get("actions") or []), (
+            f"{tag}: defender_matchup_0 should perform aerial header challenge"
+        )
+        st_wx, st_wy = p_cur.screen_to_logical(*_end_at_header(st_e))
+        dm_wx, dm_wy = p_cur.screen_to_logical(*_end_at_header(dm_e))
+        dist_m = _m.hypot(st_wx - dm_wx, st_wy - dm_wy)
+        assert dist_m <= 1.6, f"{tag}: defender_matchup_0 too far from striker at header ({dist_m:.2f} m > 1.6 m)"
+
+    # Verify general ball depth-rank sorting in Act 1 & Act 3 composite jobs
+    from pathlib import Path
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    paths_cfg = load_paths_config(Path("config/paths_config.json"), face_mode="stylized")
+    for tag, tl_cur in (("act12", _tl12), ("act3", tl3)):
+        comp = generate_composite_job(tl_cur, paths_cfg)
+        t_goal_c = float((tl_cur.get("goal_event") or {}).get("t_goal") or 1.0)
+        t_hdr_c = float((tl_cur.get("goal_event") or {}).get("t_shot") or (t_goal_c - 0.60))
+
+        striker_l = next(
+            L for L in comp["layers"]
+            if L.get("entity_id") == "player_striker" and float(L.get("t_start", 0.0)) <= t_hdr_c + 0.05 <= float(L.get("t_end", 0.0))
+        )
+        def0_l = next(
+            L for L in comp["layers"]
+            if L.get("entity_id") == "defense_fk_defender_0" and float(L.get("t_start", 0.0)) <= t_hdr_c + 0.05 <= float(L.get("t_end", 0.0))
+        )
+        gk_l = next(
+            L for L in comp["layers"]
+            if L.get("entity_id") == "player_gk" and float(L.get("t_start", 0.0)) <= t_hdr_c + 0.05 <= float(L.get("t_end", 0.0))
+        )
+        shot_balls = [
+            L for L in comp["layers"]
+            if L.get("entity_id") == "ball"
+            and float(L.get("t_end", 0.0)) > t_hdr_c + 0.05
+            and float(L.get("t_start", 0.0)) < t_goal_c - 0.02
+        ]
+        assert shot_balls, f"{tag}: missing shot ball layer(s)"
+        z_striker = float(striker_l["placement"]["z_index"])
+        z_def0 = float(def0_l["placement"]["z_index"])
+        z_gk = float(gk_l["placement"]["z_index"])
+        for bl in shot_balls:
+            bz = float(bl["placement"]["z_index"])
+            assert bz < z_striker, f"{tag}: receding header ball {bl.get('name')} z={bz} must be < striker z={z_striker}"
+            assert bz < z_def0, f"{tag}: receding header ball {bl.get('name')} z={bz} must be < def0 z={z_def0}"
+        # Net-rest ball after t_goal sits behind GK (2000) and goal frame (1950), in front of back net (1750)
+        net_balls = [
+            L for L in comp["layers"]
+            if L.get("entity_id") == "ball" and float(L.get("t_start", 0.0)) >= t_goal_c - 0.02
+        ]
+        assert net_balls and float(net_balls[0]["placement"]["z_index"]) < z_gk

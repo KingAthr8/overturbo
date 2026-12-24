@@ -395,7 +395,7 @@ def test_goal_review_receding_header_ball_z_behind_striker_before_t_goal():
         L for L in comp3["layers"]
         if L.get("entity_id") == "ball"
         and abs(float(L.get("t_start", 0.0)) - t_shot) <= 0.05
-        and abs(float(L.get("t_end", 0.0)) - t_goal) <= 0.05
+        and float(L.get("t_end", 0.0)) <= t_goal + 0.05
     )
     ball_net_layer = next(
         L for L in comp3["layers"]
@@ -410,6 +410,136 @@ def test_goal_review_receding_header_ball_z_behind_striker_before_t_goal():
     assert z_ball_net < z_gk < z_ball_shot < z_striker, (
         f"Expected net_ball({z_ball_net}) < gk({z_gk}) < shot_ball({z_ball_shot}) < striker({z_striker})"
     )
+
+
+def test_away_attacking_corner_uses_uniform_away_kit_for_all_attackers():
+    """Bug 2 regression: when away_team attacks (BVB vs VfB), kicker, striker, ambients and closeup all use away_kit."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.timeline_to_composite import generate_composite_job
+    from config.path_resolver import load_paths_config
+
+    pb = {
+        "playbook_type": "corner",
+        "delivery_type": "cross",
+        "finish_type": "header",
+        "corner_side": "right",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "target": "goal_right_corner",
+        "view": "front_to_closeup_to_goal_replay",
+        "face_mode": "stylized",
+        "home_team": "vfb_stuttgart",
+        "away_team": "borussia_dortmund",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "vfb_stuttgart",
+        "home_kit": "home",
+        "away_kit": "away",
+        "cast": {"kicker": "bellingham", "striker": "beier", "gk": "nuebel"},
+        "ambient_crowd": "light",
+        "defense_behavior_model": "corner_box_defense",
+        "is_goal": True,
+    }
+    tl12, tl3, _meta = build_deadball_3act_timelines(pb, base_out_name="test_bvb_away_kit", eff_face_mode="stylized")
+
+    for tag, tl in (("act12", tl12), ("act3", tl3)):
+        bvb_kits = {
+            e.get("entity_id"): e.get("kit_id")
+            for e in tl.get("entities", [])
+            if e.get("club_id") == "borussia_dortmund"
+        }
+        assert bvb_kits, f"No BVB entities in {tag}"
+        assert set(bvb_kits.values()) == {"away"}, f"Mixed BVB kits in {tag}: {bvb_kits}"
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+    comp12 = generate_composite_job(tl12, paths_cfg)
+    assert comp12["celebration_closeup"]["kit_id"] == "away"
+
+
+def test_ball_depth_rank_splitter_across_two_players_and_goal_line():
+    """Unit test: ball flight across 2 outfield players + goal line splits cleanly with monotonic z_index (front & side away)."""
+    from pipeline.timeline_to_composite import _resolve_dynamic_ball_z_sorting
+
+    # 1. Front-view flight from y=900 -> y=680 crossing player_a (gy=820), player_b (gy=740), and goal_line (706.5)
+    ball_layer = {
+        "name": "ball_0",
+        "entity_id": "ball",
+        "prop_entity_id": "ball",
+        "t_start": 0.0,
+        "t_end": 0.90,
+        "placement": {"z_index": 2450.0},
+        "anim": {
+            "pos": [
+                {"t": 0.00, "x": 1280.0, "y": 780.0, "ground_y": 900.0},
+                {"t": 0.30, "x": 1280.0, "y": 650.0, "ground_y": 810.0},
+                {"t": 0.60, "x": 1280.0, "y": 600.0, "ground_y": 730.0},
+                {"t": 0.90, "x": 1280.0, "y": 670.0, "ground_y": 680.0},
+            ]
+        },
+    }
+    players = [
+        {
+            "entity_id": "player_front_def",
+            "t_start": 0.0,
+            "t_end": 1.0,
+            "placement": {"z_index": 2410.0},
+            "anim": {"pos": [{"t": 0.0, "x": 1280.0, "y": 820.0, "ground_y": 820.0}, {"t": 1.0, "x": 1280.0, "y": 820.0, "ground_y": 820.0}]},
+        },
+        {
+            "entity_id": "player_mid_def",
+            "t_start": 0.0,
+            "t_end": 1.0,
+            "placement": {"z_index": 2370.0},
+            "anim": {"pos": [{"t": 0.0, "x": 1280.0, "y": 740.0, "ground_y": 740.0}, {"t": 1.0, "x": 1280.0, "y": 740.0, "ground_y": 740.0}]},
+        },
+        {
+            "entity_id": "player_gk",
+            "t_start": 0.0,
+            "t_end": 1.0,
+            "placement": {"z_index": 2000.0},
+            "anim": {"pos": [{"t": 0.0, "x": 1280.0, "y": 706.5, "ground_y": 706.5}, {"t": 1.0, "x": 1280.0, "y": 706.5, "ground_y": 706.5}]},
+        },
+    ]
+    bg_front = {
+        "view_id": "front_view",
+        "anchors": {
+            "left_post_goalline": {"x": 1045.0, "y": 706.5},
+            "right_post_goalline": {"x": 1515.0, "y": 706.5},
+        },
+    }
+    res = _resolve_dynamic_ball_z_sorting([ball_layer], players, bg_front, duration_sec=1.0)
+    assert 2 <= len(res) <= 4, f"Expected 2..4 sub-segments (no input inflation), got {len(res)}"
+    zs = [float(r["placement"]["z_index"]) for r in res]
+    assert zs == sorted(zs, reverse=True), f"Expected monotonically decreasing z_index along receding flight, got {zs}"
+    assert zs[0] > 2410.0, f"Initial segment before front_def should be in front (>2410), got {zs[0]}"
+    assert zs[-1] == 1900.0, f"Final segment past goal_line should drop to net z=1900.0, got {zs[-1]}"
+
+    # 2. Side-view (goal_side='away'): high ball behind a foreground player must stay behind player (no altitude override)
+    side_ball = {
+        "name": "ball_side",
+        "entity_id": "ball",
+        "prop_entity_id": "ball",
+        "t_start": 0.0,
+        "t_end": 0.50,
+        "placement": {"z_index": 3285.0},
+        "anim": {
+            "pos": [
+                {"t": 0.0, "x": 1900.0, "y": 650.0, "ground_y": 820.0},
+                {"t": 0.5, "x": 2020.0, "y": 660.0, "ground_y": 820.0},
+            ]
+        },
+    }
+    fg_player = {
+        "entity_id": "defense_chain_0",
+        "t_start": 0.0,
+        "t_end": 0.60,
+        "placement": {"z_index": 3290.0},
+        "anim": {"pos": [{"t": 0.0, "x": 1960.0, "y": 900.0, "ground_y": 900.0}, {"t": 0.6, "x": 1960.0, "y": 900.0, "ground_y": 900.0}]},
+    }
+    res_side = _resolve_dynamic_ball_z_sorting(
+        [side_ball], [fg_player], {"view_id": "side_view", "goal_side": "away", "is_away_goal": True}, duration_sec=0.6
+    )
+    assert len(res_side) == 1
+    assert float(res_side[0]["placement"]["z_index"]) < 3290.0
 
 
 
