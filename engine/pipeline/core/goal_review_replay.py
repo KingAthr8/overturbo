@@ -103,6 +103,37 @@ def build_goal_review_replay_camera_track(
     t_push_end = round(min(max(t_push_start + 0.35, t_goal_rel + 0.25), max(t_push_start + 0.4, replay_src_duration - 0.05)), 3)
     t_end = round(max(t_push_end + 0.05, replay_src_duration), 3)
 
+    # Bei 2-Kontakt-Eckbällen (player_relay am 1. Pfosten -> player_striker am 2. Pfosten):
+    # Kamera weich von 1. Pfosten (mind. 150px Randpuffer im 9:16-Frame) über 2. Pfosten zum Tor führen!
+    relay_ent = next((e for e in entities if str(e.get("entity_id") or "") == "player_relay"), None)
+    if pb_type_cam == "corner" and relay_ent is not None:
+        r_x = float((relay_ent.get("spawn_offset") or {}).get("x", center_x))
+        st_ent = next((e for e in entities if str(e.get("entity_id") or "") == "player_striker"), None)
+        s_x = float((st_ent.get("spawn_offset") or {}).get("x", center_x)) if st_ent else center_x
+        half_w_916 = 405.0 / max(0.5, float(start_zoom))
+        margin_916 = 165.0
+
+        def _fit_x_in_916(target_px: float, base_cx: float) -> float:
+            cx_v = base_cx + max(-220.0, min(220.0, (target_px - base_cx) * 0.55))
+            if target_px > cx_v + half_w_916 - margin_916:
+                cx_v = target_px + margin_916 - half_w_916
+            elif target_px < cx_v - half_w_916 + margin_916:
+                cx_v = target_px - margin_916 + half_w_916
+            return round(max(half_w_916, min(2560.0 - half_w_916, cx_v)), 1)
+
+        relay_cx = _fit_x_in_916(r_x, center_x)
+        striker_cx = _fit_x_in_916(s_x, center_x)
+        t_shot_rel_c = float((tl_gr.get("goal_event") or {}).get("t_shot") or max(0.55, t_goal_rel - 0.50))
+        t_rel_hold = round(max(0.15, min(t_shot_rel_c - 0.25, 0.44)), 3)
+        t_pan_st = round(max(t_rel_hold + 0.15, min(t_push_start, t_shot_rel_c)), 3)
+        return [
+            {"t": 0.0, "x": relay_cx, "y": center_y, "zoom": float(start_zoom), "ease": "linear", "pin_camera": True},
+            {"t": t_rel_hold, "x": relay_cx, "y": center_y, "zoom": float(start_zoom), "ease": "ease_in_out", "pin_camera": True},
+            {"t": t_pan_st, "x": striker_cx, "y": center_y, "zoom": float(start_zoom), "ease": "ease_in_out", "pin_camera": True},
+            {"t": t_push_end, "x": tx, "y": ty, "zoom": float(end_zoom), "ease": "ease_in_out", "pin_camera": True},
+            {"t": t_end, "x": tx, "y": ty, "zoom": float(end_zoom), "ease": "linear", "pin_camera": True},
+        ]
+
     # Bei mehrstufigen Replays mit sichtbarer Vorlage vor t_shot: sanfter Schwenk von
     # der Vorlagen-Position (z. B. Katic-Kopfball) zur Schussposition (Karaman) und ins Tor!
     t_shot_rel = float((tl_gr.get("goal_event") or {}).get("t_shot") or 0.0)
@@ -700,6 +731,22 @@ def build_deadball_3act_timelines(
             else (0.34 if pb_type == "corner" else (0.38 if _is_fk_cross else 0.35))
         )
         t_trim_start = round(max(0.0, min(t_trim_start, float(t_kick_full) - _lead_in)), 3)
+        # Bei 2-Kontakt-Eckbällen (1. Pfosten Weiterleitung -> 2. Pfosten Abschluss):
+        # beide Kontakte ins Act-3-Replay aufnehmen, wenn t_header - t_relay <= 1.65s!
+        if pb_type == "corner" and pb_gr.get("relay"):
+            _relay_t_cand = (tl_gr_full.get("world_positions") or {}).get("t_relay_contact")
+            if _relay_t_cand is None:
+                _c_flights = []
+                for _bp in tl_gr_full.get("props", []):
+                    if _bp.get("prop_entity_id") == "ball" or "ball" in str(_bp.get("prop_id", "")).lower():
+                        for _m in _bp.get("mode_timeline", []):
+                            if "flight" in str(_m.get("prop_mode_id", "")) and "t_start" in _m:
+                                _c_flights.append(float(_m["t_start"]))
+                _c_pre = [t for t in sorted(_c_flights) if t < float(t_kick_full) - 0.15]
+                if _c_pre:
+                    _relay_t_cand = _c_pre[-1]
+            if _relay_t_cand is not None and 0.15 <= (float(t_kick_full) - float(_relay_t_cand)) <= 1.65:
+                t_trim_start = round(max(0.0, min(t_trim_start, float(_relay_t_cand) - 0.44)), 3)
         # Bei mehrstufigen Open-Play-Szenen (z. B. Kopfball-Ablage -> Volley) die eingehende
         # Vorlagen-/Ablage-Ballflugbahn direkt vor t_shot lückenlos mit in Act 3 aufnehmen!
         if pb_type == "open_play":

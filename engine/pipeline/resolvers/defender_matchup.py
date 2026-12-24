@@ -48,7 +48,7 @@ class DefenderMatchup(BaseModel):
     """Explicit Layer-1/2 defender matchup against a target attacking role."""
 
     defender_id: Optional[str] = None
-    target_role: Literal["shooter", "passer", "striker", "taker"] = "shooter"
+    target_role: Literal["shooter", "passer", "striker", "taker", "relay"] = "shooter"
     mode: Literal["auto", "tight_press", "chase_trailing", "lost_marker", "aerial_challenge"] = "auto"
 
 
@@ -244,6 +244,12 @@ def _resolve_target_entity(
 
     role = str(target_role or "shooter").strip().lower()
     sc_low = str(scorer_id or "").strip().lower()
+    if role == "relay":
+        for e in attackers:
+            eid = str(e.get("entity_id") or "").lower()
+            if eid == "player_relay" or "relay" in eid:
+                return e
+        return attackers[0]
     if role in ("shooter", "striker"):
         for e in attackers:
             eid = str(e.get("entity_id") or "").lower()

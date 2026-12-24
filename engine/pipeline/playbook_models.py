@@ -566,6 +566,16 @@ class CrossPlaybook(CommentaryMetadata):
     away_gk_kit: str = "gk_away"
     gk_kit: str = "gk"
 
+class RelayTouchConfig(BaseModel):
+    """Optionaler Zwischenkontakt (z. B. 1. Pfosten Kopfball-Verlängerung -> 2. Pfosten Abschluss)."""
+    actor: Optional[str] = None
+    action: Literal["header", "volley", "pass"] = "header"
+    foot: Literal["auto", "left", "right"] = "auto"
+    pos: Optional[Dict[str, float]] = None
+    flight_to_striker_sec: Optional[float] = None
+    zenith_m: float = 0.85
+
+
 class CornerCast(BaseModel):
     kicker: str
     striker: str = ""
@@ -646,6 +656,7 @@ class CornerPlaybook(CommentaryMetadata):
     kicker_foot: Literal["l", "r", "left", "right", "auto"] = "auto"
     striker_foot: Literal["left", "right", "l", "r", "auto"] = "right"
     corner_anchor_target: Union[dict, None] = None
+    relay: Optional[RelayTouchConfig] = None
     finish_type: Literal["header", "volley", "scissor_kick", "overhead_kick", "bicycle_kick", "finesse", "power"] = "header"
     target: str = "goal_left_corner"
     is_goal: bool = True

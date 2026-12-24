@@ -935,6 +935,22 @@ def transform_playbook_between_views(
                 )
                 pb["corner_anchor_target"] = {"x": nx, "y": ny}
 
+    if "relay" in pb and isinstance(pb["relay"], dict):
+        r_pos = pb["relay"].get("pos")
+        if isinstance(r_pos, dict) and "x" in r_pos and "y" in r_pos:
+            rx_val = float(r_pos["x"])
+            ry_val = float(r_pos["y"])
+            pb["relay"] = dict(pb["relay"])
+            if abs(rx_val) <= 60.0 and abs(ry_val) <= 40.0:
+                if from_goal_side != to_gs:
+                    rx_val, ry_val = -rx_val, -ry_val
+                pb["relay"]["pos"] = {"x": rx_val, "y": ry_val}
+            else:
+                nx, ny = transform_point_between_views(
+                    rx_val, ry_val, from_view, from_goal_side, to_v, to_gs, paths_cfg
+                )
+                pb["relay"]["pos"] = {"x": nx, "y": ny}
+
     if "short_anchor" in pb and isinstance(pb["short_anchor"], dict):
         sa = pb["short_anchor"]
         if "x" in sa and "y" in sa:
