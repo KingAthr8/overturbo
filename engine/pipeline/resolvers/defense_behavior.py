@@ -422,11 +422,22 @@ def build_corner_defense_entities(
             ("box_edge_center", _fk_offside_d + 0.5,  side_sign * 17.6, 0.20, 0.25, 0.20, 3.0),
         ]
     elif sp_type == "freekick_direct":
+        # Saubere Abseitslinie auf Höhe der Mauer bzw. der vorderen Angreifer (klar vor dem 5m-Raum, >= 8.5 m),
+        # niemals ein einsamer Pfosten-Kleber nahe der Torlinie!
+        _fk_dir_offside_d = 10.5
+        if ball_keyframes:
+            _b0_lx_d, _ = _sample_ball_logical(ball_keyframes, pitch, 0.0)
+            _fk_ball_d = abs(_b0_lx_d - effective_goal_x)
+            _fk_dir_offside_d = max(8.5, min(20.0, _fk_ball_d - 9.15))
+        if attacker_positions:
+            _att_depths_d = [abs(ax - effective_goal_x) for ax, _ in attacker_positions if 6.0 <= abs(ax - effective_goal_x) <= 35.0]
+            if _att_depths_d:
+                _fk_dir_offside_d = max(8.5, min(_fk_dir_offside_d, min(_att_depths_d) - 0.35))
         corner_roles = [
-            ("pen_spot_near",  10.2,  side_sign * 5.4,  0.10, 0.12, 0.14, 1.8),
-            ("pen_spot_far",   11.2, -side_sign * 5.2,  0.16, 0.12, 0.14, 1.8),
-            ("box_edge_near",  14.2,  side_sign * 7.8,  0.12, 0.16, 0.18, 1.8),
-            ("box_edge_center",15.6, -side_sign * 7.2,  0.20, 0.16, 0.18, 1.4),
+            ("pen_spot_near",  _fk_dir_offside_d,       side_sign * 5.8,  0.10, 0.12, 0.14, 1.8),
+            ("pen_spot_far",   _fk_dir_offside_d + 0.3,-side_sign * 5.6,  0.16, 0.12, 0.14, 1.8),
+            ("box_edge_near",  _fk_dir_offside_d + 1.8, side_sign * 8.4,  0.12, 0.16, 0.18, 1.8),
+            ("box_edge_center",_fk_dir_offside_d + 2.4,-side_sign * 7.8,  0.20, 0.16, 0.18, 1.4),
         ]
     else:
         corner_roles = [
@@ -490,24 +501,17 @@ def build_corner_defense_entities(
             b0_lx_fk, b0_ly_fk = _sample_ball_logical(ball_keyframes, pitch, 0.0)
             d_fk = math.hypot(lx0 - b0_lx_fk, ly0 - b0_ly_fk)
             if d_fk < 9.8:
-                if sp_type == "freekick_cross":
-                    # Preserve offside line (lx0): shift laterally away from ball to clear 9.15 m + shot corridor
-                    dx_fk = lx0 - b0_lx_fk
-                    need_dy = math.sqrt(max(1.0, 10.2 * 10.2 - dx_fk * dx_fk))
-                    lat_dir = -1.0 if b0_ly_fk >= 0.0 else 1.0
-                    ly_cand = b0_ly_fk + lat_dir * need_dy
-                    if abs(ly_cand) > 29.0:
-                        ly_cand = b0_ly_fk - lat_dir * need_dy
-                    ly0 = round(max(-29.0, min(29.0, ly_cand)), 2)
-                else:
-                    if d_fk > 1e-4:
-                        ux_fk, uy_fk = (lx0 - b0_lx_fk) / d_fk, (ly0 - b0_ly_fk) / d_fk
-                    else:
-                        ux_fk, uy_fk = -outward_sign, 0.5
-                    lx0 = round(b0_lx_fk + ux_fk * 9.8, 2)
-                    ly0 = round(max(-30.0, min(30.0, b0_ly_fk + uy_fk * 9.8)), 2)
-                    if abs(lx0 - effective_goal_x) < 4.0:
-                        lx0 = round(effective_goal_x + outward_sign * 4.0, 2)
+                # Preserve offside line (lx0 >= 8.5 m): shift laterally away from ball to clear 9.15 m
+                # without ever pushing a defender back into the 5m box / goal post!
+                dx_fk = lx0 - b0_lx_fk
+                need_dy = math.sqrt(max(1.0, 10.2 * 10.2 - dx_fk * dx_fk))
+                lat_dir = -1.0 if b0_ly_fk >= 0.0 else 1.0
+                ly_cand = b0_ly_fk + lat_dir * need_dy
+                if abs(ly_cand) > 29.0:
+                    ly_cand = b0_ly_fk - lat_dir * need_dy
+                ly0 = round(max(-29.0, min(29.0, ly_cand)), 2)
+                if abs(lx0 - effective_goal_x) < 8.5:
+                    lx0 = round(effective_goal_x + outward_sign * 8.5, 2)
         init_world.append([lx0, ly0])
 
     # 2. Iterative pairwise separation (up to 6 passes, >= 2.05 m for corners so box stays uncluttered in 9:16)
@@ -568,8 +572,24 @@ def build_corner_defense_entities(
             use_eight_way=True,
         )
 
+    # Bei kurzer Ecke (corner_short): räumlich nächsten Nicht-near_post-Verteidiger als aktiven
+    # Rausrücker auf den Ballführenden bestimmen (mit 2.1m Sicherheitsabstand, kein Block-Bug).
+    short_presser_idx: Optional[int] = None
+    if sp_type == "corner_short" and ball_keyframes:
+        _b_probe_t = min(t_active_end - 0.2, t_kick_clamped + 0.6)
+        _bp_lx, _bp_ly = _sample_ball_logical(ball_keyframes, pitch, _b_probe_t)
+        best_d = 1e9
+        for _ci in range(len(chosen_players)):
+            if corner_roles[_ci][0] == "near_post":
+                continue
+            _cd = math.hypot(init_world[_ci][0] - _bp_lx, init_world[_ci][1] - _bp_ly)
+            if _cd < best_d:
+                best_d = _cd
+                short_presser_idx = _ci
+
     for idx, pid in enumerate(chosen_players):
         role_name, _, _, raw_delay_s, d_gain, y_gain, max_shift_m = corner_roles[idx]
+        is_short_presser = (sp_type == "corner_short" and idx == short_presser_idx)
         delay_s = round(max(DEFENSE_REACTION_MIN_SEC, min(DEFENSE_REACTION_MAX_SEC, raw_delay_s)), 3)
         lx0, ly0 = init_world[idx][0], init_world[idx][1]
         depth0 = abs(lx0 - effective_goal_x)
@@ -579,10 +599,22 @@ def build_corner_defense_entities(
         pre_view = _ball_facing_view(sx0, sy0, 0.0)
         mid_t = round((max(pre_dur, t_kick_clamped) + t_active_end) * 0.5, 3)
 
-        def _corner_target_at(tq: float, _rn=role_name, _d0=depth0, _lx0=lx0, _ly0=ly0, _dg=d_gain, _yg=y_gain, _ms=max_shift_m) -> tuple[float, float]:
+        def _corner_target_at(tq: float, _rn=role_name, _d0=depth0, _lx0=lx0, _ly0=ly0, _dg=d_gain, _yg=y_gain, _ms=max_shift_m, _is_pr=is_short_presser) -> tuple[float, float]:
             if _rn == "near_post":
                 return _lx0, _ly0
             bx, by = _sample_ball_logical(ball_keyframes, pitch, tq)
+            if _is_pr:
+                # Aktiv auf den Ballführenden rausrücken, aber ~2.2 m torseitig Sicherheitsabstand halten
+                vec_x = bx - _lx0
+                vec_y = by - _ly0
+                dist_b = math.hypot(vec_x, vec_y)
+                if dist_b <= 2.3:
+                    return _lx0, _ly0
+                step_m = min(9.5, max(0.0, dist_b - 2.2))
+                tx_p = _lx0 + (vec_x / dist_b) * step_m
+                ty_p = _ly0 + (vec_y / dist_b) * step_m
+                nd_p = max(4.5, min(22.0, abs(tx_p - effective_goal_x)))
+                return round(effective_goal_x + outward_sign * nd_p, 2), round(max(-28.0, min(28.0, ty_p)), 2)
             if sp_type == "freekick_cross":
                 # Track back toward own goal as the cross flies in
                 prog = max(0.0, min(1.0, (tq - pre_dur) / max(0.2, t_active_end - pre_dur)))
@@ -590,8 +622,11 @@ def build_corner_defense_entities(
                 nd = max(5.5, _d0 - drop_m)
                 ny = max(-26.0, min(26.0, _ly0 + max(-_ms, min(_ms, (by - _ly0) * _yg * prog))))
                 return round(effective_goal_x + outward_sign * nd, 2), round(ny, 2)
-            dd = max(-_ms, min(_ms, (abs(bx - effective_goal_x) - _d0) * _dg))
-            dy_m = max(-_ms, min(_ms, (by - _ly0) * _yg))
+            eff_dg = _dg * (1.45 if sp_type == "corner_short" else 1.0)
+            eff_yg = _yg * (1.45 if sp_type == "corner_short" else 1.0)
+            eff_ms = _ms * (1.35 if sp_type == "corner_short" else 1.0)
+            dd = max(-eff_ms, min(eff_ms, (abs(bx - effective_goal_x) - _d0) * eff_dg))
+            dy_m = max(-eff_ms, min(eff_ms, (by - _ly0) * eff_yg))
             if _rn.startswith("box_edge"):
                 nd = max(11.0, min(16.2, _d0 + dd))
                 ny = max(-28.0, min(28.0, _ly0 + dy_m))
@@ -606,7 +641,7 @@ def build_corner_defense_entities(
             start_lx=lx0,
             start_ly=ly0,
             target_fn=_corner_target_at,
-            max_speed_mps=MAX_FAST_RUN_SPEED_MPS if sp_type == "freekick_cross" else MAX_JOCKEY_SPEED_MPS,
+            max_speed_mps=MAX_FAST_RUN_SPEED_MPS if (sp_type == "freekick_cross" or is_short_presser) else MAX_JOCKEY_SPEED_MPS,
             attacker_positions=attacker_positions if role_name != "near_post" else None,
             effective_goal_x=effective_goal_x,
             outward_sign=outward_sign,
@@ -622,7 +657,7 @@ def build_corner_defense_entities(
         )
 
         act_id = (
-            ("fast_run" if sp_type == "freekick_cross" else "jockey_defend")
+            ("fast_run" if (sp_type == "freekick_cross" or (is_short_presser and move_m >= 3.2)) else "jockey_defend")
             if (role_name != "near_post" and move_m >= DEFENSE_MICRO_MOVE_DEADZONE_M)
             else "idle"
         )
@@ -1326,7 +1361,7 @@ def attach_defense_behavior_to_timeline(
 
     has_matchup_ent = any(e.get("is_defender_matchup") for e in (timeline.get("entities") or []))
     eff_max_defenders: Optional[int] = None
-    if eff_model == "corner_box_defense" and str(set_piece_type or "").lower() == "corner":
+    if eff_model == "corner_box_defense" and str(set_piece_type or "").lower() in ("corner", "corner_short"):
         # 5 core zonal slots when a 1v1 defender_matchup is already in the box (6 defenders total,
         # preventing 9:16 right-side crowding & keeping composite layer count lean), else 6.
         eff_max_defenders = 5 if has_matchup_ent else 6

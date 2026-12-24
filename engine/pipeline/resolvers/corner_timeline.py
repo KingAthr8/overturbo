@@ -348,9 +348,13 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
                 coord_system="screen",
                 use_eight_way=True,
             )
+            # In side_view ist Screen-Y perspektivisch ~3x gestaucht: aspektkorrigierter Vektor
+            # verhindert, dass echte diagonale 45°-Einläufe auf flaches CAM_side_* zurückfallen.
+            _d1_dx = ci_turn_x - srec_x
+            _d1_dy = (ci_turn_y - srec_y) * (3.0 if not is_front else 1.0)
             dribble1_view = resolve_actor_view_from_vectors(
-                pos_start=(srec_x, srec_y),
-                pos_end=(ci_turn_x, ci_turn_y),
+                pos_start=(0.0, 0.0),
+                pos_end=(_d1_dx, _d1_dy),
                 camera_view=view_id,
                 fallback_view=fallback_drib1,
                 coord_system="screen",
@@ -2787,8 +2791,8 @@ def build_corner_timeline(playbook: CornerPlaybook, pitch: Pitch, view_id: str, 
     attach_defense_behavior_to_timeline(
         tl, playbook, pitch, view_id=view_id, is_front=is_front,
         is_away_goal=is_away_goal, total_duration=total_duration,
-        set_piece_type="corner",
-        t_kick=float(t_kick),
+        set_piece_type="corner_short" if is_short_corner else "corner",
+        t_kick=float(t_short_receive if is_short_corner else t_kick),
         corner_side=str(getattr(playbook, "corner_side", "") or "").strip().lower() or None,
     )
 
