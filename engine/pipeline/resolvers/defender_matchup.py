@@ -840,7 +840,11 @@ def attach_defender_matchups_to_timeline(
             scorer_id=scorer_id,
             project_root=project_root,
             matchup_index=m_idx,
-            default_defender_id=getattr(playbook, "defender_id", None) if m_idx == 0 else None,
+            default_defender_id=(
+                (getattr(playbook, "defender_id", None) or getattr(getattr(playbook, "cast", None), "defender", None))
+                if m_idx == 0
+                else None
+            ),
         )
         if ent is not None:
             timeline.setdefault("entities", []).append(ent)

@@ -334,6 +334,43 @@ def resolve_layer_frame_schedule(
     }
 
 
+def _eval_ui_coord(val: Any, out_w: int, out_h: int, ov_w: int, ov_h: int) -> int:
+    """Evaluates numeric or simple FFmpeg overlay coordinate expressions (e.g. 'W-w-56', '(W-w)/2')."""
+    if isinstance(val, (int, float)):
+        return int(round(float(val)))
+    s = str(val or "0").strip()
+    try:
+        return int(round(float(s)))
+    except ValueError:
+        pass
+    import ast
+    import operator as _op
+
+    _vars = {
+        "W": float(out_w), "main_w": float(out_w),
+        "H": float(out_h), "main_h": float(out_h),
+        "w": float(ov_w), "overlay_w": float(ov_w),
+        "h": float(ov_h), "overlay_h": float(ov_h),
+    }
+    _binops = {ast.Add: _op.add, ast.Sub: _op.sub, ast.Mult: _op.mul, ast.Div: _op.truediv}
+    _unops = {ast.UAdd: _op.pos, ast.USub: _op.neg}
+
+    def _ev(node: ast.AST) -> float:
+        if isinstance(node, ast.Expression):
+            return _ev(node.body)
+        if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
+            return float(node.value)
+        if isinstance(node, ast.Name) and node.id in _vars:
+            return _vars[node.id]
+        if isinstance(node, ast.BinOp) and type(node.op) in _binops:
+            return _binops[type(node.op)](_ev(node.left), _ev(node.right))
+        if isinstance(node, ast.UnaryOp) and type(node.op) in _unops:
+            return _unops[type(node.op)](_ev(node.operand))
+        raise ValueError(f"Unsupported UI coord expression: {s!r}")
+
+    return int(round(_ev(ast.parse(s, mode="eval"))))
+
+
 def match_scorebug_overlay_index(ui_specs: List[Dict[str, Any]], drawtext_items: List[Dict[str, Any]]) -> Optional[int]:
     """Matches the scorebug base overlay via explicit metadata (`sub_type`) or drawtext geometry."""
     for idx, u in enumerate(ui_specs):
@@ -624,12 +661,26 @@ def render_job_cv2(
                 fn = disk_u[k]
             sched_u[f_idx] = fn
             needed_frames[key].add(fn)
+        ov_w, ov_h = uw, uh
+        if (ov_w <= 0 or ov_h <= 0) and (
+            isinstance(u.get("x"), str) or isinstance(u.get("y"), str)
+        ):
+            try:
+                from PIL import Image as _PILImage
+                with _PILImage.open(test_p) as _im_sz:
+                    _iw, _ih = _im_sz.size
+                if ov_w <= 0:
+                    ov_w = _iw
+                if ov_h <= 0:
+                    ov_h = _ih
+            except Exception:
+                pass
         ui_specs.append({
             "key": key,
             "src": src,
             "sub_type": str(u.get("sub_type") or ""),
-            "x": int(round(float(u.get("x", 0)))),
-            "y": int(round(float(u.get("y", 0)))),
+            "x": _eval_ui_coord(u.get("x", 0), out_w, out_h, ov_w, ov_h),
+            "y": _eval_ui_coord(u.get("y", 0), out_w, out_h, ov_w, ov_h),
             "w": uw,
             "h": uh,
             "t_start": ts_u,

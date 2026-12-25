@@ -617,4 +617,50 @@ def test_open_play_header_auto_enables_aerial_challenge_and_syncs_pb_defender_id
     assert len(m_exp) == 1 and m_exp[0]["player_id"] == "upamecano"
 
 
+def test_cast_defender_honored_without_top_level_defender_id_in_3act_and_explicit_override():
+    """Verifies UI payload parity: when top-level defender_id is omitted and only cast.defender='tah'
+    is provided, both act12 and act3 select 'tah' (not 'laimer') for defender_matchup_0, while an
+    explicit matchup.defender_id still takes priority over cast.defender.
+    """
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    ui_pb = {
+        "playbook_type": "open_play",
+        "view": "front_to_closeup_to_goal_replay",
+        "goal_side": "away",
+        "aspect_ratio": "9:16",
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "defense_behavior_model": "compact_back4",
+        "finish_type": "header",
+        "is_goal": True,
+        "ambient_crowd": "light",
+        "cast": {"striker": "schlotterbeck", "passer": "chukwuemeka", "gk": "urbig", "defender": "tah"},
+        "steps": [
+            {"step_type": "pass", "actor": "chukwuemeka", "target_actor": "schlotterbeck", "pass_style": "cross", "start_pos": [-26.0, 22.0], "target_pos": [-40.5, 0.0]},
+            {"step_type": "finish", "actor": "schlotterbeck", "finish": "header", "target": "goal_right_down"},
+        ],
+    }
+    assert "defender_id" not in ui_pb
+
+    tl12, tl3, _ = build_deadball_3act_timelines(ui_pb, "test_cast_def_3act", eff_face_mode="stylized")
+    m12 = [e for e in tl12["entities"] if e.get("is_defender_matchup")]
+    m3 = [e for e in tl3["entities"] if e.get("is_defender_matchup")]
+    assert len(m12) == 1 and m12[0]["player_id"] == "tah", f"act12 must honor cast.defender='tah', got {m12}"
+    assert len(m3) == 1 and m3[0]["player_id"] == "tah", f"act3 must honor cast.defender='tah', got {m3}"
+
+    ui_pb_override = dict(
+        ui_pb,
+        defender_matchups=[{"defender_id": "upamecano", "target_role": "shooter", "mode": "aerial_challenge"}],
+    )
+    tl12_ov, tl3_ov, _ = build_deadball_3act_timelines(ui_pb_override, "test_cast_def_ov", eff_face_mode="stylized")
+    assert next(e for e in tl12_ov["entities"] if e.get("is_defender_matchup"))["player_id"] == "upamecano"
+    assert next(e for e in tl3_ov["entities"] if e.get("is_defender_matchup"))["player_id"] == "upamecano"
+
+
+
 

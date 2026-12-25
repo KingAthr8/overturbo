@@ -1301,7 +1301,12 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         blk_y = round(blk_gy - 22.0, 1)
         t_block = round(t_kick + 0.18, 3)
 
-        blk_actor = getattr(step, "secondary_actor", None) or getattr(ctx.playbook, "defender_id", None) or "defender"
+        blk_actor = (
+            getattr(step, "secondary_actor", None)
+            or getattr(ctx.playbook, "defender_id", None)
+            or getattr(getattr(ctx.playbook, "cast", None), "defender", None)
+            or "defender"
+        )
         if blk_actor == shooter:
             blk_actor = "defender"
         blk_view = resolve_actor_view_from_vectors(

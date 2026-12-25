@@ -756,6 +756,8 @@ async def run_and_stream(
     env["PYTHONIOENCODING"] = "utf-8"
     env["OVERTURBO_FACE_MODE"] = get_default_face_mode(face_mode)
     env["OVERTURBO_TIMING_PARENT"] = "1"
+    if not env.get("OVERTURBO_COMPOSITOR", "").strip():
+        env["OVERTURBO_COMPOSITOR"] = "cv2"
 
     def _run_process_sync():
         process = subprocess.Popen(

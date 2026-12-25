@@ -498,3 +498,39 @@ def test_live_watcher_preflight_build_reuse_and_degraded_gate(monkeypatch, tmp_p
     # Direct call without prebuilt still builds cleanly
     watcher._default_render_item({"type": "open_play", "face_mode": "stylized"}, tmp_path / "direct.mp4")
     assert counts == {"tl": 2, "comp": 2}
+
+
+def test_api_run_and_stream_defaults_to_cv2_and_respects_ffmpeg_rollback(monkeypatch):
+    import asyncio
+    import io
+    from api import main as api_main
+
+    captured_envs: list[dict] = []
+
+    class _FakeProc:
+        def __init__(self, cmd, stdout=None, stderr=None, env=None, bufsize=1):
+            captured_envs.append(dict(env or {}))
+            self.stdout = io.BytesIO(b"")
+            self.returncode = 0
+
+        def wait(self):
+            return 0
+
+    monkeypatch.setattr(api_main.subprocess, "Popen", _FakeProc)
+
+    # 1. Unset -> defaults to cv2 for UI/API subprocesses
+    monkeypatch.delenv("OVERTURBO_COMPOSITOR", raising=False)
+    asyncio.run(api_main.run_and_stream(["python", "-V"], "job_cv2", "TestStep"))
+    assert captured_envs[-1].get("OVERTURBO_COMPOSITOR") == "cv2"
+
+    # 2. Explicit rollback OVERTURBO_COMPOSITOR=ffmpeg -> preserved
+    monkeypatch.setenv("OVERTURBO_COMPOSITOR", "ffmpeg")
+    asyncio.run(api_main.run_and_stream(["python", "-V"], "job_ff", "TestStep"))
+    assert captured_envs[-1].get("OVERTURBO_COMPOSITOR") == "ffmpeg"
+
+    # 3. FFmpeg overlay coordinate expressions (e.g. act3 REPLAY badge 'W-w-56')
+    from engine.pipeline.compositor_cv2 import _eval_ui_coord
+    assert _eval_ui_coord("W-w-56", 1080, 1920, 220, 64) == 804
+    assert _eval_ui_coord("(W-w)/2", 1080, 1920, 200, 64) == 440
+    assert _eval_ui_coord(42, 1080, 1920, 200, 64) == 42
+

@@ -1487,7 +1487,11 @@ def _apply_defense_model(
                     scorer_id=shooter,
                     project_root=project_root,
                     matchup_index=_m_idx,
-                    default_defender_id=getattr(playbook, "defender_id", None) if _m_idx == 0 else None,
+                    default_defender_id=(
+                        (getattr(playbook, "defender_id", None) or getattr(getattr(playbook, "cast", None), "defender", None))
+                        if _m_idx == 0
+                        else None
+                    ),
                 )
                 if _m_ent is not None:
                     tl["entities"].append(_m_ent)
