@@ -2883,6 +2883,16 @@ def main() -> None:
         
     ffmpeg = shutil.which(ffmpeg_raw) if not os.path.exists(ffmpeg_raw) else norm_path(ffmpeg_raw)
 
+    # Opt-in In-Process OpenCV+NumPy Compositor (Default bleibt unveraendert FFmpeg!)
+    if os.environ.get("OVERTURBO_COMPOSITOR", "ffmpeg").strip().lower() == "cv2":
+        from engine.pipeline.compositor_cv2 import can_render_with_cv2, render_job_cv2
+        _cv2_ok, _cv2_reason = can_render_with_cv2(job, preview_png=bool(a.preview_png))
+        if _cv2_ok:
+            print("[Compositor-CV2] Aktiv via OVERTURBO_COMPOSITOR=cv2", flush=True)
+            render_job_cv2(job, ffmpeg, paths, sys.modules[__name__])
+            return
+        print(f"[Compositor-CV2] Fallback auf FFmpeg: {_cv2_reason}", flush=True)
+
     args, fc, out_file = build(job, ffmpeg, paths, a.preview_png, a.preview_sec)
 
     if a.debug:

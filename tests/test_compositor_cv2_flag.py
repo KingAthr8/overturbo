@@ -1,0 +1,143 @@
+"""Unit tests for opt-in OVERTURBO_COMPOSITOR=cv2 module."""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import numpy as np
+import pytest
+
+from engine.pipeline.compositor_cv2 import (
+    can_render_with_cv2,
+    crop_to_tight_premul,
+    match_scorebug_overlay_index,
+    render_scorebug_text_variants,
+    resolve_layer_frame_schedule,
+    should_use_cv2_compositor,
+)
+
+PROJ_ROOT = Path(__file__).resolve().parent.parent
+
+
+def test_default_compositor_remains_ffmpeg(monkeypatch):
+    monkeypatch.delenv("OVERTURBO_COMPOSITOR", raising=False)
+    assert should_use_cv2_compositor() is False
+
+    monkeypatch.setenv("OVERTURBO_COMPOSITOR", "ffmpeg")
+    assert should_use_cv2_compositor() is False
+
+    monkeypatch.setenv("OVERTURBO_COMPOSITOR", "cv2")
+    assert should_use_cv2_compositor() is True
+
+
+def test_can_render_with_cv2_rejects_unsupported_edge_cases():
+    base_job = {"camera": {"w": 1440, "h": 2560}, "layers": [], "ui_elements": []}
+    ok, _ = can_render_with_cv2(base_job, preview_png=False)
+    assert ok is True
+
+    ok_prev, reason_prev = can_render_with_cv2(base_job, preview_png=True)
+    assert ok_prev is False and "preview_png" in reason_prev
+
+    ok_loop, _ = can_render_with_cv2({**base_job, "stadium_mode": "loop"})
+    assert ok_loop is False
+
+    ok_cu, _ = can_render_with_cv2({**base_job, "celebration_closeup": {"enabled": True}})
+    assert ok_cu is False
+
+    ok_box, _ = can_render_with_cv2({**base_job, "ui_elements": [{"type": "drawbox"}]})
+    assert ok_box is False
+
+
+def test_action_playback_frame_mapping_start_number_and_3phase():
+    pb_cfg = json.loads((PROJ_ROOT / "config" / "engine" / "action_playback.json").read_text(encoding="utf-8"))
+
+    # 1. Non-looping action with start_number=18 must start at frame 18, NOT frame 1
+    layer_turn = {
+        "name": "player_short_receiver_turn_to_run_l_05",
+        "png": "C:/overturbo/assets/actions_stylized/bayern_muenchen/home/musiala/turn_to_run_l/CAM_side_left/%04d.webp",
+        "start_number": 18,
+        "action_id": "turn_to_run_l",
+        "t_start": 3.383,
+        "t_end": 3.816,
+        "loop": False,
+        "placement": {"kind": "player_bg", "z_index": 3200.0},
+    }
+    sp_turn = resolve_layer_frame_schedule(
+        layer_turn, "stylized", pb_cfg, fps=30, duration=9.86, n_frames=296,
+        disk_nums_override=list(range(1, 35)),
+    )
+    assert sp_turn is not None
+    # At f_idx = 105 (t=3.50s), k = floor((3.5 - 3.383)*30) = 3 -> frame 18 + 3 = 21
+    assert sp_turn["schedule"][105] == 21
+    assert 1 not in sp_turn["used_nums"]
+
+    # 2. 3-phase pingpong action (jockey_defend) uses action_playback.resolve_phase_frames
+    layer_jockey = {
+        "name": "defense_corner_4_jockey_defend_02",
+        "png": "C:/overturbo/assets/actions_stylized/bayer_leverkusen/away/andrich/jockey_defend/CAM_side_left/%04d.webp",
+        "start_number": 1,
+        "action_id": "jockey_defend",
+        "t_start": 0.0,
+        "t_end": 1.0,
+        "loop": True,
+        "placement": {"kind": "player_bg", "z_index": 3200.0},
+    }
+    sp_jockey = resolve_layer_frame_schedule(
+        layer_jockey, "stylized", pb_cfg, fps=30, duration=2.0, n_frames=60,
+        disk_nums_override=list(range(1, 25)),
+    )
+    assert sp_jockey is not None
+    seq = [sp_jockey["schedule"][f] for f in range(30)]
+    # 3-phase pingpong reverses direction rather than wrapping straight back to 1
+    assert any(seq[i + 1] < seq[i] for i in range(len(seq) - 1))
+
+
+def test_scorebug_drawtext_metadata_match_and_rendering():
+    ui_specs = [
+        {
+            "sub_type": "creator_scorebug_base",
+            "src": "C:/overturbo/assets/ui/broadcast_pack/cache/sb_v3_bayern_muenchen_FCB_bayer_leverkusen_B04_stylized/%04d.png",
+            "x": 200, "y": 220, "w": 1040, "h": 124,
+        },
+        {
+            "sub_type": "goal_lower_third",
+            "src": "C:/overturbo/assets/ui/broadcast_pack/cache/lt_v3_test/%04d.png",
+            "x": 73, "y": 1946, "w": 1146, "h": 249,
+        },
+    ]
+    drawtexts = [
+        {"type": "drawtext", "sub_type": "creator_clock", "fontfile": "", "text": "%{eif\\:floor((4440+t)/60)\\:d\\:2}\\:%{eif\\:floor(4440+t-60*floor((4440+t)/60))\\:d\\:2}", "fontcolor": "white", "fontsize": "32", "x": "305-(text_w/2)", "y": "279-(text_h/2)"},
+        {"type": "drawtext", "sub_type": "home_score", "fontfile": "", "text": "2", "fontcolor": "white", "fontsize": "42", "x": "689-(text_w/2)", "y": "279-(text_h/2)", "enable": "lt(t, 5.356)"},
+        {"type": "drawtext", "sub_type": "home_score", "fontfile": "", "text": "3", "fontcolor": "white", "fontsize": "42", "x": "689-(text_w/2)", "y": "279-(text_h/2)", "enable": "gte(t, 5.356)"},
+    ]
+    idx = match_scorebug_overlay_index(ui_specs, drawtexts)
+    assert idx == 0
+
+    # Render variants onto a synthetic opaque scorebug strip and confirm before/after goal flip differ
+    base_bgra = np.zeros((124, 1040, 4), dtype=np.uint8)
+    base_bgra[10:114, 20:1020, :3] = 20
+    base_bgra[10:114, 20:1020, 3] = 255
+    base_fr = crop_to_tight_premul(base_bgra, pad=0)
+    variants, t_flip = render_scorebug_text_variants(base_fr, 200, 220, drawtexts, duration=6.0)
+    assert abs(t_flip - 5.356) < 1e-3
+    assert (1, False) in variants and (1, True) in variants
+    # Drawn white pixels must differ from solid dark base AND differ between score '2' and '3'
+    assert not np.array_equal(variants[(1, False)].bgra_premul, base_fr.bgra_premul)
+    assert not np.array_equal(variants[(1, False)].bgra_premul, variants[(1, True)].bgra_premul)
+
+
+def test_roi_crop_bounds_and_empty_frame_skip():
+    # Empty fully-transparent image -> is_empty=True
+    empty = np.zeros((200, 300, 4), dtype=np.uint8)
+    fr_empty = crop_to_tight_premul(empty, pad=2)
+    assert fr_empty.is_empty is True
+
+    # Non-transparent patch at [50:90, 100:160]
+    img = np.zeros((200, 300, 4), dtype=np.uint8)
+    img[50:90, 100:160, 0] = 200
+    img[50:90, 100:160, 3] = 128
+    fr = crop_to_tight_premul(img, pad=2)
+    assert fr.is_empty is False
+    assert (fr.x0, fr.y0) == (98, 48)
+    assert fr.bgra_premul.shape == (44, 64, 4)
+    # Premultiplied BGR channel ~ 200 * 128 / 255 ≈ 100
+    assert 98 <= int(fr.bgra_premul[5, 5, 0]) <= 102
