@@ -248,15 +248,57 @@ def audit_scene_artifacts(
 
     # 2. Provenance / fallbacks inspection (never invented!)
     found_prov = False
+    seen_prov_keys: set[Tuple[str, str]] = set()
     for src_name, obj in (("timeline", timeline), ("playbook", playbook), ("comp_job", comp_job)):
         if not isinstance(obj, dict):
             continue
         meta = obj.get("meta") if isinstance(obj.get("meta"), dict) else {}
         for key in ("fallbacks", "provenance"):
             val = meta.get(key) or obj.get(key)
-            if val:
-                found_prov = True
-                report.provenance_notes.append(f"{src_name}.{key}={val}")
+            if not val:
+                continue
+            found_prov = True
+            report.provenance_notes.append(f"{src_name}.{key}={val}")
+            if not isinstance(val, dict):
+                continue
+            for item in val.get("team_remapped") or []:
+                if isinstance(item, dict):
+                    sig = ("TEAM_REMAPPED", f"{item.get('role')}:{item.get('original')}->{item.get('mapped')}")
+                    if sig not in seen_prov_keys:
+                        seen_prov_keys.add(sig)
+                        report.findings.append(Finding(
+                            severity="WARN",
+                            code="TEAM_REMAPPED",
+                            t_sec=None,
+                            entity=str(item.get("role") or "team"),
+                            message=f"Team umgebogen: '{item.get('original')}' -> '{item.get('mapped')}'",
+                        ))
+            for item in val.get("player_remapped") or []:
+                if isinstance(item, dict):
+                    sig = ("PLAYER_REMAPPED", f"{item.get('role')}:{item.get('original')}->{item.get('mapped')}")
+                    if sig not in seen_prov_keys:
+                        seen_prov_keys.add(sig)
+                        report.findings.append(Finding(
+                            severity="WARN",
+                            code="PLAYER_REMAPPED",
+                            t_sec=None,
+                            entity=str(item.get("role") or "player"),
+                            message=f"Spieler umgebogen: '{item.get('original')}' -> '{item.get('mapped')}' (team={item.get('team', '?')})",
+                        ))
+            defaults_used = list(val.get("defaults_used") or [])
+            if val.get("commentary_timeout") and "commentary_timeout" not in defaults_used:
+                defaults_used.append("commentary_timeout")
+            if defaults_used:
+                sig = ("EVENT_DEFAULT_USED", ",".join(sorted(str(d) for d in defaults_used)))
+                if sig not in seen_prov_keys:
+                    seen_prov_keys.add(sig)
+                    report.findings.append(Finding(
+                        severity="WARN",
+                        code="EVENT_DEFAULT_USED",
+                        t_sec=None,
+                        entity="ingest",
+                        message=f"Ingest-Defaults/Fallbacks aktiv: {', '.join(str(d) for d in defaults_used)}",
+                    ))
     if not found_prov:
         report.provenance_notes.append("meta.fallbacks/provenance nicht im Input enthalten")
 

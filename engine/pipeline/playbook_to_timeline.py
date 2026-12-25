@@ -563,6 +563,9 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
             }
         ]
 
+    if isinstance(playbook_data, dict) and isinstance(playbook_data.get("meta"), dict) and playbook_data["meta"]:
+        tl.setdefault("meta", {}).update(playbook_data["meta"])
+
     return tl
 
 if __name__ == "__main__":

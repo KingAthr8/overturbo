@@ -218,3 +218,155 @@ def test_catalog_sha_check_matches_repo_and_detects_mismatch():
     assert rep_ok.ok
     rep_bad = audit_scene_artifacts({"layers": []}, project_root=repo_root, check_assets=False, expect_catalog_sha="000000000000")
     assert any(f.code == "CATALOG_SHA_MISMATCH" and f.severity == "ERROR" for f in rep_bad.findings)
+
+
+def test_provenance_team_player_remap_and_defaults_surface_in_audit():
+    from engine.pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
+
+    repo_root = Path(__file__).resolve().parent.parent
+    ev = MatchEventPayload(
+        event_type="open_play",
+        home_team="nonexistent_fc_xyz",
+        away_team="bayern_muenchen",
+        attacking_team="nonexistent_fc_xyz",
+        shooter_id="phantom_striker_999",
+        goalkeeper_id="neuer",
+        commentary_enabled=False,
+        provenance={"defaults_used": ["default_zone", "default_corner"], "commentary_timeout": True},
+    )
+    pb = convert_match_event_to_playbook(ev, project_root=repo_root)
+    prov = (pb.get("meta") or {}).get("provenance") or {}
+    assert prov.get("team_remapped"), f"Expected team_remapped in provenance, got {prov}"
+    assert prov.get("player_remapped"), f"Expected player_remapped in provenance, got {prov}"
+
+    rep = audit_scene_artifacts({"layers": [], "meta": pb.get("meta")}, playbook=pb, project_root=repo_root, check_assets=False)
+    codes = {f.code for f in rep.findings}
+    assert "TEAM_REMAPPED" in codes
+    assert "PLAYER_REMAPPED" in codes
+    assert "EVENT_DEFAULT_USED" in codes
+
+
+def test_worker_composite_surfaces_missing_assets_degradation(tmp_path: Path):
+    from engine.worker_composite_layers import build
+
+    # Create idle fallback for one layer, nothing for the second layer
+    idle_dir = tmp_path / "assets" / "bayern_muenchen" / "home" / "musiala" / "idle" / "CAM_front"
+    idle_dir.mkdir(parents=True)
+    # Write minimal valid 1x1 PNG so PIL/cv2 metadata inspection succeeds
+    from PIL import Image
+    Image.new("RGBA", (4, 4), (255, 0, 0, 255)).save(idle_dir / "0001.png")
+
+    job = {
+        "fps": 30,
+        "duration_sec": 1.0,
+        "canvas": {"w": 1280, "h": 720},
+        "out_mp4": str(tmp_path / "out.mp4"),
+        "layers": [
+            {
+                "name": "player_musiala_missing_act_00",
+                "entity_id": "player_musiala",
+                "action_id": "missing_act",
+                "view": "CAM_front",
+                "png": str(tmp_path / "assets" / "bayern_muenchen" / "home" / "musiala" / "missing_act" / "CAM_front" / "%04d.png"),
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "placement": {"kind": "player_bg", "z_index": 2490.0},
+                "anim": {"pos": [{"t": 0.0, "x": 640.0, "y": 400.0}]},
+            },
+            {
+                "name": "player_ghost_dropped_01",
+                "entity_id": "player_ghost",
+                "action_id": "ghost_act",
+                "view": "CAM_front",
+                "png": str(tmp_path / "assets" / "nobody" / "home" / "ghost" / "ghost_act" / "CAM_front" / "%04d.png"),
+                "start_number": 1,
+                "t_start": 0.0,
+                "t_end": 1.0,
+                "placement": {"kind": "player_bg", "z_index": 2490.0},
+                "anim": {"pos": [{"t": 0.0, "x": 640.0, "y": 400.0}]},
+            },
+        ],
+    }
+    build(job, "ffmpeg", {"assets_root": str(tmp_path / "assets")})
+    missing = job.get("_render_missing_assets") or []
+    reasons = {m["layer"]: m["reason"] for m in missing}
+    assert reasons.get("player_musiala_missing_act_00") == "fallback_to_idle"
+    assert reasons.get("player_ghost_dropped_01") == "dropped"
+
+
+def test_live_watcher_auto_render_approval_gate_and_semaphore(tmp_path: Path):
+    import asyncio
+    import threading
+    import time
+    from engine.pipeline.core.live_watcher import LiveMatchdayWatcher, LiveWatcherConfig
+
+    active = 0
+    max_concurrent = 0
+    rendered_ids: list[str] = []
+    lock = threading.Lock()
+
+    def _mock_render(pb: dict, out_mp4: Path) -> Path:
+        nonlocal active, max_concurrent
+        with lock:
+            active += 1
+            max_concurrent = max(max_concurrent, active)
+            rendered_ids.append(str(pb.get("_test_id", "?")))
+        time.sleep(0.05)
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        out_mp4.write_bytes(b"mp4")
+        with lock:
+            active -= 1
+        return out_mp4
+
+    watcher = LiveMatchdayWatcher(
+        project_root=Path(__file__).resolve().parent.parent,
+        state_file=tmp_path / "inbox.json",
+        config=LiveWatcherConfig(mode="auto_render"),
+        render_fn=_mock_render,
+    )
+
+    # 1. Blocked item (PLAYER_REMAPPED provenance) must NOT render -> READY + needs_approval=True
+    watcher.inbox["item_blocked"] = {
+        "item_id": "item_blocked",
+        "fixture_id": 1001,
+        "minute": "12'",
+        "scorer_name": "Unknown",
+        "status": "READY",
+        "hydration": {
+            "playbook": {
+                "_test_id": "blocked",
+                "meta": {
+                    "provenance": {
+                        "player_remapped": [{"role": "shooter_id", "original": "xyz", "mapped": "kane", "team": "bayern_muenchen"}]
+                    }
+                },
+            }
+        },
+    }
+    # 2. Three clean items must run strictly serially via Semaphore(1)
+    for k in range(3):
+        iid = f"item_ok_{k}"
+        watcher.inbox[iid] = {
+            "item_id": iid,
+            "fixture_id": 1001,
+            "minute": f"{20 + k}'",
+            "scorer_name": "Kane",
+            "status": "READY",
+            "hydration": {"playbook": {"_test_id": iid}},
+        }
+
+    async def _run():
+        watcher._schedule_auto_renders(["item_blocked", "item_ok_0", "item_ok_1", "item_ok_2"])
+        await asyncio.gather(*list(watcher._render_tasks))
+
+    asyncio.run(_run())
+
+    assert "blocked" not in rendered_ids
+    assert watcher.inbox["item_blocked"]["status"] == "READY"
+    assert watcher.inbox["item_blocked"]["needs_approval"] is True
+    assert "PLAYER_REMAPPED" in watcher.inbox["item_blocked"]["approval_reason"]
+
+    assert sorted(rendered_ids) == ["item_ok_0", "item_ok_1", "item_ok_2"]
+    assert max_concurrent == 1, f"Expected Semaphore(1) serialization, got max_concurrent={max_concurrent}"
+

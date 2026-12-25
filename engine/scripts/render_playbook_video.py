@@ -560,6 +560,25 @@ def process_playbook_file(
     out_mp4 = Path(comp_job["out_mp4"])
     final_mp4 = out_mp4
 
+    # Read-only Pre-Flight-Steckbrief + CATALOG_SHA (immer in --dry-run und Normal-Run)
+    preflight_dict: Optional[Dict[str, Any]] = None
+    try:
+        from engine.pipeline.core.preflight_audit import audit_scene_artifacts
+        tl_loaded = json.loads(timeline_path.read_text(encoding="utf-8-sig")) if timeline_path.is_file() else None
+        expect_sha = os.environ.get("OVERTURBO_EXPECT_CATALOG_SHA", "").strip()[:12] or None
+        pf_rep = audit_scene_artifacts(
+            comp_job=comp_job,
+            timeline=tl_loaded,
+            playbook=compiled_pb,
+            project_root=PROJECT_ROOT,
+            check_assets=True,
+            expect_catalog_sha=expect_sha,
+        )
+        print(pf_rep.format_brief(), flush=True)
+        preflight_dict = pf_rep.to_dict()
+    except Exception as _pf_err:
+        print(f"[PREFLIGHT] WARN: Audit uebersprungen: {_pf_err}", flush=True)
+
     if dry_run:
         print(f"  [DRY-RUN] Composite-Job validiert: {comp_job_path}", flush=True)
         print(f"  [DRY-RUN] Geplante MP4-Ausgabe:   {out_mp4}", flush=True)

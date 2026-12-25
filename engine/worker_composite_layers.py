@@ -1924,6 +1924,8 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     _webp_cache_root = Path(_webp_cache_env) if _webp_cache_env else (proj_root / "scratch" / "cache" / "webp_png_cache")
     _webp_t0 = _time.perf_counter()
     _webp_frames_total = 0
+    missing_assets: List[Dict[str, Any]] = []
+    job["_render_missing_assets"] = missing_assets
 
     # Eingaenge anhaengen & vorab analysieren
     for L in layers:
@@ -2066,6 +2068,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                     test = os.path.join(_dir, f"{start:04d}{_ext}").replace("\\", "/")
             elif not os.path.exists(test):
                 # Folder missing/empty -> try actor's idle/CAM_* in same parent
+                _orig_missing_test = test
                 _norm_dir = _dir.replace("\\", "/")
                 _parts = _norm_dir.split("/")
                 if len(_parts) >= 3 and _parts[-1].startswith("CAM_"):
@@ -2082,10 +2085,31 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
                                 start = _cands[0]
                                 png = f"{_idle_dir}/%04d{_ext}"
                                 test = f"{_idle_dir}/{start:04d}{_ext}"
+                                missing_assets.append({
+                                    "layer": str(L.get("name") or "?"),
+                                    "entity_id": str(L.get("entity_id") or ""),
+                                    "action_id": str(L.get("action_id") or ""),
+                                    "view": str(L.get("view") or ""),
+                                    "reason": "fallback_to_idle",
+                                    "missing_path": _orig_missing_test,
+                                    "fallback_path": test,
+                                })
+                                print(
+                                    f"   [WARN] Layer-Asset FEHLT -> Fallback auf idle: {_orig_missing_test} -> {test}",
+                                    flush=True,
+                                )
                                 break
 
         # NEU: Fehlende Ordner/Dateien sicher abfangen, statt das Skript crashen zu lassen
         if not os.path.exists(test):
+            missing_assets.append({
+                "layer": str(L.get("name") or "?"),
+                "entity_id": str(L.get("entity_id") or ""),
+                "action_id": str(L.get("action_id") or ""),
+                "view": str(L.get("view") or ""),
+                "reason": "dropped",
+                "missing_path": test,
+            })
             print(f"   [WARN] Layer-Asset FEHLT, Element wird ignoriert: {test}", flush=True)
             continue
 
@@ -2982,7 +3006,16 @@ def main() -> None:
             fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
         )
 
-    print("COMPOSITE OK")
+    _missing_assets = list(job.get("_render_missing_assets") or [])
+    _comp_status = "DEGRADED" if _missing_assets else "OK"
+    print(
+        f"[COMPOSITE_SUMMARY] {json.dumps({'status': _comp_status, 'missing_assets': _missing_assets}, ensure_ascii=False)}",
+        flush=True,
+    )
+    if _missing_assets:
+        print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
+    else:
+        print("COMPOSITE OK")
 
 
 if __name__ == "__main__":

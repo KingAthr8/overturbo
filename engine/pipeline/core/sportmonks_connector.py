@@ -1119,6 +1119,20 @@ def sportmonks_fixture_to_goal_records(
         gm_y, gm_z, target_slot = _parse_goal_mouth_from_comment(g_txt)
         body_part = _parse_body_part(ev, g_txt)
         shot_modifier = _parse_assist_modifier(g_txt)
+
+        # Provenance: track regex/commentary defaults explicitly (never silently)
+        sm_defaults: List[str] = []
+        if not g_txt.strip():
+            sm_defaults.append("commentary_missing")
+        else:
+            if not is_penalty and (start_x, start_y, zone_finish_type) == (88.5, 50.0, None):
+                sm_defaults.append("default_zone")
+            if not any(k in g_txt_l for k in ("top left", "high left", "top right", "high right", "bottom left", "low left", "bottom right", "low right", "high centre", "high center", "top centre", "top center", "centre of the goal", "center of the goal", "bottom centre", "bottom center")):
+                sm_defaults.append("default_corner")
+            sub_obj = ev.get("subtype") if isinstance(ev.get("subtype"), dict) else {}
+            bp_raw = " ".join([str(sub_obj.get("code") or ""), str(sub_obj.get("name") or ""), str(ev.get("info") or ""), g_txt_l]).lower()
+            if not any(k in bp_raw for k in ("header", "headed", "left-footed", "left foot", "left-foot", "right-footed", "right foot", "right-foot")):
+                sm_defaults.append("default_foot")
         finish_type = zone_finish_type
         if body_part == "head":
             finish_type = "header"
@@ -1243,6 +1257,7 @@ def sportmonks_fixture_to_goal_records(
             player_display_overrides=overrides,
             team_display_overrides=team_disp_ov or None,
             celebration_closeup=celebration_closeup,
+            provenance={"defaults_used": sm_defaults} if sm_defaults else None,
         )
         # Kontext-Boost: unmittelbar vorausgegangene Events (z.B. Freistoß/Ecke/Parade <= 1 Min vor Tor)
         ev_min_eff = _effective_minute(ev.get("minute"), ev.get("extra_minute"))

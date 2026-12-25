@@ -2382,6 +2382,9 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
             job["audio"] = timeline["audio"]
 
 
+    if isinstance(timeline.get("meta"), dict) and timeline["meta"]:
+        job.setdefault("meta", {}).update(timeline["meta"])
+
     return job
 
 

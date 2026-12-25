@@ -63,6 +63,8 @@ class LiveWatcherConfig:
     view: str = "front_view"
     aspect_ratio: str = "9:16"
     celebration_closeup: bool = True
+    compositor: str = ""  # "" = Env OVERTURBO_COMPOSITOR (Default: ffmpeg) | "ffmpeg" | "cv2"
+    expect_catalog_sha: str = ""  # optional 12-char CATALOG_SHA guard (or Env OVERTURBO_EXPECT_CATALOG_SHA)
 
     def normalized(self) -> "LiveWatcherConfig":
         mode_clean = str(self.mode or "inbox").strip().lower()
@@ -70,6 +72,10 @@ class LiveWatcherConfig:
             mode_clean = "inbox"
         view_clean = str(self.view or "front_view").strip() or "front_view"
         aspect_clean = str(self.aspect_ratio or "9:16").strip() or "9:16"
+        comp_clean = str(self.compositor or "").strip().lower()
+        if comp_clean not in ("", "ffmpeg", "cv2"):
+            comp_clean = ""
+        sha_clean = str(self.expect_catalog_sha or "").strip()[:12]
         leagues: List[int] = []
         for lid in (self.league_ids or []):
             try:
@@ -87,6 +93,8 @@ class LiveWatcherConfig:
             view=view_clean,
             aspect_ratio=aspect_clean,
             celebration_closeup=bool(self.celebration_closeup),
+            compositor=comp_clean,
+            expect_catalog_sha=sha_clean,
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -99,6 +107,8 @@ class LiveWatcherConfig:
             "view": self.view,
             "aspect_ratio": self.aspect_ratio,
             "celebration_closeup": self.celebration_closeup,
+            "compositor": self.compositor,
+            "expect_catalog_sha": self.expect_catalog_sha,
         }
 
 
@@ -525,6 +535,8 @@ class LiveMatchdayWatcher:
         self._poll_task: Optional[asyncio.Task] = None
         self._sim_task: Optional[asyncio.Task] = None
         self._render_tasks: Set[asyncio.Task] = set()
+        self._render_semaphore: Optional[asyncio.Semaphore] = None
+        self._render_sem_loop: Optional[asyncio.AbstractEventLoop] = None
 
         self._load_state()
 
@@ -963,6 +975,12 @@ class LiveMatchdayWatcher:
 
                         if has_comment or elapsed >= self.config.commentary_wait_sec:
                             hydration = self._hydrate_goal_for_inbox(fx, ev, gkey)
+                            if not has_comment and isinstance(hydration.get("playbook"), dict):
+                                _pb_meta = hydration["playbook"].setdefault("meta", {})
+                                if isinstance(_pb_meta, dict):
+                                    _pb_prov = _pb_meta.setdefault("provenance", {})
+                                    if isinstance(_pb_prov, dict):
+                                        _pb_prov["commentary_timeout"] = True
                             existing_item["status"] = "READY"
                             existing_item["ready_ts"] = round(ts, 3)
                             existing_item["updated_ts"] = round(ts, 3)
@@ -1032,6 +1050,9 @@ class LiveMatchdayWatcher:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["OVERTURBO_FACE_MODE"] = eff_face_mode
+        eff_compositor = self.config.compositor or os.environ.get("OVERTURBO_COMPOSITOR", "").strip().lower()
+        if eff_compositor in ("ffmpeg", "cv2"):
+            env["OVERTURBO_COMPOSITOR"] = eff_compositor
         cmd = [
             sys.executable,
             str(paths_cfg["worker_composite_layers_py"]),
@@ -1242,14 +1263,89 @@ class LiveMatchdayWatcher:
                 "error": str(exc)[:300],
             }
 
-    def _render_inbox_item_sync(self, item_id: str) -> Optional[str]:
+    def _get_render_semaphore(self) -> asyncio.Semaphore:
+        loop = asyncio.get_running_loop()
+        if self._render_semaphore is None or self._render_sem_loop is not loop:
+            self._render_semaphore = asyncio.Semaphore(1)
+            self._render_sem_loop = loop
+        return self._render_semaphore
+
+    def _run_auto_render_preflight(self, playbook_dict: Dict[str, Any]) -> Tuple[bool, Dict[str, Any]]:
+        """Runs preflight_audit + CATALOG_SHA check before auto-render.
+
+        Returns (allowed, info_dict). Blocks auto-render (needs_approval=True) on
+        any ERROR, CATALOG_SHA_MISMATCH, TEAM_REMAPPED, or PLAYER_REMAPPED.
+        """
+        from .preflight_audit import audit_scene_artifacts
+
+        expect_sha = (
+            self.config.expect_catalog_sha
+            or os.environ.get("OVERTURBO_EXPECT_CATALOG_SHA", "").strip()[:12]
+            or None
+        )
+        comp_job: Dict[str, Any] = {"layers": []}
+        tl: Optional[Dict[str, Any]] = None
+        if self._render_fn is None:
+            from config.path_resolver import load_paths_config, normalize_face_mode
+            from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+            from pipeline.timeline_to_composite import generate_composite_job
+
+            eff_face_mode = normalize_face_mode(
+                playbook_dict.get("face_mode") or os.environ.get("OVERTURBO_FACE_MODE") or "stylized"
+            )
+            paths_cfg = load_paths_config(self.project_root / "config" / "paths_config.json", face_mode=eff_face_mode)
+            tl = generate_timeline_from_playbook(playbook_dict)
+            comp_job = generate_composite_job(tl, paths_cfg)
+
+        rep = audit_scene_artifacts(
+            comp_job=comp_job,
+            timeline=tl,
+            playbook=playbook_dict,
+            project_root=self.project_root,
+            check_assets=(self._render_fn is None),
+            expect_catalog_sha=expect_sha,
+        )
+        blocking = [
+            f for f in rep.findings
+            if f.severity == "ERROR" or f.code in ("TEAM_REMAPPED", "PLAYER_REMAPPED", "CATALOG_SHA_MISMATCH")
+        ]
+        info = {
+            "ok": len(blocking) == 0,
+            "catalog_sha": rep.catalog_sha,
+            "blocking_codes": sorted({f.code for f in blocking}),
+            "findings": [f.__dict__ for f in rep.findings],
+            "brief": rep.format_brief(),
+        }
+        return (len(blocking) == 0), info
+
+    def _render_inbox_item_sync(self, item_id: str, auto_triggered: bool = False) -> Optional[str]:
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
+                return None
+            pb = copy.deepcopy(item["hydration"]["playbook"])
+
+        if auto_triggered:
+            allowed, pf_info = self._run_auto_render_preflight(pb)
+            if not allowed:
+                with self._lock:
+                    if item_id in self.inbox:
+                        self.inbox[item_id]["status"] = "READY"
+                        self.inbox[item_id]["needs_approval"] = True
+                        self.inbox[item_id]["approval_reason"] = ", ".join(pf_info["blocking_codes"])
+                        self.inbox[item_id]["preflight_findings"] = pf_info["findings"]
+                        self.inbox[item_id]["preflight_brief"] = pf_info["brief"]
+                        self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                        self._save_state()
+                return None
+
         with self._lock:
             item = self.inbox.get(item_id)
             if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
                 return None
             item["status"] = "RENDERING"
+            item["needs_approval"] = False
             item["updated_ts"] = round(float(self._clock()), 3)
-            pb = copy.deepcopy(item["hydration"]["playbook"])
             fid = int(item.get("fixture_id") or 0)
             slug = _slugify_filename(f"{item.get('minute', '')}_{item.get('scorer_name', 'goal')}")
             out_dir = self.project_root / "output" / "live_matchday" / str(fid)
@@ -1284,8 +1380,14 @@ class LiveMatchdayWatcher:
             loop = asyncio.get_running_loop()
         except RuntimeError:
             return
+        sem = self._get_render_semaphore()
+
+        async def _serialized_render(target_id: str) -> None:
+            async with sem:
+                await asyncio.to_thread(self._render_inbox_item_sync, target_id, True)
+
         for iid in newly_ready_ids:
-            task = loop.create_task(asyncio.to_thread(self._render_inbox_item_sync, iid))
+            task = loop.create_task(_serialized_render(iid))
             self._render_tasks.add(task)
             task.add_done_callback(self._render_tasks.discard)
 

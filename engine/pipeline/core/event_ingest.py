@@ -493,6 +493,9 @@ class MatchEventPayload(BaseModel):
     ticker_text: Optional[str] = None
     description: Optional[str] = None
 
+    # Optional provenance / fallback audit metadata (backwards-compatible)
+    provenance: Optional[Dict[str, Any]] = None
+
     @model_validator(mode="before")
     @classmethod
     def _normalize_xgot_aliases(cls, data: Any) -> Any:
@@ -763,29 +766,69 @@ def _normalize_event_fallbacks(event: MatchEventPayload, project_root: Path) -> 
         "player_display_overrides": None if test_mode else event.player_display_overrides,
     }
 
+    prov: Dict[str, Any] = dict(event.provenance) if isinstance(event.provenance, dict) else {}
+    team_remaps: List[Dict[str, str]] = list(prov.get("team_remapped") or [])
+    player_remaps: List[Dict[str, str]] = list(prov.get("player_remapped") or [])
+
+    if not test_mode:
+        for t_role, raw_t, mapped_t in (
+            ("home_team", event.home_team, mapped_home),
+            ("away_team", event.away_team, mapped_away),
+            ("attacking_team", event.attacking_team or event.home_team, mapped_attacking),
+            ("defending_team", event.defending_team, mapped_defending),
+        ):
+            if not raw_t:
+                continue
+            norm_raw = normalize_club_id(raw_t, project_root)
+            if mapped_t != norm_raw:
+                team_remaps.append({"role": t_role, "original": str(raw_t), "mapped": str(mapped_t)})
+
     for field in (
         "shooter_id", "passer_id", "receiver_id", "target_player_id",
         "initial_shooter_id", "second_shooter_id", "rebound_shooter_id",
     ):
         value = getattr(event, field, None)
         if value is not None:
-            updates[field] = _map_unknown_player(
+            mapped_p = _map_unknown_player(
                 value,
                 mapped_attacking,
                 project_root,
                 force_fixed=test_mode,
             )
+            updates[field] = mapped_p
+            if not test_mode and mapped_p != str(value).strip().lower():
+                player_remaps.append({
+                    "role": field,
+                    "original": str(value),
+                    "mapped": str(mapped_p),
+                    "team": str(mapped_attacking),
+                })
 
     for field in ("goalkeeper_id", "defender_id"):
         value = getattr(event, field, None)
         if value is not None:
-            updates[field] = _map_unknown_player(
+            mapped_p = _map_unknown_player(
                 value,
                 mapped_defending,
                 project_root,
                 keeper=(field == "goalkeeper_id"),
                 force_fixed=test_mode,
             )
+            updates[field] = mapped_p
+            if not test_mode and mapped_p != str(value).strip().lower():
+                player_remaps.append({
+                    "role": field,
+                    "original": str(value),
+                    "mapped": str(mapped_p),
+                    "team": str(mapped_defending),
+                })
+
+    if team_remaps:
+        prov["team_remapped"] = team_remaps
+    if player_remaps:
+        prov["player_remapped"] = player_remaps
+    if prov:
+        updates["provenance"] = prov
 
     attacking_players = []
     for entry in event.attacking_players or []:
@@ -2254,6 +2297,10 @@ def _enrich_playbook_with_director(
     else:
         pb_dict["gk_fake_side_step"] = event.gk_fake_side_step
     pb_dict["gk_speculate_side"] = event.gk_speculate_side
+    if isinstance(event.provenance, dict) and event.provenance:
+        meta = pb_dict.setdefault("meta", {})
+        if isinstance(meta, dict):
+            meta["provenance"] = dict(event.provenance)
 
     # 0. Match GK kit to actually cached Ready-Pool GK kit (e.g. 'gk_home' when 'gk_away' isn't pre-rendered)
     try:
