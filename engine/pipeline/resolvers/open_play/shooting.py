@@ -756,11 +756,29 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         reb_x = round(float(reb_pos_exact[0]), 1)
         reb_y = round(float(reb_pos_exact[1]), 1)
         is_volley_reb = "volley" in str(f_action).lower()
-        volley_lift = (20.0 if ctx.is_front else 15.0) if is_volley_reb else 0.0
-        end_gx = reb_x
         end_gy = round(float(shot_pos[1]), 1) if abs(float(shot_pos[1]) - reb_y) <= 35.0 else reb_y
-        ball_sx = end_gx
-        ball_sy = round(end_gy - volley_lift, 1)
+        if is_volley_reb:
+            # Exakte Schussfuß-Kalibrierung aus contact_anchor (gleiche Projektionsskala wie compositor_cv2):
+            # Ball trifft exakt auf dem ausschwingenden Schussfuß statt am Standbein/Pivot!
+            _shooter_cfg_v = load_player_config(shooter, ctx.project_root)
+            _eff_sc_v = get_player_scale(float(shot_pos[1]), ctx.bg_ctx, player_cfg=_shooter_cfg_v)
+            _v_anc_x, _v_anc_y = get_action_contact_screen_offset(
+                f_action, shooter_view, _eff_sc_v, ctx.project_root / "config" / "actions"
+            )
+            if abs(_v_anc_x) > 1.0 or abs(_v_anc_y) > 1.0:
+                end_gx = round(float(shot_pos[0]) + float(_v_anc_x), 1)
+                ball_sy = round(float(shot_pos[1]) + float(_v_anc_y), 1)
+                volley_lift = max(0.0, round(end_gy - ball_sy, 1))
+            else:
+                volley_lift = 20.0 if ctx.is_front else 15.0
+                end_gx = reb_x
+                ball_sy = round(end_gy - volley_lift, 1)
+            ball_sx = end_gx
+        else:
+            volley_lift = 0.0
+            end_gx = reb_x
+            ball_sx = end_gx
+            ball_sy = round(end_gy, 1)
 
         _reb_idx = rebound_info.get("reb_seg_idx") if isinstance(rebound_info, dict) else None
         if (
@@ -801,7 +819,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 gyk = round(sgy + (end_gy - sgy) * s_prog, 2)
 
                 if n_bounces == 0:
-                    z_arch = max(22.0, 0.35 * max(h0, h_contact) + 18.0)
+                    z_arch = max(22.0, 0.25 * max(h0, h_contact) + 18.0)
                     zk = (1.0 - u) * h0 + u * h_contact + 4.0 * u * (1.0 - u) * z_arch
                 elif n_bounces == 1:
                     u_b1 = 0.58
@@ -810,19 +828,19 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                         zk = (1.0 - w) * h0 + 4.0 * w * (1.0 - w) * 28.0
                     else:
                         w = (u - u_b1) / (1.0 - u_b1)
-                        h_arch = max(12.0, 26.0 - 0.5 * h_contact)
+                        h_arch = max(12.0, 0.22 * h_contact + 10.0)
                         zk = w * h_contact + 4.0 * w * (1.0 - w) * h_arch
                 else:
-                    u_b1, u_b2 = 0.44, 0.78
+                    u_b1, u_b2 = 0.44, 0.72
                     if u <= u_b1:
                         w = u / u_b1
                         zk = (1.0 - w) * h0 + 4.0 * w * (1.0 - w) * 32.0
                     elif u <= u_b2:
                         w = (u - u_b1) / (u_b2 - u_b1)
-                        zk = 4.0 * w * (1.0 - w) * 40.0
+                        zk = 4.0 * w * (1.0 - w) * max(40.0, 0.55 * h_contact)
                     else:
                         w = (u - u_b2) / (1.0 - u_b2)
-                        h_arch = max(8.0, 22.0 - 0.5 * h_contact)
+                        h_arch = max(10.0, 0.20 * h_contact + 8.0)
                         zk = w * h_contact + 4.0 * w * (1.0 - w) * h_arch
 
                 yk = round(gyk - max(0.0, zk), 2)

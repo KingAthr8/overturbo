@@ -1709,17 +1709,18 @@ def test_finish_gk_block_run_finish_volley_rebound_chain_and_single_save_regress
 
     job = generate_composite_job(tl, paths_cfg)
     assert not any(u.get("sub_type") == "nongoal_lower_third" for u in (job.get("ui_elements") or []))
-    # Verify rebound ball segment arrives at configured rebound_pos (x=1253.3, ground_y=726.7; volley y lifted above turf)
+    # Verify rebound ball segment arrives at configured rebound_pos ground_y=726.7 (x offset to kicking foot for volley)
     ball_pts = [
         pt for L in (job.get("layers") or []) if L.get("entity_id") == "ball"
         for pt in ((L.get("anim") or {}).get("pos") or [])
     ]
     assert any(
-        abs(float(p["x"]) - 1253.3) <= 2.0
+        abs(float(p["x"]) - 1253.3) <= 110.0
         and abs(float(p.get("ground_y", p["y"])) - 726.7) <= 2.0
+        and float(p["y"]) < float(p.get("ground_y", p["y"])) - 20.0
         for p in ball_pts
     ), (
-        "Expected rebound ball to arrive at configured rebound_pos (1253.3, ground_y=726.7)"
+        "Expected rebound volley ball to arrive at configured rebound_pos (ground_y=726.7) at kicking-foot height"
     )
 
     rep = audit_scene_artifacts(job, timeline=tl, playbook=pb_chain, project_root=ROOT, check_assets=True)
