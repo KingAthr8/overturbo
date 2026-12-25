@@ -1655,10 +1655,10 @@ def _resolve_dynamic_ball_z_sorting(
 
                 pz = float(P.get("placement", {}).get("z_index", P.get("z", 0.0)))
                 if b_gy < p_gy - 2.0:
-                    # In front_view: fliegt der Ball klar ÜBER Kopfhöhe des näheren Feldspielers
+                    # In front_view: fliegt ein nicht-wegfliegender Ball klar ÜBER Kopfhöhe des näheren Feldspielers
                     # (Sprite-Höhe 430-470px @ 1024x1080 -> 480 * p_scale ≈ 135px @ scale 0.28),
-                    # darf er nicht abgeschnitten werden; flache Bälle & side_view bleiben strikt dahinter.
-                    if is_front_view and not is_gk_p:
+                    # darf er nicht abgeschnitten werden; wegfliegende Kopfbälle/Schüsse, flache Bälle & side_view bleiben strikt dahinter.
+                    if is_front_view and not is_gk_p and not is_receding_front:
                         _p_pl = P.get("placement") or {}
                         _sfy = _p_pl.get("scale_from_y") if isinstance(_p_pl, dict) else None
                         if isinstance(_sfy, dict) and "scale_near" in _sfy and "scale_far" in _sfy:
