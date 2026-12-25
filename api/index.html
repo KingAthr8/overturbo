@@ -1859,11 +1859,14 @@ window.onerror = function(msg, url, line, col, error) {
                     currentSelected = 'side_view';
                 } else if (type === 'penalty' || type === 'freekick') {
                     currentSelected = 'front_view';
+                } else if (type === 'lineup') {
+                    currentSelected = 'all';
                 }
             }
 
             const optFront = `<option value="front_view" ${currentSelected === 'front_view' ? 'selected' : ''}>Front View (Angriff aufs Tor)</option>`;
             const optSide = `<option value="side_view" ${currentSelected === 'side_view' ? 'selected' : ''}>Side View (Angriff nach rechts)</option>`;
+            const optAll4 = `<option value="all" ${currentSelected === 'all' ? 'selected' : ''}>📦 Alle 4 Views (Heim/Auswärts × Front/Side)</option>`;
             const optGoalReview = `<option value="goal_review" ${currentSelected === 'goal_review' ? 'selected' : ''}>🎯 Goal-Review Torkamera (16:9 / 9:16)</option>`;
             const optDeadballCut = `<option value="front_to_side_celeb" ${currentSelected === 'front_to_side_celeb' || currentSelected === 'front_to_closeup_celeb' ? 'selected' : ''}>🎬 Deadball Director Cut (Front Schuss ➔ Close-Up Jubel)</option>`;
             const optDeadball3Act = `<option value="front_to_closeup_to_goal_replay" ${currentSelected === 'front_to_closeup_to_goal_replay' ? 'selected' : ''}>🎬 3-Akt Deadball + Goal-Replay (Front ➔ Close-Up ➔ Slow-Mo Tor)</option>`;
@@ -1874,6 +1877,7 @@ window.onerror = function(msg, url, line, col, error) {
                 viewOptions = `
                     ${optFront}
                     ${optSide}
+                    ${optAll4}
                 `;
             } else {
                 viewOptions = `
@@ -1928,7 +1932,7 @@ window.onerror = function(msg, url, line, col, error) {
                 <div class="form-row">
                     <div class="form-group">
                         <label>View <span style="font-size:10px; opacity:0.75; font-weight:normal;">(Auto-Empfehlung pro Spielzug)</span></label>
-                        <select id="c_view" onchange="isViewManuallyChanged = true; onViewChange(); updateTTSTexts(); updateJsonPreview();">
+                        <select id="c_view" onchange="isViewManuallyChanged = true; if(document.getElementById('playbookType')?.value==='lineup'){const v=this.value; const setCk=(id,b)=>{const el=document.getElementById(id); if(el) el.checked=b;}; if(v==='all'){setCk('lu_clip_home_front',true);setCk('lu_clip_home_side',true);setCk('lu_clip_away_front',true);setCk('lu_clip_away_side',true);} else if(v==='front_view'){setCk('lu_clip_home_front',true);setCk('lu_clip_home_side',false);setCk('lu_clip_away_front',true);setCk('lu_clip_away_side',false);} else if(v==='side_view'){setCk('lu_clip_home_front',false);setCk('lu_clip_home_side',true);setCk('lu_clip_away_front',false);setCk('lu_clip_away_side',true);}} onViewChange(); updateTTSTexts(); updateJsonPreview();">
                             ${viewOptions}
                         </select>
                     </div>
@@ -3831,8 +3835,8 @@ window.onerror = function(msg, url, line, col, error) {
                     window.updateDefenseBehaviorHint(_newDefEl.value);
                 }
             }
-            // Quick-Cam-Leiste: Spielszenen-Buttons im Lineup-Modus ausblenden
-            const _lineupHiddenCams = new Set(['goal_review', 'front_to_side_celeb', 'front_to_closeup_to_goal_replay', 'side_to_front_replay', 'all']);
+            // Quick-Cam-Leiste: Spielszenen-Buttons im Lineup-Modus ausblenden (Front, Side & Alle 4 bleiben)
+            const _lineupHiddenCams = new Set(['goal_review', 'front_to_side_celeb', 'front_to_closeup_to_goal_replay', 'side_to_front_replay']);
             document.querySelectorAll('#camQuickSwitchBar .cam-quick-btn').forEach(btn => {
                 const dv = btn.getAttribute('data-view') || '';
                 btn.style.display = (type === 'lineup' && _lineupHiddenCams.has(dv)) ? 'none' : '';
