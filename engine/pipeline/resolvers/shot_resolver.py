@@ -214,6 +214,18 @@ def resolve_shot_physics(
     key_times.add(round(t_goal + 0.10, 4))
     key_times.add(t_drop)
     key_times.add(total_frames / fps)
+
+    # Deduplicate near-identical timestamps (<= 1e-3s, e.g. 30fps grid vs round(t_goal+0.3, 3))
+    # while always preserving pinned landmarks (0.0, t_kick, t_goal, t_end).
+    _pinned_kt = {round(float(x), 4) for x in (0.0, t_kick, t_goal, total_frames / fps)}
+    _dedup_kt: List[float] = []
+    for _kt in sorted(key_times):
+        if _dedup_kt and abs(_kt - _dedup_kt[-1]) <= 1e-3:
+            if round(float(_kt), 4) in _pinned_kt and round(float(_dedup_kt[-1]), 4) not in _pinned_kt:
+                _dedup_kt[-1] = _kt
+            continue
+        _dedup_kt.append(_kt)
+    key_times = set(_dedup_kt)
     
     from pipeline.playbook_helpers import get_net_jiggle_physics
     try:

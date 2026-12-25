@@ -78,6 +78,7 @@ def _resolve_gk_club_and_kit(
     """Resolves (gk_id, gk_club, gk_kit_id, gk_cfg) with project-root & kit-fallback checks."""
     pb_get = playbook.get if isinstance(playbook, dict) else (lambda k, d="": getattr(playbook, k, d))
     def_club = pb_get("defending_team", "") or pb_get("away_team", "")
+    atk_club = pb_get("attacking_team", "") or pb_get("home_team", "")
     home_club = pb_get("home_team", "") or pb_get("attacking_team", "")
     if gk_id is None:
         cast_obj = pb_get("cast", None)
@@ -103,18 +104,69 @@ def _resolve_gk_club_and_kit(
         resolve_actions_output_dir(project_root, face_mode="photo" if eff_face == "stylized" else "stylized"),
     ]
 
-    club_candidates = []
-    for c in (def_club, gk_cfg.get("club_id", "")):
-        if c and c not in club_candidates:
-            club_candidates.append(c)
+    def _has_rendered_actions(path: Path) -> bool:
+        return path.exists() and sum(1 for d in path.iterdir() if d.is_dir()) >= 5
 
     kit_candidates = []
     for k in (gk_kit_id, "gk_home", "gk_away", "gk"):
         if k and k not in kit_candidates:
             kit_candidates.append(k)
 
-    def _has_rendered_actions(path: Path) -> bool:
-        return path.exists() and sum(1 for d in path.iterdir() if d.is_dir()) >= 5
+    # [GK_GUARD] Prevent attacking team's GK (e.g. BVB's 'kobel') from standing in defending_team's goal (e.g. FCB)
+    if (
+        def_club
+        and atk_club
+        and def_club != atk_club
+        and str(gk_id or "").strip().lower() not in ("", "none")
+    ):
+        _gk_in_def = any(
+            _has_rendered_actions(ad / def_club / k / gk_id) or _has_rendered_actions(ad / def_club / gk_id)
+            for ad in act_dirs
+            for k in kit_candidates
+        )
+        _gk_cfg_club = str(gk_cfg.get("club_id") or "").strip().lower()
+        _gk_in_atk = (_gk_cfg_club == str(atk_club).strip().lower()) or any(
+            _has_rendered_actions(ad / atk_club / k / gk_id) or _has_rendered_actions(ad / atk_club / gk_id)
+            for ad in act_dirs
+            for k in kit_candidates
+        )
+        if not _gk_in_def and _gk_in_atk:
+            _old_gk = gk_id
+            _remapped_gk = ""
+            try:
+                from pipeline.core.matchday_ssot import clamp_player_to_cached_roster
+                _cand = clamp_player_to_cached_roster("", def_club, is_gk=True, project_root=project_root)
+                if _cand and str(_cand).strip().lower() not in ("", "none", str(_old_gk).strip().lower()):
+                    _remapped_gk = str(_cand).strip()
+            except Exception:
+                _remapped_gk = ""
+            if not _remapped_gk:
+                # Fallback: first rendered GK folder under def_club
+                for ad in act_dirs:
+                    for k in kit_candidates:
+                        _kdir = ad / def_club / k
+                        if _kdir.is_dir():
+                            for _sub in sorted(_kdir.iterdir()):
+                                if _sub.is_dir() and _has_rendered_actions(_sub):
+                                    _remapped_gk = _sub.name
+                                    break
+                        if _remapped_gk:
+                            break
+                    if _remapped_gk:
+                        break
+            if _remapped_gk:
+                print(
+                    f"[GK_GUARD] cast.gk='{_old_gk}' belongs to attacking_team '{atk_club}', "
+                    f"not defending_team '{def_club}' -> remapped to '{_remapped_gk}'",
+                    flush=True,
+                )
+                gk_id = _remapped_gk
+                gk_cfg = load_player_config(gk_id) or {}
+
+    club_candidates = []
+    for c in (def_club, gk_cfg.get("club_id", "")):
+        if c and c not in club_candidates:
+            club_candidates.append(c)
 
     for act_dir in act_dirs:
         for c in club_candidates:

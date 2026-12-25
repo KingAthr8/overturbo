@@ -1547,3 +1547,93 @@ def test_r3_kit_clash_auto_resolves_sge_vs_rbl_and_keeps_fcb_vs_svw():
     }
     res_ok = resolve_kit_clash(ok_pb, ROOT)
     assert res_ok["home_kit"] == "home" and res_ok["away_kit"] == "away"
+
+
+def test_gk_guard_remaps_attacking_gk_to_defending_club():
+    """[GK_GUARD] Remaps attacking team's GK ('kobel') to defending_team's GK ('bayern_muenchen')."""
+    from pipeline.resolvers.gk_resolver import _resolve_gk_club_and_kit
+
+    pb = {
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "face_mode": "stylized",
+        "cast": {"gk": "kobel"},
+    }
+    gk_id, gk_club, _, _ = _resolve_gk_club_and_kit(pb, bg_ctx={"paths_cfg": {"project_root": str(ROOT)}})
+    assert gk_club == "bayern_muenchen"
+    assert gk_id != "kobel"
+
+
+def test_defender_block_rebound_finish_and_single_block_regression():
+    """Pfad C: defender_block followed by 2nd finish produces rebound goal with 0 preflight errors;
+    single defender_block without follow-up remains a non-goal end-step; no duplicate ball key_times.
+    """
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.preflight_audit import audit_scene_artifacts
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+
+    # 1. defender_block -> run -> finish(goal) with deliberately wrong cast.gk='kobel'
+    pb_reb = {
+        "playbook_type": "open_play",
+        "out_name": "test_defblock_rebound",
+        "view": "side_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "aspect_ratio": "9:16",
+        "face_mode": "stylized",
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "commentary_enabled": False,
+        "audio_enabled": False,
+        "ambient_crowd": "off",
+        "defense_behavior_model": "compact_back4",
+        "cast": {"passer": "chukwuemeka", "striker": "guirassy", "gk": "kobel", "defender": "tah"},
+        "steps": [
+            {"step_type": "carry", "actor": "chukwuemeka", "start_pos": {"x": 1460.0, "y": 870.0}, "target_pos": {"x": 1620.0, "y": 865.0}, "speed": 6.0},
+            {"step_type": "finish", "actor": "chukwuemeka", "finish_type": "power", "finish_target": "goal_right_down", "outcome": "defender_block", "block_direction": "ins_feld", "target_pos": {"x": 1740.0, "y": 900.0}},
+            {"step_type": "run", "actor": "guirassy", "start_pos": {"x": 1440.0, "y": 920.0}, "target_pos": {"x": 1740.0, "y": 900.0}, "speed": 6.5},
+            {"step_type": "finish", "actor": "guirassy", "finish_type": "power", "finish_target": "goal_left_corner", "outcome": "goal"},
+        ],
+    }
+    tl_reb = generate_timeline_from_playbook(pb_reb)
+    ge = tl_reb.get("goal_event") or {}
+    assert ge.get("is_goal") is True
+    assert ge.get("is_rebound") is True
+    gk_ent = next(e for e in tl_reb["entities"] if e.get("entity_id") == "player_gk")
+    assert gk_ent["club_id"] == "bayern_muenchen" and gk_ent["player_id"] != "kobel"
+
+    job_reb = generate_composite_job(tl_reb, paths_cfg)
+    rep = audit_scene_artifacts(job_reb, timeline=tl_reb, playbook=pb_reb, project_root=ROOT, check_assets=True)
+    assert rep.error_count == 0, f"Expected 0 preflight errors on defender_block->rebound, got:\n{rep.format_brief()}"
+
+    # Deduplicated post-goal ball key_times (no duplicate <= 1e-3s timestamps)
+    for L in job_reb.get("layers") or []:
+        if L.get("entity_id") == "ball":
+            pts = (L.get("anim") or {}).get("pos") or []
+            for a, b in zip(pts, pts[1:]):
+                assert abs(float(b["t"]) - float(a["t"])) > 1e-4, f"Duplicate ball keyframe in {L.get('name')}: {a['t']} vs {b['t']}"
+
+    # 2. Regression: single defender_block without 2nd finish remains non-goal end-step
+    pb_single = {
+        **pb_reb,
+        "out_name": "test_defblock_single",
+        "steps": [
+            {"step_type": "carry", "actor": "chukwuemeka", "start_pos": {"x": 1460.0, "y": 870.0}, "target_pos": {"x": 1620.0, "y": 865.0}, "speed": 6.0},
+            {"step_type": "finish", "actor": "chukwuemeka", "finish_type": "power", "finish_target": "goal_right_down", "outcome": "defender_block", "block_direction": "ins_feld"},
+        ],
+    }
+    tl_single = generate_timeline_from_playbook(pb_single)
+    assert bool((tl_single.get("goal_event") or {}).get("is_goal", False)) is False

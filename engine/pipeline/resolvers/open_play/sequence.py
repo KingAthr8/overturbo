@@ -307,7 +307,7 @@ def _dispatch_sequence_steps(
                 and str(getattr(imm_next, "step_type", "") or "").lower() in ("gk_parry", "gk_parry_step")
             )
             has_subsequent_finish = any(s.step_type in ("finish", "lob_finish") for s in steps[i + 1:])
-            step_is_rebound_initial = (has_subsequent_finish and step.outcome in ("gk_block", "miss_post", "rebound"))
+            step_is_rebound_initial = (has_subsequent_finish and step.outcome in ("gk_block", "defender_block", "miss_post", "rebound"))
             if next_is_gk_parry:
                 resolve_parry_coupled_shot(step, state, ctx, resolve_actor_id, parry_step=imm_next)
             elif step_is_rebound_initial:

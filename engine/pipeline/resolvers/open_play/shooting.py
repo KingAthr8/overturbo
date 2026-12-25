@@ -200,6 +200,7 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
 
     target_str = step.finish_target or "goal_right_corner"
+    is_defender_block = (str(step.outcome or "").strip().lower() == "defender_block")
     is_post_hit = (step.outcome == "miss_post" or "post" in str(step.outcome).lower())
     lp = ctx.pitch.goal_targets.get("left_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
     rp = ctx.pitch.goal_targets.get("right_post_goalline", {}) if hasattr(ctx.pitch, "goal_targets") else {}
@@ -275,9 +276,17 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
         flight_dur = round(max(0.40, min(0.85, _shot_dist_m / 26.0)), 3)
     else:
         flight_dur = round(max(0.40, min(0.85, dist_px / 650.0)), 3)
+
+    if is_defender_block:
+        # Block-Kontaktpunkt im Strafraum (~38% auf der Schusslinie Richtung Tor), kein Tornetz-Kontakt
+        block_frac = 0.38
+        bt["ball_tx"] = round(ball_sx + block_frac * (bt["ball_tx"] - ball_sx), 1)
+        bt["ball_ty"] = round(shot_pos[1] + block_frac * (bt["ball_ty"] - shot_pos[1]), 1)
+        flight_dur = round(max(0.18, min(0.35, flight_dur * 0.42)), 3)
+
     t_contact = round(t_kick + flight_dur, 3)
 
-    # Ballflug Segment 1: Schuss zum Torwart
+    # Ballflug Segment 1: Schuss zum Torwart (bzw. zum Block-Kontaktpunkt bei defender_block)
     b_sc_target = get_step_ball_scale(bt["ball_ty"], ctx)
     shot_pos_keys = [
         {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": shot_pos[1]},
@@ -287,41 +296,54 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     shot_rot_keys = [{"t": t_kick, "r": 0.0}, {"t": t_contact, "r": 720.0}]
     state.add_ball_segment(t_kick, t_contact, shot_pos_keys, shot_scale_keys, shot_rot_keys)
 
-    # Torwart wehrt ab und friert am Boden ein (Keeper Freeze Rule)
-    is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
-    gk_view = ("CAM_side_left" if is_away_for_gk else "CAM_side_right") if not ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
-    shot_context = {
-        "t_kick": t_kick,
-        "flight_duration": flight_dur,
-        "ball_tx": bt["ball_tx"],
-        "ball_ty": bt["ball_ty"],
-        "ball_sx": ball_sx,
-        "ball_sy": ball_sy,
-        "target_side": bt["target_side"],
-        "is_goal": False,
-        "is_away": ctx.is_away_goal,
-        "gk_view": gk_view,
-        "total_duration": t_contact + 4.5,
-        "gk_behavior": "dive" if is_post_hit else "block",
-        "block_direction": "ins_feld",
-        "target": target_str,
-    }
-    gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
-    if hasattr(gk_pb, "cast") and gk_pb.cast:
-        if hasattr(gk_pb.cast, "gk"):
-            gk_pb.cast.gk = gk_actor
-        elif isinstance(gk_pb.cast, dict):
-            gk_pb.cast["gk"] = gk_actor
-    gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+    gk_entity = None
+    if not is_defender_block:
+        # Torwart wehrt ab und friert am Boden ein (Keeper Freeze Rule)
+        is_away_for_gk = bool(ctx.is_away_goal or getattr(ctx.pitch, "is_away", False))
+        gk_view = ("CAM_side_left" if is_away_for_gk else "CAM_side_right") if not ctx.is_front else rotate_cam_view("CAM_front", ctx.view_id_str)
+        shot_context = {
+            "t_kick": t_kick,
+            "flight_duration": flight_dur,
+            "ball_tx": bt["ball_tx"],
+            "ball_ty": bt["ball_ty"],
+            "ball_sx": ball_sx,
+            "ball_sy": ball_sy,
+            "target_side": bt["target_side"],
+            "is_goal": False,
+            "is_away": ctx.is_away_goal,
+            "gk_view": gk_view,
+            "total_duration": t_contact + 4.5,
+            "gk_behavior": "dive" if is_post_hit else "block",
+            "block_direction": str(getattr(step, "block_direction", None) or "ins_feld"),
+            "target": target_str,
+        }
+        gk_pb = ctx.playbook or OpenPlayPlaybook(playbook_type="open_play", cast={"striker": shooter, "gk": gk_actor})
+        if hasattr(gk_pb, "cast") and gk_pb.cast:
+            if hasattr(gk_pb.cast, "gk"):
+                gk_pb.cast.gk = gk_actor
+            elif isinstance(gk_pb.cast, dict):
+                gk_pb.cast["gk"] = gk_actor
+        gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
 
     # Ballflug Segment 2: Abpraller / Rebound in den Strafraum
-    reb_target = resolve_pos_to_screen(getattr(step, "rebound_pos", None) or (1120.0, 780.0), ctx.pitch, (1120.0, 780.0))
-    t_reb_dur = 0.40
+    if ctx.is_front:
+        default_reb = (1120.0, 780.0)
+    else:
+        _reb_dir = -1.0 if ctx.is_away_goal else 1.0
+        default_reb = (round(bt["ball_tx"] + _reb_dir * 120.0, 1), round(min(1080.0, bt["ball_ty"] + 35.0), 1))
+    raw_reb_pos = (
+        getattr(step, "rebound_pos", None)
+        or getattr(step, "rebound_target_pos", None)
+        or getattr(step, "target_pos", None)
+        or default_reb
+    )
+    reb_target = resolve_pos_to_screen(raw_reb_pos, ctx.pitch, default_reb)
+    t_reb_dur = 0.36 if is_defender_block else 0.40
     t_rebound = round(t_contact + t_reb_dur, 3)
     b_sc_reb = get_step_ball_scale(reb_target[1], ctx)
     reb_pos_keys = [
         {"t": t_contact, "x": bt["ball_tx"], "y": bt["ball_ty"], "ground_y": bt["ball_ty"]},
-        {"t": round(t_contact + 0.20, 3), "x": round((bt["ball_tx"] + reb_target[0]) / 2.0, 1), "y": round((bt["ball_ty"] + reb_target[1]) / 2.0 - 25.0, 1), "ground_y": round((bt["ball_ty"] + reb_target[1]) / 2.0, 1)},
+        {"t": round(t_contact + t_reb_dur * 0.5, 3), "x": round((bt["ball_tx"] + reb_target[0]) / 2.0, 1), "y": round((bt["ball_ty"] + reb_target[1]) / 2.0 - 25.0, 1), "ground_y": round((bt["ball_ty"] + reb_target[1]) / 2.0, 1)},
         {"t": t_rebound, "x": reb_target[0], "y": reb_target[1], "ground_y": reb_target[1]},
     ]
     reb_scale_keys = [{"t": t_contact, "s": b_sc_target}, {"t": t_rebound, "s": b_sc_reb}]
@@ -336,12 +358,15 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
         "t_contact": t_contact,
         "t_rebound": t_rebound,
         "reb_target": reb_target,
+        "is_defender_block": is_defender_block,
+        "block_direction": str(getattr(step, "block_direction", None) or "ins_feld"),
     }
     return {
         "gk_entity": gk_entity,
         "t_rebound": t_rebound,
         "rebound_pos": reb_target,
         "is_post_hit": is_post_hit,
+        "is_defender_block": is_defender_block,
         "t_post": t_contact if is_post_hit else None,
     }
 
