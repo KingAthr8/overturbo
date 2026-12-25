@@ -1909,3 +1909,38 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
         else:
             cur_stall = 0.0
     assert max_stall <= 0.05, f"Ball X-stalled/levitated for {max_stall:.3f}s (> 0.05s) during rebound"
+
+    # 8. GK dive parity (% of goal half-width) & glove parry height across act12 (side_view) and act3 (goal_review)
+    #    + Volley contact point in act3 aligned to kicking-foot offset (no jump to hand height)
+    gk12_end_x = float(gk12["spawn_offset"]["x"]) + sum(
+        (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
+    )
+    gk12_end_y = float(gk12["spawn_offset"]["y"]) + sum(
+        (a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
+    )
+    # side_view away goal half-width = 38.5 px (center y=863.5 -> near post y=902.0)
+    gk12_rel_hw = abs(gk12_end_y - 863.5) / 38.5
+    gk3_end_x = float(gk3["spawn_offset"]["x"]) + sum(
+        (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3["actions"] if len(a.get("routes") or []) >= 2
+    )
+    # goal_review goal half-width = 188.0 px (center x=1280.0 -> right post x=1468.0)
+    gk3_rel_hw = abs(gk3_end_x - 1280.0) / 188.0
+    assert 0.30 <= gk12_rel_hw <= 0.85, f"act12 GK dive out of goal bounds: {gk12_rel_hw:.2f} half-widths"
+    assert 0.30 <= gk3_rel_hw <= 0.85, f"act3 GK dive out of goal bounds: {gk3_rel_hw:.2f} half-widths"
+    assert abs(gk12_rel_hw - gk3_rel_hw) <= 0.35, (
+        f"GK dive parity mismatch: act12={gk12_rel_hw:.2f} vs act3={gk3_rel_hw:.2f} half-widths"
+    )
+
+    # Check act3 ball parry height is lifted into GK glove window (<= 585px, not 603.5px under keeper)
+    ball3 = next(p for p in tl3["props"] if "ball" in str(p.get("prop_id", "")).lower())
+    t_shot3 = float(tl3["goal_event"]["t_shot"])
+    reb_seg3 = next(s for s in ball3["mode_timeline"] if abs(float(s["t_end"]) - t_shot3) <= 0.02)
+    parry_pt3 = (reb_seg3.get("anim") or {}).get("pos", [{}])[0]
+    assert float(parry_pt3["y"]) <= 585.0, f"act3 parry ball too low under GK gloves: y={parry_pt3['y']}"
+
+    # Check act3 volley contact aligns with kicking-foot contact_anchor offset (x shifted right of standing pivot, y lifted)
+    volley_pt3 = (reb_seg3.get("anim") or {}).get("pos", [{}])[-1]
+    assert float(volley_pt3["x"]) > 1260.0, f"act3 volley ball still at standing foot: x={volley_pt3['x']}"
+    assert float(volley_pt3["y"]) < float(volley_pt3.get("ground_y", 700.0)) - 80.0, (
+        f"act3 volley ball too low for kicking foot: y={volley_pt3['y']} gy={volley_pt3.get('ground_y')}"
+    )

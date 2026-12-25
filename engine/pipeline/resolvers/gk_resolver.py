@@ -2915,18 +2915,19 @@ def resolve_goalkeeper(
             # ── CATCH / BLOCK / SAVE (is_goal = False): ──
             raw_route_x = ball_tx - effective_gk_base_x
             if is_side_view:
-                # Side-View: Torlinien-Halbbreite ist ±38.5 px (Home: dy/dx=-1, Away: dy/dx=+1).
-                # Kein Front-View-delta_anchor_x abziehen (würde +140px hinter die Linie / vor den Pfosten schießen).
+                # Side-View Welt-Meter-Parität zu goal_review:
+                # Halbe Torbreite = 38.5 px (3.66 m). Pivot landet bei ~50–60% der Torhalbbreite
+                # (18..23.5 px entlang der Torlinie), damit die ausgestreckten Handschuhe die Ecke
+                # erreichen ohne dass die Füße bis auf den Pfosten (100%) rutschen.
                 _sv_dir = 1.0 if _screen_sign > 0 else -1.0
-                _sv_mag = min(32.0, max(16.0, abs(raw_route_x)))
+                _sv_mag = min(23.5, max(18.0, abs(raw_route_x) * 0.65))
                 gk_route_x_ov = round(_sv_dir * _sv_mag, 2)
                 if is_penalty:
-                    fwd_pitch_x = 18.0 if not is_away else -18.0
-                    fwd_pitch_y = 6.0
+                    fwd_pitch_x = 16.0 if not is_away else -16.0
+                    fwd_pitch_y = 5.0
                 else:
-                    # Sauber entlang der Torlinie bleiben (max. 12px ins Feld, innerhalb der Pfosten)
-                    fwd_pitch_x = 12.0 if not is_away else -12.0
-                    fwd_pitch_y = 6.0
+                    fwd_pitch_x = 10.0 if not is_away else -10.0
+                    fwd_pitch_y = 4.0
                 landing_x_ov = round(gk_route_x_ov + fwd_pitch_x, 2)
                 landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
             else:

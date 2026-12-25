@@ -307,37 +307,6 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
 
     t_contact = round(t_kick + flight_dur, 3)
 
-    # Ballflug Segment 1: Physikalische Gravitations-Kurve zum Torwart (bzw. Block-Kontaktpunkt)
-    # In side_view liegt bt["ball_ty"] bei goal_*_down auf Rasen-Höhe (~898px); auf reale TW-Handschuhhöhe anheben.
-    contact_gy = float(bt["ball_ty"])
-    if (not ctx.is_front) and (not is_defender_block) and (not is_post_hit):
-        contact_y = round(contact_gy - 34.0, 1)
-    else:
-        contact_y = round(contact_gy, 1)
-
-    b_sc_target = get_step_ball_scale(contact_gy, ctx)
-    n_s1 = max(14, int(round(flight_dur * 30.0)))
-    z0_s1 = max(0.0, float(shot_pos[1]) - float(ball_sy))
-    z1_s1 = max(0.0, contact_gy - contact_y)
-    z_arc_s1 = 14.0 if z0_s1 > 30.0 else 20.0
-    shot_pos_keys = []
-    shot_scale_keys = []
-    shot_rot_keys = []
-    for si in range(n_s1 + 1):
-        u = si / float(n_s1)
-        tk = round(t_kick + flight_dur * u, 4)
-        xk = round(ball_sx + (bt["ball_tx"] - ball_sx) * u, 2)
-        gyk = round(float(shot_pos[1]) + (contact_gy - float(shot_pos[1])) * u, 2)
-        zk = (1.0 - u) * z0_s1 + u * z1_s1 + 4.0 * u * (1.0 - u) * z_arc_s1
-        yk = round(gyk - zk, 2)
-        sck = round(b_sc_shot + (b_sc_target - b_sc_shot) * u, 4)
-        shot_pos_keys.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
-        shot_scale_keys.append({"t": tk, "s": sck})
-        shot_rot_keys.append({"t": tk, "r": round(720.0 * u, 1)})
-    shot_pos_keys[0] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2)}
-    shot_pos_keys[-1] = {"t": t_contact, "x": bt["ball_tx"], "y": contact_y, "ground_y": round(contact_gy, 2)}
-    state.add_ball_segment(t_kick, t_contact, shot_pos_keys, shot_scale_keys, shot_rot_keys)
-
     gk_entity = None
     if not is_defender_block:
         # Torwart wehrt ab und friert am Boden ein (Keeper Freeze Rule)
@@ -366,6 +335,63 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             elif isinstance(gk_pb.cast, dict):
                 gk_pb.cast["gk"] = gk_actor
         gk_entity, ball_impact = resolve_goalkeeper(gk_pb, shot_context, ctx.pitch, ctx.bg_ctx)
+
+    # Ballflug Segment 1: Physikalische Gravitations-Kurve exakt auf Urbigs Handschuhhöhe
+    # (verhindert sowohl Rasen-Kontakt in side_view als auch Durchtauchen unter dem Keeper in goal_review).
+    contact_gy = float(bt["ball_ty"])
+    contact_y = round(contact_gy, 1)
+    if (not is_defender_block) and (not is_post_hit) and isinstance(gk_entity, dict):
+        # Berechne reale Handschuh-Y-Position am Ende von gk_jump_* / gk_block_* aus contact_anchor
+        _gk_sp = gk_entity.get("spawn_offset") or {}
+        _gk_y_at_c = float(_gk_sp.get("y", contact_gy))
+        _gk_jump_aid = None
+        _gk_jump_view = str(gk_entity.get("view") or "CAM_front")
+        for _ga in gk_entity.get("actions") or []:
+            _gr = _ga.get("routes") or []
+            if len(_gr) >= 2:
+                _gk_y_at_c += float(_gr[-1].get("y", 0.0)) - float(_gr[0].get("y", 0.0))
+            _gaid = str(_ga.get("action_id") or "")
+            if "gk_jump" in _gaid or "gk_block" in _gaid:
+                _gk_jump_aid = _gaid
+                _gk_jump_view = str(_ga.get("view") or _gk_jump_view)
+                break
+        if _gk_jump_aid:
+            # gk_entity["scale_mul"] enthält bereits die effektive Projektionsskala aus get_player_scale(gk_base_y, bg_ctx)
+            _gk_eff_sc = float(gk_entity.get("scale_mul") or 0.575)
+            _g_dx, _g_dy = get_action_contact_screen_offset(
+                _gk_jump_aid, _gk_jump_view, _gk_eff_sc, ctx.project_root / "config" / "actions"
+            )
+            if abs(_g_dy) > 5.0:
+                _glove_y = round(_gk_y_at_c + float(_g_dy), 1)
+                # Sanft auf reale Handschuhhöhe ausrichten (max 38px Anhebung über bt["ball_ty"])
+                contact_y = round(max(contact_gy - 38.0, min(contact_gy + 15.0, _glove_y)), 1)
+                if ctx.is_front:
+                    contact_gy = round(max(contact_gy, _gk_y_at_c), 1)
+    elif (not ctx.is_front) and (not is_defender_block) and (not is_post_hit):
+        contact_y = round(contact_gy - 34.0, 1)
+
+    b_sc_target = get_step_ball_scale(contact_gy, ctx)
+    n_s1 = max(14, int(round(flight_dur * 30.0)))
+    z0_s1 = max(0.0, float(shot_pos[1]) - float(ball_sy))
+    z1_s1 = max(0.0, contact_gy - contact_y)
+    z_arc_s1 = 14.0 if z0_s1 > 30.0 else 20.0
+    shot_pos_keys = []
+    shot_scale_keys = []
+    shot_rot_keys = []
+    for si in range(n_s1 + 1):
+        u = si / float(n_s1)
+        tk = round(t_kick + flight_dur * u, 4)
+        xk = round(ball_sx + (bt["ball_tx"] - ball_sx) * u, 2)
+        gyk = round(float(shot_pos[1]) + (contact_gy - float(shot_pos[1])) * u, 2)
+        zk = (1.0 - u) * z0_s1 + u * z1_s1 + 4.0 * u * (1.0 - u) * z_arc_s1
+        yk = round(gyk - zk, 2)
+        sck = round(b_sc_shot + (b_sc_target - b_sc_shot) * u, 4)
+        shot_pos_keys.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+        shot_scale_keys.append({"t": tk, "s": sck})
+        shot_rot_keys.append({"t": tk, "r": round(720.0 * u, 1)})
+    shot_pos_keys[0] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2)}
+    shot_pos_keys[-1] = {"t": t_contact, "x": bt["ball_tx"], "y": contact_y, "ground_y": round(contact_gy, 2)}
+    state.add_ball_segment(t_kick, t_contact, shot_pos_keys, shot_scale_keys, shot_rot_keys)
 
     # Ballflug Segment 2: Abpraller / Rebound in den Strafraum
     if ctx.is_front:
