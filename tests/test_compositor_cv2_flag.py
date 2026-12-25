@@ -222,3 +222,52 @@ def test_portrait_916_ssot_1080x1920_and_cache_isolation(tmp_path: Path):
     cw, ch = Image.open(card_p).size
     assert cw == 930 and ch == 214
     assert cx >= 0 and cx + cw <= 1080 and cy + ch <= 1650
+
+
+def test_resolve_pos_rejects_unknown_dict_and_carry_fallback_is_goal_aware():
+    from types import SimpleNamespace
+    from engine.pipeline.resolvers.open_play.state import (
+        default_attack_step_target,
+        resolve_pos_to_screen,
+    )
+
+    with pytest.raises(ValueError, match="Unsupported position dict keys"):
+        resolve_pos_to_screen({"logical_x": -22.0, "logical_y": -6.0}, None, (1280.0, 720.0))
+
+    # Empty dict still falls back cleanly; valid screen dict works
+    assert resolve_pos_to_screen({}, None, (1280.0, 720.0)) == (1280.0, 720.0)
+    assert resolve_pos_to_screen({"x": 500.0, "y": 600.0}, None, (1280.0, 720.0)) == (500.0, 600.0)
+
+    # Goal-aware side_view fallback: home goal (left) -> target_x < start_x; away goal (right) -> target_x > start_x
+    tgt_home = default_attack_step_target((1280.0, 720.0), SimpleNamespace(is_front=False, is_away_goal=False))
+    tgt_away = default_attack_step_target((1280.0, 720.0), SimpleNamespace(is_front=False, is_away_goal=True))
+    assert tgt_home[0] < 1280.0 and tgt_away[0] > 1280.0
+
+
+def test_clamped_closeup_celebrations_stay_inside_1080x1920_safe_margins():
+    from engine.pipeline.core.celebration_closeup import (
+        CLOSEUP_ACTION_OVERRIDES,
+        compute_closeup_crop_and_placement,
+        compute_sprite_alpha_bbox,
+    )
+
+    kane_root = PROJ_ROOT / "assets" / "actions_stylized" / "bayern_muenchen" / "home" / "kane"
+    for act in ("celebrate_muskle", "celebrate_signature_siuu", "celebrate_bow", "silly_jump_celebrate"):
+        adir = kane_root / act / "CAM_front"
+        if not adir.is_dir():
+            continue
+        fs = sorted(adir.glob("*.webp"))
+        ov = CLOSEUP_ACTION_OVERRIDES.get(act) or {}
+        f0 = min(len(fs) - 1, int(round(float(ov.get("skip_sec", 0.55)) * 30)))
+        f1 = min(len(fs), f0 + max(1, int(round(float(ov.get("closeup_duration_sec", 2.20)) * 30 * 0.85))))
+        vis_fs = fs[f0:f1] if f1 > f0 else fs
+        iw, ih, bbox = compute_sprite_alpha_bbox(vis_fs)
+        _, _, sb = compute_sprite_alpha_bbox([vis_fs[0]])
+        fr = compute_closeup_crop_and_placement(iw, ih, bbox, 1080, 1920, False, act, sb)
+        sc = fr["scaled_h"] / float(fr["crop_h"])
+        vis_x0 = fr["overlay_x"] + (bbox[0] - fr["crop_x"]) * sc
+        vis_x1 = fr["overlay_x"] + (bbox[2] - fr["crop_x"]) * sc
+        vis_y0 = fr["overlay_y"] + (bbox[1] - fr["crop_y"]) * sc
+        assert vis_x0 >= 24.0, f"{act} left edge clipped: vis_x0={vis_x0:.1f}"
+        assert vis_x1 <= 1056.0, f"{act} right edge clipped: vis_x1={vis_x1:.1f}"
+        assert vis_y0 >= 260.0, f"{act} clips scorebug: vis_y0={vis_y0:.1f}"

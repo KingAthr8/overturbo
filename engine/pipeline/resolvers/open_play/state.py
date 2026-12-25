@@ -44,6 +44,20 @@ def resolve_pos_to_screen(pos_val: Any, pitch: Pitch, default_pos: Tuple[float, 
     if isinstance(pos_val, dict):
         if "x" in pos_val and "y" in pos_val:
             return (float(pos_val["x"]), float(pos_val["y"]))
+        if "goal_dist_m" in pos_val and "lateral_m" in pos_val:
+            from pipeline.core.pitch import goal_relative_to_logical
+            is_front = bool(getattr(pitch, "is_front", False))
+            is_away = bool(getattr(pitch, "is_away", False))
+            view_id = "front_view" if is_front else "side_view"
+            gs = "away" if is_away else "home"
+            lx, ly = goal_relative_to_logical(pos_val["goal_dist_m"], pos_val["lateral_m"], view_id, gs)
+            return pitch.logical_to_screen(lx, ly)
+        if pos_val:
+            raise ValueError(
+                f"Unsupported position dict keys {sorted(pos_val.keys())}: "
+                "expected {'x', 'y'}, {'goal_dist_m', 'lateral_m'}, or [logical_x, logical_y] meter list."
+            )
+        return default_pos
     if isinstance(pos_val, (list, tuple)) and len(pos_val) >= 2:
         lx, ly = float(pos_val[0]), float(pos_val[1])
         # Bei typischen Meter-Werten (Absolutwert <= 60m) per Homographie umrechnen
@@ -53,6 +67,18 @@ def resolve_pos_to_screen(pos_val: Any, pitch: Pitch, default_pos: Tuple[float, 
             return pitch.logical_to_screen(lx, ly)
         return (lx, ly)
     return default_pos
+
+
+def default_attack_step_target(
+    start_pos: Tuple[float, float],
+    ctx: Any,
+    step_px: float = 120.0,
+) -> Tuple[float, float]:
+    """Returns a goal-aware fallback target_pos when step.target_pos is omitted."""
+    if getattr(ctx, "is_front", False):
+        return (round(float(start_pos[0]), 2), round(float(start_pos[1]) - step_px, 2))
+    dir_x = 1.0 if getattr(ctx, "is_away_goal", False) else -1.0
+    return (round(float(start_pos[0]) + dir_x * step_px, 2), round(float(start_pos[1]), 2))
 
 
 def resolve_actor_id(actor_name: Optional[str], playbook: Optional[OpenPlayPlaybook], default_role: str = "striker") -> str:
@@ -382,7 +408,11 @@ def _predict_next_step_ball_target(
 
     if st_type in ("carry", "run"):
         drib_act = getattr(next_step, "action_override", None) or "fast_run"
-        next_target = resolve_pos_to_screen(getattr(next_step, "target_pos", None), ctx.pitch, (anchor_pos[0] + 120.0, anchor_pos[1]))
+        next_target = resolve_pos_to_screen(
+            getattr(next_step, "target_pos", None),
+            ctx.pitch,
+            default_attack_step_target(anchor_pos, ctx, 120.0),
+        )
         dx_c = next_target[0] - anchor_pos[0]
         dy_c = next_target[1] - anchor_pos[1]
         c_view = determine_step_view(next_step, dx_c, dy_c, ctx, current_view=post_view, default_front="CAM_back")

@@ -44,6 +44,7 @@ from pipeline.resolvers.open_play.state import (
     load_dribble_anchors,
     PlayState,
     StepContext,
+    default_attack_step_target,
     resolve_pos_to_screen,
     resolve_actor_id,
     get_step_ball_scale,
@@ -385,7 +386,9 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
         start_pos = state.ball_pos
     else:
         start_pos = user_start
-    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (start_pos[0] + 120.0, start_pos[1]))
+    target_pos = resolve_pos_to_screen(
+        step.target_pos, ctx.pitch, default_attack_step_target(start_pos, ctx, 120.0)
+    )
 
     dist_px = math.hypot(target_pos[0] - start_pos[0], target_pos[1] - start_pos[1])
     raw_speed = float(step.speed or 5.5)
@@ -901,7 +904,9 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         default_start = (1280.0, 720.0)
 
     start_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, default_start)
-    target_pos = resolve_pos_to_screen(step.target_pos, ctx.pitch, (start_pos[0] + 120.0, start_pos[1]))
+    target_pos = resolve_pos_to_screen(
+        step.target_pos, ctx.pitch, default_attack_step_target(start_pos, ctx, 120.0)
+    )
 
     dx = round(target_pos[0] - start_pos[0], 2)
     dy = round(target_pos[1] - start_pos[1], 2)

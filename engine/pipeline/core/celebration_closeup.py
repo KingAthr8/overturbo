@@ -75,8 +75,12 @@ CELEBRATION_STYLE_MAP: Dict[str, str] = {
 CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "celebrate_bow": {
         "y_offset_px": 0,
-        "closeup_duration_sec": 2.75,
+        "closeup_duration_sec": 2.15,
         "skip_sec": 0.90,
+        "is_jump": True,
+        "bottom_frac": 0.88,
+        "max_width_frac": 0.92,
+        "min_head_y_frac": 0.165,
     },
     "celebrate_boxing": {
         "y_offset_px": 0,
@@ -92,6 +96,16 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "y_offset_px": 0,
         "closeup_duration_sec": 2.60,
         "skip_sec": 0.0,
+        "bottom_frac": 0.88,
+        "max_width_frac": 0.92,
+        "min_head_y_frac": 0.165,
+    },
+    "silly_jump_celebrate": {
+        "y_offset_px": 0,
+        "is_jump": True,
+        "bottom_frac": 0.88,
+        "max_width_frac": 0.92,
+        "min_head_y_frac": 0.165,
     },
     "celebrate_breakdance": {
         "y_offset_px": -250,

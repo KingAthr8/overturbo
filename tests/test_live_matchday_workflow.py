@@ -1157,7 +1157,7 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
     assert "celebrate_thankful" not in NEW_CELEBRATION_ACTIONS
 
     # Per-Action Framing-Offsets & Dauer/Loop-Konfiguration prüfen
-    assert CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]["closeup_duration_sec"] == 2.75
+    assert CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]["closeup_duration_sec"] == 2.15
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]["skip_sec"] == 0.90
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_boxing"]["closeup_duration_sec"] == 3.40
     assert CLOSEUP_ACTION_OVERRIDES["celebrate_salute"]["closeup_duration_sec"] == 3.10
