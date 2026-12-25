@@ -320,6 +320,33 @@ def apply_choreography_template(template_name: str, ctx: dict, fps: float) -> li
             cleaned.append(act)
     return cleaned
 
+def _get_drawn_goal_half_width_px(bg_ctx: dict | None, is_side_view: bool, is_away_goal: bool = False) -> float:
+    """Returns exact half-width in screen pixels between the drawn goalposts (maps to 3.66 m SSOT)."""
+    anchors = (bg_ctx.get("anchors") or {}) if isinstance(bg_ctx, dict) else {}
+    prefix = ("away_" if is_away_goal else "home_") if is_side_view else ""
+    c_left = anchors.get(f"{prefix}left_post_goalline") or anchors.get("left_post_goalline")
+    c_right = anchors.get(f"{prefix}right_post_goalline") or anchors.get("right_post_goalline")
+    if (not c_left or not c_right):
+        try:
+            cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
+            if cfg_path.exists():
+                gt_all = json.loads(cfg_path.read_text(encoding="utf-8"))
+                vkey = "side_view" if is_side_view else "front_view"
+                gt_a = (gt_all.get(vkey) or {}).get("anchors") or {}
+                c_left = gt_a.get(f"{prefix}left_post_goalline") or gt_a.get("left_post_goalline")
+                c_right = gt_a.get(f"{prefix}right_post_goalline") or gt_a.get("right_post_goalline")
+        except Exception:
+            pass
+    if isinstance(c_left, dict) and isinstance(c_right, dict) and "x" in c_left and "x" in c_right:
+        if is_side_view:
+            span = max(abs(float(c_right["x"]) - float(c_left["x"])), abs(float(c_right.get("y", 0.0)) - float(c_left.get("y", 0.0))))
+        else:
+            span = abs(float(c_right["x"]) - float(c_left["x"]))
+        if span >= 20.0:
+            return round(span * 0.5, 2)
+    return 38.5 if is_side_view else 188.75
+
+
 def get_goalline_slope_dx_dy(bg_ctx: dict, is_away_goal: bool = False) -> float:
     """
     Gibt die Steigung der Torlinie (dx / dy) in der aktuellen View zurück.
@@ -735,10 +762,15 @@ def build_gk_dive_actions(is_goal: bool,
         fall_x_land_val = 0.0
         fall_x_end_val = 0.0
     elif abs(target_final_x - jump_x_contact_val) > 10.0:
-        # Explizite Differenz zum Landing-Anchor (z.B. weite Torecke):
+        # Explizite Differenz zum World-Space-SSOT Landing-Target:
+        # Exakte Endposition = step_x + jump_x_contact_val + fall_x_end_val == landing_x_override!
         delta_x = target_final_x - jump_x_contact_val
-        fall_x_land_val = round(delta_x, 2)
-        fall_x_end_val = round(fall_x_land_val + (fall_sign * ground_slide_px * 0.5), 2)
+        if not is_goal and gk_behavior in ("block", "save", "catch"):
+            fall_x_land_val = round(delta_x * 0.78, 2)
+            fall_x_end_val = round(delta_x, 2)
+        else:
+            fall_x_land_val = round(delta_x, 2)
+            fall_x_end_val = round(fall_x_land_val + (fall_sign * ground_slide_px * 0.5), 2)
     elif use_short_jump or gk_jump_action.startswith("gk_jump_short"):
         # Kurzer Hechtsprung (gk_jump_short_goal_*):
         fall_x_land_val = round(jump_x_contact_val * 0.35 + (fall_sign * 15.0), 2)
@@ -2912,22 +2944,27 @@ def resolve_goalkeeper(
         # Weite Sprünge (Contact Anchor aus Blender abziehen):
         hand_reach_screen = abs(delta_anchor_x) if delta_anchor_x != 0.0 else (float(_GK_PHYSICS.get("jump", {}).get("hand_reach_px", 373.0)) * gk_scale)
         if not is_goal_scored and not gk_jumped_wrong_way:
-            # ── CATCH / BLOCK / SAVE (is_goal = False): ──
+            # ── CATCH / BLOCK / SAVE (is_goal = False): Gemeinsame World-Space-SSOT ──
+            # Berechne die relative Tor-Zielposition (Anteil der Torhalbbreite 3.66m) view-invariant
+            # für side_view UND front_view/goal_review, sodass der sitzende Keeper (F84) in beiden
+            # Ansichten auf derselben Welt-Meter-Koordinate (<= 2.25m von 3.66m, Puffer zum Pfosten) landet.
             raw_route_x = ball_tx - effective_gk_base_x
+            _goal_hw_px = _get_drawn_goal_half_width_px(bg_ctx, is_side_view=is_side_view, is_away_goal=is_away)
+            _shot_rel_frac = min(1.0, abs(raw_route_x) / max(10.0, _goal_hw_px))
+            _target_end_ly_m = min(2.20, max(1.30, _shot_rel_frac * 2.45))
+            _target_end_frac = (1.0 if _screen_sign > 0 else -1.0) * (_target_end_ly_m / 3.66)
+
             if is_side_view:
-                # Side-View Welt-Meter-Parität zu goal_review:
-                # Halbe Torbreite = 38.5 px (3.66 m). Pivot landet bei ~50–60% der Torhalbbreite
-                # (18..23.5 px entlang der Torlinie), damit die ausgestreckten Handschuhe die Ecke
-                # erreichen ohne dass die Füße bis auf den Pfosten (100%) rutschen.
-                _sv_dir = 1.0 if _screen_sign > 0 else -1.0
-                _sv_mag = min(23.5, max(18.0, abs(raw_route_x) * 0.65))
-                gk_route_x_ov = round(_sv_dir * _sv_mag, 2)
+                # Side-View: Torlinien-Halbbreite = _goal_hw_px (~38.5px in X & Y, dy/dx = ±1.0).
+                # roll_to_sit bewegt in side_view nicht nach (fall_x_end=0), daher entspricht
+                # gk_route_x_ov direkt dem Welt-Meter-Ziel _target_end_frac * _goal_hw_px.
+                gk_route_x_ov = round(_target_end_frac * _goal_hw_px, 2)
                 if is_penalty:
-                    fwd_pitch_x = 16.0 if not is_away else -16.0
-                    fwd_pitch_y = 5.0
+                    fwd_pitch_x = 14.0 if not is_away else -14.0
+                    fwd_pitch_y = 0.0
                 else:
-                    fwd_pitch_x = 10.0 if not is_away else -10.0
-                    fwd_pitch_y = 4.0
+                    fwd_pitch_x = 8.0 if not is_away else -8.0
+                    fwd_pitch_y = 0.0
                 landing_x_ov = round(gk_route_x_ov + fwd_pitch_x, 2)
                 landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
             else:
@@ -2942,7 +2979,17 @@ def resolve_goalkeeper(
                         gk_route_x_ov = round(max(20.0, raw_route_x - hand_reach_screen), 2)
                     else:
                         gk_route_x_ov = round(min(-20.0, raw_route_x + hand_reach_screen), 2)
-                landing_x_ov = gk_route_x_ov
+                # Front-View / goal_review: Kontakt-Frame (F34) bleibt exakt an ball_tx (gk_route_x_ov),
+                # und roll_to_sit landet exakt auf dem gemeinsamen Welt-Meter-Ziel (_target_end_frac * _goal_hw_px)!
+                if gk_behavior == "block":
+                    _world_land_x = round(_target_end_frac * _goal_hw_px, 2)
+                    # Immer mindestens bis zum Kontakt-Pivot und in Sprungrichtung
+                    if _screen_sign > 0:
+                        landing_x_ov = round(max(gk_route_x_ov, _world_land_x), 2)
+                    else:
+                        landing_x_ov = round(min(gk_route_x_ov, _world_land_x), 2)
+                else:
+                    landing_x_ov = gk_route_x_ov
                 landing_y_ov = fwd_land_y
             
             # Y-Verschiebung: Dynamisch an tatsächliche Ball-Höhe angepasst (kein starres -110px Schweben)

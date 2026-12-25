@@ -1910,25 +1910,23 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
             cur_stall = 0.0
     assert max_stall <= 0.05, f"Ball X-stalled/levitated for {max_stall:.3f}s (> 0.05s) during rebound"
 
-    # 8. GK dive parity (% of goal half-width) & glove parry height across act12 (side_view) and act3 (goal_review)
+    # 8. Shared World-Space GK SSOT parity (abs(act12_ly_m - act3_ly_m) <= 0.35m, <= 2.8m inside posts)
+    #    & glove parry height across act12 (side_view) and act3 (goal_review)
     #    + Volley contact point in act3 aligned to kicking-foot offset (no jump to hand height)
-    gk12_end_x = float(gk12["spawn_offset"]["x"]) + sum(
-        (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
-    )
     gk12_end_y = float(gk12["spawn_offset"]["y"]) + sum(
         (a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
     )
-    # side_view away goal half-width = 38.5 px (center y=863.5 -> near post y=902.0)
-    gk12_rel_hw = abs(gk12_end_y - 863.5) / 38.5
+    # side_view away goal half-width = 38.5 px (center y=863.5 -> near post y=902.0) == 3.66 m
+    gk12_ly_m = abs(gk12_end_y - 863.5) / 38.5 * 3.66
     gk3_end_x = float(gk3["spawn_offset"]["x"]) + sum(
         (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3["actions"] if len(a.get("routes") or []) >= 2
     )
-    # goal_review goal half-width = 188.0 px (center x=1280.0 -> right post x=1468.0)
-    gk3_rel_hw = abs(gk3_end_x - 1280.0) / 188.0
-    assert 0.30 <= gk12_rel_hw <= 0.85, f"act12 GK dive out of goal bounds: {gk12_rel_hw:.2f} half-widths"
-    assert 0.30 <= gk3_rel_hw <= 0.85, f"act3 GK dive out of goal bounds: {gk3_rel_hw:.2f} half-widths"
-    assert abs(gk12_rel_hw - gk3_rel_hw) <= 0.35, (
-        f"GK dive parity mismatch: act12={gk12_rel_hw:.2f} vs act3={gk3_rel_hw:.2f} half-widths"
+    # goal_review goal half-width = 188.75 px (center x=1279.25 -> right post x=1468.0) == 3.66 m
+    gk3_ly_m = abs(gk3_end_x - 1279.25) / 188.75 * 3.66
+    assert 1.1 <= gk12_ly_m <= 2.8, f"act12 GK end out of safe goal bounds: {gk12_ly_m:.2f}m"
+    assert 1.1 <= gk3_ly_m <= 2.8, f"act3 GK end out of safe goal bounds: {gk3_ly_m:.2f}m"
+    assert abs(gk12_ly_m - gk3_ly_m) <= 0.35, (
+        f"World-space GK parity mismatch: act12={gk12_ly_m:.2f}m vs act3={gk3_ly_m:.2f}m (> 0.35m)"
     )
 
     # Check act3 ball parry height is lifted into GK glove window (<= 585px, not 603.5px under keeper)
@@ -1944,3 +1942,30 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
     assert float(volley_pt3["y"]) < float(volley_pt3.get("ground_y", 700.0)) - 80.0, (
         f"act3 volley ball too low for kicking foot: y={volley_pt3['y']} gy={volley_pt3.get('ground_y')}"
     )
+
+    # 9. Header rebound regression (finish_type="header" as 2nd finish):
+    #    plays action_id=="header", ball arrives at head contact_anchor (not turf), 0.000s X-stall!
+    pb_hdr = json.loads(json.dumps(pb_3act))
+    pb_hdr["out_name"] = "test_rebound_header_contact"
+    pb_hdr["player_tracks"]["p2"]["actions"][-1] = {
+        "action_type": "finish",
+        "finish_type": "header",
+        "finish_target": "goal_left_corner",
+        "outcome": "goal",
+    }
+    tl12_h, tl3_h, _ = build_deadball_3act_timelines(pb_hdr, "test_rebound_header_contact")
+    assert tl12_h["goal_event"]["finish_label"] == "KOPFBALL"
+    for tag_h, tl_h, min_head_lift in (("act12", tl12_h, 90.0), ("act3", tl3_h, 200.0)):
+        sch_h = next(e for e in tl_h["entities"] if e["entity_id"] == "player_schlotterbeck")
+        hdr_acts = [a for a in sch_h["actions"] if a["action_id"] == "header"]
+        assert len(hdr_acts) >= 2, f"[{tag_h}] Expected 2nd finish to play header, got {[a['action_id'] for a in sch_h['actions']]}"
+        ball_h = next(p for p in tl_h["props"] if "ball" in str(p.get("prop_id", "")).lower())
+        t_sh_h = float(tl_h["goal_event"]["t_shot"])
+        reb_h = next(s for s in ball_h["mode_timeline"] if abs(float(s["t_end"]) - t_sh_h) <= 0.03)
+        pos_h = (reb_h.get("anim") or {}).get("pos") or []
+        p_end_h = pos_h[-1]
+        lift_h = float(p_end_h.get("ground_y", p_end_h["y"])) - float(p_end_h["y"])
+        assert lift_h >= min_head_lift, f"[{tag_h}] Header rebound ball not lifted to head anchor: lift={lift_h:.1f}px < {min_head_lift}"
+        # Zero X-stall in header rebound arc
+        for k in range(1, len(pos_h)):
+            assert abs(float(pos_h[k]["x"]) - float(pos_h[k - 1]["x"])) >= 0.05, f"[{tag_h}] X-stall at header rebound kf {k}"
