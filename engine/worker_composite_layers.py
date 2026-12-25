@@ -1116,18 +1116,28 @@ def _append_layer_input_args(
     preview_png: bool,
     is_loop: bool,
     meta: Dict[str, Any],
+    input_cache: Optional[Dict[Tuple[str, ...], int]] = None,
 ) -> int:
     """Append optimal FFmpeg input flags for a layer stream (strictly trimmed to active window).
 
     Uses `-threads 1` per image2 input so 35-50 sprite inputs don't spawn 400+ decoder threads.
+    Deduplicates identical input flag+path tuples (e.g. pre-/post-wobble `net.png`, shared RAM-loop ball anim).
     """
+    def _emit_or_reuse(in_flags: List[str]) -> int:
+        key = tuple(in_flags)
+        if input_cache is not None and key in input_cache:
+            return input_cache[key]
+        idx = args.count("-i")
+        args.extend(in_flags)
+        if input_cache is not None:
+            input_cache[key] = idx
+        return idx
+
     ts = meta["ts"]
     te = meta["te"]
     is_seq = meta["is_seq"]
     if meta["is_static_single"]:
-        idx = args.count("-i")
-        args += ["-threads", "1", "-framerate", str(fps), "-i", png]
-        return idx
+        return _emit_or_reuse(["-threads", "1", "-framerate", str(fps), "-i", png])
 
     active_dur = round(max(1.0 / fps, min(canvas_duration, te) - ts + (2.0 / fps)), 4)
     loop_offset = int(meta.get("loop_offset", 0) or 0)
@@ -1135,30 +1145,28 @@ def _append_layer_input_args(
     if meta["use_ram_loop"] or meta.get("use_ram_loop_dyn"):
         # Decode each frame of the loop sequence AT MOST once (capped at active window duration
         # unless a loop_offset requires loading the full cycle for trim=start_frame).
-        args += ["-threads", "1"]
+        in_flags = ["-threads", "1"]
         if not preview_png and not (is_loop and loop_offset > 0):
-            args += ["-t", str(active_dur)]
-        idx = args.count("-i")
-        args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
-        return idx
+            in_flags += ["-t", str(active_dur)]
+        in_flags += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
+        return _emit_or_reuse(in_flags)
 
-    args += ["-threads", "1"]
+    in_flags = ["-threads", "1"]
     if preview_png and ts > 0:
-        args += ["-itsoffset", str(ts)]
+        in_flags += ["-itsoffset", str(ts)]
 
     if not preview_png:
         # Strictly trim ALL active streams (including non-looping sequences!) to [ts, te]
         _in_t = round(active_dur + loop_offset / fps, 4) if (is_seq and is_loop and loop_offset > 0) else active_dur
-        args += ["-t", str(_in_t)]
+        in_flags += ["-t", str(_in_t)]
 
-    idx = args.count("-i")
     if is_seq:
         if is_loop:
-            args += ["-loop", "1"]
-        args += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
+            in_flags += ["-loop", "1"]
+        in_flags += ["-framerate", str(fps), "-start_number", str(start), "-i", png]
     else:
-        args += ["-loop", "1", "-framerate", str(fps), "-i", png]
-    return idx
+        in_flags += ["-loop", "1", "-framerate", str(fps), "-i", png]
+    return _emit_or_reuse(in_flags)
 
 
 _WEBP_CACHE_LOCK = threading.Lock()
@@ -1914,6 +1922,7 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
     valid_layers: List[Tuple[Dict[str, Any], Dict[str, Any]]] = []
     cam_cfg = job.get("camera")
     culled_layers = 0
+    input_cache: Dict[Tuple[str, ...], int] = {}
     import atexit as _atexit
     import tempfile as _tempfile
     import time as _time
@@ -2215,7 +2224,8 @@ def build(job: Dict[str, Any], ffmpeg: str, paths: Dict[str, Any], preview_png: 
 
         # --- Echter Layer Input (Single-Decode: Schatten zweigt via split=2 ab!) ---
         L["input_idx"] = _append_layer_input_args(
-            args, png, start, fps, canvas_duration, preview_png, is_loop, meta
+            args, png, start, fps, canvas_duration, preview_png, is_loop, meta,
+            input_cache=input_cache,
         )
 
         kind_str = meta["kind"]
