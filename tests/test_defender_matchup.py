@@ -522,3 +522,99 @@ def test_aerial_challenge_suppresses_header_when_defender_out_of_reach():
     assert "header" not in act_ids, f"Out-of-reach aerial_challenge must suppress empty-air header, got {act_ids}"
 
 
+def test_sportmonks_prefer_defenders_picks_real_bayern_defender_and_keeps_honest_remaps():
+    """Verifies Fix 1: def_mapper.pick_default_outfielder(prefer_defenders=True) picks a real
+    cached Bayern defender (not Gnabry->bischof) on 26'/83', while keeping honest PLAYER_REMAPPED
+    provenance for Svensson (26', 83') and Gnabry as passer (54').
+    """
+    import json
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.preflight_audit import audit_scene_artifacts
+    from engine.pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    fx_path = ROOT / "cache" / "sportmonks" / "fixture_19433683.json"
+    if not fx_path.is_file():
+        return
+    fx = json.loads(fx_path.read_text(encoding="utf-8"))
+    recs = sportmonks_fixture_to_goal_records(fx, project_root=ROOT)
+    by_min = {r["minute"]: r for r in recs}
+    real_fcb_defs = {"tah", "upamecano", "laimer", "stanisic"}
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+
+    for minute_lbl, expected_remap_substr in (("26'", "Svensson"), ("54'", "Gnabry"), ("83'", "Svensson")):
+        ev = by_min[minute_lbl]["event_payload"]
+        pb = convert_sportmonks_goal_to_playbook(ev, project_root=ROOT)
+        if minute_lbl in ("26'", "83'"):
+            assert pb.get("defender_id") in real_fcb_defs, (
+                f"Expected real Bayern defender on {minute_lbl}, got {pb.get('defender_id')}"
+            )
+            remaps = ((pb.get("meta") or {}).get("provenance") or {}).get("player_remapped") or []
+            assert not any(rm.get("role") == "defender_id" for rm in remaps), (
+                f"defender_id must not be remapped on {minute_lbl}, got {remaps}"
+            )
+        tl = generate_timeline_from_playbook(pb)
+        job = generate_composite_job(tl, paths_cfg)
+        rep = audit_scene_artifacts(job, timeline=tl, playbook=pb, project_root=ROOT, check_assets=True)
+        assert rep.error_count == 0, f"Expected 0 errors on {minute_lbl}, got: {rep.format_brief()}"
+        remap_findings = [f for f in rep.findings if f.code == "PLAYER_REMAPPED"]
+        assert any(expected_remap_substr in f.message for f in remap_findings), (
+            f"Expected PLAYER_REMAPPED for {expected_remap_substr} on {minute_lbl}, got {remap_findings}"
+        )
+
+
+def test_open_play_header_auto_enables_aerial_challenge_and_syncs_pb_defender_id():
+    """Verifies Fix 2 & Fix 3:
+    - Auto open_play header auto-synthesizes aerial_challenge matchup synced to pb.defender_id
+    - Explicit director_overrides defender_mode='none' suppresses auto-aerial
+    - Explicit defender_matchups[0].defender_id keeps priority over pb.defender_id
+    """
+    base_pb = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "defender_id": "tah",
+        "finish_type": "header",
+        "is_goal": True,
+        "ambient_crowd": "light",
+        "cast": {"striker": "schlotterbeck", "passer": "chukwuemeka", "gk": "urbig"},
+        "steps": [
+            {"step_type": "pass", "actor": "chukwuemeka", "target_actor": "schlotterbeck", "pass_style": "cross", "start_pos": [-26.0, 22.0], "target_pos": [-40.5, 0.0]},
+            {"step_type": "finish", "actor": "schlotterbeck", "finish": "header", "target": "goal_right_down"},
+        ],
+    }
+
+    # 1. Pure Auto -> auto-creates 1 aerial_challenge matchup using pb.defender_id ('tah')
+    tl_auto = generate_timeline_from_playbook(dict(base_pb))
+    m_auto = [e for e in tl_auto["entities"] if e.get("is_defender_matchup")]
+    assert len(m_auto) == 1
+    assert m_auto[0]["matchup_mode"] == "aerial_challenge"
+    assert m_auto[0]["player_id"] == "tah"
+    assert any(a.get("action_id") == "header" for a in m_auto[0].get("actions") or [])
+
+    # 2. Explicit disable via director_overrides -> 0 matchups
+    pb_off = dict(base_pb, director_overrides={"defender_mode": "none"})
+    tl_off = generate_timeline_from_playbook(pb_off)
+    assert not [e for e in tl_off["entities"] if e.get("is_defender_matchup")]
+
+    # 3. Explicit matchup defender_id keeps priority over pb.defender_id
+    pb_exp = dict(
+        base_pb,
+        defender_matchups=[{"defender_id": "upamecano", "target_role": "shooter", "mode": "aerial_challenge"}],
+    )
+    tl_exp = generate_timeline_from_playbook(pb_exp)
+    m_exp = [e for e in tl_exp["entities"] if e.get("is_defender_matchup")]
+    assert len(m_exp) == 1 and m_exp[0]["player_id"] == "upamecano"
+
+
+

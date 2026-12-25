@@ -1319,6 +1319,44 @@ def _apply_defense_model(
     _def_model = getattr(playbook, "defense_behavior_model", None)
     _def_offset_m = float(getattr(playbook, "defense_line_offset_m", 0.0) or 0.0)
     _defender_matchups = list(getattr(playbook, "defender_matchups", None) or [])
+    _dir_ov = getattr(playbook, "director_overrides", None)
+    _ov_def_mode = (
+        str(_dir_ov.get("defender_mode") or "").strip().lower()
+        if isinstance(_dir_ov, dict)
+        else ""
+    )
+    _matchup_explicitly_disabled = (
+        _ov_def_mode in ("none", "off")
+        or ("defense_behavior_model" in _explicit_fields and str(_def_model or "").strip().lower() == "none")
+    )
+    if not _defender_matchups and not _matchup_explicitly_disabled and shooter:
+        _is_header_finish = (
+            str(getattr(playbook, "finish_type", "") or "").strip().lower() == "header"
+            or any(
+                getattr(st, "step_type", None) == "finish"
+                and str(getattr(st, "finish", "") or getattr(st, "finish_type", "") or "").strip().lower() == "header"
+                for st in (steps or [])
+            )
+            or (
+                isinstance(finish_result, dict)
+                and (
+                    str(finish_result.get("finish_type") or finish_result.get("raw_finish_type") or "").strip().lower() == "header"
+                    or str(finish_result.get("finish_action") or "").strip().lower() == "header"
+                )
+            )
+            or any(
+                (str(e.get("player_id") or "").strip().lower() == str(shooter).strip().lower()
+                 or str(e.get("entity_id") or "").strip().lower() == f"player_{str(shooter).strip().lower()}")
+                and any(str(a.get("action_id") or "").strip().lower() == "header" for a in (e.get("actions") or []))
+                for e in tl.get("entities", [])
+            )
+        )
+        if _is_header_finish:
+            _defender_matchups = [{
+                "defender_id": None,
+                "target_role": "shooter",
+                "mode": "aerial_challenge",
+            }]
     _should_run_defense_model = (
         _def_model is not None
         and str(_def_model).strip().lower() != "none"
@@ -1449,6 +1487,7 @@ def _apply_defense_model(
                     scorer_id=shooter,
                     project_root=project_root,
                     matchup_index=_m_idx,
+                    default_defender_id=getattr(playbook, "defender_id", None) if _m_idx == 0 else None,
                 )
                 if _m_ent is not None:
                     tl["entities"].append(_m_ent)
@@ -2671,6 +2710,11 @@ def execute_play_sequence(
             camera_view=view_id_str,
             use_eight_way=is_eight_way_active(ctx),
         )
+        # Re-smooth defender_matchup entities in case Face-the-Ball rotated a post-goal idle >= 90 deg
+        from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+        for _m_ent in tl.get("entities", []):
+            if isinstance(_m_ent, dict) and _m_ent.get("is_defender_matchup") and len(_m_ent.get("actions") or []) >= 2:
+                _m_ent["actions"] = _smooth_ambient_action_views(_m_ent["actions"], allow_split=True)
 
     tl["playbook"] = playbook.model_dump() if hasattr(playbook, "model_dump") else (playbook if isinstance(playbook, dict) else getattr(playbook, "__dict__", {}))
     from pipeline.core.action_hubs import insert_hub_bridges_into_timeline

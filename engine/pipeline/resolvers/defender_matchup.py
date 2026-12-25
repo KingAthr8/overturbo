@@ -300,6 +300,7 @@ def build_defender_matchup_entity(
     scorer_id: Optional[str] = None,
     project_root: Optional[Path] = None,
     matchup_index: int = 0,
+    default_defender_id: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Builds a single Layer-1/2 defender entity tracking the target attacker's trajectory.
 
@@ -309,19 +310,31 @@ def build_defender_matchup_entity(
     m = matchup if isinstance(matchup, DefenderMatchup) else DefenderMatchup(**matchup)
     blocked = {str(p).strip().lower() for p in used_player_ids if p}
 
-    # 1. Select defender player_id (explicit or auto from squad.defense -> candidate_pool)
+    # 1. Select defender player_id (explicit > synced playbook.defender_id > squad.defense -> candidate_pool)
     chosen_pid: Optional[str] = None
     if m.defender_id and str(m.defender_id).strip().lower() not in blocked:
         chosen_pid = str(m.defender_id).strip().lower()
     else:
-        ordered_roster, _, _ = load_club_defense_roster_and_heights(defending_club, project_root=project_root)
+        ordered_roster, line_priority, _ = load_club_defense_roster_and_heights(defending_club, project_root=project_root)
         search_pool = list(ordered_roster) + [
             str(p).strip().lower() for p in (candidate_pool or []) if str(p).strip()
         ]
-        for cand in search_pool:
-            if cand and cand not in blocked:
-                chosen_pid = cand
-                break
+        # Prefer playbook.defender_id when it is a valid, unblocked real defender of defending_club
+        if default_defender_id:
+            cand_def = str(default_defender_id).strip().lower()
+            has_known_defenders = any(line_priority.get(p, 99) == 0 for p in search_pool)
+            if (
+                cand_def
+                and cand_def not in blocked
+                and cand_def in search_pool
+                and (line_priority.get(cand_def, 99) == 0 or not has_known_defenders)
+            ):
+                chosen_pid = cand_def
+        if not chosen_pid:
+            for cand in search_pool:
+                if cand and cand not in blocked:
+                    chosen_pid = cand
+                    break
 
     if not chosen_pid:
         return None, None
@@ -740,6 +753,11 @@ def build_defender_matchup_entity(
 
     assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 
+    # Smooth any >= 90 deg view jumps (e.g. fast_run approach -> header) into <= 45 deg steps
+    if len(actions) >= 2:
+        from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+        actions = _smooth_ambient_action_views(actions, allow_split=True)
+
     entity: Dict[str, Any] = {
         "entity_id": f"defender_matchup_{matchup_index}",
         "entity_type": "player",
@@ -822,6 +840,7 @@ def attach_defender_matchups_to_timeline(
             scorer_id=scorer_id,
             project_root=project_root,
             matchup_index=m_idx,
+            default_defender_id=getattr(playbook, "defender_id", None) if m_idx == 0 else None,
         )
         if ent is not None:
             timeline.setdefault("entities", []).append(ent)

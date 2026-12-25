@@ -468,6 +468,9 @@ class _TeamSpriteMapper:
                 "name": real_name,
                 "number": lu.get("jersey_number"),
                 "is_gk": _is_gk_lineup_entry(lu),
+                "type_id": lu.get("type_id"),
+                "position_id": lu.get("position_id"),
+                "formation_field": lu.get("formation_field"),
             }
             if sm_pid is not None:
                 self.lineup_meta_by_sm_id[int(sm_pid)] = meta
@@ -683,8 +686,44 @@ class _TeamSpriteMapper:
         sp = self.ready_gks[0]
         return sp, dict(self.display_overrides.get(sp, {}))
 
-    def pick_default_outfielder(self, exclude_sprites: Optional[set[str]] = None) -> Tuple[str, Dict[str, Any]]:
+    def pick_default_outfielder(
+        self,
+        exclude_sprites: Optional[set[str]] = None,
+        prefer_defenders: bool = False,
+    ) -> Tuple[str, Dict[str, Any]]:
         excl = exclude_sprites or set()
+        if prefer_defenders:
+            direct_defs: List[Tuple[Tuple[int, int, str], str]] = []
+            remapped_defs: List[Tuple[Tuple[int, int, str], str]] = []
+            for sm_pid, meta in self.lineup_meta_by_sm_id.items():
+                if meta.get("is_gk") or sm_pid not in self._by_sm_id:
+                    continue
+                sp = self._by_sm_id[sm_pid]
+                if sp in excl or sp not in self.ready_outfield:
+                    continue
+                pos_id = meta.get("position_id")
+                ff = str(meta.get("formation_field") or "").strip()
+                if pos_id != 25 and not ff.startswith("2:"):
+                    continue
+                is_starter = 0 if meta.get("type_id") == 11 else 1
+                is_cb = 0 if ff in ("2:2", "2:3") else 1
+                key = (is_starter, is_cb, sp)
+                if sp not in self.remapped_by_sprite:
+                    direct_defs.append((key, sp))
+                else:
+                    remapped_defs.append((key, sp))
+            if direct_defs:
+                direct_defs.sort(key=lambda item: item[0])
+                sp = direct_defs[0][1]
+                return sp, dict(self.display_overrides.get(sp, {}))
+            if remapped_defs:
+                remapped_defs.sort(key=lambda item: item[0])
+                sp = remapped_defs[0][1]
+                return sp, dict(self.display_overrides.get(sp, {}))
+            # Fallback if no lineup defenders exist: prefer non-remapped ready outfielders first
+            for sp in self.ready_outfield:
+                if sp not in excl and sp not in self.remapped_by_sprite:
+                    return sp, dict(self.display_overrides.get(sp, {}))
         for sp in self.ready_outfield:
             if sp not in excl:
                 return sp, dict(self.display_overrides.get(sp, {}))
@@ -1275,7 +1314,10 @@ def sportmonks_fixture_to_goal_records(
         if gk_ov:
             overrides[gk_sprite] = gk_ov
 
-        def_sprite, def_ov = def_mapper.pick_default_outfielder(exclude_sprites=used_def)
+        def_sprite, def_ov = def_mapper.pick_default_outfielder(
+            exclude_sprites=used_def,
+            prefer_defenders=True,
+        )
         used_def.add(def_sprite)
         if def_ov:
             overrides[def_sprite] = def_ov
