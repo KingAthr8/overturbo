@@ -95,17 +95,17 @@ def test_deadball_closeup_hits_local_stylized_cache_100_percent():
         framing = compute_closeup_crop_and_placement(
             img_w, img_h, bbox, 1440, 2560, is_native_closeup=info["is_native_closeup"], action_id=info["action_id"]
         )
-        # Vertically centered in free 9:16 window clearly above Lower Third card (~75%)
-        # Full-body floor celebrations (e.g. celebrate_breakdance with bottom_frac=1.0) use taller framing
+        # TV-Hero-Closeup (9:16 SSOT since f5d5d2d): height up to ~78-82% (2150px @ 2560h),
+        # head/top cleanly below Scorebug (>=14.5%) and bottom tucked behind Lower-Third (<=92%).
         is_full_body = float(act_override.get("bottom_frac", 0.0) or 0.0) >= 0.95
         if is_full_body:
             assert 750 <= framing["scaled_h"] <= 2150
             assert framing["overlay_y"] >= 0
         else:
-            assert 750 <= framing["scaled_h"] <= 1550
-            assert framing["overlay_y"] >= int(2560 * 0.19)
-            assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.85), (
-                "Player silhouette must stay cleanly above the lower Goal Card!"
+            assert 750 <= framing["scaled_h"] <= 2150
+            assert framing["overlay_y"] >= int(2560 * 0.145)
+            assert framing["overlay_y"] + framing["scaled_h"] <= int(2560 * 0.92), (
+                "Player silhouette must stay cleanly above/behind the lower Goal Card!"
             )
 
 

@@ -492,11 +492,7 @@ def compute_closeup_crop_and_placement(
             pad_top = max(14, int(bh * 0.04))
             act_ov_crop = CLOSEUP_ACTION_OVERRIDES.get(str(action_id or "").strip().lower()) or {}
             bottom_frac = float(act_ov_crop.get("bottom_frac", 0.85))
-            if stand_bbox is None and bottom_frac < 0.95:
-                # Non-full-body portrait fallback (no stand_bbox): stay cleanly between scorebug (>=19%) and lower third (<=80%)
-                desired_h = int(out_h * (0.60 if is_jump_act else 0.58))
-            else:
-                desired_h = int(out_h * (0.82 if is_jump_act else 0.78))
+            desired_h = int(out_h * (0.82 if is_jump_act else 0.78))
         else:
             pad_top = max(28, int(bh * 0.09)) if is_jump_act else max(20, int(bh * 0.08))
             bottom_frac = 0.66 if is_jump_act else 0.68
