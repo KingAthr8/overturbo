@@ -41,7 +41,7 @@ def test_can_render_with_cv2_rejects_unsupported_edge_cases():
     assert ok_loop is False
 
     ok_cu, _ = can_render_with_cv2({**base_job, "celebration_closeup": {"enabled": True}})
-    assert ok_cu is False
+    assert ok_cu is True
 
     ok_box, _ = can_render_with_cv2({**base_job, "ui_elements": [{"type": "drawbox"}]})
     assert ok_box is False
@@ -141,3 +141,37 @@ def test_roi_crop_bounds_and_empty_frame_skip():
     assert fr.bgra_premul.shape == (44, 64, 4)
     # Premultiplied BGR channel ~ 200 * 128 / 255 ≈ 100
     assert 98 <= int(fr.bgra_premul[5, 5, 0]) <= 102
+
+
+def test_celebrate_signature_siuu_framing_clears_scorebug_and_side_edges():
+    from engine.pipeline.core.celebration_closeup import (
+        CLOSEUP_ACTION_OVERRIDES,
+        compute_closeup_crop_and_placement,
+    )
+
+    # Measured 74-frame union bbox across kane/buelter/daka/jeong: x=[342..742], y=[293..830]
+    union_bbox = (342, 293, 742, 830)
+    stand_bbox = (430, 355, 610, 775)
+    f = compute_closeup_crop_and_placement(
+        img_w=1024,
+        img_h=1080,
+        bbox=union_bbox,
+        out_w=1440,
+        out_h=2560,
+        is_native_closeup=False,
+        action_id="celebrate_signature_siuu",
+        stand_bbox=stand_bbox,
+    )
+    # Full body + outstretched arms stay inside left and right edges
+    assert f["overlay_x"] >= 30, f"Left margin too tight: {f}"
+    assert f["overlay_x"] + f["scaled_w"] <= 1440 - 30, f"Right edge clipped: {f}"
+
+    # Jump apex (by0=293) stays cleanly below top scorebug bottom (~344px in 1440x2560)
+    scale = f["scaled_h"] / float(f["crop_h"])
+    apex_y = f["overlay_y"] + (union_bbox[1] - f["crop_y"]) * scale
+    assert apex_y >= 400.0, f"Siuu jump apex clips into/behind scorebug: apex_y={apex_y:.1f}px ({f})"
+
+    # celebrate_bow skips side-profile windup and avoids 2s static hold tail
+    bow_ov = CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]
+    assert float(bow_ov["skip_sec"]) >= 0.8
+    assert float(bow_ov["closeup_duration_sec"]) <= 3.0

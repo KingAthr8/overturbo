@@ -75,8 +75,8 @@ CELEBRATION_STYLE_MAP: Dict[str, str] = {
 CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "celebrate_bow": {
         "y_offset_px": 0,
-        "closeup_duration_sec": 4.80,
-        "skip_sec": 0.0,
+        "closeup_duration_sec": 2.75,
+        "skip_sec": 0.90,
     },
     "celebrate_boxing": {
         "y_offset_px": 0,
@@ -110,6 +110,10 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "y_offset_px": 0,
         "closeup_duration_sec": 2.50,
         "skip_sec": 0.0,
+        "is_jump": True,
+        "bottom_frac": 0.90,
+        "max_width_frac": 0.92,
+        "min_head_y_frac": 0.165,
     },
 }
 
@@ -450,7 +454,8 @@ def compute_closeup_crop_and_placement(
     bw = max(1, bx1 - bx0)
     bh = max(1, by1 - by0)
     is_portrait = out_h > out_w
-    is_jump_act = "jump" in str(action_id or "").lower()
+    act_ov_all = CLOSEUP_ACTION_OVERRIDES.get(str(action_id or "").strip().lower()) or {}
+    is_jump_act = ("jump" in str(action_id or "").lower()) or bool(act_ov_all.get("is_jump", False))
 
     if is_native_closeup:
         pad_top = 36 if is_jump_act else 24
@@ -485,6 +490,9 @@ def compute_closeup_crop_and_placement(
             stand_h = max(1, int(stand_bbox[3]) - int(stand_bbox[1]))
             # Upper-Third-Sweetspot: Stand-Hoehe ~ 0.87 * out_h (seitlich Luft fuer Arme/Ellbogen)
             scale = min(7.50, (0.87 * float(out_h)) / float(stand_h))
+            max_w_frac = act_ov_all.get("max_width_frac")
+            if max_w_frac is not None and crop_w * scale > out_w * float(max_w_frac):
+                scale = (out_w * float(max_w_frac)) / float(crop_w)
         else:
             max_scale = 5.40 if is_portrait else 3.40
             scale = min(max_scale, desired_h / float(crop_h))
@@ -501,7 +509,8 @@ def compute_closeup_crop_and_placement(
             stand_head_in_crop = float(stand_bbox[1]) - float(crop_y0)
             target_overlay_y = int(round(out_h * 0.21 - stand_head_in_crop * scale))
             guard_in_crop = (float(by0) - float(crop_y0)) if is_jump_act else stand_head_in_crop
-            min_overlay_y = int(round(out_h * 0.13 - guard_in_crop * scale))
+            min_head_frac = float(act_ov_all.get("min_head_y_frac", 0.13))
+            min_overlay_y = int(round(out_h * min_head_frac - guard_in_crop * scale))
             overlay_y = max(min_overlay_y, target_overlay_y)
         else:
             anchor_bottom_y = int(out_h * 0.80)

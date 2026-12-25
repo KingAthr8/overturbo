@@ -62,8 +62,6 @@ def can_render_with_cv2(job: Dict[str, Any], preview_png: bool = False) -> Tuple
     stadium_mode = str(job.get("stadium_mode") or ("loop" if job.get("stadium_loop") else "static")).strip().lower()
     if stadium_mode == "loop" or bool(job.get("stadium_loop", False)):
         return False, "animated stadium_loop background requires FFmpeg"
-    if (job.get("celebration_closeup") or {}).get("enabled"):
-        return False, "celebration_closeup post-pass requires FFmpeg"
     for ui in job.get("ui_elements") or []:
         if ui.get("type") not in ("overlay", "drawtext"):
             return False, f"unsupported ui_element type: {ui.get('type')}"
@@ -827,9 +825,12 @@ def render_job_cv2(
         "-pix_fmt", "bgr24", "-s", f"{out_w}x{out_h}", "-r", str(fps),
         "-i", "-",
     ]
+    cc_enabled = bool((job.get("celebration_closeup") or {}).get("enabled"))
     audio_cues = job.get("audio") or []
     audio_mix = job.get("audio_mix") or {}
-    use_audio = bool(audio_cues and audio_mix.get("filter_complex"))
+    # When celebration_closeup is enabled, Part 1 is rendered without inline audio so the
+    # post-pass (wipe + Act 2 closeup) runs first, followed by continuous audio mux (1:1 FFmpeg parity).
+    use_audio = bool((not cc_enabled) and audio_cues and audio_mix.get("filter_complex"))
     if use_audio:
         for cue in audio_cues:
             src_a = str(cue.get("src", ""))
@@ -901,9 +902,30 @@ def render_job_cv2(
     if rc != 0:
         raise RuntimeError(f"FFmpeg cv2-pipe failed ({rc}): {stderr_out}")
 
+    postpass_s = 0.0
+    if cc_enabled:
+        t_pp0 = time.perf_counter()
+        from engine.pipeline.core.celebration_closeup import apply_celebration_closeup_postpass
+        apply_celebration_closeup_postpass(
+            ffmpeg_cmd=ffmpeg_bin,
+            part1_mp4_path=str(out_mp4),
+            job=job,
+            paths=paths,
+        )
+        if audio_cues:
+            wcl_mod.mix_audio_into_video(
+                ffmpeg_cmd=ffmpeg_bin,
+                video_path=str(out_mp4),
+                audio_entries=audio_cues,
+                out_path=str(out_mp4),
+                fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
+            )
+            use_audio = True
+        postpass_s = time.perf_counter() - t_pp0
+
     # Residual loop/popen overhead so sub-timings sum to 100.0% of warm_total_s
     loop_overhead_s = max(0.0, warm_total_s - (wait_acc + write_acc + qsv_flush_s))
-    cold_total_s = load_s + warm_total_s
+    cold_total_s = load_s + warm_total_s + postpass_s
 
     metrics = {
         "backend": "cv2",
@@ -938,8 +960,13 @@ def render_job_cv2(
     print(
         f"[Compositor-CV2] Fertig ({n_workers}T): load={metrics['load_s']}s, "
         f"warm={metrics['warm_total_s']}s ({metrics['warm_ms_per_frame']}ms/f), "
-        f"cold={metrics['cold_total_s']}s, RAM={metrics['ram_mb']}MB, "
-        f"audio={use_audio}, scorebug_text={sb_idx is not None}",
+        f"postpass={round(postpass_s, 3)}s, cold={metrics['cold_total_s']}s, "
+        f"RAM={metrics['ram_mb']}MB, audio={use_audio}, scorebug_text={sb_idx is not None}",
+        flush=True,
+    )
+    print(
+        f"[Compositor-CV2] Timing: decode={metrics['load_s']}s | "
+        f"blend={round(wait_acc, 3)}s | encode={round(write_acc + qsv_flush_s, 3)}s | postpass={round(postpass_s, 3)}s",
         flush=True,
     )
     return metrics
