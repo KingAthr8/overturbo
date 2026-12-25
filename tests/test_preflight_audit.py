@@ -588,6 +588,46 @@ def test_api_import_cached_fixture_surfaces_brief_kits_and_approval_gate(tmp_pat
         set_live_watcher(None)
 
 
+def test_act12_away_and_home_short_reaction_idle_zero_view_snaps():
+    """Verifies apply_face_the_ball_to_idle_actions aligns short reaction idles (<=0.45s)
+    before locomotion so act12 has 0 VIEW_SNAP errors in both goal_side='away' and 'home'
+    while preserving defender_matchup_0='tah'.
+    """
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from engine.pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    root = Path(__file__).resolve().parent.parent
+    fx_path = root / "cache" / "sportmonks" / "fixture_19433683.json"
+    if not fx_path.is_file():
+        return
+    fx = json.loads(fx_path.read_text(encoding="utf-8"))
+    r26 = next(r for r in sportmonks_fixture_to_goal_records(fx, project_root=root) if r["minute"] == "26'")
+    pb_base = convert_sportmonks_goal_to_playbook(r26["event_payload"], project_root=root)
+    pb_base.pop("defender_id", None)
+    pb_base["defense_behavior_model"] = "compact_back4"
+    pb_base["view"] = "front_to_closeup_to_goal_replay"
+    paths_cfg = load_paths_config(root / "config" / "paths_config.json", face_mode="stylized")
+
+    for gs in ("away", "home"):
+        pb = dict(pb_base, goal_side=gs, is_away_goal=(gs == "away"))
+        tl12, tl3, _ = build_deadball_3act_timelines(pb, f"test_act12_{gs}", eff_face_mode="stylized")
+        targets = (("act12", tl12), ("act3", tl3)) if gs == "away" else (("act12", tl12),)
+        for lbl, tl in targets:
+            job = generate_composite_job(tl, paths_cfg)
+            rep = audit_scene_artifacts(job, timeline=tl, playbook=pb, project_root=root, check_assets=True)
+            snaps = [f for f in rep.findings if f.code == "VIEW_SNAP" and f.severity == "ERROR"]
+            assert not snaps, f"Unexpected VIEW_SNAP on {gs}/{lbl}: {snaps}"
+            assert rep.error_count == 0, f"Expected 0 errors on {gs}/{lbl}: {rep.format_brief()}"
+            dm = [e for e in tl["entities"] if e.get("is_defender_matchup")]
+            assert len(dm) == 1 and dm[0]["player_id"] == "tah"
+
+
+
 
 
 

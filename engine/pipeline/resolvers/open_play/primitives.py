@@ -387,6 +387,16 @@ def apply_face_the_ball_to_idle_actions(
                         fallback_view=str(act.get("view") or ent.get("view") or "CAM_front"),
                         use_eight_way=use_eight_way,
                     )
+                    # Prevent >= 90 deg view snap on short reaction/lead-in idle immediately before locomotion
+                    if dur <= 0.45 and idx + 1 < len(actions) and isinstance(actions[idx + 1], dict):
+                        next_act = actions[idx + 1]
+                        next_v = str(next_act.get("view") or "").strip()
+                        next_aid = str(next_act.get("action_id") or "").strip().lower()
+                        if next_v and next_aid in ("jog", "fast_run", "run", "bind_idle_to_run", "jockey_defend"):
+                            from pipeline.playbook_helpers import get_octant_distance
+                            if get_octant_distance(new_view, next_v) >= 2:
+                                if prev_view is None or get_octant_distance(prev_view, next_v) <= 1:
+                                    new_view = next_v
                     if prev_view is None or new_view != prev_view:
                         last_switch_t = t_cursor
                     prev_view = new_view
