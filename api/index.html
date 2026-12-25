@@ -791,8 +791,7 @@ window.onerror = function(msg, url, line, col, error) {
             
 
             <!-- Phase 1: Lineup Overlay -->
-            <div id="lineupOverlay" style="position:absolute; top:0; left:0; width:100%; height:100%; display:none; user-select:none; background:#1f2937;">
-                <img src="/assets/backgrounds/front_view/preview.png" style="width:100%; height:100%; object-fit:contain; position:absolute; top:0; left:0;" id="lineupBg">
+            <div id="lineupOverlay" style="position:absolute; top:0; left:0; width:100%; height:100%; display:none; user-select:none; background:#141b24;">
                 <canvas id="lineupCanvas" width="566" height="360" style="position:absolute; top:0; left:0; width:100%; height:100%; z-index:10;"></canvas>
             </div>
 
@@ -4663,21 +4662,33 @@ window.onerror = function(msg, url, line, col, error) {
                 if (lineupOverlay) lineupOverlay.style.display = 'block';
 
                 const lineupCanvas = document.getElementById('lineupCanvas');
-                const lineupBg = document.getElementById('lineupBg');
 
                 const resizeLineupCanvas = () => {
-                    if (!lineupBg) return;
-                    const rect = lineupBg.getBoundingClientRect();
-                    lineupCanvas.width = rect.width;
-                    lineupCanvas.height = rect.height;
+                    if (!lineupOverlay || !lineupCanvas) return;
+                    const rect = lineupOverlay.getBoundingClientRect();
+                    const w = Math.max(1, Math.round(rect.width)) || 566;
+                    const h = Math.max(1, Math.round(rect.height)) || 360;
+                    if (lineupCanvas.width !== w || lineupCanvas.height !== h) {
+                        lineupCanvas.width = w;
+                        lineupCanvas.height = h;
+                    }
                     drawLineupCanvas();
                 };
 
-                if (lineupBg) {
-                    if (lineupBg.complete) resizeLineupCanvas();
-                    else lineupBg.onload = resizeLineupCanvas;
+                resizeLineupCanvas();
+                requestAnimationFrame(resizeLineupCanvas);
+                if (lineupOverlay && !lineupOverlay._roAttached) {
+                    lineupOverlay._roAttached = true;
+                    if (typeof ResizeObserver !== 'undefined') {
+                        const ro = new ResizeObserver(() => {
+                            if (lineupOverlay.style.display !== 'none') resizeLineupCanvas();
+                        });
+                        ro.observe(lineupOverlay);
+                    }
+                    window.addEventListener('resize', () => {
+                        if (lineupOverlay.style.display !== 'none') resizeLineupCanvas();
+                    });
                 }
-                window.addEventListener('resize', resizeLineupCanvas);
 
             } else if (type === 'penalty') {
                 // Penalty: show the goal background with anchor dots and interactive rebound anchor
@@ -5513,21 +5524,116 @@ window.onerror = function(msg, url, line, col, error) {
 
         function drawLineupCanvas() {
     const c = document.getElementById('lineupCanvas');
-    const lineupBg = document.getElementById('lineupBg');
-    if (!c || !lineupBg || !lineupBg.complete) return;
+    if (!c) return;
+    if (c.width < 10 || c.height < 10) {
+        const ov = document.getElementById('lineupOverlay');
+        const rect = ov ? ov.getBoundingClientRect() : null;
+        c.width = (rect && rect.width > 10) ? Math.round(rect.width) : 566;
+        c.height = (rect && rect.height > 10) ? Math.round(rect.height) : 360;
+    }
     const ctx = c.getContext('2d');
     ctx.clearRect(0, 0, c.width, c.height);
 
+    // Subtle dark surround + centered 2D top-down pitch box (566:360) with room for goals
+    ctx.fillStyle = '#141b24';
+    ctx.fillRect(0, 0, c.width, c.height);
+
     const imgRatio = 566 / 360;
-    const cRatio = c.width / c.height;
-    let drawW = c.width, drawH = c.height, offX = 0, offY = 0;
+    const padX = Math.max(14, c.width * 0.035);
+    const padY = Math.max(10, c.height * 0.04);
+    const availW = Math.max(100, c.width - 2 * padX);
+    const availH = Math.max(64, c.height - 2 * padY);
+    const cRatio = availW / availH;
+    let drawW = availW, drawH = availH, offX = padX, offY = padY;
     if (cRatio > imgRatio) {
-        drawW = c.height * imgRatio;
+        drawW = availH * imgRatio;
         offX = (c.width - drawW) / 2;
     } else {
-        drawH = c.width / imgRatio;
+        drawH = availW / imgRatio;
         offY = (c.height - drawH) / 2;
     }
+
+    // 1. Pitch grass + vertical mowing stripes
+    const numStripes = 12;
+    const stripeW = drawW / numStripes;
+    for (let s = 0; s < numStripes; s++) {
+        ctx.fillStyle = (s % 2 === 0) ? '#1b6e3b' : '#207a42';
+        ctx.fillRect(offX + s * stripeW, offY, stripeW + 0.5, drawH);
+    }
+
+    // 2. Crisp white pitch markings (FIFA 105m x 68m proportions)
+    const lw = Math.max(1.5, drawW * 0.0028);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.88)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+    ctx.lineWidth = lw;
+
+    // Outer boundary & halfway line
+    ctx.strokeRect(offX, offY, drawW, drawH);
+    const midX = offX + drawW * 0.5;
+    const midY = offY + drawH * 0.5;
+    ctx.beginPath();
+    ctx.moveTo(midX, offY);
+    ctx.lineTo(midX, offY + drawH);
+    ctx.stroke();
+
+    // Center circle & spot
+    const circleR = drawH * (9.15 / 68.0);
+    ctx.beginPath();
+    ctx.arc(midX, midY, circleR, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(midX, midY, Math.max(2.5, lw * 1.4), 0, Math.PI * 2);
+    ctx.fill();
+
+    // Penalty areas, 6-yard boxes, penalty spots, arcs & goals (left & right)
+    const boxW = drawW * (16.5 / 105.0);
+    const boxH = drawH * (40.32 / 68.0);
+    const sixW = drawW * (5.5 / 105.0);
+    const sixH = drawH * (18.32 / 68.0);
+    const penDist = drawW * (11.0 / 105.0);
+    const goalW = Math.max(6, drawW * 0.018);
+    const goalH = drawH * (7.32 / 68.0);
+    const arcHalfAngle = Math.acos(Math.min(1, (boxW - penDist) / Math.max(1e-3, circleR)));
+
+    // Left side (Home)
+    ctx.strokeRect(offX, midY - boxH / 2, boxW, boxH);
+    ctx.strokeRect(offX, midY - sixH / 2, sixW, sixH);
+    ctx.beginPath();
+    ctx.arc(offX + penDist, midY, Math.max(2, lw * 1.2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(offX + penDist, midY, circleR, -arcHalfAngle, arcHalfAngle);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(offX - goalW, midY - goalH / 2, goalW, goalH);
+    ctx.strokeRect(offX - goalW, midY - goalH / 2, goalW, goalH);
+
+    // Right side (Away)
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.90)';
+    ctx.strokeRect(offX + drawW - boxW, midY - boxH / 2, boxW, boxH);
+    ctx.strokeRect(offX + drawW - sixW, midY - sixH / 2, sixW, sixH);
+    ctx.beginPath();
+    ctx.arc(offX + drawW - penDist, midY, Math.max(2, lw * 1.2), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(offX + drawW - penDist, midY, circleR, Math.PI - arcHalfAngle, Math.PI + arcHalfAngle);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
+    ctx.fillRect(offX + drawW, midY - goalH / 2, goalW, goalH);
+    ctx.strokeRect(offX + drawW, midY - goalH / 2, goalW, goalH);
+
+    // Corner arcs
+    const cornerR = Math.max(4, drawH * 0.025);
+    [
+        [offX, offY, 0, Math.PI * 0.5],
+        [offX + drawW, offY, Math.PI * 0.5, Math.PI],
+        [offX + drawW, offY + drawH, Math.PI, Math.PI * 1.5],
+        [offX, offY + drawH, Math.PI * 1.5, Math.PI * 2],
+    ].forEach(([cx, cy, a0, a1]) => {
+        ctx.beginPath();
+        ctx.arc(cx, cy, cornerR, a0, a1);
+        ctx.stroke();
+    });
 
     const drawTeam = (formationStr, isHome) => {
         if (!formationStr) return;
@@ -5566,22 +5672,22 @@ window.onerror = function(msg, url, line, col, error) {
                 }
                 xOffsets = relYs.map(() => 0);
             } else if (isAtt) {
-                // Sturm: Flügel breit, zentraler Stürmer vorgezogen
+                // Sturm: Flügel breit, zentraler Stürmer leicht vorgezogen (klar auf eigener Hälfte!)
                 if (count === 3) {
                     relYs = [0.12, 0.50, 0.88];
-                    xOffsets = [0, xStep * 0.45 * dirX, 0]; // ST nach vorne gezogen!
+                    xOffsets = [0, xStep * 0.18 * dirX, 0];
                 } else if (count === 1) {
                     relYs = [0.50];
-                    xOffsets = [xStep * 0.45 * dirX];       // ST nach vorne gezogen!
+                    xOffsets = [xStep * 0.18 * dirX];
                 } else if (count === 2) {
                     relYs = [0.35, 0.65];
-                    xOffsets = [xStep * 0.25 * dirX, xStep * 0.25 * dirX];
+                    xOffsets = [xStep * 0.14 * dirX, xStep * 0.14 * dirX];
                 } else {
                     const step = 0.76 / Math.max(1, count - 1);
                     for (let i = 0; i < count; i++) {
                         const y = 0.12 + i * step;
                         relYs.push(y);
-                        xOffsets.push(Math.abs(y - 0.5) < 0.05 ? xStep * 0.45 * dirX : 0);
+                        xOffsets.push(Math.abs(y - 0.5) < 0.05 ? xStep * 0.18 * dirX : 0);
                     }
                 }
             } else {
@@ -15278,6 +15384,10 @@ async function refreshActionLibraryAudit() {
         // 2. Set global clubs, kits, goal side and playbookType BEFORE rebuilding #dynamicForm
         if (homeTeamVal) setSelectEnsureOption('global_home_team', homeTeamVal);
         if (awayTeamVal) setSelectEnsureOption('global_away_team', awayTeamVal);
+        if (typeof populateGlobalKits === 'function') {
+            populateGlobalKits('home', pb.home_kit || '', pb.home_gk_kit || '');
+            populateGlobalKits('away', pb.away_kit || '', pb.away_gk_kit || '');
+        }
         if (typeof window !== 'undefined' && atkTeamVal && defTeamVal) {
             window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal };
         }
