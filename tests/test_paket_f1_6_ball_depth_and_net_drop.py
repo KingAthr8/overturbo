@@ -187,8 +187,9 @@ def test_broadcast_wipe_v2_crest_contrast_medallion(tmp_path):
     assert peak_file.is_file()
     with Image.open(peak_file) as pim:
         assert pim.getchannel("A").getextrema() == (255, 255)
-        # Sample the bright contrast medallion just above the crest inside the circle (r ~ 195px from center)
+        # Sample the bright contrast medallion just above the crest inside the circle (scaled to native 1080px width)
         cx, cy = pim.width // 2, pim.height // 2
-        sample_px = pim.getpixel((cx, cy - 210))
+        medallion_dy = int(round(210 * pim.width / 1440.0))
+        sample_px = pim.getpixel((cx, cy - medallion_dy))
         lum = 0.299 * sample_px[0] + 0.587 * sample_px[1] + 0.114 * sample_px[2]
         assert lum >= 200.0, f"Expected bright contrast medallion behind VfB crest (lum >= 200), got rgb={sample_px[:3]} (lum={lum:.1f})"

@@ -73,7 +73,7 @@ def test_f1_ssot_configs_anchors_and_manifest():
     front_celebs = get_front_cam_celebrations(manifest=manifest)
     assert manifest["roles"]["outfield"]["action_count"] == 31
     assert len(outfield) == 31
-    assert len(front_celebs) == 7
+    assert len(front_celebs) == 8
 
     for act_id, (hub_s, hub_e, exp_end, exp_contact) in NEW_F1_8CAM_ACTIONS.items():
         assert act_id in outfield, f"{act_id} missing from outfield action library"

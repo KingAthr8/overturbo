@@ -441,6 +441,7 @@ def test_front_cam_celebrations_registration_and_away_dry_run():
         "celebrate_boxing",
         "celebrate_bow",
         "silly_jump_celebrate",
+        "celebrate_signature_siuu",
     ]
     manifest = load_action_library_manifest()
     registered = get_front_cam_celebrations(manifest=manifest)

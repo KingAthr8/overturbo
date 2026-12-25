@@ -159,8 +159,10 @@ def test_lineup_front_view_pacing_disjoint_badges_safe_margin_and_tts():
     assert float(tl["render"]["summary_start_t"]) <= float(tl["render"]["title_intro_sec"])
     # Check pill background in formation top bar is dark broadcast navy, not solid white
     top_bar_img = Image.open(overlays[1]["src"]).convert("RGBA")
-    # Sample inside the right-hand pill box border area (near x=1195, y=48)
-    r, g, b_px, a_px = top_bar_img.getpixel((1195, 52))
+    # Sample inside the right-hand pill box border area (scaled proportionally for 1080px SSOT width)
+    px_x = int(round(1195 * top_bar_img.width / 1440.0))
+    px_y = int(round(52 * top_bar_img.height / 140.0))
+    r, g, b_px, a_px = top_bar_img.getpixel((px_x, px_y))
     assert not (r > 235 and g > 235 and b_px > 235), f"Formation pill background should be dark, got RGB=({r},{g},{b_px})"
 
 

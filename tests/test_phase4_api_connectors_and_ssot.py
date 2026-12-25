@@ -188,7 +188,7 @@ def test_api_sqlite_wal_actions_filter_colab_traversal_and_c14(tmp_path: Path, m
     test_store = api_main.SQLiteJobStore(tmp_path / "batch_jobs.db")
     monkeypatch.setattr(api_main, "JOB_STORE", test_store)
 
-    async def _fake_failing_build(timeline, sub_job_id, parent_job_id=None, pb_type="unknown", face_mode=None):
+    async def _fake_failing_build(timeline, sub_job_id, parent_job_id=None, pb_type="unknown", face_mode=None, timing_out=None):
         target_id = parent_job_id or sub_job_id
         test_store[target_id] = {"status": "error", "detail": "synthetic render crash"}
 
