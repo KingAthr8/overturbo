@@ -498,4 +498,34 @@ def test_format_brief_clean_provenance_and_match_comment_remaps():
     assert any(f.code == "PLAYER_REMAPPED" for f in rep_rm.findings)
 
 
+def test_open_play_pre_pass_run_aligns_view_without_90_deg_snap():
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+    from engine.pipeline.core.sportmonks_connector import (
+        convert_sportmonks_goal_to_playbook,
+        sportmonks_fixture_to_goal_records,
+    )
+
+    root = Path(__file__).resolve().parent.parent
+    fx_path = root / "cache" / "sportmonks" / "fixture_19433683.json"
+    if not fx_path.is_file():
+        return
+    fx = json.loads(fx_path.read_text(encoding="utf-8"))
+    recs = sportmonks_fixture_to_goal_records(fx, project_root=root)
+    paths_cfg = load_paths_config(root / "config" / "paths_config.json", face_mode="stylized")
+
+    for r in recs:
+        if r["minute"] not in ("26'", "54'", "83'"):
+            continue
+        pb = convert_sportmonks_goal_to_playbook(r["event_payload"], project_root=root)
+        tl = generate_timeline_from_playbook(pb)
+        job = generate_composite_job(tl, paths_cfg)
+        rep = audit_scene_artifacts(job, timeline=tl, playbook=pb, project_root=root, check_assets=True)
+        view_snap_errors = [f for f in rep.findings if f.code == "VIEW_SNAP" and f.severity == "ERROR"]
+        assert not view_snap_errors, f"Unexpected VIEW_SNAP ERROR on {r['minute']}: {view_snap_errors}"
+        assert rep.error_count == 0, f"Expected 0 errors on {r['minute']}, got: {rep.format_brief()}"
+
+
+
 

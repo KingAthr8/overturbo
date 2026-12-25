@@ -335,11 +335,43 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         )
         if (
             not _force_target_view
-            and turn_setting in (False, "none", "False", "false")
+            and turn_setting in (False, None, "none", "auto", "False", "false")
             and (not step.view_override or step.view_override in ("auto", ""))
         ):
             oct_d = get_octant_distance(prev_passer_view, target_passer_view)
-            passer_view = target_passer_view if oct_d <= 1 else prev_passer_view
+            if oct_d <= 1:
+                passer_view = target_passer_view
+            elif (
+                turn_setting in ("auto", None)
+                and prev_passer_view in CAMERA_OCTANTS
+                and target_passer_view in CAMERA_OCTANTS
+            ):
+                p_acts = state.entity_actions.get(passer) or []
+                aligned = False
+                if oct_d == 2 and p_acts:
+                    last_a = p_acts[-1]
+                    if str(last_a.get("action_id") or "") in ("fast_run", "jog", "idle"):
+                        i_a = CAMERA_OCTANTS.index(prev_passer_view)
+                        i_b = CAMERA_OCTANTS.index(target_passer_view)
+                        cw = (i_b - i_a) % 8
+                        mid_v = CAMERA_OCTANTS[(i_a + 1) % 8] if cw == 2 else CAMERA_OCTANTS[(i_a - 1) % 8]
+                        prev_prev_v = str(p_acts[-2].get("view") or "") if len(p_acts) >= 2 else None
+                        if (
+                            prev_prev_v is None
+                            or prev_prev_v not in CAMERA_OCTANTS
+                            or get_octant_distance(prev_prev_v, mid_v) <= 1
+                        ):
+                            last_a["view"] = mid_v
+                            passer_view = target_passer_view
+                            aligned = True
+                if not aligned:
+                    i_a = CAMERA_OCTANTS.index(prev_passer_view)
+                    i_b = CAMERA_OCTANTS.index(target_passer_view)
+                    cw = (i_b - i_a) % 8
+                    ccw = (i_a - i_b) % 8
+                    passer_view = CAMERA_OCTANTS[(i_a + 1) % 8] if cw <= ccw else CAMERA_OCTANTS[(i_a - 1) % 8]
+            else:
+                passer_view = prev_passer_view
         else:
             passer_view = target_passer_view
         state.entity_views[passer] = passer_view
