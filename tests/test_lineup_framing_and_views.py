@@ -91,7 +91,7 @@ def test_lineup_side_view_camera_and_positions(base_lineup_pb):
     assert 890.0 <= cam[0]["y"] <= 940.0
 
 def test_lineup_fullwidth_formation_header(base_lineup_pb):
-    """Full-width formation header in 9:16 portrait spans entire 1440px width at x=0, y=160."""
+    """Full-width formation header in 9:16 portrait spans native 1080px SSOT width at x=0."""
     from pipeline.resolvers.ui_resolver import build_ui_elements
     from PIL import Image
 
@@ -119,21 +119,21 @@ def test_lineup_fullwidth_formation_header(base_lineup_pb):
     overlays = [e for e in ui_elements if e.get("type") == "overlay"]
     assert len(overlays) == 2
 
-    # 1. Hero Start Card (first 2 seconds)
+    # 1. Hero Start Card (first 2 seconds) - native 9:16 SSOT 1080px width
     hero_card = overlays[0]
     assert hero_card["x"] == "0"
     assert hero_card["y"] == "140"
-    assert "hero_p.png" in hero_card["src"]
+    assert hero_card["src"].endswith("werder_bremen_4-3-3_hero_p_1080x330.png")
     hero_img = Image.open(hero_card["src"])
-    assert hero_img.size == (1440, 440)
+    assert hero_img.size == (1080, 330)
 
-    # 2. Formation Top Bar (Overview Phase at the end)
+    # 2. Formation Top Bar (Overview Phase at the end) - native 9:16 SSOT 1080px width
     top_bar = overlays[1]
     assert top_bar["x"] == "0"
     assert top_bar["y"] == "160"
-    assert "full_p.png" in top_bar["src"]
+    assert top_bar["src"].endswith("werder_bremen_4-3-3_full_p_1080x105.png")
     card_img = Image.open(top_bar["src"])
-    assert card_img.size == (1440, 140)
+    assert card_img.size == (1080, 105)
 
 
 def test_lineup_badges_and_player_scaling(base_lineup_pb):

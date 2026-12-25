@@ -296,6 +296,7 @@ def _sync_passive_entities_cross_view(
     )
     from pipeline.core.vector_math import resolve_actor_view_from_vectors
     from pipeline.physics.player_physics import get_player_scale
+    from pipeline.playbook_helpers import get_octant_distance
 
     project_root = Path(__file__).resolve().parents[3]
     paths_cfg = load_paths_config(project_root / "config" / "paths_config.json")
@@ -490,7 +491,8 @@ def _sync_passive_entities_cross_view(
         # (perspective convergence turns parallel side_view runs into diagonal screen moves).
         _vx = float(dst_ent["spawn_offset"]["x"])
         _vy = float(dst_ent["spawn_offset"]["y"])
-        for _act in dst_ent.get("actions") or []:
+        _dst_acts = dst_ent.get("actions") or []
+        for _act in _dst_acts:
             _rts = _act.get("routes") or []
             _dx = float(_rts[-1].get("x", 0.0) or 0.0) if _rts else 0.0
             _dy = float(_rts[-1].get("y", 0.0) or 0.0) if _rts else 0.0
@@ -507,6 +509,22 @@ def _sync_passive_entities_cross_view(
                 )
             _vx += _dx
             _vy += _dy
+        # Bridge idle actions adjacent to re-aligned locomotion so perspective projection
+        # does not introduce a >= 90 deg VIEW_SNAP on entry or exit idle.
+        for _idx, _act in enumerate(_dst_acts):
+            if str(_act.get("action_id") or "").strip().lower() != "idle":
+                continue
+            _cur_v = str(_act.get("view") or "").strip()
+            if not _cur_v:
+                continue
+            _prev_v = str(_dst_acts[_idx - 1].get("view") or "").strip() if _idx > 0 else ""
+            _next_v = str(_dst_acts[_idx + 1].get("view") or "").strip() if _idx + 1 < len(_dst_acts) else ""
+            if _prev_v and get_octant_distance(_prev_v, _cur_v) >= 2:
+                if not _next_v or get_octant_distance(_prev_v, _next_v) <= 1:
+                    _act["view"] = _prev_v
+            elif _next_v and get_octant_distance(_cur_v, _next_v) >= 2:
+                if not _prev_v or get_octant_distance(_prev_v, _next_v) <= 1:
+                    _act["view"] = _next_v
         kept_dst.append(dst_ent)
         synced_count += 1
 

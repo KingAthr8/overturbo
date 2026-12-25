@@ -616,8 +616,7 @@ def test_act12_away_and_home_short_reaction_idle_zero_view_snaps():
     for gs in ("away", "home"):
         pb = dict(pb_base, goal_side=gs, is_away_goal=(gs == "away"))
         tl12, tl3, _ = build_deadball_3act_timelines(pb, f"test_act12_{gs}", eff_face_mode="stylized")
-        targets = (("act12", tl12), ("act3", tl3)) if gs == "away" else (("act12", tl12),)
-        for lbl, tl in targets:
+        for lbl, tl in (("act12", tl12), ("act3", tl3)):
             job = generate_composite_job(tl, paths_cfg)
             rep = audit_scene_artifacts(job, timeline=tl, playbook=pb, project_root=root, check_assets=True)
             snaps = [f for f in rep.findings if f.code == "VIEW_SNAP" and f.severity == "ERROR"]
