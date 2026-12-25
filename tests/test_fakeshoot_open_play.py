@@ -4,7 +4,7 @@ from __future__ import annotations
 import math
 import pytest
 
-from engine.pipeline.playbook_helpers import compute_relative_turn_view
+from engine.pipeline.playbook_helpers import compute_relative_turn_view, get_octant_distance
 from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
 
 
@@ -137,14 +137,18 @@ def test_fakeshoot_l_carry_finish_celebration_no_view_snaps():
     carry_views = [v for aid, v in acts if aid in ("fast_run", "jog")]
     assert carry_views and carry_views[0] == "CAM_side_right", f"Expected carry in CAM_side_right, got {acts}"
 
-    # Celebration turn after powershot_r must keep powershot_r's exact view (no snap to CAM_back!)
+    # No 90-deg view snap between carry (CAM_side_right) and finish (must be CAM_back_right, octant dist <= 1)
     shot_idx = next(i for i, (aid, _) in enumerate(acts) if "powershot" in str(aid))
     shot_view = acts[shot_idx][1]
+    assert shot_view == "CAM_back_right", f"Expected CAM_back_right (45° from CAM_side_right), got {shot_view}"
+    assert get_octant_distance(carry_views[0], shot_view) <= 1
+
+    # Celebration turn after powershot_r must keep powershot_r's exact view (no snap to CAM_back!)
     turn_after = [(aid, v) for aid, v in acts[shot_idx + 1:] if "turn_to_run" in str(aid)]
     if turn_after:
         assert turn_after[0][1] == shot_view, f"Celebration turn snapped from {shot_view} to {turn_after[0][1]}"
 
-    # Continuous ball rot across fakeshoot -> carry -> finish windup
+    # Continuous ball rot AND monotonic forward motion (no pullback!) across carry -> finish windup
     ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
     mt = ball["mode_timeline"]
     assert len(mt) >= 3
@@ -152,3 +156,72 @@ def test_fakeshoot_l_carry_finish_celebration_no_view_snaps():
         r_end = float(mt[i]["anim"]["rot"][-1]["r"])
         r_next = float(mt[i + 1]["anim"]["rot"][0]["r"])
         assert abs(r_end - r_next) < 1.0, f"Ball rot reset at seg {i}->{i+1}: {r_end} -> {r_next}"
+
+    carry_pts = mt[1]["anim"]["pos"]
+    for j in range(len(carry_pts) - 1):
+        dx = float(carry_pts[j + 1]["x"]) - float(carry_pts[j]["x"])
+        assert dx >= -0.25, f"Ball pullback during carry at key {j}: dx={dx:.2f} ({carry_pts[j]} -> {carry_pts[j+1]})"
+    # Wind-up roll into shot contact must also keep rolling right (+x), not pull backwards!
+    windup_pts = mt[2]["anim"]["pos"]
+    assert float(windup_pts[-1]["x"]) >= float(windup_pts[0]["x"]) - 0.25, (
+        f"Ball pulled backwards during shot windup: {windup_pts[0]} -> {windup_pts[-1]}"
+    )
+
+
+def test_fakeshoot_r_mirror_carry_finish_no_pullback_and_no_90deg_snap():
+    """Mirror parity for fakeshoot_r: CAM_back -> CAM_side_left carry -> CAM_back_left finish, no pullback."""
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "bayer_leverkusen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "bayer_leverkusen",
+        "cast": {"striker": "musiala", "gk": "flekken"},
+        "steps": [
+            {
+                "step_type": "skill",
+                "actor": "musiala",
+                "skill_type": "fakeshoot_r",
+                "start_pos": {"x": 1280.0, "y": 980.0},
+                "view_override": "CAM_back",
+            },
+            {
+                "step_type": "carry",
+                "actor": "musiala",
+                "target_pos": {"x": 1175.0, "y": 970.0},
+            },
+            {
+                "step_type": "finish",
+                "actor": "musiala",
+                "finish_type": "power",
+                "finish_foot": "left",
+                "finish_target": "goal_left_corner",
+                "outcome": "goal",
+            },
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    st = next(e for e in tl["entities"] if e.get("player_id") == "musiala")
+    acts = [(a.get("action_id"), a.get("view")) for a in st["actions"]]
+
+    carry_views = [v for aid, v in acts if aid in ("fast_run", "jog")]
+    assert carry_views and carry_views[0] == "CAM_side_left", f"Expected carry in CAM_side_left, got {acts}"
+
+    shot_idx = next(i for i, (aid, _) in enumerate(acts) if "powershot" in str(aid))
+    shot_view = acts[shot_idx][1]
+    assert shot_view == "CAM_back_left", f"Expected CAM_back_left (45° from CAM_side_left), got {shot_view}"
+    assert get_octant_distance(carry_views[0], shot_view) <= 1
+
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    mt = ball["mode_timeline"]
+    carry_pts = mt[1]["anim"]["pos"]
+    for j in range(len(carry_pts) - 1):
+        dx = float(carry_pts[j + 1]["x"]) - float(carry_pts[j]["x"])
+        assert dx <= 0.25, f"Ball pullback during left carry at key {j}: dx={dx:.2f}"
+    windup_pts = mt[2]["anim"]["pos"]
+    assert float(windup_pts[-1]["x"]) <= float(windup_pts[0]["x"]) + 0.25, (
+        f"Ball pulled backwards during left shot windup: {windup_pts[0]} -> {windup_pts[-1]}"
+    )

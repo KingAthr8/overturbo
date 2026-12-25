@@ -291,6 +291,11 @@ def compute_dribble_ball_keys(
 
     last_bx = start_pos[0]
     last_by = start_pos[1]
+    prev_fwd_proj: Optional[float] = None
+    target_is_ahead = (
+        target_end_ball_pos is not None
+        and ((target_end_ball_pos[0] - start_pos[0]) * ux + (target_end_ball_pos[1] - start_pos[1]) * uy) > 10.0
+    )
 
     for i in range(steps_count + 1):
         p = float(i) / steps_count
@@ -314,6 +319,12 @@ def compute_dribble_ball_keys(
         surge_px = (42.0 * kick_surge) * p_sc
         z_bounce = math.sin(touch_phase * math.pi) * (16.0 * p_sc)
 
+        if target_end_ball_pos is not None and p > 0.65:
+            w_out = ((p - 0.65) / 0.35) ** 2
+            surge_px *= (1.0 - w_out)
+        else:
+            w_out = 0.0
+
         base_gx = player_x + anc_dx * p_sc + ux * surge_px
         base_gy = player_y + anc_dy * p_sc + uy * surge_px
 
@@ -323,11 +334,23 @@ def compute_dribble_ball_keys(
             base_gy += dy_in * w_in
             z_bounce *= (1.0 - w_in)
 
-        if target_end_ball_pos is not None and p > 0.70:
-            w_out = ((p - 0.70) / 0.30) ** 2
+        if target_end_ball_pos is not None and w_out > 0.0:
             base_gx = (1.0 - w_out) * base_gx + w_out * target_end_ball_pos[0]
             base_gy = (1.0 - w_out) * base_gy + w_out * target_end_ball_pos[1]
             z_bounce *= (1.0 - w_out)
+
+        # Monotonie-Guard im Handoff-Auslauf: Ball darf beim Übergang in den Schuss nie rückwärts springen
+        fwd_proj = (base_gx - start_pos[0]) * ux + (base_gy - start_pos[1]) * uy
+        if target_is_ahead and w_out > 0.0 and prev_fwd_proj is not None and fwd_proj < prev_fwd_proj:
+            corr = prev_fwd_proj - fwd_proj
+            base_gx += ux * corr
+            base_gy += uy * corr
+            fwd_proj = prev_fwd_proj
+        if target_is_ahead and w_out > 0.0 and i > 0 and abs(ux) >= 0.7:
+            if (base_gx - last_bx) * ux < 0.0:
+                base_gx = last_bx
+                fwd_proj = max(fwd_proj, (base_gx - start_pos[0]) * ux + (base_gy - start_pos[1]) * uy)
+        prev_fwd_proj = fwd_proj
 
         cur_x = round(base_gx, 2)
         ground_y = round(base_gy, 2)
@@ -507,6 +530,13 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
         v_len_c = math.hypot(vx_c, vy_c)
         if v_len_c >= 30.0:
             lead_back = min(46.0, max(35.0, v_len_c * 0.45)) if v_len_c >= 65.0 else (v_len_c * 0.45)
+            # Bei kurzem/seitlichem Carry darf lead_back den Ball nie hinter target_pos zurückziehen!
+            if dist_px > 1.0:
+                ux_m = dx_move / dist_px
+                uy_m = dy_move / dist_px
+                headroom_ahead = (next_ball_target[0] - target_pos[0]) * ux_m + (next_ball_target[1] - target_pos[1]) * uy_m
+                if headroom_ahead > 12.0:
+                    lead_back = min(lead_back, max(22.0, headroom_ahead - 10.0))
             next_ball_target = (
                 round(next_ball_target[0] - (vx_c / v_len_c) * lead_back, 2),
                 round(next_ball_target[1] - (vy_c / v_len_c) * lead_back, 2),
@@ -638,8 +668,8 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
         exit_ball_y = skill_pos[1] + fwd_y * exit_fwd_lead + uy * exit_side_lead
 
         p0 = state.ball_pos if (state.mode_timeline and state.ball_pos is not None) else (
-            skill_pos[0] + fwd_x * (fwd_lead * 0.85) - ux * (fake_side_off * 0.6),
-            skill_pos[1] + fwd_y * (fwd_lead * 0.85) - uy * (fake_side_off * 0.6),
+            skill_pos[0] + fwd_x * fwd_lead - ux * (fake_side_off * 0.25),
+            skill_pos[1] + fwd_y * fwd_lead - uy * (fake_side_off * 0.25),
         )
         spin_sign = 1.0 if ux >= 0.0 else -1.0
 

@@ -365,6 +365,15 @@ def _predict_next_step_ball_target(
         else:
             f_action = "powershot_l" if f_foot in ("left", "l") else "powershot_r"
         shooter_view = determine_step_view(next_step, 0.0, -1.0, ctx, current_view=post_view, default_front="CAM_back")
+        if (
+            ctx.is_front
+            and is_eight_way_active(ctx)
+            and (not getattr(next_step, "view_override", None) or getattr(next_step, "view_override", None) in ("auto", ""))
+        ):
+            if post_view in ("CAM_side_right", "CAM_front_right"):
+                shooter_view = "CAM_back_right"
+            elif post_view in ("CAM_side_left", "CAM_front_left"):
+                shooter_view = "CAM_back_left"
         from pipeline.playbook_helpers import get_action_contact_screen_offset
         anc_x, anc_y = get_action_contact_screen_offset(
             f_action, shooter_view, p_sc, ctx.project_root / "config" / "actions"

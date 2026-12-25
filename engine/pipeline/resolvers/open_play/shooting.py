@@ -453,12 +453,17 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         if ctx.is_front:
             # In front_view zeigt ein Abschluss immer torwärts (Rücken zur Kamera):
             # Starke Y-Tiefen-Stauchung & oct_d-Lock würden seitliche Einläufer sonst auf CAM_side_* einfrieren.
+            # Bei seitlichem Einlauf (CAM_side_right/left) aber 45°-Übergang (CAM_back_right/left) statt 90°-Snap!
             dx_goal = float(bt_temp["ball_tx"]) - float(shot_pos[0])
             if is_eight_way_active(ctx):
                 if dx_goal < -110.0:
                     shooter_view = "CAM_back_left"
                 elif dx_goal > 110.0:
                     shooter_view = "CAM_back_right"
+                elif prev_shooter_view in ("CAM_side_right", "CAM_front_right"):
+                    shooter_view = "CAM_back_right"
+                elif prev_shooter_view in ("CAM_side_left", "CAM_front_left"):
+                    shooter_view = "CAM_back_left"
                 else:
                     shooter_view = "CAM_back"
             else:
