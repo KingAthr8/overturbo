@@ -334,4 +334,26 @@ def test_freekick_distance_calculation_front_view_away(project_root):
     assert 20.0 < dist < 24.0, f"Distance in front_view:away should be ~21.7m, got {dist:.1f}m (must not be 83m!)"
 
 
+def test_open_play_ui_rebound_controls_gk_guard_and_preview_wiring(project_root):
+    """Verifies goal_side preservation, defending GK guard, sequencer rebound/block controls, and preview canvas fixes."""
+    html = (project_root / "api" / "index.html").read_text(encoding="utf-8")
+    # Commit 2: goal_side & GK guard + sequencer/legacy rebound controls
+    assert "function _resolveNeutralGoalSide()" in html
+    assert "const explicitHome = val.endsWith(':home');" in html
+    assert "function guardDefendingGkValue(gkVal, defId, atkId)" in html
+    assert 'id="p_gk_guard_hint"' in html
+    assert '<option value="defender_block"' in html
+    assert '<option value="rebound"' in html
+    assert "isReboundFinishCard" in html
+    assert "outcome === 'gk_block' || outcome === 'defender_block' || outcome === 'miss_post'" in html
+
+    # Commit 3: preview outcome badges, rebound arrows, gk_parry default, GK marker, side_view coords
+    assert "'🧤 FESTGEHALTEN'" in html
+    assert "'❌ VORBEI'" in html
+    assert "'🥅 PFOSTEN'" in html
+    assert "'💥 ABPRALLER'" in html
+    assert "function _drawSequencerGkMarker()" in html
+    assert "sideGoalX = (opViewInfo.goal_side === 'away') ? 2145.5 : 413.5;" in html
+
+
 

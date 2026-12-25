@@ -10782,9 +10782,13 @@ function drawMarker(rawX, rawY) {
                         }
 
                         // Goal target badge
+                        const fOut = String(act.outcome || 'goal');
+                        const isReboundFin = ['gk_block', 'defender_block', 'miss_post', 'rebound'].includes(fOut);
                         ctx.beginPath();
                         ctx.arc(gPos.x, gPos.y, 7, 0, 2 * Math.PI);
-                        ctx.fillStyle = act.outcome === 'goal' ? '#00e676' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '#29b6f6' : '#ff9800');
+                        ctx.fillStyle = fOut === 'goal' ? '#00e676'
+                            : ((fOut === 'gk_catch' || fOut === 'saved') ? '#29b6f6'
+                            : ((fOut === 'miss_wide' || fOut === 'miss') ? '#ff5252' : '#ff9800'));
                         ctx.fill();
                         ctx.lineWidth = 2;
                         ctx.strokeStyle = '#fff';
@@ -10793,26 +10797,40 @@ function drawMarker(rawX, rawY) {
                         ctx.font = 'bold 11px sans-serif';
                         ctx.fillStyle = '#fff';
                         ctx.textAlign = 'center';
-                        const outText = act.outcome === 'goal' ? '🎯 TOR' : ((act.outcome === 'gk_catch' || act.outcome === 'saved') ? '🧤 PARADE' : (act.outcome === 'miss' ? '❌ VORBEI' : '💥 ABPRALLER'));
+                        const outText = fOut === 'goal' ? '⚽ TOR'
+                            : ((fOut === 'gk_catch' || fOut === 'saved') ? '🧤 FESTGEHALTEN'
+                            : ((fOut === 'miss_wide' || fOut === 'miss') ? '❌ VORBEI'
+                            : (fOut === 'miss_post' ? '🥅 PFOSTEN' : '💥 ABPRALLER')));
                         ctx.fillText(outText, gPos.x, gPos.y - 11);
 
-                        // Bei direct_shot + rebound: 2. gestrichelte Abprall-Linie vom Tor-Kontaktpunkt zum Abprall-Ziel!
-                        if (isDirectFk && act.outcome === 'rebound') {
+                        // Abprall-Pfeil & 2.-Ball-Marker für direct_shot+rebound UND open_play finish (gk_block/defender_block/miss_post/rebound)
+                        if ((isDirectFk && fOut === 'rebound') || (act.action_type === 'finish' && isReboundFin)) {
+                            const vInf = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'away' };
+                            const isSideV = (vInf.view_id === 'side_view');
                             const rebTr = act.rebound_target_actor ? playerTracks[act.rebound_target_actor] : null;
-                            const rebImgPt = (act.rebound_target_pos && Number.isFinite(act.rebound_target_pos.x))
-                                ? act.rebound_target_pos
-                                : (rebTr && rebTr.spawn_pos ? rebTr.spawn_pos : { x: Math.round((curPos.x + targetCoord.x) / 2), y: Math.round((curPos.y + targetCoord.y) / 2) + 40 });
+                            const originImgPt = (fOut === 'defender_block')
+                                ? { x: curPos.x + 0.38 * (targetCoord.x - curPos.x), y: curPos.y + 0.38 * (targetCoord.y - curPos.y) }
+                                : targetCoord;
+                            const defRebImgPt = isSideV
+                                ? { x: Math.round(originImgPt.x + (vInf.goal_side === 'away' ? -150 : 150)), y: Math.round(Math.min(1060, originImgPt.y + 45)) }
+                                : { x: Math.round((curPos.x + targetCoord.x) / 2), y: Math.round(Math.max(760, (curPos.y + targetCoord.y) / 2 + 30)) };
+                            const rebImgPt = (act.target_pos && Number.isFinite(act.target_pos.x))
+                                ? act.target_pos
+                                : ((act.rebound_target_pos && Number.isFinite(act.rebound_target_pos.x))
+                                    ? act.rebound_target_pos
+                                    : (rebTr && rebTr.spawn_pos ? rebTr.spawn_pos : defRebImgPt));
+                            const origPos = imgToCanvas(originImgPt.x, originImgPt.y, mapping);
                             const rPos = imgToCanvas(rebImgPt.x, rebImgPt.y, mapping);
                             ctx.beginPath();
                             ctx.setLineDash([7, 5]);
                             ctx.strokeStyle = '#ff9800';
                             ctx.lineWidth = lineWidth + 0.8;
-                            ctx.moveTo(gPos.x, gPos.y);
+                            ctx.moveTo(origPos.x, origPos.y);
                             ctx.lineTo(rPos.x, rPos.y);
                             ctx.stroke();
-                            drawArrowHead(ctx, gPos.x, gPos.y, rPos.x, rPos.y, '#ff9800', 12);
+                            drawArrowHead(ctx, origPos.x, origPos.y, rPos.x, rPos.y, '#ff9800', 12);
                             ctx.beginPath();
-                            ctx.arc(rPos.x, rPos.y, 6, 0, 2 * Math.PI);
+                            ctx.arc(rPos.x, rPos.y, 7, 0, 2 * Math.PI);
                             ctx.fillStyle = '#ff9800';
                             ctx.fill();
                             ctx.strokeStyle = '#fff';
@@ -10820,9 +10838,36 @@ function drawMarker(rawX, rawY) {
                             ctx.stroke();
                             ctx.font = 'bold 10px sans-serif';
                             ctx.fillStyle = '#ffcc80';
-                            ctx.fillText('💥 Abpraller', (gPos.x + rPos.x) / 2, (gPos.y + rPos.y) / 2 - 7);
+                            ctx.fillText(fOut === 'defender_block' ? '🛡️ Block-Abpraller' : '💥 2. Ball / Abpraller', (origPos.x + rPos.x) / 2, (origPos.y + rPos.y) / 2 - 7);
                         }
                         ctx.restore();
+
+                    } else if ((act.action_type === 'gk_parry' || act.action_type === 'gk_parry_step') && !act.target_pos) {
+                        const vInfP = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'away' };
+                        const gkOriginImg = vInfP.view_id === 'side_view'
+                            ? { x: vInfP.goal_side === 'away' ? 2145.5 : 413.5, y: 855.0 }
+                            : { x: 1279.0, y: 706.5 };
+                        const defParryTgtImg = vInfP.view_id === 'side_view'
+                            ? { x: vInfP.goal_side === 'away' ? 1930.0 : 630.0, y: 880.0 }
+                            : { x: 1250.0, y: 810.0 };
+                        const sPosP = imgToCanvas(gkOriginImg.x, gkOriginImg.y, mapping);
+                        const tPosP = imgToCanvas(defParryTgtImg.x, defParryTgtImg.y, mapping);
+                        if (!(window.OpenPlayPrimitivesUI && window.OpenPlayPrimitivesUI.drawPrimitiveActionOnCanvas(ctx, track, act, sPosP, tPosP, lineWidth, isTrackActive))) {
+                            ctx.save();
+                            ctx.beginPath();
+                            ctx.setLineDash([6, 4]);
+                            ctx.strokeStyle = '#ff9800';
+                            ctx.lineWidth = 2.5;
+                            ctx.moveTo(sPosP.x, sPosP.y);
+                            ctx.lineTo(tPosP.x, tPosP.y);
+                            ctx.stroke();
+                            drawArrowHead(ctx, sPosP.x, sPosP.y, tPosP.x, tPosP.y, '#ff9800', 12);
+                            ctx.font = 'bold 10px sans-serif';
+                            ctx.fillStyle = '#ffcc80';
+                            ctx.textAlign = 'center';
+                            ctx.fillText('🧤 TW-Parade (Default-Ziel)', (sPosP.x + tPosP.x) / 2, (sPosP.y + tPosP.y) / 2 - 8);
+                            ctx.restore();
+                        }
 
                     } else if (act.action_type === 'turn' && curPos) {
                         const sPos = imgToCanvas(curPos.x, curPos.y, mapping);
@@ -10994,6 +11039,35 @@ function drawMarker(rawX, rawY) {
             });
 
             // 3. Cross-Player Pass & Flank Trajectory Lines (Only show if there is an open-space gap)
+            // + Torwart-Marker aus p_gk direkt im aktiven Tor (visueller GK-/Kit-Check)
+            (function _drawSequencerGkMarker() {
+                const vInfGk = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'away' };
+                const rolesGk = (typeof getAttackingAndDefendingClubIds === 'function') ? getAttackingAndDefendingClubIds() : { atkId: '', defId: '' };
+                const defClubGk = (typeof CLUBS !== 'undefined' && rolesGk.defId) ? (CLUBS[rolesGk.defId] || {}) : {};
+                const rawGkName = (typeof getPlayerValue === 'function' ? getPlayerValue('p_gk') : '') || defClubGk.roster?.gk || 'GK';
+                const gkImgPt = (vInfGk.view_id === 'side_view')
+                    ? { x: vInfGk.goal_side === 'away' ? 2145.5 : 413.5, y: 855.0 }
+                    : { x: 1279.0, y: 706.5 };
+                const gkCanvas = imgToCanvas(gkImgPt.x, gkImgPt.y, mapping);
+                const defColor = defClubGk.kits?.home?.shirt || defClubGk.color || '#00e676';
+                const defShort = (defClubGk.short_name || rolesGk.defId || 'DEF').toString().toUpperCase().slice(0, 6);
+                ctx.save();
+                ctx.beginPath();
+                ctx.arc(gkCanvas.x, gkCanvas.y, 10, 0, 2 * Math.PI);
+                ctx.fillStyle = defColor;
+                ctx.fill();
+                ctx.lineWidth = 2.5;
+                ctx.strokeStyle = '#ffffff';
+                ctx.stroke();
+                ctx.font = 'bold 11px sans-serif';
+                ctx.fillStyle = '#ffffff';
+                ctx.textAlign = 'center';
+                ctx.shadowColor = '#000000';
+                ctx.shadowBlur = 4;
+                ctx.fillText(`🧤 ${rawGkName} (${defShort})`, gkCanvas.x, gkCanvas.y - 14);
+                ctx.restore();
+            })();
+
             trackKeys.forEach(tId => {
                 const tr = playerTracks[tId];
                 (tr.actions || []).forEach((act, actIdx) => {
@@ -11664,17 +11738,23 @@ function drawMarker(rawX, rawY) {
                 ctx.fillText(badgeText, goalTargetPos.x, goalTargetPos.y - 14);
                 ctx.restore();
 
-                // Rebound & Follow-Up Action (when outcome === 'gk_block')
-                if (outcome === 'gk_block') {
+                // Rebound & Follow-Up Action (when outcome is gk_block, defender_block, or miss_post)
+                if (outcome === 'gk_block' || outcome === 'defender_block' || outcome === 'miss_post') {
                     const blockDir = document.getElementById('f_open_play_block_direction')?.value || 'ins_feld';
                     const hasFollowup = document.getElementById('f_open_play_has_followup')?.checked || false;
                     const actor = document.getElementById('f_open_play_followup_actor')?.value || 'striker';
                     const followupAction = document.getElementById('f_open_play_followup_action')?.value || 'volley';
+                    const opViewInfo = (typeof getSelectedViewAndSide === 'function') ? getSelectedViewAndSide() : { view_id: 'front_view', goal_side: 'away' };
+                    const isOpSide = (opViewInfo.view_id === 'side_view');
+                    const sideGoalX = (opViewInfo.goal_side === 'away') ? 2145.5 : 413.5;
 
                     ctx.save();
                     if (blockDir === 'neben_tor') {
-                        const outX = (goalTargetAnchor.x < 1282.5) ? 920.0 : 1640.0;
-                        const outPos = imgToCanvas(outX, 685.0, mapping);
+                        const outX = isOpSide
+                            ? (opViewInfo.goal_side === 'away' ? 2210.0 : 350.0)
+                            : ((goalTargetAnchor.x < 1282.5) ? 920.0 : 1640.0);
+                        const outY = isOpSide ? 980.0 : 685.0;
+                        const outPos = imgToCanvas(outX, outY, mapping);
                         ctx.beginPath();
                         ctx.setLineDash([4, 4]);
                         ctx.strokeStyle = '#ff8844';
@@ -11688,8 +11768,11 @@ function drawMarker(rawX, rawY) {
                         ctx.textAlign = 'center';
                         ctx.fillText('↗️ Abpraller an die Bande (Aus)', outPos.x, outPos.y - 6);
                     } else if (blockDir === 'ueber_tor') {
-                        const driftX = (goalTargetAnchor.x < 1250) ? -15.0 : ((goalTargetAnchor.x > 1315) ? 15.0 : 0.0);
-                        const outPos = imgToCanvas(goalTargetAnchor.x + driftX, 644.0, mapping);
+                        const driftX = isOpSide
+                            ? (opViewInfo.goal_side === 'away' ? 35.0 : -35.0)
+                            : ((goalTargetAnchor.x < 1250) ? -15.0 : ((goalTargetAnchor.x > 1315) ? 15.0 : 0.0));
+                        const outY = isOpSide ? 720.0 : 644.0;
+                        const outPos = imgToCanvas(goalTargetAnchor.x + driftX, outY, mapping);
                         ctx.beginPath();
                         ctx.setLineDash([4, 4]);
                         ctx.strokeStyle = '#ff8844';
@@ -11703,8 +11786,10 @@ function drawMarker(rawX, rawY) {
                         ctx.textAlign = 'center';
                         ctx.fillText('⬆️ Über die Latte an die Bande (Aus)', outPos.x, outPos.y - 6);
                     } else if (blockDir === 'ins_feld') {
-                        const rebX = openPlayReboundAnchor ? openPlayReboundAnchor.x : 1250;
-                        const rebY = openPlayReboundAnchor ? openPlayReboundAnchor.y : 805;
+                        const defRebX = isOpSide ? (sideGoalX + (opViewInfo.goal_side === 'away' ? -220.0 : 220.0)) : 1250.0;
+                        const defRebY = isOpSide ? 880.0 : 805.0;
+                        const rebX = openPlayReboundAnchor ? openPlayReboundAnchor.x : defRebX;
+                        const rebY = openPlayReboundAnchor ? openPlayReboundAnchor.y : defRebY;
                         const rebPos = imgToCanvas(rebX, rebY, mapping);
 
                         // Rebound ballistic trajectory arc
