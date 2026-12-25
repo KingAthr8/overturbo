@@ -541,7 +541,19 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
     skill_pos = resolve_pos_to_screen(step.start_pos or step.target_pos, ctx.pitch, state.ball_pos)
 
     skill_id = step.skill_type or step.action_override or "turn_to_run_r"
-    skill_dur = 1.0  # SSOT Spin-Dauer
+    is_fakeshoot = str(skill_id).strip().lower() in ("fakeshoot_l", "fakeshoot_r")
+    skill_cfg: Dict[str, Any] = {}
+    cfg_path = ctx.project_root / "config" / "actions" / "locomotion" / f"{skill_id}.json"
+    if cfg_path.exists():
+        try:
+            skill_cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
+        except Exception:
+            skill_cfg = {}
+
+    if is_fakeshoot:
+        skill_dur = round(float(get_action_duration(skill_id, 40.0 / 30.0)), 3)
+    else:
+        skill_dur = 1.0  # SSOT Spin-Dauer (unverändert für bestehende Skills)
     skill_view = determine_step_view(step, 0.0, -1.0, ctx, current_view=state.entity_views.get(actor), default_front="CAM_back")
 
     state.schedule_actor_action(
@@ -556,13 +568,70 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
     )
 
     p_sc = get_player_scale(skill_pos[1], ctx.bg_ctx)
-    cfg_path = ctx.project_root / "config" / "actions" / "locomotion" / f"{skill_id}.json"
+
+    if is_fakeshoot:
+        exit_view = compute_relative_turn_view(skill_view, skill_id)
+        state.entity_views[actor] = exit_view
+
+        _oct_vecs = {
+            "CAM_back": (0.0, -1.0),
+            "CAM_back_right": (0.707, -0.707),
+            "CAM_side_right": (1.0, 0.0),
+            "CAM_front_right": (0.707, 0.707),
+            "CAM_front": (0.0, 1.0),
+            "CAM_front_left": (-0.707, 0.707),
+            "CAM_side_left": (-1.0, 0.0),
+            "CAM_back_left": (-0.707, -0.707),
+        }
+        ux, uy = _oct_vecs.get(exit_view, (1.0 if skill_id == "fakeshoot_l" else -1.0, 0.0))
+
+        timing_cfg = skill_cfg.get("timing") or {}
+        f_start = int(timing_cfg.get("frame_start", 1))
+        f_end = int(timing_cfg.get("frame_end", 40))
+        peak_frame = int(timing_cfg.get("peak_fake_frame", 15))
+        total_f = max(1, f_end - f_start + 1)
+        p_peak = max(0.1, min(0.9, float(peak_frame - f_start + 1) / float(total_f)))
+
+        # Ball stays controlled near foot until peak_fake_frame, then pushes cleanly in cut-exit direction
+        p0 = state.ball_pos if state.ball_pos is not None else skill_pos
+        hold_dist = 6.0 * p_sc
+        exit_dist = 48.0 * p_sc
+        spin_sign = 1.0 if ux >= 0.0 else -1.0
+
+        ball_pos_keys = []
+        ball_scale_keys = []
+        ball_rot_keys = []
+        n_keys = 12
+        for i in range(n_keys + 1):
+            p = float(i) / n_keys
+            t_curr = round(t_start + (p * skill_dur), 3)
+            if p <= p_peak:
+                u = p / p_peak
+                cur_x = p0[0] + (skill_pos[0] - p0[0]) * u + ux * (hold_dist * u)
+                cur_y = p0[1] + (skill_pos[1] - p0[1]) * u + uy * (hold_dist * u)
+                rot = spin_sign * (u * 90.0)
+            else:
+                u = (p - p_peak) / max(1e-6, 1.0 - p_peak)
+                u_ease = 1.0 - (1.0 - u) ** 2
+                cur_x = skill_pos[0] + ux * (hold_dist + (exit_dist - hold_dist) * u_ease)
+                cur_y = skill_pos[1] + uy * (hold_dist + (exit_dist - hold_dist) * u_ease)
+                rot = spin_sign * (90.0 + u_ease * 450.0)
+            b_sc = get_step_ball_scale(cur_y, ctx)
+            ball_pos_keys.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(cur_y, 2)})
+            ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
+            ball_rot_keys.append({"t": t_curr, "r": round(rot, 2)})
+
+        state.add_ball_segment(t_start, t_start + skill_dur, ball_pos_keys, ball_scale_keys, ball_rot_keys)
+        state.current_time = round(t_start + skill_dur, 3)
+        state.ball_pos = (ball_pos_keys[-1]["x"], ball_pos_keys[-1]["y"])
+        state.ball_carrier = actor
+        return
+
     anc_1 = None
     anc_2 = None
-    if cfg_path.exists():
+    if skill_cfg:
         try:
-            cfg = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-            anc_dict = cfg.get("anchors_by_view", {}).get(skill_view, {}).get("anchors", {})
+            anc_dict = skill_cfg.get("anchors_by_view", {}).get(skill_view, {}).get("anchors", {})
             if "right" in anc_dict and "left" in anc_dict:
                 c1 = anc_dict["right"] if "r" in skill_id else anc_dict["left"]
                 c2 = anc_dict["left"] if "r" in skill_id else anc_dict["right"]

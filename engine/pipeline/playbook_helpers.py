@@ -1193,6 +1193,12 @@ def compute_relative_turn_view(from_view: str, turn_action: str) -> str:
     t_act = str(turn_action).lower()
     if "180" in t_act:
         return CAMERA_OCTANTS[(idx + 4) % 8]
+    elif "fakeshoot_l" in t_act:
+        # Left-foot fake shot cuts to player's right (+2 octants, verified on F40 sprite)
+        return CAMERA_OCTANTS[(idx + 2) % 8]
+    elif "fakeshoot_r" in t_act:
+        # Right-foot fake shot cuts to player's left (-2 octants, verified on F40 sprite)
+        return CAMERA_OCTANTS[(idx - 2) % 8]
     elif "turn_to_run_r" in t_act or t_act.endswith("_r"):
         return CAMERA_OCTANTS[(idx + 2) % 8]
     elif "turn_to_run_l" in t_act or t_act.endswith("_l"):
