@@ -906,32 +906,45 @@ window.onerror = function(msg, url, line, col, error) {
             freekick_mid:   { x: 1280.0, y: 763.5 },
         };
 
+        function _resolveNeutralGoalSide() {
+            const gsEl = document.getElementById('f_goal_side');
+            if (gsEl && (gsEl.value === 'home' || gsEl.value === 'away')) return gsEl.value;
+            const meta = (window.SportmonksPrefill && typeof window.SportmonksPrefill.getActiveMeta === 'function')
+                ? window.SportmonksPrefill.getActiveMeta()
+                : null;
+            if (meta && (meta.goal_side === 'home' || meta.goal_side === 'away')) return meta.goal_side;
+            if (typeof window !== 'undefined' && window._hydratedTeamRoles && (window._hydratedTeamRoles.goal_side === 'home' || window._hydratedTeamRoles.goal_side === 'away')) {
+                return window._hydratedTeamRoles.goal_side;
+            }
+            return 'away';
+        }
+
         function getSelectedViewAndSide() {
             const val = document.getElementById('c_view')?.value || 'front_view';
             if (val === 'all') {
                 return { view: 'all', view_id: 'all', goal_side: 'home' };
             }
+            const explicitHome = val.endsWith(':home');
+            const explicitAway = val.endsWith(':away') || val === 'away_goal_view';
+            const gSide = explicitHome ? 'home' : (explicitAway ? 'away' : _resolveNeutralGoalSide());
             if (val === 'side_to_front_replay') {
-                const gSide = 'away';
                 return { view: 'side_view', view_id: 'side_view', goal_side: gSide };
             }
             if (val === 'front_to_side_celeb' || val === 'front_to_closeup_celeb' || val === 'front_to_closeup_to_goal_replay') {
-                const gSide = 'away';
                 const cType = document.getElementById('playbookType')?.value || '';
                 const vBase = (val === 'front_to_closeup_to_goal_replay' && (cType === 'corner' || cType === 'open_play')) ? 'side_view' : 'front_view';
                 return { view: val, view_id: vBase, goal_side: gSide };
             }
-            if (val === 'goal_review') {
-                const gSide = 'away';
+            if (val === 'goal_review' || val.startsWith('goal_review:')) {
                 return { view: 'goal_review', view_id: 'goal_review', goal_side: gSide };
             }
             if (val === 'side_view:home' || val === 'side_view:away' || val === 'side_view') {
-                return { view: 'side_view', view_id: 'side_view', goal_side: 'away' };
+                return { view: 'side_view', view_id: 'side_view', goal_side: gSide };
             }
             if (val === 'front_view:home' || val === 'front_view:away' || val === 'away_goal_view' || val === 'front_view') {
-                return { view: 'front_view', view_id: 'front_view', goal_side: 'away' };
+                return { view: 'front_view', view_id: 'front_view', goal_side: gSide };
             }
-            return { view: 'front_view', view_id: 'front_view', goal_side: 'away' };
+            return { view: 'front_view', view_id: 'front_view', goal_side: gSide };
         }
 
         function setQuickView(viewVal) {
@@ -1725,6 +1738,41 @@ window.onerror = function(msg, url, line, col, error) {
             return { atkId: homeId, defId: awayId };
         }
 
+        function guardDefendingGkValue(gkVal, defId, atkId) {
+            const hintEl = document.getElementById('p_gk_guard_hint');
+            if (!defId || !atkId || defId === atkId || !gkVal) {
+                if (hintEl) hintEl.style.display = 'none';
+                return gkVal;
+            }
+            const defClub = CLUBS[defId] || {};
+            const atkClub = CLUBS[atkId] || {};
+            const defPool = new Set([
+                defClub.roster?.gk,
+                ...(defClub.roster?.goalkeepers || []),
+                ...(defClub.roster?.all || []),
+            ].filter(Boolean).map(x => String(x).toLowerCase()));
+            const atkPool = new Set([
+                atkClub.roster?.gk,
+                ...(atkClub.roster?.goalkeepers || []),
+                ...(atkClub.roster?.all || []),
+            ].filter(Boolean).map(x => String(x).toLowerCase()));
+            const gkLow = String(gkVal).toLowerCase();
+            if (!defPool.has(gkLow) && atkPool.has(gkLow)) {
+                const fallbackGk = defClub.roster?.gk || defClub.roster?.goalkeepers?.[0] || gkVal;
+                const gkSel = document.getElementById('p_gk');
+                if (gkSel && fallbackGk && Array.from(gkSel.options || []).some(o => o.value === fallbackGk)) {
+                    gkSel.value = fallbackGk;
+                }
+                if (hintEl) {
+                    hintEl.textContent = `⚠️ GK-Guard: '${gkVal}' gehört zu ${atkId} → auf ${defId}-TW '${fallbackGk}' korrigiert.`;
+                    hintEl.style.display = 'block';
+                }
+                return fallbackGk;
+            }
+            if (hintEl) hintEl.style.display = 'none';
+            return gkVal;
+        }
+
         function refreshAllPlayerDropdowns() {
             const type = document.getElementById('playbookType')?.value;
             const { atkId, defId } = getAttackingAndDefendingClubIds();
@@ -1796,6 +1844,7 @@ window.onerror = function(msg, url, line, col, error) {
                 populatePlayerDropdown('p_striker', atkId, 'striker', atkStriker);
                 populatePlayerDropdown('p_defender', defId, 'defender', defDefender);
                 populatePlayerDropdown('p_gk', defId, 'gk', defGk);
+                guardDefendingGkValue(getPlayerValue('p_gk'), defId, atkId);
                 if (typeof onOpenPlayFollowupActorChange === 'function') {
                     onOpenPlayFollowupActorChange();
                 }
@@ -3740,8 +3789,9 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                     <div class="form-group" id="group_p_gk">
                         <label>Torwart (GK)</label>
-                        <select id="p_gk" onchange="onPlayerSelectChange('p_gk'); updateJsonPreview(); markManual('p_gk');" style="width:100%"></select>
+                        <select id="p_gk" onchange="onPlayerSelectChange('p_gk'); updateJsonPreview(); markManual('p_gk'); if(typeof drawOpenPlayRoute === 'function') drawOpenPlayRoute();" style="width:100%"></select>
                         <input type="text" id="p_gk_custom" placeholder="Eigene Spieler-ID..." style="display:none;margin-top:6px;width:100%" oninput="updateJsonPreview()">
+                        <div id="p_gk_guard_hint" style="display:none;margin-top:4px;font-size:11px;color:#ffb74d;background:rgba(255,183,77,0.10);border:1px solid rgba(255,183,77,0.35);border-radius:5px;padding:4px 7px;"></div>
                     </div>
                 </div>
 
@@ -4046,9 +4096,10 @@ window.onerror = function(msg, url, line, col, error) {
         function onOpenPlayOutcomeChange() {
             const outcome = document.getElementById('f_outcome')?.value || 'goal';
             const blockSec = document.getElementById('open_play_block_section');
+            const isReboundOutcome = (outcome === 'gk_block' || outcome === 'defender_block' || outcome === 'miss_post');
             if (blockSec) {
-                blockSec.style.display = (outcome === 'gk_block') ? 'block' : 'none';
-                if (outcome === 'gk_block') {
+                blockSec.style.display = isReboundOutcome ? 'block' : 'none';
+                if (isReboundOutcome) {
                     onOpenPlayBlockDirectionChange();
                 }
             }
@@ -7069,7 +7120,7 @@ function drawMarker(rawX, rawY) {
                     payload.outcome        = document.getElementById('f_outcome')?.value      || 'goal';
                     payload.target         = document.getElementById('f_target')?.value       || 'goal_left_corner';
 
-                    if (payload.outcome === 'gk_block') {
+                    if (payload.outcome === 'gk_block' || payload.outcome === 'defender_block' || payload.outcome === 'miss_post') {
                         const blockDir = document.getElementById('f_open_play_block_direction')?.value || 'ins_feld';
                         payload.block_direction = blockDir;
                         if (blockDir === 'ins_feld') {
@@ -7117,11 +7168,15 @@ function drawMarker(rawX, rawY) {
                     }
                 }
 
+                const rawOpenPlayGk = getPlayerValue('p_gk') || defClub.roster?.gk || `default_${awayTeam}`;
+                const guardedGk = (typeof guardDefendingGkValue === 'function')
+                    ? guardDefendingGkValue(rawOpenPlayGk, teamRoles.defId, teamRoles.atkId)
+                    : rawOpenPlayGk;
                 payload.cast = {
                     passer:   getPlayerValue('p_passer')   || atkClub.roster?.freekick_taker || `default_${homeTeam}`,
                     striker:  getPlayerValue('p_striker')  || atkClub.roster?.penalty_taker  || `default_${homeTeam}`,
                     defender: getPlayerValue('p_defender') || defClub.roster?.defender       || `default_${awayTeam}`,
-                    gk:       getPlayerValue('p_gk')       || defClub.roster?.gk             || `default_${awayTeam}`,
+                    gk:       guardedGk,
                     attacker: getPlayerValue('p_attacker') || atkClub.roster?.attackers?.[1] || atkClub.roster?.penalty_taker || `default_${homeTeam}`
                 };
                 if (payload.has_followup) {
@@ -9251,6 +9306,11 @@ function drawMarker(rawX, rawY) {
                         cursors[curK]++;
                     }
                 } else if (aType === 'finish') {
+                    const fOutcome = act.outcome || 'goal';
+                    const isReboundOut = ['gk_block', 'defender_block', 'miss_post', 'rebound'].includes(fOutcome);
+                    const fTargetPos = (isReboundOut && act.target_pos && Number.isFinite(act.target_pos.x))
+                        ? { x: act.target_pos.x, y: act.target_pos.y }
+                        : null;
                     steps.push({
                         step_type: 'finish',
                         camera_focus: act.camera_focus || 'auto', camera_zoom: act.camera_zoom ?? null,
@@ -9260,19 +9320,26 @@ function drawMarker(rawX, rawY) {
                         finish_foot: act.finish_foot || 'auto',
                         action_override: act.action_override || null,
                         finish_target: act.finish_target || 'goal_left_corner',
-                        outcome: act.outcome || 'goal',
+                        outcome: fOutcome,
+                        block_direction: act.block_direction || 'ins_feld',
                         view_override: act.view_override || 'auto',
                         start_pos: { x: curPos[curK].x, y: curPos[curK].y },
-                        target_pos: null
+                        target_pos: fTargetPos,
+                        rebound_pos: fTargetPos
                     });
                     cursors[curK]++;
                     const nextActSameTrack = (cursors[curK] < actionsMap[curK].length) ? actionsMap[curK][cursors[curK]] : null;
                     const nextIsParry = nextActSameTrack && (nextActSameTrack.action_type === 'gk_parry' || nextActSameTrack.action_type === 'gk_parry_step');
                     const otherParryKey = trackKeys.find(k => k !== curK && cursors[k] < actionsMap[k].length && (actionsMap[k][cursors[k]].action_type === 'gk_parry' || actionsMap[k][cursors[k]].action_type === 'gk_parry_step'));
+                    const otherReboundKey = isReboundOut ? trackKeys.find(k => k !== curK && cursors[k] < actionsMap[k].length) : null;
                     if (nextIsParry) {
                         // Direkt folgender TW-Parade-Step auf demselben Track -> nicht abbrechen
                     } else if (otherParryKey) {
                         currentCarrierKey = otherParryKey;
+                    } else if (isReboundOut && nextActSameTrack) {
+                        if (fTargetPos) curPos[curK] = { ...fTargetPos };
+                    } else if (otherReboundKey) {
+                        currentCarrierKey = otherReboundKey;
                     } else {
                         break;
                     }
@@ -10448,6 +10515,8 @@ function drawMarker(rawX, rawY) {
                                     <option value="goal" ${act.outcome === 'goal' ? 'selected' : ''}>🎯 Tor (Goal)</option>
                                     <option value="gk_block" ${act.outcome === 'gk_block' ? 'selected' : ''}>🧱 Keeper pariert</option>
                                     <option value="gk_catch" ${act.outcome === 'gk_catch' ? 'selected' : ''}>🧤 Keeper fängt</option>
+                                    <option value="defender_block" ${act.outcome === 'defender_block' ? 'selected' : ''}>🛡️ Abwehr blockt</option>
+                                    <option value="rebound" ${act.outcome === 'rebound' ? 'selected' : ''}>💥 Abpraller (Rebound)</option>
                                     <option value="miss_post" ${act.outcome === 'miss_post' ? 'selected' : ''}>🛑 Pfosten / Latte</option>
                                     <option value="miss_wide" ${act.outcome === 'miss_wide' ? 'selected' : ''}>❌ Vorbei</option>
                                 </select>
@@ -10459,14 +10528,28 @@ function drawMarker(rawX, rawY) {
                                 </select>
                             </div>
                         </div>
+                        ${['gk_block', 'defender_block', 'miss_post', 'rebound'].includes(act.outcome) ? `
+                        <div class="form-row" style="margin-bottom:8px">
+                            <div class="form-group" style="grid-column:1/-1">
+                                <label>Block- / Abprall-Richtung</label>
+                                <select onchange="updateTrackActionField('${activePlayerTrackId}', ${idx}, 'block_direction', this.value)">
+                                    <option value="ins_feld" ${(act.block_direction || 'ins_feld') === 'ins_feld' ? 'selected' : ''}>🏟️ Ins Spielfeld (Rebound)</option>
+                                    <option value="neben_tor" ${act.block_direction === 'neben_tor' ? 'selected' : ''}>↖️ Neben das Tor ins Aus</option>
+                                    <option value="ueber_tor" ${act.block_direction === 'ueber_tor' ? 'selected' : ''}>⬆️ Über die Latte ins Aus</option>
+                                </select>
+                            </div>
+                        </div>
+                        ` : ''}
                     `;
                 }
 
                 const isDirectFkCard = (act.action_type === 'free_kick' && String(act.delivery_type || 'direct_shot').toLowerCase() === 'direct_shot');
-                const targetBtnHtml = (act.action_type !== 'finish' && act.action_type !== 'turn' && act.action_type !== 'pass' && !isDirectFkCard) ? `
+                const isReboundFinishCard = (act.action_type === 'finish' && ['gk_block', 'defender_block', 'miss_post', 'rebound'].includes(act.outcome));
+                const targetBtnLabel = isReboundFinishCard ? '💥 Abprall-Zielpunkt' : '🎯 Zielpunkt';
+                const targetBtnHtml = ((act.action_type !== 'finish' || isReboundFinishCard) && act.action_type !== 'turn' && act.action_type !== 'pass' && !isDirectFkCard) ? `
                     <button type="button" class="btn btn-secondary" onclick="startSettingTrackAnchor('${activePlayerTrackId}', ${idx}, 'target')"
                         style="flex:1; padding:7px 11px; font-size:11px; font-weight:700; cursor:pointer; background:var(--bg-dark); border:1px solid ${isTargetActive ? '#ffcc00' : 'rgba(255,255,255,0.18)'}; color:${isTargetActive ? '#ffcc00' : 'var(--text-main)'}; border-radius:6px; transition:all 0.15s;">
-                        🎯 Zielpunkt: ${targetCoordText}
+                        ${targetBtnLabel}: ${targetCoordText}
                     </button>
                 ` : '';
 
@@ -15426,7 +15509,7 @@ async function refreshActionLibraryAudit() {
             populateGlobalKits('away', pb.away_kit || '', pb.away_gk_kit || '');
         }
         if (typeof window !== 'undefined' && atkTeamVal && defTeamVal) {
-            window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal };
+            window._hydratedTeamRoles = { atkId: atkTeamVal, defId: defTeamVal, goal_side: pb.goal_side || undefined };
         }
         if (pb.home_kit) { setVal('global_home_kit', pb.home_kit); setVal('f_home_kit', pb.home_kit); }
         if (pb.away_kit) { setVal('global_away_kit', pb.away_kit); setVal('f_away_kit', pb.away_kit); }
