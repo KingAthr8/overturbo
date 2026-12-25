@@ -53,6 +53,9 @@ class PreflightReport:
     actors: List[Dict[str, str]] = field(default_factory=list)
     chains: Dict[str, List[str]] = field(default_factory=dict)
     celebration_action: Optional[str] = None
+    match_summary: Optional[str] = None
+    raw_comment: Optional[str] = None
+    remaps_summary: Optional[str] = None
     provenance_notes: List[str] = field(default_factory=list)
     findings: List[Finding] = field(default_factory=list)
 
@@ -91,6 +94,12 @@ class PreflightReport:
             f"=== OverTurbo Pre-Flight Audit [{status}] (errors={self.error_count}, warns={self.warn_count}) ===",
             f"CATALOG_SHA : {sha_str}",
         ]
+        if self.match_summary:
+            lines.append(f"Match/Kit   : {self.match_summary}")
+        if self.raw_comment:
+            lines.append(f"Comment     : {self.raw_comment}")
+        if self.remaps_summary:
+            lines.append(f"Remaps      : {self.remaps_summary}")
         if self.actors:
             actor_s = ", ".join(
                 f"{a['entity_id']}={a['club']}/{a['kit']}/{a['player']}"
@@ -247,43 +256,78 @@ def audit_scene_artifacts(
         ))
 
     # 2. Provenance / fallbacks inspection (never invented!)
-    found_prov = False
+    found_prov_key = False
+    has_prov_content = False
     seen_prov_keys: set[Tuple[str, str]] = set()
+    remap_tags: List[str] = []
+
+    if isinstance(playbook, dict):
+        ht = playbook.get("home_team")
+        at = playbook.get("away_team")
+        hk = playbook.get("home_kit") or "?"
+        ak = playbook.get("away_kit") or "?"
+        pb_type = playbook.get("playbook_type") or playbook.get("type")
+        if ht and at:
+            parts_m = [f"{ht}/{hk} vs {at}/{ak}"]
+            if pb_type:
+                parts_m.append(f"type={pb_type}")
+            if playbook.get("raw_finish_type"):
+                parts_m.append(f"finish={playbook['raw_finish_type']}")
+            sm_m = playbook.get("shot_metrics") if isinstance(playbook.get("shot_metrics"), dict) else {}
+            if sm_m.get("distance_m"):
+                parts_m.append(f"dist={sm_m['distance_m']}m")
+            report.match_summary = " | ".join(parts_m)
+        pb_meta = playbook.get("meta") if isinstance(playbook.get("meta"), dict) else {}
+        rc = pb_meta.get("raw_comment") or playbook.get("commentary_text") or ""
+        if isinstance(rc, str) and rc.strip():
+            rc_s = " ".join(rc.strip().split())
+            report.raw_comment = (rc_s[:107] + "...") if len(rc_s) > 110 else rc_s
+
     for src_name, obj in (("timeline", timeline), ("playbook", playbook), ("comp_job", comp_job)):
         if not isinstance(obj, dict):
             continue
         meta = obj.get("meta") if isinstance(obj.get("meta"), dict) else {}
         for key in ("fallbacks", "provenance"):
-            val = meta.get(key) or obj.get(key)
+            has_k = (key in meta and meta.get(key) is not None) or (key in obj and obj.get(key) is not None)
+            if not has_k:
+                continue
+            found_prov_key = True
+            val = meta.get(key) if (key in meta and meta.get(key) is not None) else obj.get(key)
             if not val:
                 continue
-            found_prov = True
+            has_prov_content = True
             report.provenance_notes.append(f"{src_name}.{key}={val}")
             if not isinstance(val, dict):
                 continue
             for item in val.get("team_remapped") or []:
                 if isinstance(item, dict):
-                    sig = ("TEAM_REMAPPED", f"{item.get('role')}:{item.get('original')}->{item.get('mapped')}")
+                    orig = item.get("original") or item.get("requested") or "?"
+                    mapp = item.get("mapped") or item.get("mapped_to") or "?"
+                    sig = ("TEAM_REMAPPED", f"{item.get('role')}:{orig}->{mapp}")
                     if sig not in seen_prov_keys:
                         seen_prov_keys.add(sig)
+                        remap_tags.append(f"TEAM({orig}->{mapp})")
                         report.findings.append(Finding(
                             severity="WARN",
                             code="TEAM_REMAPPED",
                             t_sec=None,
                             entity=str(item.get("role") or "team"),
-                            message=f"Team umgebogen: '{item.get('original')}' -> '{item.get('mapped')}'",
+                            message=f"Team umgebogen: '{orig}' -> '{mapp}'",
                         ))
             for item in val.get("player_remapped") or []:
                 if isinstance(item, dict):
-                    sig = ("PLAYER_REMAPPED", f"{item.get('role')}:{item.get('original')}->{item.get('mapped')}")
+                    orig = item.get("original") or item.get("requested") or "?"
+                    mapp = item.get("mapped") or item.get("mapped_to") or "?"
+                    sig = ("PLAYER_REMAPPED", f"{item.get('role')}:{orig}->{mapp}")
                     if sig not in seen_prov_keys:
                         seen_prov_keys.add(sig)
+                        remap_tags.append(f"PLAYER({item.get('role') or '?'}: {orig}->{mapp})")
                         report.findings.append(Finding(
                             severity="WARN",
                             code="PLAYER_REMAPPED",
                             t_sec=None,
                             entity=str(item.get("role") or "player"),
-                            message=f"Spieler umgebogen: '{item.get('original')}' -> '{item.get('mapped')}' (team={item.get('team', '?')})",
+                            message=f"Spieler umgebogen: '{orig}' -> '{mapp}' (team={item.get('team', '?')})",
                         ))
             defaults_used = list(val.get("defaults_used") or [])
             if val.get("commentary_timeout") and "commentary_timeout" not in defaults_used:
@@ -299,8 +343,12 @@ def audit_scene_artifacts(
                         entity="ingest",
                         message=f"Ingest-Defaults/Fallbacks aktiv: {', '.join(str(d) for d in defaults_used)}",
                     ))
-    if not found_prov:
+    if remap_tags:
+        report.remaps_summary = ", ".join(remap_tags)
+    if not found_prov_key:
         report.provenance_notes.append("meta.fallbacks/provenance nicht im Input enthalten")
+    elif not has_prov_content:
+        report.provenance_notes.append("clean (0 fallbacks)")
 
     layers = list(comp_job.get("layers") or [])
     cc = comp_job.get("celebration_closeup")

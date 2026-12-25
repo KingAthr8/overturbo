@@ -406,3 +406,96 @@ def test_ambient_view_smoother_eliminates_90_and_135_degree_snaps():
         assert get_octant_distance(a["view"], b["view"]) <= 1
 
 
+def test_kit_default_prefers_home_for_home_and_away_for_away():
+    from engine.pipeline.core.sportmonks_connector import _pick_default_kits_for_club
+
+    root = Path(__file__).resolve().parent.parent
+    h_kit, h_gk = _pick_default_kits_for_club("borussia_dortmund", root, preferred_kit="home")
+    a_kit, a_gk = _pick_default_kits_for_club("bayern_muenchen", root, preferred_kit="away", avoid_kit=h_kit)
+    assert h_kit == "home", f"Home team must prefer home kit, got {h_kit}"
+    assert a_kit == "away", f"Away team must prefer away kit, got {a_kit}"
+    assert h_gk == "gk_home" and a_gk == "gk_home"
+
+
+def test_comment_matcher_rejects_non_goal_even_with_is_goal_true():
+    from engine.pipeline.core.sportmonks_connector import _match_goal_comment_and_pre_context
+
+    comments = [
+        {"id": 1, "minute": 83, "extra_minute": None, "order": 1, "is_goal": True,
+         "comment": "Missed opportunity. Luis Díaz of FC Bayern München attempted a right-footed shot from the center of the penalty area."},
+        {"id": 2, "minute": 84, "extra_minute": None, "order": 2, "is_goal": False,
+         "comment": "Goal! It's now Borussia Dortmund 2, FC Bayern München 2. Daniel Svensson finds the back of the net for Dortmund."},
+        {"id": 3, "minute": 87, "extra_minute": None, "order": 3, "is_goal": True,
+         "comment": "Harry Kane of FC Bayern München has been awarded a free kick in the defensive area."},
+    ]
+    c83, _ = _match_goal_comment_and_pre_context({"minute": 83, "player_name": "Daniel Svensson"}, comments, "Borussia Dortmund")
+    assert c83 is not None and "Daniel Svensson" in c83["comment"] and "Missed opportunity" not in c83["comment"]
+
+    c87, _ = _match_goal_comment_and_pre_context({"minute": 87, "player_name": "Joshua Kimmich"}, comments, "FC Bayern München")
+    assert c87 is None, f"Free kick comment must not match goal: {c87}"
+
+
+def test_penalty_area_text_does_not_trigger_penalty_playbook():
+    from engine.pipeline.core.sportmonks_connector import sportmonks_fixture_to_goal_records
+
+    root = Path(__file__).resolve().parent.parent
+    fx_path = root / "cache" / "sportmonks" / "fixture_19433683.json"
+    if not fx_path.is_file():
+        return
+    fx = json.loads(fx_path.read_text(encoding="utf-8"))
+    recs = sportmonks_fixture_to_goal_records(fx, project_root=root)
+    by_min = {r["minute"]: r for r in recs}
+
+    # 26' Schlotterbeck header from "penalty area" -> open_play (NOT penalty!)
+    assert by_min["26'"]["event_payload"].event_type == "open_play"
+    assert by_min["26'"]["event_payload"].body_part == "head"
+    assert by_min["26'"]["event_payload"].home_kit == "home"
+    assert by_min["26'"]["event_payload"].away_kit == "away"
+
+    # 70' Kane real penalty (type_id=16) -> penalty
+    assert by_min["70'"]["event_payload"].event_type == "penalty"
+
+    # 83' Svensson -> open_play AND structured PLAYER_REMAPPED provenance (Svensson -> chukwuemeka)
+    assert by_min["83'"]["event_payload"].event_type == "open_play"
+    prov_83 = by_min["83'"]["event_payload"].provenance or {}
+    remaps_83 = prov_83.get("player_remapped") or []
+    assert any("Svensson" in str(rm.get("requested") or rm.get("original")) for rm in remaps_83), (
+        f"Expected structured PLAYER_REMAPPED for Svensson, got {prov_83}"
+    )
+
+
+def test_format_brief_clean_provenance_and_match_comment_remaps():
+    # 1. Present but empty provenance -> "clean (0 fallbacks)"
+    rep_clean = audit_scene_artifacts(
+        comp_job={"layers": []},
+        playbook={
+            "home_team": "borussia_dortmund",
+            "away_team": "bayern_muenchen",
+            "home_kit": "home",
+            "away_kit": "away",
+            "playbook_type": "open_play",
+            "meta": {"provenance": {}, "raw_comment": "Goal! Harry Kane scores with a right-footed shot."},
+        },
+        check_assets=False,
+    )
+    b_clean = rep_clean.format_brief()
+    assert "clean (0 fallbacks)" in b_clean
+    assert "Match/Kit   : borussia_dortmund/home vs bayern_muenchen/away | type=open_play" in b_clean
+    assert "Comment     : Goal! Harry Kane scores" in b_clean
+
+    # 2. Missing provenance key -> "nicht im Input enthalten"
+    rep_miss = audit_scene_artifacts(comp_job={"layers": []}, playbook={"type": "open_play"}, check_assets=False)
+    assert "nicht im Input enthalten" in rep_miss.format_brief()
+
+    # 3. Structured remap -> Remaps line + PLAYER_REMAPPED finding
+    rep_rm = audit_scene_artifacts(
+        comp_job={"layers": []},
+        playbook={"meta": {"provenance": {"player_remapped": [{"role": "shooter_id", "requested": "Daniel Svensson", "mapped_to": "chukwuemeka", "team": "borussia_dortmund"}]}}},
+        check_assets=False,
+    )
+    b_rm = rep_rm.format_brief()
+    assert "Remaps      :" in b_rm and "Daniel Svensson->chukwuemeka" in b_rm
+    assert any(f.code == "PLAYER_REMAPPED" for f in rep_rm.findings)
+
+
+

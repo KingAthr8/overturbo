@@ -788,20 +788,47 @@ class LiveMatchdayWatcher:
                 ev_payload.score_away = int(fx_ctx["score_away"])
 
         # Core-15 Cache-Guard: niemals uncached Spieler-IDs durchrutschen lassen (0 Blender-Fallbacks)
+        # Jeden tatsaechlichen Remap strukturiert in ev_payload.provenance["player_remapped"] protokollieren!
         atk_c = str(ev_payload.attacking_team or home_club_id).strip().lower()
         def_c = str(ev_payload.defending_team or (away_club_id if atk_c == home_club_id else home_club_id)).strip().lower()
-        if ev_payload.shooter_id:
-            ev_payload.shooter_id = clamp_player_to_cached_roster(ev_payload.shooter_id, atk_c, is_gk=False, project_root=self.project_root)
-        if ev_payload.passer_id:
-            ev_payload.passer_id = clamp_player_to_cached_roster(
-                ev_payload.passer_id, atk_c, is_gk=False, project_root=self.project_root, exclude={ev_payload.shooter_id or ""}
-            )
-        if ev_payload.goalkeeper_id:
-            ev_payload.goalkeeper_id = clamp_player_to_cached_roster(ev_payload.goalkeeper_id, def_c, is_gk=True, project_root=self.project_root)
-        if ev_payload.defender_id:
-            ev_payload.defender_id = clamp_player_to_cached_roster(ev_payload.defender_id, def_c, is_gk=False, project_root=self.project_root)
+        clamp_remaps: List[Dict[str, Any]] = []
+        for _role_f, _club_c, _is_gk, _excl in (
+            ("shooter_id", atk_c, False, None),
+            ("passer_id", atk_c, False, {ev_payload.shooter_id or ""}),
+            ("goalkeeper_id", def_c, True, None),
+            ("defender_id", def_c, False, None),
+        ):
+            _orig_pid = getattr(ev_payload, _role_f, None)
+            if not _orig_pid:
+                continue
+            _eff_excl = {ev_payload.shooter_id or ""} if _role_f == "passer_id" else _excl
+            _clamped = clamp_player_to_cached_roster(_orig_pid, _club_c, is_gk=_is_gk, project_root=self.project_root, exclude=_eff_excl)
+            setattr(ev_payload, _role_f, _clamped)
+            if _clamped and str(_clamped).strip().lower() != str(_orig_pid).strip().lower():
+                clamp_remaps.append({
+                    "role": _role_f,
+                    "original": str(_orig_pid),
+                    "requested": str(_orig_pid),
+                    "mapped": str(_clamped),
+                    "mapped_to": str(_clamped),
+                    "team": _club_c,
+                    "source": "roster_clamp",
+                })
+        if clamp_remaps:
+            _prov = dict(ev_payload.provenance or {})
+            _existing_pr = list(_prov.get("player_remapped") or [])
+            _existing_pr.extend(clamp_remaps)
+            _prov["player_remapped"] = _existing_pr
+            ev_payload.provenance = _prov
 
         pb_dict = convert_sportmonks_goal_to_playbook(ev_payload, project_root=self.project_root)
+        # Preserve raw Sportmonks commentary & provenance on playbook meta for preflight_audit.format_brief()
+        _pb_meta = pb_dict.setdefault("meta", {})
+        if isinstance(_pb_meta, dict):
+            if matched_rec.get("commentary"):
+                _pb_meta.setdefault("raw_comment", str(matched_rec["commentary"]))
+            if "provenance" not in _pb_meta:
+                _pb_meta["provenance"] = dict(ev_payload.provenance or {})
         pb_dict.setdefault("home_gk_kit", h_gk_kit)
         pb_dict.setdefault("away_gk_kit", a_gk_kit)
         if pb_dict.get("defending_team") == home_club_id:

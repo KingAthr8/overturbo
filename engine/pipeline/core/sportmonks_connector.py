@@ -361,13 +361,56 @@ def resolve_team_sprite_club(
     return "vfb_stuttgart" if avoid_club != "vfb_stuttgart" else "werder_bremen"
 
 
-def _pick_default_kits_for_club(club_id: str, project_root: Path) -> Tuple[str, str]:
-    """Ermittelt (outfield_kit, gk_kit) anhand tatsächlich gerenderter Ready-Pool-Ordner."""
+def _pick_default_kits_for_club(
+    club_id: str,
+    project_root: Path,
+    *,
+    preferred_kit: Optional[str] = None,
+    avoid_kit: Optional[str] = None,
+) -> Tuple[str, str]:
+    """Ermittelt (outfield_kit, gk_kit) anhand tatsächlich gerenderter Ready-Pool-Ordner.
+    Bevorzugt `preferred_kit` ('home' für Heimteam, 'away' für Auswärtsteam) und vermeidet
+    `avoid_kit` (Clash-Schutz), sofern ein alternatives Kit lokal gecacht ist.
+    """
     ready = _discover_ready_team_players(club_id, project_root)
-    out_kits = list(ready.get("outfield_kits", {}).values())
-    gk_kits = list(ready.get("gk_kits", {}).values())
-    out_kit = out_kits[0] if out_kits else "away"
-    gk_kit = gk_kits[0] if gk_kits else "gk_away"
+    avail_out_set = set(ready.get("outfield_kits", {}).values())
+    avail_gk_set = set(ready.get("gk_kits", {}).values())
+    # Also inspect kit directories directly on disk (since ready["outfield_kits"] maps pid -> last kit scanned)
+    for actions_sub in ("actions_stylized", "actions"):
+        club_dir = project_root / "assets" / actions_sub / str(club_id or "").strip().lower()
+        if not club_dir.is_dir():
+            continue
+        for k_name in ("home", "away", "third"):
+            kd = club_dir / k_name
+            if kd.is_dir() and any(p.is_dir() and not p.name.startswith(".") for p in kd.iterdir()):
+                avail_out_set.add(k_name)
+        for gk_name in ("gk_home", "gk_away"):
+            gd = club_dir / gk_name
+            if gd.is_dir() and any(p.is_dir() and not p.name.startswith(".") for p in gd.iterdir()):
+                avail_gk_set.add(gk_name)
+    avail_out = sorted(avail_out_set)
+    avail_gk = sorted(avail_gk_set)
+
+    pref = str(preferred_kit or "").strip().lower() or None
+    avoid = str(avoid_kit or "").strip().lower() or None
+
+    out_kit: Optional[str] = None
+    if avail_out:
+        if pref and pref in avail_out and (pref != avoid or len(avail_out) == 1):
+            out_kit = pref
+        elif avoid:
+            non_clash = [k for k in avail_out if k != avoid]
+            if non_clash:
+                out_kit = "home" if "home" in non_clash else ("away" if "away" in non_clash else non_clash[0])
+        if out_kit is None:
+            out_kit = "home" if "home" in avail_out else ("away" if "away" in avail_out else avail_out[0])
+    else:
+        out_kit = pref or "home"
+
+    if avail_gk:
+        gk_kit = "gk_home" if "gk_home" in avail_gk else avail_gk[0]
+    else:
+        gk_kit = "gk_home"
     return out_kit, gk_kit
 
 
@@ -403,6 +446,7 @@ class _TeamSpriteMapper:
         self._by_sm_id: Dict[int, str] = {}
         self._by_norm_name: Dict[str, str] = {}
         self.warnings: List[str] = []
+        self.remapped_by_sprite: Dict[str, Dict[str, Any]] = {}
         self.display_overrides: Dict[str, Dict[str, Any]] = {}
         self.lineup_meta_by_sm_id: Dict[int, Dict[str, Any]] = {}
         self.lineup_meta_by_norm_name: Dict[str, Dict[str, Any]] = {}
@@ -456,6 +500,14 @@ class _TeamSpriteMapper:
             )
             self.warnings.append(warning)
             logger.warning("%s", warning)
+            self.remapped_by_sprite[sprite_id] = {
+                "original": str(real_name or sm_pid),
+                "requested": str(real_name or sm_pid),
+                "mapped": sprite_id,
+                "mapped_to": sprite_id,
+                "team": self.club_id,
+                "source": "sprite_mapper",
+            }
             self._bind(sm_pid, real_name, lu.get("jersey_number"), sprite_id, is_gk=is_gk)
 
     def _find_direct_name_match(
@@ -861,7 +913,22 @@ def _match_goal_comment_and_pre_context(
     ev_extra = int(event.get("extra_minute") or 0)
     ev_eff = _effective_minute(ev_min, ev_extra)
     scorer_norm = _normalize_text(str(event.get("player_name") or ""))
-    scorer_last = scorer_norm.split()[-1] if scorer_norm else ""
+    scorer_tokens = [tok for tok in scorer_norm.split() if len(tok) >= 3]
+    scorer_last = scorer_tokens[-1] if scorer_tokens else ""
+    scorer_first = scorer_tokens[0] if len(scorer_tokens) >= 2 else ""
+
+    _non_goal_re = re.compile(
+        r"\b(?:missed opportunity|opportunity squandered|opportunity wasted|"
+        r"awarded a free kick|free kick in the defensive|free kick in the attacking|"
+        r"foul by|committed a foul|yellow card|red card|offside|corner conceded|"
+        r"saved by|attempt saved|attempt blocked|attempt missed|substitution)\b",
+        re.IGNORECASE,
+    )
+    _goal_marker_re = re.compile(
+        r"\b(?:goal!|scores\b|finds the back of the net|puts .{1,40} ahead|"
+        r"takes the lead|levels\b|equalises|equalizes|all square)\b",
+        re.IGNORECASE,
+    )
 
     best_idx: Optional[int] = None
     best_score = -1
@@ -869,21 +936,31 @@ def _match_goal_comment_and_pre_context(
         c_min = int(c.get("minute") or 0)
         c_ex = int(c.get("extra_minute") or 0)
         c_eff = _effective_minute(c_min, c_ex)
-        if abs(c_eff - ev_eff) > 1:
+        # Enges Minutenfenster (ev_eff-1 .. ev_eff+1; Sportmonks loggt 'Goal!' teils in min+1)
+        if not (ev_eff - 1 <= c_eff <= ev_eff + 1):
+            continue
+        c_raw = str(c.get("comment") or "")
+        c_low = c_raw.lower()
+        # Offensichtliche Nicht-Tor-Kommentare hart ausschließen (auch wenn Sportmonks is_goal=True setzt!)
+        if _non_goal_re.search(c_raw) and "goal!" not in c_low:
             continue
         score = 0
-        if c.get("is_goal"):
-            score += 10
-        if c_min == ev_min and c_ex == ev_extra:
-            score += 6
-        elif c_eff == ev_eff:
-            score += 3
-        c_norm = _normalize_text(str(c.get("comment") or ""))
-        if scorer_last and len(scorer_last) >= 3 and scorer_last in c_norm:
+        if "goal!" in c_low:
+            score += 12
+        elif _goal_marker_re.search(c_raw):
             score += 8
-        if "goal!" in str(c.get("comment") or "").lower():
+        c_norm = _normalize_text(c_raw)
+        if scorer_last and scorer_last in c_norm:
+            score += 10
+            if scorer_first and scorer_first in c_norm:
+                score += 4
+        if c.get("is_goal"):
+            score += 6
+        if c_min == ev_min and c_ex == ev_extra:
             score += 4
-        if score > best_score and score >= 10:
+        elif c_eff in (ev_eff, ev_eff + 1):
+            score += 2
+        if score > best_score and score >= 12:
             best_score = score
             best_idx = i
 
@@ -983,8 +1060,8 @@ def sportmonks_fixture_to_goal_records(
 
     home_club_id = resolve_team_sprite_club(home_name, team_sprite_overrides, project_root=root)
     away_club_id = resolve_team_sprite_club(away_name, team_sprite_overrides, project_root=root, avoid_club=home_club_id)
-    home_out_kit, _ = _pick_default_kits_for_club(home_club_id, root)
-    away_out_kit, _ = _pick_default_kits_for_club(away_club_id, root)
+    home_out_kit, _ = _pick_default_kits_for_club(home_club_id, root, preferred_kit="home")
+    away_out_kit, _ = _pick_default_kits_for_club(away_club_id, root, preferred_kit="away", avoid_kit=home_out_kit)
 
     lineups = fx.get("lineups") or []
     home_lu = [l for l in lineups if l.get("team_id") == home_sm_id]
@@ -1060,7 +1137,12 @@ def sportmonks_fixture_to_goal_records(
             r"\b(?:corner awarded|corner kick|following a corner|from a corner|wins a corner|takes a corner)\b",
             re.IGNORECASE,
         )
-        is_penalty = (ev.get("type_id") == 16) or (t_code == "penalty") or ("penalty" in g_txt_l)
+        _penalty_text_re = re.compile(
+            r"\b(?:penalty kick|from the penalty spot|converts the penalty|scores the penalty|"
+            r"scores from the spot|penalty goal)\b|\bpenalty\b(?!\s+(?:area|box))",
+            re.IGNORECASE,
+        )
+        is_penalty = (ev.get("type_id") == 16) or (t_code == "penalty") or bool(_penalty_text_re.search(g_txt_l))
         is_direct_fk = ("direct free kick" in g_txt_l) or ("from a free kick" in g_txt_l)
         has_recent_corner_pre = any(
             bool(_corner_kick_re.search(str(c.get("comment") or "")))
@@ -1214,6 +1296,24 @@ def sportmonks_fixture_to_goal_records(
         if away_club_id and away_name:
             team_disp_ov[away_club_id] = away_name
 
+        sm_player_remapped: List[Dict[str, Any]] = []
+        for _role_lbl, _sp_id, _mapper in (
+            ("shooter_id", shooter_sprite, atk_mapper),
+            ("passer_id", passer_sprite if (passer_sm_id or passer_name) else None, atk_mapper),
+            ("goalkeeper_id", gk_sprite, def_mapper),
+            ("defender_id", def_sprite, def_mapper),
+        ):
+            if _sp_id and _sp_id in _mapper.remapped_by_sprite:
+                _rm = dict(_mapper.remapped_by_sprite[_sp_id])
+                _rm["role"] = _role_lbl
+                sm_player_remapped.append(_rm)
+
+        sm_provenance: Dict[str, Any] = {}
+        if sm_defaults:
+            sm_provenance["defaults_used"] = sm_defaults
+        if sm_player_remapped:
+            sm_provenance["player_remapped"] = sm_player_remapped
+
         payload = MatchEventPayload(
             event_id=f"sm_{fixture_id}_goal_{idx_g}_{ev.get('id')}",
             event_type=event_type,
@@ -1257,7 +1357,7 @@ def sportmonks_fixture_to_goal_records(
             player_display_overrides=overrides,
             team_display_overrides=team_disp_ov or None,
             celebration_closeup=celebration_closeup,
-            provenance={"defaults_used": sm_defaults} if sm_defaults else None,
+            provenance=sm_provenance,
         )
         # Kontext-Boost: unmittelbar vorausgegangene Events (z.B. Freistoß/Ecke/Parade <= 1 Min vor Tor)
         ev_min_eff = _effective_minute(ev.get("minute"), ev.get("extra_minute"))
@@ -1444,8 +1544,8 @@ def sportmonks_fixture_to_lineup_playbooks(
 
     home_club_id = resolve_team_sprite_club(home_name, team_sprite_overrides, project_root=root)
     away_club_id = resolve_team_sprite_club(away_name, team_sprite_overrides, project_root=root, avoid_club=home_club_id)
-    h_out_kit, h_gk_kit = _pick_default_kits_for_club(home_club_id, root)
-    a_out_kit, a_gk_kit = _pick_default_kits_for_club(away_club_id, root)
+    h_out_kit, h_gk_kit = _pick_default_kits_for_club(home_club_id, root, preferred_kit="home")
+    a_out_kit, a_gk_kit = _pick_default_kits_for_club(away_club_id, root, preferred_kit="away", avoid_kit=h_out_kit)
 
     formations = fx.get("formations") or []
     home_form = "4-2-3-1"
