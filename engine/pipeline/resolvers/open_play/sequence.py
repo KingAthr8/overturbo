@@ -600,7 +600,7 @@ def _pad_actor_tail_actions(
                     # Ziel ist CAM_side_left (nach links laufen)
                     if "back" in sb_lower:
                         turn_action_id = "turn_to_run_l"
-                        turn_view = rot("CAM_back")
+                        turn_view = shooter_base_view
                     elif "side_right" in sb_lower:
                         turn_action_id = "fast_turn_180"
                         turn_view = rot("CAM_side_right")
@@ -614,7 +614,7 @@ def _pad_actor_tail_actions(
                     # Ziel ist CAM_side_right (nach rechts laufen)
                     if "back" in sb_lower:
                         turn_action_id = "turn_to_run_r"
-                        turn_view = rot("CAM_back")
+                        turn_view = shooter_base_view
                     elif "side_left" in sb_lower:
                         turn_action_id = "fast_turn_180"
                         turn_view = rot("CAM_side_left")

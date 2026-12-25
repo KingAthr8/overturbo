@@ -524,6 +524,16 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
         target_end_ball_pos=next_ball_target,
     )
 
+    # Continuous ball rotation across chained carry segments (no rot reset!)
+    if state.mode_timeline and ball_rot_keys:
+        _prev_r = (state.mode_timeline[-1].get("anim") or {}).get("rot") or []
+        if _prev_r:
+            _base_rot = float(_prev_r[-1].get("r", 0.0))
+            _first_r = float(ball_rot_keys[0].get("r", 0.0))
+            _rot_off = _base_rot - _first_r
+            if abs(_rot_off) > 1e-3:
+                for _rk in ball_rot_keys:
+                    _rk["r"] = round(float(_rk["r"]) + _rot_off, 2)
     state.add_ball_segment(carry_t_start, carry_t_end, ball_pos_keys, ball_scale_keys, ball_rot_keys)
 
     state.current_time = carry_t_end
@@ -555,23 +565,10 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
     else:
         skill_dur = 1.0  # SSOT Spin-Dauer (unverändert für bestehende Skills)
     skill_view = determine_step_view(step, 0.0, -1.0, ctx, current_view=state.entity_views.get(actor), default_front="CAM_back")
-
-    state.schedule_actor_action(
-        actor=actor,
-        action_id=skill_id,
-        t_start=t_start,
-        dur=skill_dur,
-        start_pos=skill_pos,
-        target_pos=skill_pos,
-        view=skill_view,
-        loop=False
-    )
-
     p_sc = get_player_scale(skill_pos[1], ctx.bg_ctx)
 
     if is_fakeshoot:
         exit_view = compute_relative_turn_view(skill_view, skill_id)
-        state.entity_views[actor] = exit_view
 
         _oct_vecs = {
             "CAM_back": (0.0, -1.0),
@@ -591,11 +588,44 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
         peak_frame = int(timing_cfg.get("peak_fake_frame", 15))
         total_f = max(1, f_end - f_start + 1)
         p_peak = max(0.1, min(0.9, float(peak_frame - f_start + 1) / float(total_f)))
+        t_peak_rel = round(skill_dur * p_peak, 3)
 
-        # Ball stays controlled near foot until peak_fake_frame, then pushes cleanly in cut-exit direction
+        # Grounded cut-exit displacement from peak_fake_frame..F40 (0px during windup F1..F15)
+        cut_step_dist = 28.0 * p_sc
+        dx_cut = round(ux * cut_step_dist, 2)
+        dy_cut = round(uy * cut_step_dist, 2)
+        end_player_pos = (round(skill_pos[0] + dx_cut, 2), round(skill_pos[1] + dy_cut, 2))
+        player_routes = [
+            {"t": 0.0, "x": 0.0, "y": 0.0},
+            {"t": t_peak_rel, "x": 0.0, "y": 0.0},
+            {"t": round(t_peak_rel + (skill_dur - t_peak_rel) * 0.55, 3), "x": round(dx_cut * 0.45, 2), "y": round(dy_cut * 0.45, 2)},
+            {"t": skill_dur, "x": dx_cut, "y": dy_cut},
+        ]
+
+        state.schedule_actor_action(
+            actor=actor,
+            action_id=skill_id,
+            t_start=t_start,
+            dur=skill_dur,
+            start_pos=skill_pos,
+            target_pos=end_player_pos,
+            view=skill_view,
+            loop=False,
+            routes=player_routes,
+        )
+        state.entity_views[actor] = exit_view
+
+        # Continuous ball rotation from previous segment (no rot reset!)
+        prev_rot = 0.0
+        if state.mode_timeline:
+            _prev_r = (state.mode_timeline[-1].get("anim") or {}).get("rot") or []
+            if _prev_r:
+                prev_rot = float(_prev_r[-1].get("r", 0.0))
+
+        # Ball stays controlled near foot until peak_fake_frame, then accelerates cleanly into cut-exit
         p0 = state.ball_pos if state.ball_pos is not None else skill_pos
         hold_dist = 6.0 * p_sc
-        exit_dist = 48.0 * p_sc
+        exit_dist = cut_step_dist + 16.0 * p_sc
         spin_sign = 1.0 if ux >= 0.0 else -1.0
 
         ball_pos_keys = []
@@ -609,13 +639,14 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
                 u = p / p_peak
                 cur_x = p0[0] + (skill_pos[0] - p0[0]) * u + ux * (hold_dist * u)
                 cur_y = p0[1] + (skill_pos[1] - p0[1]) * u + uy * (hold_dist * u)
-                rot = spin_sign * (u * 90.0)
+                rot = prev_rot + spin_sign * (u * 90.0)
             else:
                 u = (p - p_peak) / max(1e-6, 1.0 - p_peak)
-                u_ease = 1.0 - (1.0 - u) ** 2
-                cur_x = skill_pos[0] + ux * (hold_dist + (exit_dist - hold_dist) * u_ease)
-                cur_y = skill_pos[1] + uy * (hold_dist + (exit_dist - hold_dist) * u_ease)
-                rot = spin_sign * (90.0 + u_ease * 450.0)
+                # Smooth acceleration into cut-exit (no artificial braking to ~0 at F40!)
+                u_accel = math.pow(u, 1.35)
+                cur_x = skill_pos[0] + ux * (hold_dist + (exit_dist - hold_dist) * u_accel)
+                cur_y = skill_pos[1] + uy * (hold_dist + (exit_dist - hold_dist) * u_accel)
+                rot = prev_rot + spin_sign * (90.0 + u_accel * 450.0)
             b_sc = get_step_ball_scale(cur_y, ctx)
             ball_pos_keys.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(cur_y, 2)})
             ball_scale_keys.append({"t": t_curr, "s": round(b_sc, 4)})
@@ -626,6 +657,17 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
         state.ball_pos = (ball_pos_keys[-1]["x"], ball_pos_keys[-1]["y"])
         state.ball_carrier = actor
         return
+
+    state.schedule_actor_action(
+        actor=actor,
+        action_id=skill_id,
+        t_start=t_start,
+        dur=skill_dur,
+        start_pos=skill_pos,
+        target_pos=skill_pos,
+        view=skill_view,
+        loop=False
+    )
 
     anc_1 = None
     anc_2 = None

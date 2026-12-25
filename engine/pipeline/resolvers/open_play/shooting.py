@@ -778,6 +778,11 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             n_roll = max(6, int(round(windup_dur * 30.0)))
             rot_sign = -1.0 if windup_dx < -3.0 else 1.0
             total_roll_rot = round(rot_sign * max(110.0, min(320.0, windup_dist * 4.2)), 1)
+            prev_rot = 0.0
+            if state.mode_timeline:
+                _prev_r = (state.mode_timeline[-1].get("anim") or {}).get("rot") or []
+                if _prev_r:
+                    prev_rot = float(_prev_r[-1].get("r", 0.0))
             hold_pos = []
             hold_scale = []
             hold_rot = []
@@ -789,7 +794,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 xk = round(float(start_shot_pos[0]) + windup_dx * u_ease, 2)
                 yk = round(float(start_shot_pos[1]) + windup_dy * u_ease, 2)
                 sck = round(get_step_ball_scale(yk, ctx), 4)
-                rk = round(total_roll_rot * u_ease, 1)
+                rk = round(prev_rot + total_roll_rot * u_ease, 1)
                 hold_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": yk})
                 hold_scale.append({"t": tk, "s": sck})
                 hold_rot.append({"t": tk, "r": rk})
@@ -797,12 +802,17 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             hold_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy}
             hold_scale[-1] = {"t": t_kick, "s": b_sc_shot}
         else:
+            prev_rot = 0.0
+            if state.mode_timeline:
+                _prev_r = (state.mode_timeline[-1].get("anim") or {}).get("rot") or []
+                if _prev_r:
+                    prev_rot = float(_prev_r[-1].get("r", 0.0))
             hold_pos = [
                 {"t": t_windup_ball_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
                 {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
             ]
             hold_scale = [{"t": t_windup_ball_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
-            hold_rot = [{"t": t_windup_ball_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+            hold_rot = [{"t": t_windup_ball_start, "r": round(prev_rot, 1)}, {"t": t_kick, "r": round(prev_rot, 1)}]
         if hold_pos:
             state.add_ball_segment(t_windup_ball_start, t_kick, hold_pos, hold_scale, hold_rot)
 

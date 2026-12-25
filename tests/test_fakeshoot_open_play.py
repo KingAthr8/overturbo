@@ -78,3 +78,76 @@ def test_fakeshoot_l_and_r_duration_mirror_ball_curve_and_exit_view():
     assert dx_l > 12.0, f"Expected fakeshoot_l ball exit right (+x), got dx={dx_l}"
     assert dx_r < -12.0, f"Expected fakeshoot_r ball exit left (-x), got dx={dx_r}"
     assert abs(dx_l + dx_r) < 1.0, f"Expected mirror symmetry, got dx_l={dx_l}, dx_r={dx_r}"
+
+    # 3. Grounded player cut-step displacement from F15..F40 (0px at F15, non-zero & mirror-symmetric at F40)
+    routes_l = act_l.get("routes") or []
+    routes_r = act_r.get("routes") or []
+    assert len(routes_l) >= 3 and float(routes_l[1]["x"]) == 0.0 and float(routes_l[-1]["x"]) > 5.0
+    assert len(routes_r) >= 3 and float(routes_r[1]["x"]) == 0.0 and float(routes_r[-1]["x"]) < -5.0
+    assert abs(float(routes_l[-1]["x"]) + float(routes_r[-1]["x"])) < 0.5
+
+    # 4. No artificial brake to ~0 at F40 (last step speed > 10 px/s) and NO rot reset into next segment
+    last_vx_l = (float(seg_l[-1]["x"]) - float(seg_l[-2]["x"])) / max(1e-4, float(seg_l[-1]["t"]) - float(seg_l[-2]["t"]))
+    assert last_vx_l > 10.0, f"Expected non-zero exit speed at F40, got {last_vx_l:.2f} px/s"
+    rot_end_0 = float(ball_l["mode_timeline"][0]["anim"]["rot"][-1]["r"])
+    rot_start_1 = float(ball_l["mode_timeline"][1]["anim"]["rot"][0]["r"])
+    assert abs(rot_end_0 - rot_start_1) < 1.0, f"Ball rot reset detected: {rot_end_0} -> {rot_start_1}"
+
+
+def test_fakeshoot_l_carry_finish_celebration_no_view_snaps():
+    """Verifies realistic fakeshoot_l -> carry (CAM_side_right) -> finish -> celebration turn without 45° snap."""
+    pb = {
+        "playbook_type": "open_play",
+        "view": "front_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "bayer_leverkusen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "bayer_leverkusen",
+        "cast": {"striker": "musiala", "gk": "flekken"},
+        "steps": [
+            {
+                "step_type": "skill",
+                "actor": "musiala",
+                "skill_type": "fakeshoot_l",
+                "start_pos": {"x": 1280.0, "y": 980.0},
+                "view_override": "CAM_back",
+            },
+            {
+                "step_type": "carry",
+                "actor": "musiala",
+                "target_pos": {"x": 1385.0, "y": 970.0},
+            },
+            {
+                "step_type": "finish",
+                "actor": "musiala",
+                "finish_type": "power",
+                "finish_target": "goal_right_corner",
+                "outcome": "goal",
+            },
+        ],
+    }
+    tl = generate_timeline_from_playbook(pb)
+    st = next(e for e in tl["entities"] if e.get("player_id") == "musiala")
+    acts = [(a.get("action_id"), a.get("view")) for a in st["actions"]]
+
+    # Carry after fakeshoot_l (jog or fast_run) must run in CAM_side_right (matching F40 exit!)
+    carry_views = [v for aid, v in acts if aid in ("fast_run", "jog")]
+    assert carry_views and carry_views[0] == "CAM_side_right", f"Expected carry in CAM_side_right, got {acts}"
+
+    # Celebration turn after powershot_r must keep powershot_r's exact view (no snap to CAM_back!)
+    shot_idx = next(i for i, (aid, _) in enumerate(acts) if "powershot" in str(aid))
+    shot_view = acts[shot_idx][1]
+    turn_after = [(aid, v) for aid, v in acts[shot_idx + 1:] if "turn_to_run" in str(aid)]
+    if turn_after:
+        assert turn_after[0][1] == shot_view, f"Celebration turn snapped from {shot_view} to {turn_after[0][1]}"
+
+    # Continuous ball rot across fakeshoot -> carry -> finish windup
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    mt = ball["mode_timeline"]
+    assert len(mt) >= 3
+    for i in range(2):
+        r_end = float(mt[i]["anim"]["rot"][-1]["r"])
+        r_next = float(mt[i + 1]["anim"]["rot"][0]["r"])
+        assert abs(r_end - r_next) < 1.0, f"Ball rot reset at seg {i}->{i+1}: {r_end} -> {r_next}"
