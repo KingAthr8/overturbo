@@ -1935,8 +1935,8 @@ window.onerror = function(msg, url, line, col, error) {
                     <div class="form-group">
                         <label>Aspect Ratio</label>
                         <select id="c_aspect" onchange="updateZoomPreview(); updateJsonPreview();">
-                            <option value="16:9">16:9 (Video)</option>
-                            <option value="9:16" selected>9:16 (Story/Reel)</option>
+                            <option value="16:9" ${type === 'lineup' ? 'selected' : ''}>16:9 (Video · 1920×1080 Lineup)</option>
+                            <option value="9:16" ${type === 'lineup' ? '' : 'selected'}>9:16 (Story/Reel)</option>
                         </select>
                     </div>
                 </div>
@@ -3049,6 +3049,19 @@ window.onerror = function(msg, url, line, col, error) {
             }
 
             return `
+                <div class="section-divider">🎬 Lineup-Clips (16:9 · 1920×1080)</div>
+                <div style="background:rgba(0,229,255,0.04);border:1px solid rgba(0,229,255,0.22);border-radius:8px;padding:10px;margin-bottom:10px;">
+                    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+                        <span style="font-size:11px;color:var(--text-dim);">1–4 Komplett-Clips auswählen (je volle 11er-Aufstellung):</span>
+                        <button type="button" onclick="const ids=['lu_clip_home_front','lu_clip_home_side','lu_clip_away_front','lu_clip_away_side']; const allOn=ids.every(id=>document.getElementById(id)?.checked); ids.forEach(id=>{const el=document.getElementById(id); if(el) el.checked=!allOn;}); if(!ids.some(id=>document.getElementById(id)?.checked)){const f=document.getElementById('lu_clip_home_front'); if(f) f.checked=true;} updateJsonPreview();" style="padding:3px 8px;border-radius:5px;border:1px solid rgba(0,229,255,0.4);background:rgba(0,229,255,0.12);color:#e2f8ff;font-size:10.5px;font-weight:700;cursor:pointer;">⚡ Alle 4</button>
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;font-size:12px;">
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lu_clip_home_front" checked onchange="updateJsonPreview()"> 🏠 Heim · Front</label>
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lu_clip_home_side" checked onchange="updateJsonPreview()"> 🏠 Heim · Side</label>
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lu_clip_away_front" checked onchange="updateJsonPreview()"> ✈️ Auswärts · Front</label>
+                        <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"><input type="checkbox" id="lu_clip_away_side" checked onchange="updateJsonPreview()"> ✈️ Auswärts · Side</label>
+                    </div>
+                </div>
                 ${sideForm('home', homeId, '🏠 Heim-Kader')}
                 ${sideForm('away', awayId, '✈️ Auswärts-Kader')}
                 ${matchContextControls('lineup')}
@@ -6823,6 +6836,18 @@ function drawMarker(rawX, rawY) {
                     club: document.getElementById('f_overlay_club')?.value || 'CLUB'
                 };
             } else if (type === 'lineup') {
+                payload.aspect_ratio = '16:9';
+                const clipDefs = [
+                    ['home_front', 'lu_clip_home_front', 'home', 'front_view'],
+                    ['home_side',  'lu_clip_home_side',  'home', 'side_view'],
+                    ['away_front', 'lu_clip_away_front', 'away', 'front_view'],
+                    ['away_side',  'lu_clip_away_side',  'away', 'side_view'],
+                ];
+                const selectedClips = clipDefs.filter(([, id]) => document.getElementById(id)?.checked);
+                payload.lineup_clips = selectedClips.length > 0 ? selectedClips.map(([k]) => k) : ['home_front'];
+                const primaryClip = selectedClips[0] || clipDefs[0];
+                payload.lineup_team = primaryClip[2];
+                payload.view = primaryClip[3];
                 payload.cast = {
                     home_team: collectSquad('home'),
                     away_team: collectSquad('away')

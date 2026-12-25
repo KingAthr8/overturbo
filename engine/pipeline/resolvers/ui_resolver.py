@@ -918,6 +918,10 @@ def _resolve_ui_output_dims(
     bg_ctx: dict[str, Any],
 ) -> tuple[int, int, bool]:
     """Resolves output (out_w, out_h, is_portrait) respecting render_profiles SSOT (9:16 -> 1080x1920)."""
+    if render_cfg.get("output_width") and render_cfg.get("output_height"):
+        ew = int(render_cfg["output_width"])
+        eh = int(render_cfg["output_height"])
+        return ew, eh, (eh > ew)
     canvas = (bg_ctx or {}).get("canvas") or {}
     cw = int(canvas.get("w", 2560))
     ch = int(canvas.get("h", 1440))

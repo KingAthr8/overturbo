@@ -134,7 +134,10 @@ def _is_lineup_front_view(playbook: Any, view_id: str) -> bool:
 
 
 def _resolve_lineup_focus_team(playbook: Any) -> str:
-    """Fokus-Team der Front-View: Legacy-View-Name hat Vorrang, sonst goal_side / is_away_goal."""
+    """Fokus-Team: explizites lineup_team hat Vorrang vor Legacy-View-Name und goal_side."""
+    explicit_team = str(getattr(playbook, "lineup_team", None) or "").strip().lower()
+    if explicit_team in ("home", "away"):
+        return explicit_team
     raw_view = str(getattr(playbook, "view", "") or "").lower()
     if raw_view == "away_goal_view" or raw_view.endswith(":away"):
         return "away"
@@ -171,7 +174,12 @@ def build_lineup_timeline(
     if "props" not in timeline:
         timeline["props"] = []
     if "render" in timeline:
-        timeline["render"]["aspect_ratio"] = getattr(playbook, "aspect_ratio", "16:9")
+        eff_aspect = str(getattr(playbook, "aspect_ratio", "16:9") or "16:9").strip()
+        timeline["render"]["aspect_ratio"] = eff_aspect
+        if eff_aspect == "16:9":
+            # Lineup-only 16:9 full-width HD output (gameplay stays strictly 9:16 1080x1920)
+            timeline["render"]["output_width"] = 1920
+            timeline["render"]["output_height"] = 1080
         if audio_dur is not None:
             timeline["render"]["audio_driven_duration_sec"] = audio_dur
     
@@ -753,11 +761,7 @@ def build_lineup_side_view(playbook: Any, timeline: dict, pitch: Any, view_id: s
     is_single_club = bool(getattr(playbook, "single_club_mode", False)) or (
         str(home_club or "").strip().lower() == str(away_club or "").strip().lower()
     )
-    focus_side = "away" if (
-        getattr(playbook, "is_away_goal", False)
-        or getattr(playbook, "goal_side", "home") == "away"
-        or "away" in str(getattr(playbook, "view", "")).lower()
-    ) else "home"
+    focus_side = _resolve_lineup_focus_team(playbook)
     timeline["render"]["single_club_mode"] = is_single_club
     timeline["render"]["single_team_side_view"] = True
     timeline["render"]["focus_team"] = focus_side

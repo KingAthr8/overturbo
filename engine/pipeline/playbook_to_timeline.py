@@ -269,6 +269,10 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         
     resolved_view = normalize_view_id(pb.view)
     goal_side = getattr(pb, "goal_side", None)
+    if playbook_type == "lineup":
+        _explicit_lu_team = str(getattr(pb, "lineup_team", None) or "").strip().lower()
+        if _explicit_lu_team in ("home", "away"):
+            goal_side = _explicit_lu_team
     if not goal_side or (goal_side == "home" and ("away" in str(pb.view).lower() or getattr(pb, "is_away_goal", False))):
         if getattr(pb, "is_away_goal", False) or "away" in str(pb.view).lower():
             goal_side = "away"

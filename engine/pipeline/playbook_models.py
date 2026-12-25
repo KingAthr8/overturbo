@@ -87,6 +87,8 @@ class LineupPlaybook(CommentaryMetadata):
     view_id: Optional[Union[ViewType, str]] = None
     is_away_goal: bool = False
     goal_side: Literal["home", "away"] = "home"
+    lineup_team: Optional[Literal["home", "away"]] = None
+    lineup_clips: Optional[List[str]] = None
     weather: Literal["clear", "rain"] = "clear"
     camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "broadcast"
     aspect_ratio: Literal["16:9", "9:16"] = "16:9"
@@ -425,6 +427,8 @@ class CornerPlaybook(CommentaryMetadata):
     view_id: Optional[Union[ViewType, str]] = None
     is_away_goal: bool = False
     goal_side: Literal["home", "away"] = "home"
+    lineup_team: Optional[Literal["home", "away"]] = None
+    lineup_clips: Optional[List[str]] = None
     weather: Literal["clear", "rain"] = "clear"
     camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "action"
     camera_mode: Literal["follow", "static", "dynamic", "director"] = "dynamic"
@@ -764,6 +768,8 @@ class OpenPlayPlaybook(CommentaryMetadata):
     view_id: Optional[Union[ViewType, str]] = None
     is_away_goal: bool = False
     goal_side: Literal["home", "away"] = "home"
+    lineup_team: Optional[Literal["home", "away"]] = None
+    lineup_clips: Optional[List[str]] = None
     weather: Literal["clear", "rain"] = "clear"
     camera_style: Literal["broadcast", "action", "close_up", "penalty"] = "action"
     camera_mode: Literal["follow", "static", "dynamic", "director"] = "dynamic"

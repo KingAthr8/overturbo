@@ -1212,6 +1212,7 @@ async def run_batch_build_pipeline(
     try:
         total = len(timelines)
         last_video_url = ""
+        video_urls: list[str] = []
         for i, timeline in enumerate(timelines):
             # sub_job_id fAr temporAre Dateien
             sub_job_id = f"{job_id}_{i}"
@@ -1227,7 +1228,11 @@ async def run_batch_build_pipeline(
             if JOB_STORE.get(job_id, {}).get("status") == "error":
                 raise RuntimeError(JOB_STORE[job_id].get("detail") or f"Teil-Render {sub_job_id} fehlgeschlagen")
             
-            last_video_url = JOB_STORE[job_id].get("video_url", last_video_url)
+            cur_url = JOB_STORE[job_id].get("video_url", "")
+            if cur_url:
+                last_video_url = cur_url
+                if cur_url not in video_urls:
+                    video_urls.append(cur_url)
             
         print(f"   . [{job_id}] BATCH SUCCESS! Alle {total} Jobs abgeschlossen.")
         timer.finish()
@@ -1235,6 +1240,7 @@ async def run_batch_build_pipeline(
         JOB_STORE[job_id] = {
             "status": "success",
             "video_url": last_video_url,
+            "video_urls": video_urls,
             "step": f"Alle {total} Ansichten erfolgreich gerendert!"
         }
     except BaseException as e:
@@ -1847,11 +1853,62 @@ async def build_video_from_playbook(playbook_data: dict, bg_tasks: BackgroundTas
         bg_tasks.add_task(run_highlight_pipeline, tl_seg1, tl_seg2, job_id, base_out_name, pb_type, eff_face_mode)
         return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode}
 
+    _pb_type_l = str(playbook_data.get("playbook_type", playbook_data.get("type", "open_play"))).strip().lower()
+    _LINEUP_CLIP_MAP = {
+        "home_front": ("home", "front_view"),
+        "home_side": ("home", "side_view"),
+        "away_front": ("away", "front_view"),
+        "away_side": ("away", "side_view"),
+    }
+    _raw_lineup_clips = playbook_data.get("lineup_clips")
+    _lineup_clip_keys = (
+        [str(c).strip().lower() for c in _raw_lineup_clips if str(c).strip().lower() in _LINEUP_CLIP_MAP]
+        if (_pb_type_l == "lineup" and isinstance(_raw_lineup_clips, list))
+        else []
+    )
+
+    if _pb_type_l == "lineup" and _lineup_clip_keys:
+        from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+        timelines = []
+        for clip_key in _lineup_clip_keys:
+            l_team, v_id = _LINEUP_CLIP_MAP[clip_key]
+            single_pb = copy.deepcopy(playbook_data)
+            single_pb["view"] = v_id
+            single_pb["view_id"] = v_id
+            single_pb["lineup_team"] = l_team
+            single_pb["goal_side"] = l_team
+            single_pb["is_away_goal"] = (l_team == "away")
+            single_pb["aspect_ratio"] = "16:9"
+            single_pb["out_name"] = f"{base_out_name}_{clip_key}_16x9"
+            timeline = generate_timeline_from_playbook(single_pb)
+            timeline["face_mode"] = eff_face_mode
+            if isinstance(timeline.get("render"), dict):
+                timeline["render"]["face_mode"] = eff_face_mode
+                timeline["render"]["out_name"] = f"{base_out_name}_{clip_key}_16x9"
+                timeline["render"]["aspect_ratio"] = "16:9"
+                timeline["render"]["output_width"] = 1920
+                timeline["render"]["output_height"] = 1080
+                if playbook_data.get("preview_png", False):
+                    timeline["render"]["preview_png"] = True
+                    explicit_sec = playbook_data.get("preview_sec", 0.0)
+                    if explicit_sec and float(explicit_sec) > 0.0:
+                        timeline["render"]["preview_sec"] = float(explicit_sec)
+            timelines.append(timeline)
+
+        job_id = f"api_job_{time.time_ns()}_lineup_batch"
+        if len(timelines) == 1:
+            JOB_STORE[job_id] = {"status": "processing", "step": f"Lineup-Clip ({_lineup_clip_keys[0]}) in Warteschlange..."}
+            bg_tasks.add_task(run_build_pipeline, timelines[0], job_id, None, "lineup", eff_face_mode)
+        else:
+            JOB_STORE[job_id] = {"status": "processing", "step": f"{len(timelines)} Lineup-Clips (16:9) in Warteschlange..."}
+            bg_tasks.add_task(run_batch_build_pipeline, timelines, job_id, "lineup", eff_face_mode)
+        return {"status": "processing", "job_id": job_id, "face_mode": eff_face_mode, "clip_keys": _lineup_clip_keys}
+
     timelines = []
     _batch_master_tl = None
     _use_multiview_projection = (
         len(views) > 1
-        and str(playbook_data.get("playbook_type", playbook_data.get("type", "open_play"))).strip().lower() == "open_play"
+        and _pb_type_l == "open_play"
     )
 
     for v in views:

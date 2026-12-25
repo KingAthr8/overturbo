@@ -185,3 +185,71 @@ def test_lineup_front_view_ending_sequence(base_lineup_pb):
     assert cam[0]["zoom"] == 1.0 and cam[0]["offset_x"] == 0.0
     assert cam[-1]["zoom"] == 1.0 and cam[-1]["offset_x"] == 0.0
     assert cam[-1]["t"] == tl["duration_sec"]
+
+
+def test_lineup_16x9_is_1920x1080_while_gameplay_stays_9x16_1080x1920(base_lineup_pb):
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    root = Path(__file__).resolve().parent.parent
+    paths_cfg = load_paths_config(root / "config" / "paths_config.json", face_mode="stylized")
+
+    # 1. Lineup 16:9 -> 1920x1080
+    pb_lu = dict(base_lineup_pb, view="front_view", view_id="front_view", aspect_ratio="16:9", lineup_team="home", goal_side="away")
+    tl_lu = generate_timeline_from_playbook(pb_lu)
+    job_lu = generate_composite_job(tl_lu, paths_cfg)
+    assert job_lu["camera"]["w"] == 1920 and job_lu["camera"]["h"] == 1080
+    # Explicit lineup_team='home' overrides stale goal_side='away'
+    assert all(e.get("club_id") == pb_lu["home_team"] for e in tl_lu["entities"])
+
+    # 2. Gameplay open_play 9:16 remains strictly 1080x1920
+    pb_gp = {
+        "playbook_type": "open_play",
+        "view": "side_view",
+        "goal_side": "home",
+        "aspect_ratio": "9:16",
+        "home_team": "bayern_muenchen",
+        "away_team": "werder_bremen",
+        "attacking_team": "bayern_muenchen",
+        "defending_team": "werder_bremen",
+        "cast": {"striker": "kane", "passer": "musiala", "gk": "zetterer"},
+        "steps": [
+            {"step_type": "pass", "actor": "musiala", "target_actor": "kane", "start_pos": [-28.0, 10.0], "target_pos": [-38.0, 0.0]},
+            {"step_type": "finish", "actor": "kane", "finish": "powershot", "target": "goal_right_down"},
+        ],
+    }
+    tl_gp = generate_timeline_from_playbook(pb_gp)
+    job_gp = generate_composite_job(tl_gp, paths_cfg)
+    assert job_gp["camera"]["w"] == 1080 and job_gp["camera"]["h"] == 1920
+
+
+def test_lineup_batch_api_builds_selected_1_to_4_clips_in_16x9(base_lineup_pb, monkeypatch):
+    import asyncio
+    from fastapi import BackgroundTasks
+    from api import main as api_main
+
+    captured = {}
+
+    async def _fake_batch(timelines, job_id, pb_type="unknown", face_mode=None):
+        captured["timelines"] = timelines
+
+    monkeypatch.setattr(api_main, "run_batch_build_pipeline", _fake_batch)
+
+    pb_req = dict(
+        base_lineup_pb,
+        out_name="lineup_test",
+        lineup_clips=["home_front", "away_side"],
+    )
+    bg = BackgroundTasks()
+    resp = asyncio.run(api_main.build_video_from_playbook(pb_req, bg))
+    assert resp["clip_keys"] == ["home_front", "away_side"]
+    assert len(bg.tasks) == 1
+    tls = bg.tasks[0].args[0]
+    assert len(tls) == 2
+    assert tls[0]["render"]["out_name"] == "lineup_test_home_front_16x9"
+    assert tls[1]["render"]["out_name"] == "lineup_test_away_side_16x9"
+    assert tls[0]["render"]["output_width"] == 1920 and tls[0]["render"]["output_height"] == 1080
+    assert tls[1]["render"]["output_width"] == 1920 and tls[1]["render"]["output_height"] == 1080
+    assert tls[0]["entities"][0]["club_id"] == base_lineup_pb["home_team"]
+    assert tls[1]["entities"][0]["club_id"] == base_lineup_pb["away_team"]
+

@@ -2213,9 +2213,16 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
         "9:16": {"w": 1080, "h": 1920}
     })
     profile = render_profiles.get(aspect_ratio, render_profiles.get("16:9", {"w": 2560, "h": 1440}))
+    # Honor explicit per-timeline output dimensions (e.g. lineup 1920x1080) without touching global profiles
+    if render.get("output_width") and render.get("output_height"):
+        raw_w = int(render["output_width"])
+        raw_h = int(render["output_height"])
+    else:
+        raw_w = int(profile["w"])
+        raw_h = int(profile["h"])
     # Force even dimensions for output resolution to prevent FFmpeg chroma errors
-    out_w = int(profile["w"]) + (int(profile["w"]) % 2)
-    out_h = int(profile["h"]) + (int(profile["h"]) % 2)
+    out_w = raw_w + (raw_w % 2)
+    out_h = raw_h + (raw_h % 2)
 
     if "camera_track" in timeline:
         job["camera"] = _build_camera_track(
