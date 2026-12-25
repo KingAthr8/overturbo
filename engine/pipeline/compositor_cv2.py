@@ -371,6 +371,33 @@ def _eval_ui_coord(val: Any, out_w: int, out_h: int, ov_w: int, ov_h: int) -> in
     return int(round(_ev(ast.parse(s, mode="eval"))))
 
 
+def layer_needs_shadow(
+    kind: str,
+    entity_id: str,
+    name: str,
+    placement: Dict[str, Any],
+    has_ground_y: bool,
+) -> bool:
+    """Matches worker_composite_layers.py:2227 — only players/GKs and balls with ground_y cast shadows."""
+    kind_l = str(kind or "").strip().lower()
+    if kind_l == "fullscreen":
+        return False
+    is_ball = (
+        kind_l == "prop_bg"
+        or "ball" in str(entity_id or "").lower()
+        or "ball" in str(name or "").lower()
+    )
+    if is_ball:
+        return bool(has_ground_y)
+    if (
+        placement.get("anchor") == "center"
+        or str(name or "").lower().startswith("badge_")
+        or float(placement.get("z_index", 0) or 0) >= 4000.0
+    ):
+        return False
+    return any(k in kind_l for k in ("player", "shooter", "goalkeeper", "gk"))
+
+
 def match_scorebug_overlay_index(ui_specs: List[Dict[str, Any]], drawtext_items: List[Dict[str, Any]]) -> Optional[int]:
     """Matches the scorebug base overlay via explicit metadata (`sub_type`) or drawtext geometry."""
     for idx, u in enumerate(ui_specs):
@@ -825,10 +852,11 @@ def render_job_cv2(
                     )
             t_actors_dt += time.perf_counter() - ta0
 
-            # Tight-ROI Shadow
+            # Tight-ROI Shadow (players/GKs and balls with ground_y only — never badges/center UI)
             tsh0 = time.perf_counter()
-            if is_ball:
-                if pos_keys and "ground_y" in pos_keys[0]:
+            has_gy = bool(pos_keys and "ground_y" in pos_keys[0])
+            if layer_needs_shadow(kind, sp["entity_id"], sp["name"], pl, has_gy):
+                if is_ball:
                     sh_sq = float(pl.get("shadow_squash", 0.38))
                     sh_h = max(2, int(round(th * sh_sq)))
                     sh_x = int(round(wx - tw * 0.5)) - rx0
@@ -836,14 +864,14 @@ def render_job_cv2(
                     if sh_x + tw > 0 and sh_x < roi_w and sh_y + sh_h > 0 and sh_y < roi_h:
                         sh_a = cv2.resize(sprite[:, :, 3], (tw, sh_h), interpolation=cv2.INTER_LINEAR)
                         _blend_shadow_from_alpha(canvas_roi, sh_a, sh_x, sh_y, 0.45)
-            else:
-                sh_sq = float(pl.get("shadow_squash", default_sh_squash))
-                sh_yoff = float(pl.get("shadow_y_offset", default_sh_yoff))
-                sh_h = max(2, int(round(th * sh_sq)))
-                sh_y = int(round(gy - (anchor_y - fr.y0) * scale * sh_sq + sh_yoff * scale)) - ry0
-                if dx_r + tw > 0 and dx_r < roi_w and sh_y + sh_h > 0 and sh_y < roi_h:
-                    sh_a = cv2.resize(sprite[:, :, 3], (tw, sh_h), interpolation=cv2.INTER_LINEAR)
-                    _blend_shadow_from_alpha(canvas_roi, sh_a, dx_r, sh_y, 0.45)
+                else:
+                    sh_sq = float(pl.get("shadow_squash", default_sh_squash))
+                    sh_yoff = float(pl.get("shadow_y_offset", default_sh_yoff))
+                    sh_h = max(2, int(round(th * sh_sq)))
+                    sh_y = int(round(gy - (anchor_y - fr.y0) * scale * sh_sq + sh_yoff * scale)) - ry0
+                    if dx_r + tw > 0 and dx_r < roi_w and sh_y + sh_h > 0 and sh_y < roi_h:
+                        sh_a = cv2.resize(sprite[:, :, 3], (tw, sh_h), interpolation=cv2.INTER_LINEAR)
+                        _blend_shadow_from_alpha(canvas_roi, sh_a, dx_r, sh_y, 0.45)
             t_hud_sh_net_dt += time.perf_counter() - tsh0
 
             ta1 = time.perf_counter()

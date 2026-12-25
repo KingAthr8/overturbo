@@ -1951,7 +1951,7 @@ window.onerror = function(msg, url, line, col, error) {
                     </div>
                 </div>
                 <div class="form-row">
-                    <div class="form-group">
+                    <div class="form-group" style="${type === 'lineup' ? 'display:none;' : ''}">
                         <label>Platz-Belebung (Ambient Squad)</label>
                         <select id="f_ambient_crowd" onchange="updateJsonPreview();">
                             <option value="full" selected>👥 Voll (6–8 Spieler, Manndeckung & Kette)</option>
@@ -1966,7 +1966,7 @@ window.onerror = function(msg, url, line, col, error) {
                 </div>
 
                 <!-- 🛡️ ABWEHR-VERHALTEN (1v1-MATCHUPS + RESTVERTEIDIGUNG) -->
-                <div style="background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.16);border-radius:8px;padding:10px;margin:6px 0 10px;">
+                <div id="shared_defense_behavior_block" style="background:rgba(0,255,204,0.03);border:1px solid rgba(0,255,204,0.16);border-radius:8px;padding:10px;margin:6px 0 10px;${type === 'lineup' ? 'display:none;' : ''}">
                     <div style="font-size:12px;font-weight:700;margin-bottom:6px;">🛡️ Abwehr-Verhalten (1v1 &amp; Restverteidigung)</div>
                     <div style="padding:7px 8px;margin-bottom:8px;border-radius:6px;background:rgba(168,85,247,0.06);border:1px solid rgba(168,85,247,0.22);">
                         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:5px;">
@@ -2051,7 +2051,7 @@ window.onerror = function(msg, url, line, col, error) {
                             <input type="range" id="f_sfx_vol" min="0.0" max="1.0" step="0.05" value="0.80" oninput="document.getElementById('sfx_vol_val').textContent=parseFloat(this.value).toFixed(2); updateJsonPreview();">
                         </div>
                     </div>
-                    <div class="form-row" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);align-items:center">
+                    <div class="form-row" style="margin-top:8px;padding-top:8px;border-top:1px solid rgba(255,255,255,0.06);align-items:center;${type === 'lineup' ? 'display:none;' : ''}">
                         <div class="form-group checkbox-group" style="margin-bottom:0">
                             <input type="checkbox" id="f_commentary_enabled" checked onchange="updateJsonPreview();">
                             <label for="f_commentary_enabled">🎙️ <strong>TV-Kommentar (Voiceover D2)</strong></label>
@@ -2104,7 +2104,9 @@ window.onerror = function(msg, url, line, col, error) {
         }
 
                 // ─── Match Context Controls ──────────────────────────────────────────
-        function matchContextControls() {
+        function matchContextControls(sceneType = '') {
+            const isLineup = (sceneType === 'lineup');
+            const hideInLineup = isLineup ? 'display:none;' : '';
             return `
                 <div class="section-divider">📊 Match Context <small style="font-size:10px;color:var(--text-dim);font-weight:400;text-transform:none;letter-spacing:0">(außer Teams, überschreibbar)</small></div>
                 <div class="form-row">
@@ -2117,7 +2119,7 @@ window.onerror = function(msg, url, line, col, error) {
                         <input type="text" id="mc_away_team" placeholder="Team Name" oninput="updateJsonPreview()" onchange="markManual('mc_away_team')">
                     </div>
                 </div>
-                <div class="form-row">
+                <div class="form-row" style="${hideInLineup}">
                     <div class="form-group">
                         <label>Score (Home – Away)</label>
                         <div style="display:flex;gap:8px;align-items:center">
@@ -2131,7 +2133,7 @@ window.onerror = function(msg, url, line, col, error) {
                         <input type="text" id="mc_time" value="45:00" placeholder="45:00" oninput="updateJsonPreview()">
                     </div>
                 </div>
-                <div class="form-row">
+                <div class="form-row" style="${hideInLineup}">
                     <div class="form-group">
                         <label for="f_commentary_note">Kommentar-Anker (Spielgeschehen / Fakten)</label>
                         <input type="text" id="f_commentary_note" oninput="updateJsonPreview();">
@@ -2160,7 +2162,7 @@ window.onerror = function(msg, url, line, col, error) {
                         <input type="text" id="f_creator_brand_tag" value="@BUNDESLIGA_CREATOR" placeholder="@KREISLIGA_PODCAST" oninput="updateJsonPreview()">
                     </div>
                 </div>
-                <div class="form-row">
+                <div class="form-row" style="${hideInLineup}">
                     <div class="form-group" style="display:flex;align-items:center;gap:8px;margin-top:4px;">
                         <input type="checkbox" id="f_show_goal_distance" checked onchange="updateJsonPreview()" style="width:16px;height:16px;">
                         <label for="f_show_goal_distance" style="margin:0;cursor:pointer;">Exakte Tordistanz (Meter & Abschluss-Label) in Bauchbinde einblenden</label>
@@ -3049,7 +3051,7 @@ window.onerror = function(msg, url, line, col, error) {
             return `
                 ${sideForm('home', homeId, '🏠 Heim-Kader')}
                 ${sideForm('away', awayId, '✈️ Auswärts-Kader')}
-                ${matchContextControls()}
+                ${matchContextControls('lineup')}
                 <div class="section-divider">🎙️ Kommentar (TTS)</div>
                 <div class="form-group checkbox-group">
                     <input type="checkbox" id="f_tts_enabled">
@@ -3816,6 +3818,12 @@ window.onerror = function(msg, url, line, col, error) {
                     window.updateDefenseBehaviorHint(_newDefEl.value);
                 }
             }
+            // Quick-Cam-Leiste: Spielszenen-Buttons im Lineup-Modus ausblenden
+            const _lineupHiddenCams = new Set(['goal_review', 'front_to_side_celeb', 'front_to_closeup_to_goal_replay', 'side_to_front_replay', 'all']);
+            document.querySelectorAll('#camQuickSwitchBar .cam-quick-btn').forEach(btn => {
+                const dv = btn.getAttribute('data-view') || '';
+                btn.style.display = (type === 'lineup' && _lineupHiddenCams.has(dv)) ? 'none' : '';
+            });
             if (type === 'lineup') {
                 updateSquadSlots('home', true);
                 updateSquadSlots('away', true);

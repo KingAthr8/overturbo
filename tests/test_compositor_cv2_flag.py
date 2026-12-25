@@ -529,8 +529,15 @@ def test_api_run_and_stream_defaults_to_cv2_and_respects_ffmpeg_rollback(monkeyp
     assert captured_envs[-1].get("OVERTURBO_COMPOSITOR") == "ffmpeg"
 
     # 3. FFmpeg overlay coordinate expressions (e.g. act3 REPLAY badge 'W-w-56')
-    from engine.pipeline.compositor_cv2 import _eval_ui_coord
+    from engine.pipeline.compositor_cv2 import _eval_ui_coord, layer_needs_shadow
     assert _eval_ui_coord("W-w-56", 1080, 1920, 220, 64) == 804
     assert _eval_ui_coord("(W-w)/2", 1080, 1920, 200, 64) == 440
     assert _eval_ui_coord(42, 1080, 1920, 200, 64) == 42
+
+    # 4. Player/GK/ball shadows stay enabled; center-anchored badges & contact shadows never cast player shadows
+    assert layer_needs_shadow("player_bg", "away_intro_0", "away_intro_0_gk_idle_00", {"z_index": 2364.0}, True) is True
+    assert layer_needs_shadow("prop_bg", "ball", "ball_0", {"z_index": 3500.0}, True) is True
+    assert layer_needs_shadow("", "", "badge_away_0", {"anchor": "center", "z_index": 5000.0}, False) is False
+    assert layer_needs_shadow("", "", "contact_shadow_away_0", {"anchor": "center", "z_index": 1950.0}, False) is False
+    assert layer_needs_shadow("fullscreen", "", "bg_goal_frame_front_view", {"z_index": 1950.0}, False) is False
 
