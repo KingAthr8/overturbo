@@ -135,6 +135,31 @@ def test_lineup_fullwidth_formation_header(base_lineup_pb):
     card_img = Image.open(top_bar["src"])
     assert card_img.size == (1080, 105)
 
+    # 3. 16:9 HD front_view (1920x1080) fits hero card and top bar cleanly within 1920px width (0px right clip)
+    render_cfg_16x9 = {
+        **render_cfg,
+        "aspect_ratio": "16:9",
+        "output_width": 1920,
+        "output_height": 1080,
+    }
+    ui_16x9 = build_ui_elements(render_cfg_16x9, paths_cfg, assets_root, bg_ctx)
+    ov_16x9 = [e for e in ui_16x9 if e.get("type") == "overlay"]
+    assert len(ov_16x9) == 2
+
+    hero_16 = ov_16x9[0]
+    assert int(hero_16["x"]) == 0
+    assert hero_16["src"].endswith("werder_bremen_4-3-3_hero_l_1920x195.png")
+    hero_16_img = Image.open(hero_16["src"])
+    assert hero_16_img.size == (1920, 195)
+    assert int(hero_16["x"]) + hero_16_img.size[0] <= 1920
+
+    top_16 = ov_16x9[1]
+    assert int(top_16["x"]) == 0
+    assert top_16["src"].endswith("werder_bremen_4-3-3_full_l_1920x98.png")
+    top_16_img = Image.open(top_16["src"])
+    assert top_16_img.size == (1920, 98)
+    assert int(top_16["x"]) + top_16_img.size[0] <= 1920
+
 
 def test_lineup_badges_and_player_scaling(base_lineup_pb):
     """Front view badges must be enlarged, positioned below boots, and players scaled by 1.45x."""

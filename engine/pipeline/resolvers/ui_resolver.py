@@ -1755,7 +1755,7 @@ def get_or_create_hero_start_card(
     cards_dir = base_dir / "output" / "ui" / "formation_cards"
     cards_dir.mkdir(parents=True, exist_ok=True)
     card_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
-    card_h = int(round(440 * (card_w / 1440.0))) if is_portrait else 260
+    card_h = int(round(440 * (card_w / 1440.0))) if is_portrait else int(round(260 * (card_w / 2560.0)))
     aspect_tag = f"hero_p_{card_w}x{card_h}" if is_portrait else f"hero_l_{card_w}x{card_h}"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
@@ -1871,7 +1871,7 @@ def get_or_create_formation_intro_card(
     cards_dir = base_dir / "output" / "ui" / "formation_cards"
     cards_dir.mkdir(parents=True, exist_ok=True)
     card_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
-    card_h = int(round(140 * (card_w / 1440.0))) if is_portrait else 130
+    card_h = int(round(140 * (card_w / 1440.0))) if is_portrait else int(round(130 * (card_w / 2560.0)))
     aspect_tag = f"full_p_{card_w}x{card_h}" if is_portrait else f"full_l_{card_w}x{card_h}"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
@@ -2046,6 +2046,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                 assets_root=assets_root,
                 base_dir=base_dir,
                 badge_mode=badge_mode,
+                out_w=out_w,
             )
             ui_elements.append({
                 "type": "overlay",
@@ -2067,6 +2068,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
                 assets_root=assets_root,
                 base_dir=base_dir,
                 badge_mode=badge_mode,
+                out_w=out_w,
             )
             ui_elements.append({
                 "type": "overlay",
