@@ -797,6 +797,42 @@ def build_deadball_3act_timelines(
                                 assist_start_cand = _ms if assist_start_cand is None else min(assist_start_cand, _ms)
             if assist_start_cand is not None:
                 t_trim_start = round(max(0.0, min(t_trim_start, max(float(t_kick_full) - 1.65, assist_start_cand - 0.15))), 3)
+            # Bei Rebound-Szenen (1. Abschluss -> Parade/Abpraller -> Nachschuss):
+            # Replay-Fenster kurz vor dem 1. Abschluss / Beginn des GK-Sprungs ankern,
+            # damit Kopfball/Erstschuss + voller GK-Sprung (ab Frame 1) + Abpraller + Nachschuss sichtbar sind.
+            if bool((tl_gr_full.get("goal_event") or {}).get("is_rebound")):
+                _reb_anchors = []
+                # 1) Beginn des ersten GK-Sprungs (gk_jump_* / gk_block_*) in tl_gr_full
+                for _ent in tl_gr_full.get("entities") or []:
+                    if str(_ent.get("entity_id", "")) == "player_gk":
+                        _t_cur = 0.0
+                        for _act in _ent.get("actions") or []:
+                            _aid = str(_act.get("action_id", "")).lower()
+                            _dur = float(_act.get("duration_sec", 0.0) or 0.0)
+                            if ("gk_jump" in _aid or "gk_block" in _aid) and _t_cur < float(t_kick_full):
+                                _reb_anchors.append(_t_cur)
+                                break
+                            _t_cur += _dur
+                # 2) Beginn der 1. Schuss-Flugbahn vor dem Nachschuss
+                _pre_flights = []
+                for _bp in tl_gr_full.get("props") or []:
+                    if _bp.get("prop_entity_id") == "ball" or "ball" in str(_bp.get("prop_id", "")).lower():
+                        for _m in _bp.get("mode_timeline") or []:
+                            _pm = str(_m.get("prop_mode_id", ""))
+                            if "flight" in _pm and "t_start" in _m:
+                                _ms = float(_m["t_start"])
+                                if float(t_kick_full) - 3.2 <= _ms < float(t_kick_full) - 0.35:
+                                    _pre_flights.append(_ms)
+                if len(_pre_flights) >= 2:
+                    # Zweitletzter Pre-Flight ist der Erstschuss (letzter ist der Abpraller)
+                    _reb_anchors.append(sorted(_pre_flights)[-2])
+                elif _pre_flights:
+                    _reb_anchors.append(min(_pre_flights))
+                if _reb_anchors:
+                    _earliest_reb = max(0.0, min(_reb_anchors) - 0.25)
+                    # Sinnvolle Maximaldauer vor t_goal (3.8s), damit Slow-Mo flüssig bleibt
+                    _earliest_reb = max(_earliest_reb, float(t_goal_full) - 3.8)
+                    t_trim_start = round(min(t_trim_start, _earliest_reb), 3)
     _eff_post = max(float(post_goal_sec), 0.90) if pb_type == "open_play" else float(post_goal_sec)
     t_trim_end = round(min(full_dur, t_goal_full + _eff_post), 3)
     if t_trim_end - t_trim_start < 1.6:

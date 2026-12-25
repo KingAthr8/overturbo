@@ -2840,21 +2840,22 @@ def resolve_goalkeeper(
         if not is_goal_scored and not gk_jumped_wrong_way:
             # CATCH / BLOCK / SAVE:
             # Ball und Contact Anchor stimmen exakt überein (Hands landen auf ball_tx, ball_ty):
-            gk_route_x_ov = round((ball_tx - delta_anchor_x) - effective_gk_base_x, 2)
             if is_side_view:
+                # In side_view ist die halbe Torbreite nur ±38.5 px (X & Y entlang der Torlinie):
+                # Begrenze gk_route_x_ov sauber innerhalb der Torbreite statt Front-View-Anchor abzuziehen.
+                _raw_sv_x = ball_tx - effective_gk_base_x
+                gk_route_x_ov = round(max(-32.0, min(32.0, _raw_sv_x)), 2)
                 if is_penalty:
-                    fwd_pitch_x = 25.0 if not is_away else -25.0
-                    fwd_pitch_y = 8.0
-                elif gk_behavior == "catch" and not is_goal_scored:
-                    # Side-View-Catch: kein +65px-Rausrutschen in den offenen 5m-Raum
-                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_x = 18.0 if not is_away else -18.0
                     fwd_pitch_y = 6.0
                 else:
-                    fwd_pitch_x = 65.0 if not is_away else -65.0
-                    fwd_pitch_y = 10.0
+                    # Side-View-Catch/Block/Save: sauber an der Torlinie bleiben statt +65px rauszuschießen
+                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_y = 6.0
                 landing_x_ov = round(gk_route_x_ov + fwd_pitch_x, 2)
                 landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
             else:
+                gk_route_x_ov = round((ball_tx - delta_anchor_x) - effective_gk_base_x, 2)
                 landing_x_ov = gk_route_x_ov
                 if is_grab_down and gk_behavior == "catch":
                     grab_phys = _GK_PHYSICS.get("grab_down", {})
@@ -2913,31 +2914,33 @@ def resolve_goalkeeper(
         if not is_goal_scored and not gk_jumped_wrong_way:
             # ── CATCH / BLOCK / SAVE (is_goal = False): ──
             raw_route_x = ball_tx - effective_gk_base_x
-            if delta_anchor_x != 0.0:
-                raw_target_x = (ball_tx - delta_anchor_x) - effective_gk_base_x
-                if _screen_sign > 0:
-                    gk_route_x_ov = round(max(20.0, raw_target_x), 2)
-                else:
-                    gk_route_x_ov = round(min(-20.0, raw_target_x), 2)
-            else:
-                if _screen_sign > 0:
-                    gk_route_x_ov = round(max(20.0, raw_route_x - hand_reach_screen), 2)
-                else:
-                    gk_route_x_ov = round(min(-20.0, raw_route_x + hand_reach_screen), 2)
             if is_side_view:
+                # Side-View: Torlinien-Halbbreite ist ±38.5 px (Home: dy/dx=-1, Away: dy/dx=+1).
+                # Kein Front-View-delta_anchor_x abziehen (würde +140px hinter die Linie / vor den Pfosten schießen).
+                _sv_dir = 1.0 if _screen_sign > 0 else -1.0
+                _sv_mag = min(32.0, max(16.0, abs(raw_route_x)))
+                gk_route_x_ov = round(_sv_dir * _sv_mag, 2)
                 if is_penalty:
-                    fwd_pitch_x = 25.0 if not is_away else -25.0
-                    fwd_pitch_y = 8.0
-                elif gk_behavior == "catch" and not is_goal_scored:
-                    # Side-View-Catch: sauber am Pfosten/Torlinie landen statt +65px in den 5m-Raum
-                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_x = 18.0 if not is_away else -18.0
                     fwd_pitch_y = 6.0
                 else:
-                    fwd_pitch_x = 65.0 if not is_away else -65.0
-                    fwd_pitch_y = 10.0
+                    # Sauber entlang der Torlinie bleiben (max. 12px ins Feld, innerhalb der Pfosten)
+                    fwd_pitch_x = 12.0 if not is_away else -12.0
+                    fwd_pitch_y = 6.0
                 landing_x_ov = round(gk_route_x_ov + fwd_pitch_x, 2)
                 landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
             else:
+                if delta_anchor_x != 0.0:
+                    raw_target_x = (ball_tx - delta_anchor_x) - effective_gk_base_x
+                    if _screen_sign > 0:
+                        gk_route_x_ov = round(max(20.0, raw_target_x), 2)
+                    else:
+                        gk_route_x_ov = round(min(-20.0, raw_target_x), 2)
+                else:
+                    if _screen_sign > 0:
+                        gk_route_x_ov = round(max(20.0, raw_route_x - hand_reach_screen), 2)
+                    else:
+                        gk_route_x_ov = round(min(-20.0, raw_route_x + hand_reach_screen), 2)
                 landing_x_ov = gk_route_x_ov
                 landing_y_ov = fwd_land_y
             
