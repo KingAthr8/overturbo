@@ -912,6 +912,32 @@ def get_or_create_creator_lower_third_seq(
     return target_pattern
 
 
+def _resolve_ui_output_dims(
+    render_cfg: dict[str, Any],
+    paths_cfg: dict[str, Any],
+    bg_ctx: dict[str, Any],
+) -> tuple[int, int, bool]:
+    """Resolves output (out_w, out_h, is_portrait) respecting render_profiles SSOT (9:16 -> 1080x1920)."""
+    canvas = (bg_ctx or {}).get("canvas") or {}
+    cw = int(canvas.get("w", 2560))
+    ch = int(canvas.get("h", 1440))
+    aspect = str(render_cfg.get("aspect_ratio") or "").strip()
+    is_portrait = (aspect == "9:16" or ch > cw)
+    profiles = (paths_cfg or {}).get("render_profiles") or {}
+    if is_portrait:
+        prof = profiles.get("9:16") if isinstance(profiles, dict) else None
+        if isinstance(prof, dict) and prof.get("w") and prof.get("h"):
+            return int(prof["w"]), int(prof["h"]), True
+        # Preserve explicit portrait canvas (e.g. unit test passing 1440x2560 or 1080x1920)
+        if ch > cw:
+            return cw, ch, True
+        return 1080, 1920, True
+    prof = profiles.get("16:9") if isinstance(profiles, dict) else None
+    if isinstance(prof, dict) and prof.get("w") and prof.get("h"):
+        return int(prof["w"]), int(prof["h"]), False
+    return cw, ch, False
+
+
 def build_creator_broadcast_elements(
     render_cfg: dict[str, Any],
     paths_cfg: dict[str, Any],
@@ -932,11 +958,7 @@ def build_creator_broadcast_elements(
     font_path = resolve_ui_font(preferred=paths_cfg.get("ui_font"), project_root=base_dir) or paths_cfg.get("ui_font") or ""
     ui_pack = assets_root / "ui" / "broadcast_pack"
 
-    out_w = bg_ctx.get("canvas", {}).get("w", 2560)
-    out_h = bg_ctx.get("canvas", {}).get("h", 1440)
-    is_portrait = (render_cfg.get("aspect_ratio") == "9:16" or out_h > out_w)
-    if is_portrait and out_w > out_h:
-        out_w, out_h = out_h, out_w
+    out_w, out_h, is_portrait = _resolve_ui_output_dims(render_cfg, paths_cfg, bg_ctx)
 
     overlay_cfg = render_cfg.get("overlay") or {}
     badge_mode = overlay_cfg.get("badge_mode") or render_cfg.get("badge_mode", "stylized")
@@ -1510,11 +1532,7 @@ def build_goal_lower_third(
     t_goal = float(goal_event.get("t_goal", 0.0))
     is_deadball_celeb = bool(render_cfg.get("is_deadball_celebration", False))
 
-    out_w = int(bg_ctx.get("canvas", {}).get("w", 2560))
-    out_h = int(bg_ctx.get("canvas", {}).get("h", 1440))
-    is_portrait = (render_cfg.get("aspect_ratio") == "9:16" or out_h > out_w)
-    if is_portrait and out_w > out_h:
-        out_w, out_h = out_h, out_w
+    out_w, out_h, is_portrait = _resolve_ui_output_dims(render_cfg, paths_cfg, bg_ctx)
 
     if t_start_override is not None:
         t_lt_start = float(t_start_override)
@@ -1723,7 +1741,8 @@ def get_or_create_hero_start_card(
     is_portrait: bool,
     assets_root: Path,
     base_dir: Path,
-    badge_mode: str = "stylized"
+    badge_mode: str = "stylized",
+    out_w: int | None = None,
 ) -> Path:
     """Erzeugt ein imposantes TV-Broadcast Matchday Hero-Panel fuer den Start der Aufstellung."""
     from PIL import Image, ImageDraw, ImageFont
@@ -1731,7 +1750,9 @@ def get_or_create_hero_start_card(
     safe_form = formation.replace(" ", "-").replace(",", "-")
     cards_dir = base_dir / "output" / "ui" / "formation_cards"
     cards_dir.mkdir(parents=True, exist_ok=True)
-    aspect_tag = "hero_p" if is_portrait else "hero_l"
+    card_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
+    card_h = int(round(440 * (card_w / 1440.0))) if is_portrait else 260
+    aspect_tag = f"hero_p_{card_w}x{card_h}" if is_portrait else f"hero_l_{card_w}x{card_h}"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
     try:
@@ -1755,11 +1776,11 @@ def get_or_create_hero_start_card(
         except Exception:
             pass
 
-    card_w = 1440 if is_portrait else 2560
-    card_h = 440 if is_portrait else 260
+    base_w = 1440 if is_portrait else 2560
+    base_h = 440 if is_portrait else 260
 
     scale = 2
-    sw, sh = card_w * scale, card_h * scale
+    sw, sh = base_w * scale, base_h * scale
     img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -1836,7 +1857,8 @@ def get_or_create_formation_intro_card(
     is_portrait: bool,
     assets_root: Path,
     base_dir: Path,
-    badge_mode: str = "stylized"
+    badge_mode: str = "stylized",
+    out_w: int | None = None,
 ) -> Path:
     """Erzeugt ein modernes TV-Broadcast Full-Width Header-Banner fuer die Aufstellung mit Caching."""
     from PIL import Image, ImageDraw, ImageFont
@@ -1844,7 +1866,9 @@ def get_or_create_formation_intro_card(
     safe_form = formation.replace(" ", "-").replace(",", "-")
     cards_dir = base_dir / "output" / "ui" / "formation_cards"
     cards_dir.mkdir(parents=True, exist_ok=True)
-    aspect_tag = "full_p" if is_portrait else "full_l"
+    card_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
+    card_h = int(round(140 * (card_w / 1440.0))) if is_portrait else 130
+    aspect_tag = f"full_p_{card_w}x{card_h}" if is_portrait else f"full_l_{card_w}x{card_h}"
     badge_suffix = f"_{badge_mode}" if badge_mode != "stylized" else ""
     card_path = cards_dir / f"{clean_team}_{safe_form}_{aspect_tag}{badge_suffix}.png"
     try:
@@ -1868,12 +1892,12 @@ def get_or_create_formation_intro_card(
         except Exception:
             pass
 
-    # Gesamte Breite des 9:16 Fensters (1440px) bzw. 16:9 (2560px)
-    card_w = 1440 if is_portrait else 2560
-    card_h = 140 if is_portrait else 130
+    # Gesamte Breite des 9:16 Fensters (SSOT 1080px) bzw. 16:9 (2560px)
+    base_w = 1440 if is_portrait else 2560
+    base_h = 140 if is_portrait else 130
 
     scale = 2
-    sw, sh = card_w * scale, card_h * scale
+    sw, sh = base_w * scale, base_h * scale
     img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
 
@@ -1956,10 +1980,7 @@ def build_ui_elements(render_cfg: dict[str, Any], paths_cfg: dict[str, Any], ass
     font_path = resolve_ui_font(preferred=paths_cfg.get("ui_font"), project_root=assets_root.parent) or paths_cfg.get("ui_font") or ""
     playbook_type = render_cfg.get("playbook_type", "")
     bg_view = normalize_view_id(str(render_cfg.get("view_id") or render_cfg.get("view") or bg_ctx.get("view_id") or bg_ctx.get("original_view_id") or ""))
-    out_w = bg_ctx.get("canvas", {}).get("w", 2560)
-    out_h = bg_ctx.get("canvas", {}).get("h", 1440)
-    if render_cfg.get("aspect_ratio") == "9:16":
-        out_w, out_h = out_h, out_w
+    out_w, out_h, _ = _resolve_ui_output_dims(render_cfg, paths_cfg, bg_ctx)
     
     base_dir = assets_root.parent
 

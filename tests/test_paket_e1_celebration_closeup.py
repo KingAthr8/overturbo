@@ -113,7 +113,7 @@ def test_closeup_bg_custom_slot_priority_and_bokeh_fallback_dimensions(tmp_path)
         mock_assets_no_custom, PROJECT_ROOT, "vfb_stuttgart", aspect_ratio="9:16", cache_dir=cache_dir
     )
     assert custom_916 is False
-    assert Image.open(bg_916).size == (1440, 2560)
+    assert Image.open(bg_916).size == (1080, 1920)
 
     bg_169, custom_169 = resolve_or_generate_closeup_bg(
         mock_assets_no_custom, PROJECT_ROOT, "vfb_stuttgart", aspect_ratio="16:9", cache_dir=cache_dir
@@ -125,14 +125,14 @@ def test_closeup_bg_custom_slot_priority_and_bokeh_fallback_dimensions(tmp_path)
     custom_dir = mock_assets_no_custom / "backgrounds" / "closeup"
     custom_dir.mkdir(parents=True, exist_ok=True)
     custom_916_src = custom_dir / "vfb_stuttgart_916.png"
-    Image.new("RGB", (1440, 2560), (15, 25, 45)).save(custom_916_src)
+    Image.new("RGB", (1080, 1920), (15, 25, 45)).save(custom_916_src)
 
     bg_slot, used_custom = resolve_or_generate_closeup_bg(
         mock_assets_no_custom, PROJECT_ROOT, "vfb_stuttgart", aspect_ratio="9:16", cache_dir=cache_dir
     )
     assert used_custom is True
     assert bg_slot == custom_916_src
-    assert Image.open(bg_slot).size == (1440, 2560)
+    assert Image.open(bg_slot).size == (1080, 1920)
 
 
 @pytest.mark.slow
@@ -148,11 +148,11 @@ def test_broadcast_wipe_peak_hard_cut_and_seamless_audio(tmp_path):
     peak_file = Path(str(wipe_pat).replace("%04d", f"{WIPE_PEAK_FRAME_IDX + 1:04d}"))
     assert peak_file.is_file()
     with Image.open(peak_file) as pim:
-        assert pim.size == (1440, 2560)
+        assert pim.size == (1080, 1920)
         alpha = pim.getchannel("A")
         assert alpha.getextrema() == (255, 255), "Wipe peak frame must cover 100% of the viewport opaquely"
 
-    # 2. Verify Scorer Card renders cleanly inside 9:16 TikTok/Reels safe zone
+    # 2. Verify Scorer Card renders cleanly inside 9:16 TikTok/Reels safe zone (1080x1920)
     card_p, cx, cy = render_closeup_scorer_card(
         PROJECT_ROOT / "assets",
         PROJECT_ROOT,
@@ -169,7 +169,8 @@ def test_broadcast_wipe_peak_hard_cut_and_seamless_audio(tmp_path):
     )
     assert card_p.is_file()
     cw, ch = Image.open(card_p).size
-    assert cy + ch <= 2200, "Scorer card must leave safe margin at bottom of 9:16 frame"
+    assert cx >= 0 and cx + cw <= 1080, "Scorer card must stay inside 1080px horizontal bounds"
+    assert cy + ch <= 1650, "Scorer card must leave safe margin at bottom of 1080x1920 frame"
 
     # 3. End-to-end fast FFmpeg postpass check (wipe AND hard_cut + seamless audio stream!)
     ffmpeg = shutil.which("ffmpeg")
@@ -183,7 +184,7 @@ def test_broadcast_wipe_peak_hard_cut_and_seamless_audio(tmp_path):
     part1_base = tmp_path / "part1_base.mp4"
     subprocess.run(
         [
-            ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=0x164e2e:s=1440x2560:r=30:d=1.5",
+            ffmpeg, "-y", "-f", "lavfi", "-i", "color=c=0x164e2e:s=1080x1920:r=30:d=1.5",
             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(part1_base),
         ],
         check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -220,8 +221,8 @@ def test_broadcast_wipe_peak_hard_cut_and_seamless_audio(tmp_path):
                 "brand_tag": "@OVERTURBO",
                 "badge_mode": "stylized",
                 "aspect_ratio": "9:16",
-                "out_w": 1440,
-                "out_h": 2560,
+                "out_w": 1080,
+                "out_h": 1920,
             },
         }
         info = apply_celebration_closeup_postpass(ffmpeg, str(target_mp4), fake_job, paths_cfg)

@@ -30,7 +30,7 @@ def test_default_compositor_remains_ffmpeg(monkeypatch):
 
 
 def test_can_render_with_cv2_rejects_unsupported_edge_cases():
-    base_job = {"camera": {"w": 1440, "h": 2560}, "layers": [], "ui_elements": []}
+    base_job = {"camera": {"w": 1080, "h": 1920}, "layers": [], "ui_elements": []}
     ok, _ = can_render_with_cv2(base_job, preview_png=False)
     assert ok is True
 
@@ -152,26 +152,73 @@ def test_celebrate_signature_siuu_framing_clears_scorebug_and_side_edges():
     # Measured 74-frame union bbox across kane/buelter/daka/jeong: x=[342..742], y=[293..830]
     union_bbox = (342, 293, 742, 830)
     stand_bbox = (430, 355, 610, 775)
-    f = compute_closeup_crop_and_placement(
-        img_w=1024,
-        img_h=1080,
-        bbox=union_bbox,
-        out_w=1440,
-        out_h=2560,
-        is_native_closeup=False,
-        action_id="celebrate_signature_siuu",
-        stand_bbox=stand_bbox,
-    )
-    # Full body + outstretched arms stay inside left and right edges
-    assert f["overlay_x"] >= 30, f"Left margin too tight: {f}"
-    assert f["overlay_x"] + f["scaled_w"] <= 1440 - 30, f"Right edge clipped: {f}"
+    for out_w, out_h in ((1080, 1920), (1440, 2560)):
+        f = compute_closeup_crop_and_placement(
+            img_w=1024,
+            img_h=1080,
+            bbox=union_bbox,
+            out_w=out_w,
+            out_h=out_h,
+            is_native_closeup=False,
+            action_id="celebrate_signature_siuu",
+            stand_bbox=stand_bbox,
+        )
+        # Full body + outstretched arms stay inside left and right edges
+        margin_x = int(round(out_w * 0.02))
+        assert f["overlay_x"] >= margin_x, f"Left margin too tight ({out_w}x{out_h}): {f}"
+        assert f["overlay_x"] + f["scaled_w"] <= out_w - margin_x, f"Right edge clipped ({out_w}x{out_h}): {f}"
 
-    # Jump apex (by0=293) stays cleanly below top scorebug bottom (~344px in 1440x2560)
-    scale = f["scaled_h"] / float(f["crop_h"])
-    apex_y = f["overlay_y"] + (union_bbox[1] - f["crop_y"]) * scale
-    assert apex_y >= 400.0, f"Siuu jump apex clips into/behind scorebug: apex_y={apex_y:.1f}px ({f})"
+        # Jump apex (by0=293) stays cleanly below top scorebug bottom (~13.4% of out_h)
+        scale = f["scaled_h"] / float(f["crop_h"])
+        apex_y = f["overlay_y"] + (union_bbox[1] - f["crop_y"]) * scale
+        assert apex_y >= out_h * 0.155, f"Siuu jump apex clips scorebug ({out_w}x{out_h}): apex_y={apex_y:.1f}px ({f})"
 
     # celebrate_bow skips side-profile windup and avoids 2s static hold tail
     bow_ov = CLOSEUP_ACTION_OVERRIDES["celebrate_bow"]
     assert float(bow_ov["skip_sec"]) >= 0.8
     assert float(bow_ov["closeup_duration_sec"]) <= 3.0
+
+
+def test_portrait_916_ssot_1080x1920_and_cache_isolation(tmp_path: Path):
+    from PIL import Image
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.celebration_closeup import (
+        WIPE_NUM_FRAMES,
+        get_or_create_broadcast_wipe_seq,
+        render_closeup_scorer_card,
+        resolve_or_generate_closeup_bg,
+    )
+
+    # 1. SSOT render_profiles['9:16'] is (1080, 1920); '16:9' remains (2560, 1440)
+    paths_cfg = load_paths_config(PROJ_ROOT / "config" / "paths_config.json")
+    assert paths_cfg["render_profiles"]["9:16"] == {"w": 1080, "h": 1920}
+    assert paths_cfg["render_profiles"]["16:9"] == {"w": 2560, "h": 1440}
+
+    # 2. BG, Wipe, and Card produce exact 1080x1920 assets & ignore stale 1440x2560 cache files
+    bg_cache = tmp_path / "bg_cache"
+    bg_cache.mkdir()
+    stale_bg = bg_cache / "bokeh_bayern_muenchen_1080x1920.png"
+    Image.new("RGB", (1440, 2560), (255, 0, 0)).save(stale_bg)
+    bg_p, _ = resolve_or_generate_closeup_bg(
+        PROJ_ROOT / "assets", PROJ_ROOT, "bayern_muenchen", aspect_ratio="9:16", cache_dir=bg_cache
+    )
+    assert Image.open(bg_p).size == (1080, 1920)
+
+    wipe_cache = tmp_path / "wipe_cache"
+    wipe_pat = get_or_create_broadcast_wipe_seq(
+        PROJ_ROOT / "assets", PROJ_ROOT, "bayern_muenchen", aspect_ratio="9:16", cache_dir=wipe_cache
+    )
+    assert "1080x1920" in str(wipe_pat)
+    last_w = Path(str(wipe_pat).replace("%04d", f"{WIPE_NUM_FRAMES:04d}"))
+    assert Image.open(last_w).size == (1080, 1920)
+
+    card_p, cx, cy = render_closeup_scorer_card(
+        PROJ_ROOT / "assets", PROJ_ROOT,
+        scorer_name="HARRY KANE", number=9, club_id="bayern_muenchen",
+        score_display="1 : 0", minute_str="64'", distance_m=18.2,
+        finish_label="TOR", brand_tag="@OVERTURBO", aspect_ratio="9:16",
+        out_path=tmp_path / "card_1080.png",
+    )
+    cw, ch = Image.open(card_p).size
+    assert cw == 930 and ch == 214
+    assert cx >= 0 and cx + cw <= 1080 and cy + ch <= 1650

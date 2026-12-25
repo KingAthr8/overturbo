@@ -543,17 +543,21 @@ def resolve_or_generate_closeup_bg(
     club_id: str,
     aspect_ratio: str = "9:16",
     cache_dir: Optional[Path] = None,
+    out_w: Optional[int] = None,
+    out_h: Optional[int] = None,
 ) -> Tuple[Path, bool]:
     """
     Resolves a custom closeup background from `assets/backgrounds/closeup/` if present;
-    otherwise generates & caches an eye-level stadium bokeh backdrop (1440x2560 or 2560x1440)
+    otherwise generates & caches an eye-level stadium bokeh backdrop (1080x1920 or 2560x1440)
     from `assets/backgrounds/front_view/1.png` with tele-lens Gaussian blur, vignette,
     and subtle club-color atmospheric rim lighting.
 
     Returns (bg_path, used_custom_slot).
     """
     is_portrait = "9:16" in str(aspect_ratio or "9:16")
-    out_w, out_h = (1440, 2560) if is_portrait else (2560, 1440)
+    eff_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
+    eff_h = int(out_h) if out_h else (1920 if is_portrait else 1440)
+    out_w, out_h = eff_w, eff_h
     aspect_tag = "916" if is_portrait else "169"
     clean_club = re.sub(r"[^a-z0-9_]", "_", str(club_id or "default").lower().strip())
 
@@ -591,10 +595,17 @@ def resolve_or_generate_closeup_bg(
     try:
         self_mtime = Path(__file__).stat().st_mtime
         if bg_out.is_file() and bg_out.stat().st_mtime >= self_mtime:
-            return bg_out, False
+            with Image.open(bg_out) as _im:
+                if _im.size == (out_w, out_h):
+                    return bg_out, False
     except Exception:
         if bg_out.is_file():
-            return bg_out, False
+            try:
+                with Image.open(bg_out) as _im:
+                    if _im.size == (out_w, out_h):
+                        return bg_out, False
+            except Exception:
+                pass
 
     palette = resolve_club_palette(clean_club, project_root)
     pr, pg, pb = palette["primary_rgb"]
@@ -686,6 +697,8 @@ def get_or_create_broadcast_wipe_seq(
     aspect_ratio: str = "9:16",
     badge_mode: str = "stylized",
     cache_dir: Optional[Path] = None,
+    out_w: Optional[int] = None,
+    out_h: Optional[int] = None,
 ) -> Path:
     """
     Renders and caches an 11-frame (0.367s @ 30fps) diagonal TV Broadcast Wipe sequence
@@ -693,21 +706,30 @@ def get_or_create_broadcast_wipe_seq(
     Frame 0006 (index 5) is guaranteed 100% opaque full-frame coverage for the invisible cut.
     """
     is_portrait = "9:16" in str(aspect_ratio or "9:16")
-    out_w, out_h = (1440, 2560) if is_portrait else (2560, 1440)
+    eff_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
+    eff_h = int(out_h) if out_h else (1920 if is_portrait else 1440)
+    out_w, out_h = eff_w, eff_h
     aspect_tag = "916" if is_portrait else "169"
     clean_club = re.sub(r"[^a-z0-9_]", "_", str(club_id or "default").lower().strip())
 
     root_cache = cache_dir or (project_root / "cache" / "closeup_wipe")
-    seq_dir = root_cache / f"wipe_v2_{clean_club}_{aspect_tag}_{badge_mode}"
+    seq_dir = root_cache / f"wipe_v2_{clean_club}_{aspect_tag}_{out_w}x{out_h}_{badge_mode}"
     pattern = seq_dir / "%04d.png"
     last_frame = seq_dir / f"{WIPE_NUM_FRAMES:04d}.png"
     try:
         self_mtime = Path(__file__).stat().st_mtime
         if last_frame.is_file() and last_frame.stat().st_mtime >= self_mtime:
-            return pattern
+            with Image.open(last_frame) as _wf:
+                if _wf.size == (out_w, out_h):
+                    return pattern
     except Exception:
         if last_frame.is_file():
-            return pattern
+            try:
+                with Image.open(last_frame) as _wf:
+                    if _wf.size == (out_w, out_h):
+                        return pattern
+            except Exception:
+                pass
 
     seq_dir.mkdir(parents=True, exist_ok=True)
     palette = resolve_club_palette(clean_club, project_root)
@@ -905,6 +927,8 @@ def render_closeup_scorer_card(
     badge_mode: str = "stylized",
     out_path: Optional[Path] = None,
     club_display_name: Optional[str] = None,
+    out_w: Optional[int] = None,
+    out_h: Optional[int] = None,
 ) -> Tuple[Path, int, int]:
     """
     Renders a modern dark-glass TV Broadcast Scorer Card PNG positioned cleanly inside
@@ -912,19 +936,27 @@ def render_closeup_scorer_card(
     Returns (png_path, overlay_x, overlay_y).
     """
     is_portrait = "9:16" in str(aspect_ratio or "9:16")
-    out_w, out_h = (1440, 2560) if is_portrait else (2560, 1440)
+    eff_w = int(out_w) if out_w else (1080 if is_portrait else 2560)
+    eff_h = int(out_h) if out_h else (1920 if is_portrait else 1440)
+    out_w, out_h = eff_w, eff_h
     palette = resolve_club_palette(club_id, project_root)
     pr, pg, pb = palette["primary_rgb"]
     sr, sg, sb = palette["secondary_rgb"]
 
     if is_portrait:
-        card_w, card_h = 1240, 286
+        base_card_w, base_card_h = 1240, 286
+        p_scale = out_w / 1440.0
+        card_w = max(2, int(round(base_card_w * p_scale)))
+        card_h = max(2, int(round(base_card_h * p_scale)))
         pos_x = (out_w - card_w) // 2
-        pos_y = 1810  # Bottom at 2096 -> 464px (18.1%) safe buffer for TikTok/Reels UI!
+        pos_y = int(round(1810 * (out_h / 2560.0)))  # ~18.1% safe buffer for TikTok/Reels UI!
     else:
-        card_w, card_h = 1220, 220
+        base_card_w, base_card_h = 1220, 220
+        l_scale = out_w / 2560.0
+        card_w = max(2, int(round(base_card_w * l_scale)))
+        card_h = max(2, int(round(base_card_h * l_scale)))
         pos_x = (out_w - card_w) // 2
-        pos_y = out_h - card_h - 110
+        pos_y = out_h - card_h - int(round(110 * (out_h / 1440.0)))
 
     eff_club_display = str(club_display_name or palette["display_name"]).strip()
     if out_path is None:
@@ -933,14 +965,14 @@ def render_closeup_scorer_card(
         slug = re.sub(
             r"[^a-zA-Z0-9_-]",
             "_",
-            f"card_{club_id}_{eff_club_display}_{scorer_name}_{number}_{score_display}_{minute_str}_{int(distance_m*10)}_{aspect_ratio}",
+            f"card_{club_id}_{eff_club_display}_{scorer_name}_{number}_{score_display}_{minute_str}_{int(distance_m*10)}_{aspect_ratio}_{out_w}x{out_h}",
         )
         out_path = cards_dir / f"{slug}.png"
     else:
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
     scale = 2
-    sw, sh = card_w * scale, card_h * scale
+    sw, sh = base_card_w * scale, base_card_h * scale
     img = Image.new("RGBA", (sw, sh), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img, "RGBA")
 
@@ -1396,8 +1428,8 @@ def apply_celebration_closeup_postpass(
     if not assets_root.is_absolute():
         assets_root = (project_root / assets_root).resolve()
 
-    out_w = int(cc_cfg.get("out_w") or (1440 if "9:16" in str(cc_cfg.get("aspect_ratio", "9:16")) else 2560))
-    out_h = int(cc_cfg.get("out_h") or (2560 if "9:16" in str(cc_cfg.get("aspect_ratio", "9:16")) else 1440))
+    out_w = int(cc_cfg.get("out_w") or (1080 if "9:16" in str(cc_cfg.get("aspect_ratio", "9:16")) else 2560))
+    out_h = int(cc_cfg.get("out_h") or (1920 if "9:16" in str(cc_cfg.get("aspect_ratio", "9:16")) else 1440))
     aspect_ratio = str(cc_cfg.get("aspect_ratio") or ("9:16" if out_h > out_w else "16:9"))
     fps = int(job.get("fps", 30))
     t_cut = float(cc_cfg.get("t_cut", 3.2))
@@ -1439,6 +1471,8 @@ def apply_celebration_closeup_postpass(
         project_root=project_root,
         club_id=club_id,
         aspect_ratio=aspect_ratio,
+        out_w=out_w,
+        out_h=out_h,
     )
 
     # 3. Render Broadcast Scorer Card PNG OR Animated 105-frame Creator Lower Third (synchronized out-fade!)
@@ -1495,6 +1529,8 @@ def apply_celebration_closeup_postpass(
             brand_tag=str(cc_cfg.get("brand_tag") or "@OVERTURBO"),
             aspect_ratio=aspect_ratio,
             badge_mode=badge_mode,
+            out_w=out_w,
+            out_h=out_h,
         )
 
     # 4. Broadcast Wipe Sequence (11 frames @ 30fps, cached per club)
@@ -1506,6 +1542,8 @@ def apply_celebration_closeup_postpass(
             club_id=club_id,
             aspect_ratio=aspect_ratio,
             badge_mode=badge_mode,
+            out_w=out_w,
+            out_h=out_h,
         )
 
     # 4b. Collect continuous top scorebug & clock from job['ui_elements'] for Act 3

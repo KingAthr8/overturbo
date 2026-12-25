@@ -2210,7 +2210,7 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     
     render_profiles = paths_cfg.get("render_profiles", {
         "16:9": {"w": 2560, "h": 1440},
-        "9:16": {"w": 1440, "h": 2560}
+        "9:16": {"w": 1080, "h": 1920}
     })
     profile = render_profiles.get(aspect_ratio, render_profiles.get("16:9", {"w": 2560, "h": 1440}))
     # Force even dimensions for output resolution to prevent FFmpeg chroma errors

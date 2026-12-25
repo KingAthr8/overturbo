@@ -445,7 +445,7 @@ def clamp_camera_center_to_canvas(
     z = max(1.0, float(zoom or 1.0))
     is_portrait = "9:16" in str(aspect_ratio or "")
     if is_portrait:
-        out_w, out_h = 1440.0, 2560.0
+        out_w, out_h = 1080.0, 1920.0
     else:
         out_w, out_h = canvas_w, canvas_h
     base_zoom = max(out_w / canvas_w, out_h / canvas_h)
