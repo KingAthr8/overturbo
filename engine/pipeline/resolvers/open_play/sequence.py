@@ -1010,6 +1010,7 @@ def _attach_finish_ball_props(
                 tl["metadata"]["t_wall"] = t_deflect_val
             if "render" in tl:
                 tl["render"]["goal_event"] = tl["goal_event"]
+                tl["render"]["outcome"] = "goal"
         elif finish_result:
             step = steps[-1] if steps else None
             _ng_out = str(
@@ -1029,7 +1030,10 @@ def _attach_finish_ball_props(
             }
             if "render" in tl:
                 tl["render"]["goal_event"] = tl["goal_event"]
+                tl["render"]["outcome"] = _ng_out
     elif state.mode_timeline:
+        if any(s.step_type in ("finish", "lob_finish") for s in steps):
+            print("[OPEN_PLAY_WARN] finish step present in playbook.steps but finish_result was None!", flush=True)
         # Reines Spielzug-Video ohne Abschluss (Passfolge / Dribbling)
         ball_prop = {
             "prop_entity_id": "ball",

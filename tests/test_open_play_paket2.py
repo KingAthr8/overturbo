@@ -1637,3 +1637,104 @@ def test_defender_block_rebound_finish_and_single_block_regression():
     }
     tl_single = generate_timeline_from_playbook(pb_single)
     assert bool((tl_single.get("goal_event") or {}).get("is_goal", False)) is False
+
+
+def test_finish_gk_block_run_finish_volley_rebound_chain_and_single_save_regression():
+    """Verifies carry -> flank -> finish(gk_block, rebound_pos) -> run(0px) -> finish(volley, goal):
+    - all 5 steps preserved in metadata.camera_steps (both finishes resolved)
+    - goal_event.is_goal == True and render.outcome == 'goal'
+    - rebound arrives at configured rebound_pos (1253.3, 726.7)
+    - preflight errors == 0
+    - regression: single finish(gk_block) without 2nd finish remains save with render.outcome=='gk_block'.
+    """
+    from config.path_resolver import load_paths_config
+    from engine.pipeline.core.preflight_audit import audit_scene_artifacts
+    from engine.pipeline.playbook_to_timeline import generate_timeline_from_playbook
+    from engine.pipeline.timeline_to_composite import generate_composite_job
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+
+    pb_chain = {
+        "playbook_type": "open_play",
+        "out_name": "test_rebound_run_bridge",
+        "view": "front_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "aspect_ratio": "9:16",
+        "face_mode": "stylized",
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "home_gk_kit": "gk_home",
+        "away_gk_kit": "gk_home",
+        "commentary_enabled": False,
+        "audio_enabled": False,
+        "ambient_crowd": "off",
+        "cast": {"passer": "chukwuemeka", "striker": "schlotterbeck", "gk": "urbig", "defender": "tah"},
+        "player_tracks": {
+            "p1": {
+                "player_id": "chukwuemeka",
+                "role": "passer",
+                "spawn_pos": {"x": 908, "y": 929},
+                "actions": [
+                    {"action_type": "carry", "target_pos": {"x": 928, "y": 879}},
+                    {"action_type": "flank", "target_actor": "p2", "target_pos": {"x": 1283, "y": 790}},
+                ],
+            },
+            "p2": {
+                "player_id": "schlotterbeck",
+                "role": "striker",
+                "spawn_pos": {"x": 1146, "y": 852},
+                "actions": [
+                    {"action_type": "run", "target_pos": {"x": 1283, "y": 790}},
+                    {"action_type": "finish", "finish_type": "header", "finish_target": "goal_right_down", "outcome": "gk_block", "block_direction": "ins_feld", "target_pos": {"x": 1253.3, "y": 726.7}},
+                    {"action_type": "run", "target_pos": {"x": 1253.3, "y": 726.7}},
+                    {"action_type": "finish", "finish_type": "volley", "finish_target": "goal_left_corner", "outcome": "goal"},
+                ],
+            },
+        },
+    }
+    tl = generate_timeline_from_playbook(pb_chain)
+    cam_steps = (tl.get("metadata") or {}).get("camera_steps") or []
+    assert len(cam_steps) == 5, f"Expected 5 camera_steps, got {cam_steps}"
+    assert [s["step_type"] for s in cam_steps] == ["carry", "flank", "finish", "run", "finish"]
+
+    ge = tl.get("goal_event") or {}
+    assert ge.get("is_goal") is True
+    assert ge.get("is_rebound") is True
+    assert (tl.get("render") or {}).get("outcome") == "goal"
+
+    job = generate_composite_job(tl, paths_cfg)
+    assert not any(u.get("sub_type") == "nongoal_lower_third" for u in (job.get("ui_elements") or []))
+    # Verify rebound ball segment arrives at configured rebound_pos (1253.3, 726.7)
+    ball_pts = [
+        pt for L in (job.get("layers") or []) if L.get("entity_id") == "ball"
+        for pt in ((L.get("anim") or {}).get("pos") or [])
+    ]
+    assert any(abs(float(p["x"]) - 1253.3) <= 2.0 and abs(float(p["y"]) - 726.7) <= 2.0 for p in ball_pts), (
+        "Expected rebound ball to arrive at configured rebound_pos (1253.3, 726.7)"
+    )
+
+    rep = audit_scene_artifacts(job, timeline=tl, playbook=pb_chain, project_root=ROOT, check_assets=True)
+    assert rep.error_count == 0, f"Expected 0 preflight errors, got:\n{rep.format_brief()}"
+
+    # Regression: single finish(gk_block) without 2nd finish remains save + consistent render.outcome
+    pb_save = {
+        **pb_chain,
+        "out_name": "test_single_gk_block_save",
+        "outcome": "goal",  # Deliberately stale header outcome to verify render.outcome sync!
+        "player_tracks": {
+            "p1": pb_chain["player_tracks"]["p1"],
+            "p2": {
+                **pb_chain["player_tracks"]["p2"],
+                "actions": pb_chain["player_tracks"]["p2"]["actions"][:2],
+            },
+        },
+    }
+    tl_save = generate_timeline_from_playbook(pb_save)
+    assert (tl_save.get("goal_event") or {}).get("is_goal") is False
+    assert (tl_save.get("goal_event") or {}).get("outcome") == "gk_block"
+    assert (tl_save.get("render") or {}).get("outcome") == "gk_block"

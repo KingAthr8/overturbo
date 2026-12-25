@@ -484,8 +484,9 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             current_carrier_key = rec_k
 
         elif a_type == "finish":
-            f_outcome = get_val(act, "outcome", "goal")
-            f_reb_pos = get_val(act, "rebound_pos", None)
+            f_outcome = str(get_val(act, "outcome", "goal") or "goal").strip().lower()
+            is_rebound_out = f_outcome in ("gk_block", "defender_block", "miss_post", "rebound")
+            f_reb_pos = get_val(act, "rebound_pos", None) or (get_val(act, "target_pos", None) if is_rebound_out else None)
             steps.append(PlayStep(
                 step_type="finish",
                 **camera_fields(act),
@@ -500,6 +501,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 gk_behavior=get_val(act, "gk_behavior", "stay_on_line"),
                 shot_modifier=get_val(act, "shot_modifier", None),
                 rebound_pos=f_reb_pos,
+                target_pos=f_reb_pos,
                 start_pos=cur_pos[cur_k]
             ))
             cursors[cur_k] += 1
@@ -524,10 +526,17 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     and str(get_val(actions_map[ok][cursors[ok]], "action_type", "")).lower() in ("gk_parry", "gk_parry_step")
                 )
                 current_carrier_key = parry_k
-            elif f_outcome in ("gk_block", "miss_post", "rebound") or f_reb_pos is not None:
-                if f_reb_pos:
-                    cur_pos[cur_k] = resolve_pos_to_screen(f_reb_pos, pitch, cur_pos[cur_k])
-                current_carrier_key = None
+            elif is_rebound_out or f_reb_pos is not None:
+                # Keep player's true cur_pos[cur_k] (do NOT teleport to rebound_pos!) and continue
+                # to subsequent run/turn/skill/finish steps on the same or another track.
+                if cursors[cur_k] < len(actions_map[cur_k]):
+                    pass
+                else:
+                    rem_reb = [ok for ok in track_keys if cursors[ok] < len(actions_map[ok])]
+                    if rem_reb:
+                        current_carrier_key = rem_reb[0]
+                    else:
+                        break
             else:
                 break
 

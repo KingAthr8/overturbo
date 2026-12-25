@@ -9337,7 +9337,8 @@ function drawMarker(rawX, rawY) {
                     } else if (otherParryKey) {
                         currentCarrierKey = otherParryKey;
                     } else if (isReboundOut && nextActSameTrack) {
-                        if (fTargetPos) curPos[curK] = { ...fTargetPos };
+                        // Keep player's true position curPos[curK] (do NOT teleport to fTargetPos!)
+                        // so a subsequent run/finish starts from where the player actually stood.
                     } else if (otherReboundKey) {
                         currentCarrierKey = otherReboundKey;
                     } else {

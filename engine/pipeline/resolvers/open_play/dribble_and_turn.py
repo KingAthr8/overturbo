@@ -911,6 +911,15 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
     dx = round(target_pos[0] - start_pos[0], 2)
     dy = round(target_pos[1] - start_pos[1], 2)
     dist_px = math.hypot(dx, dy)
+    # Recover real start_pos if a serialized run has degenerate start_pos == target_pos
+    if dist_px < 2.0 and actor in state.entity_positions:
+        _prev_pos = state.entity_positions[actor]
+        _prev_d = math.hypot(target_pos[0] - _prev_pos[0], target_pos[1] - _prev_pos[1])
+        if _prev_d >= 2.0:
+            start_pos = _prev_pos
+            dx = round(target_pos[0] - start_pos[0], 2)
+            dy = round(target_pos[1] - start_pos[1], 2)
+            dist_px = _prev_d
 
     # Ballführung prüfen
     b_dist = math.hypot(start_pos[0] - state.ball_pos[0], start_pos[1] - state.ball_pos[1]) if state.ball_pos else 999.0
@@ -928,6 +937,16 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         and next_step is not None
         and getattr(next_step, "step_type", None) == "finish"
     )
+    if dist_px < 2.0:
+        # Degenerate 0-px run: actor is already at target_pos -> skip empty run without losing next finish
+        if is_rebound_run_in:
+            state.rebound_direct_finish = {
+                "shooter": actor,
+                "t_rebound": float(rebound_info["t_rebound"]),
+                "t_finish_start": float(state.entity_end_times.get(actor, float(rebound_info["t_rebound"]))),
+                "ball_contact_pos": rebound_info["reb_target"],
+            }
+        return
     if is_rebound_run_in:
         t_kick_1 = float(rebound_info["t_kick_1"])
         t_rebound = float(rebound_info["t_rebound"])
@@ -945,11 +964,14 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
             fallback_view="CAM_back", use_eight_way=is_eight_way_active(ctx),
         )
         tapin_contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, nf_action, run_view_est)
+        earliest_actor_t = float(state.entity_end_times.get(actor, 0.0))
         t_finish_start = round(max(t_kick_1 + 0.15, t_rebound - tapin_contact_sec), 3)
         raw_speed = float(step.speed or 6.5)
         speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
-        ideal_run_dur = max(0.38, dist_px / max(30.0, speed_px))
-        t_run_start = round(max(0.0, min(t_kick_1 + 0.05, t_finish_start - ideal_run_dur)), 3)
+        ideal_run_dur = max(0.25, dist_px / max(30.0, speed_px))
+        t_run_start = round(max(earliest_actor_t, min(t_kick_1 + 0.05, t_finish_start - ideal_run_dur)), 3)
+        if t_finish_start < t_run_start + 0.25:
+            t_finish_start = round(t_run_start + 0.25, 3)
         dur = round(max(0.25, t_finish_start - t_run_start), 3)
         t_start = t_run_start
     if not is_rebound_run_in:

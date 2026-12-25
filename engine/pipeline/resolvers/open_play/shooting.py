@@ -190,14 +190,26 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     ball_sy = round(shot_pos[1] + anc_y, 1)
 
     b_sc_shot = get_step_ball_scale(shot_pos[1], ctx)
-    start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
-    hold_pos = [
-        {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
-        {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
-    ]
-    hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
-    hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
-    state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
+    _incoming_seg = next(
+        (m for m in reversed(state.mode_timeline) if float(m.get("t_end", 0.0)) >= t_kick - 0.03),
+        None,
+    )
+    if _incoming_seg is not None:
+        # Incoming flank/pass already covers [t_start..t_kick]: do NOT add overlapping hold ball,
+        # and snap shot origin to the incoming ball endpoint for exact C0 continuity (0px gap).
+        _inc_pts = (_incoming_seg.get("anim") or {}).get("pos") or []
+        if _inc_pts:
+            ball_sx = round(float(_inc_pts[-1]["x"]), 1)
+            ball_sy = round(float(_inc_pts[-1]["y"]), 1)
+    else:
+        start_shot_pos = state.ball_pos if state.ball_pos is not None else shot_pos
+        hold_pos = [
+            {"t": t_start, "x": start_shot_pos[0], "y": start_shot_pos[1], "ground_y": start_shot_pos[1]},
+            {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": ball_sy},
+        ]
+        hold_scale = [{"t": t_start, "s": b_sc_shot}, {"t": t_kick, "s": b_sc_shot}]
+        hold_rot = [{"t": t_start, "r": 0.0}, {"t": t_kick, "r": 0.0}]
+        state.add_ball_segment(t_start, t_kick, hold_pos, hold_scale, hold_rot)
 
     target_str = step.finish_target or "goal_right_corner"
     is_defender_block = (str(step.outcome or "").strip().lower() == "defender_block")
@@ -338,6 +350,19 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
         or default_reb
     )
     reb_target = resolve_pos_to_screen(raw_reb_pos, ctx.pitch, default_reb)
+    # Minimum clearance in front of goal line / GK so rebound_pos never lands behind the keeper
+    if ctx.is_front:
+        _min_reb_y = 720.0
+        if reb_target[1] < _min_reb_y:
+            print(f"[REBOUND_CLAMP] front_view rebound_pos y={reb_target[1]:.1f} behind GK line -> clamped to {_min_reb_y}", flush=True)
+            reb_target = (reb_target[0], _min_reb_y)
+    else:
+        if ctx.is_away_goal and reb_target[0] > 2115.0:
+            print(f"[REBOUND_CLAMP] side_view:away rebound_pos x={reb_target[0]:.1f} behind GK line -> clamped to 2115.0", flush=True)
+            reb_target = (2115.0, reb_target[1])
+        elif (not ctx.is_away_goal) and reb_target[0] < 445.0:
+            print(f"[REBOUND_CLAMP] side_view:home rebound_pos x={reb_target[0]:.1f} behind GK line -> clamped to 445.0", flush=True)
+            reb_target = (445.0, reb_target[1])
     t_reb_dur = 0.36 if is_defender_block else 0.40
     t_rebound = round(t_contact + t_reb_dur, 3)
     b_sc_reb = get_step_ball_scale(reb_target[1], ctx)

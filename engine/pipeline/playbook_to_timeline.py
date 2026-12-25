@@ -540,6 +540,7 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         _is_g = bool(_ge.get("is_goal", False))
         _is_og = bool(_ge.get("is_own_goal", False) or tl["render"].get("is_own_goal", False))
         _out = str(_ge.get("outcome") or tl["render"].get("outcome") or ("goal" if _is_g else "non_goal")).strip().lower()
+        tl["render"]["outcome"] = "goal" if _is_g else _out
         if _is_og and _is_g:
             _ev_type = "own_goal"
         elif _is_g:
