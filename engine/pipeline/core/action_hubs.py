@@ -255,7 +255,120 @@ def insert_hub_bridges_into_actions(
 
         out.append(act_next)
 
+    _apply_smooth_run_kinematics(out)
     return out
+
+
+_RUN_CRUISE_ACTIONS = {"fast_run", "jog", "run", "dribble_run", "dribble_jog", "carry"}
+
+
+def _apply_smooth_run_kinematics(actions: List[Dict[str, Any]]) -> None:
+    """Replaces constant-velocity 2-keyframe routes across `bind_idle_to_run -> run -> bind_run_to_idle`
+    chains with a C1-smooth Ease-In -> Cruise -> Ease-Out profile (>= 8 keyframes per segment)
+    while preserving exact total (dx, dy) displacement (0.00 px drift).
+    """
+    n = len(actions)
+    i = 0
+    while i < n:
+        aid = str(actions[i].get("action_id") or "")
+        is_start_bridge = (aid == "bind_idle_to_run")
+        is_run_core = (aid in _RUN_CRUISE_ACTIONS)
+        if not (is_start_bridge or is_run_core):
+            i += 1
+            continue
+
+        # Collect contiguous chain: optional bind_idle_to_run + 1 run_core + optional bind_run_to_idle
+        chain_idxs: List[int] = []
+        j = i
+        if j < n and str(actions[j].get("action_id") or "") == "bind_idle_to_run":
+            chain_idxs.append(j)
+            j += 1
+        if j < n and str(actions[j].get("action_id") or "") in _RUN_CRUISE_ACTIONS:
+            chain_idxs.append(j)
+            j += 1
+        if j < n and str(actions[j].get("action_id") or "") == "bind_run_to_idle":
+            chain_idxs.append(j)
+            j += 1
+
+        # Only smooth chains that actually have at least one bind bridge + a run core
+        has_bridge = any(str(actions[k].get("action_id") or "") in ("bind_idle_to_run", "bind_run_to_idle") for k in chain_idxs)
+        has_core = any(str(actions[k].get("action_id") or "") in _RUN_CRUISE_ACTIONS for k in chain_idxs)
+        if not (has_bridge and has_core) or len(chain_idxs) < 2:
+            i = max(i + 1, j)
+            continue
+
+        # Preserve any custom multi-keyframe routes (>2 keyframes) untouched
+        if any(len(actions[k].get("routes") or []) > 2 for k in chain_idxs):
+            i = j
+            continue
+
+        tot_dx = 0.0
+        tot_dy = 0.0
+        seg_durs: List[float] = []
+        for k in chain_idxs:
+            rs = actions[k].get("routes") or []
+            if len(rs) >= 2:
+                tot_dx += float(rs[-1].get("x", 0.0)) - float(rs[0].get("x", 0.0))
+                tot_dy += float(rs[-1].get("y", 0.0)) - float(rs[0].get("y", 0.0))
+            seg_durs.append(max(0.01, float(actions[k].get("duration_sec") or 0.0)))
+
+        tot_dist = (tot_dx * tot_dx + tot_dy * tot_dy) ** 0.5
+        if tot_dist < 20.0:
+            i = j
+            continue
+
+        # Velocity profile (normalized to cruise = 1.0):
+        # - bind_idle_to_run: v(u) = 0.20 + 0.80 * sin(u * pi / 2)   (avg = 0.20 + 0.80 * 2/pi ≈ 0.709)
+        # - run_core:         v(u) = 1.00                            (avg = 1.000)
+        # - bind_run_to_idle: v(u) = 0.15 + 0.85 * cos(u * pi / 2)   (avg = 0.15 + 0.85 * 2/pi ≈ 0.691)
+        import math as _m
+
+        def _seg_integral(seg_aid: str, u: float) -> float:
+            if seg_aid == "bind_idle_to_run":
+                return 0.20 * u + (0.80 * 2.0 / _m.pi) * (1.0 - _m.cos(u * _m.pi * 0.5))
+            if seg_aid == "bind_run_to_idle":
+                return 0.15 * u + (0.85 * 2.0 / _m.pi) * _m.sin(u * _m.pi * 0.5)
+            return u
+
+        seg_weights = [
+            _seg_integral(str(actions[k].get("action_id") or ""), 1.0) * d
+            for k, d in zip(chain_idxs, seg_durs)
+        ]
+        tot_weight = sum(seg_weights)
+        if tot_weight <= 1e-6:
+            i = j
+            continue
+
+        acc_dx = 0.0
+        acc_dy = 0.0
+        for idx_pos, (k, d, w) in enumerate(zip(chain_idxs, seg_durs, seg_weights)):
+            seg_aid = str(actions[k].get("action_id") or "")
+            if idx_pos == len(chain_idxs) - 1:
+                seg_dx = round(tot_dx - acc_dx, 2)
+                seg_dy = round(tot_dy - acc_dy, 2)
+            else:
+                frac = w / tot_weight
+                seg_dx = round(tot_dx * frac, 2)
+                seg_dy = round(tot_dy * frac, 2)
+                acc_dx += seg_dx
+                acc_dy += seg_dy
+
+            n_kf = max(7, min(14, int(round(d * 24.0))))
+            w_end = _seg_integral(seg_aid, 1.0)
+            new_routes = []
+            for s_i in range(n_kf + 1):
+                u = s_i / float(n_kf)
+                p = (_seg_integral(seg_aid, u) / w_end) if w_end > 1e-9 else u
+                new_routes.append({
+                    "t": round(d * u, 3),
+                    "x": round(seg_dx * p, 2),
+                    "y": round(seg_dy * p, 2),
+                })
+            new_routes[0] = {"t": 0.0, "x": 0.0, "y": 0.0}
+            new_routes[-1] = {"t": round(d, 3), "x": seg_dx, "y": seg_dy}
+            actions[k]["routes"] = new_routes
+
+        i = j
 
 
 def insert_hub_bridges_into_timeline(tl: Dict[str, Any]) -> Dict[str, Any]:

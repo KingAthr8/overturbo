@@ -538,15 +538,22 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             else:
                 shooter_view = "CAM_back"
         else:
-            target_shot_view = resolve_actor_view_from_vectors(
-                shot_pos,
-                (bt_temp["ball_tx"], bt_temp["ball_ty"]),
-                camera_view=ctx.view_id_str,
-                fallback_view=prev_shooter_view,
-                use_eight_way=is_eight_way_active(ctx),
-            )
-            oct_d = get_octant_distance(prev_shooter_view, target_shot_view)
-            shooter_view = target_shot_view if oct_d <= 1 else prev_shooter_view
+            # In side_view bei Volley/Dropkick: wenn der Spieler bereits sauber torwärts
+            # (CAM_side_right bei away, CAM_side_left bei home) einläuft, nicht unnötig auf
+            # CAM_back_right/left kippen (vermeidet 45°-Kipp + Rück-Snap vor turn_to_run).
+            _goal_facing_sv = "CAM_side_right" if ctx.is_away_goal else "CAM_side_left"
+            if "volley" in str(f_action).lower() and prev_shooter_view == _goal_facing_sv:
+                shooter_view = prev_shooter_view
+            else:
+                target_shot_view = resolve_actor_view_from_vectors(
+                    shot_pos,
+                    (bt_temp["ball_tx"], bt_temp["ball_ty"]),
+                    camera_view=ctx.view_id_str,
+                    fallback_view=prev_shooter_view,
+                    use_eight_way=is_eight_way_active(ctx),
+                )
+                oct_d = get_octant_distance(prev_shooter_view, target_shot_view)
+                shooter_view = target_shot_view if oct_d <= 1 else prev_shooter_view
 
     state.entity_views[shooter] = shooter_view
 

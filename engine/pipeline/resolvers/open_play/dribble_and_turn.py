@@ -964,17 +964,19 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
             fallback_view="CAM_back", use_eight_way=is_eight_way_active(ctx),
         )
         tapin_contact_sec, _ = load_action_contact_timing(ctx.project_root, actor, nf_action, run_view_est)
-        # Wenn derselbe Spieler nach dem 1. Abschluss (z. B. Kopfball) direkt zum Nachschuss startet,
-        # kürze den leeren Nachlauf der 1. Abschluss-Action sauber nach Kontakt/Landung, damit er
-        # nicht >0.6s reglos abwartet und dann in 0.25s zum Ball teleportiert.
+        t_gk_contact = float(rebound_info.get("t_contact", t_kick_1))
+        # Menschliche Reaktionszeit nach dem Torwart-Abpraller (0.10 s), damit der Spieler
+        # nicht hellseherisch VOR dem GK-Block losläuft.
+        t_react_start = round(t_gk_contact + 0.10, 3)
+        # Wenn derselbe Spieler nach dem 1. Abschluss (z. B. Kopfball) zum Nachschuss startet,
+        # kürze nur den Teil der 1. Abschluss-Action, der NACH t_react_start liegt.
         if actor == rebound_info.get("first_shooter"):
             _acts_list = state.entity_actions.get(actor) or []
-            _t_k1 = float(rebound_info.get("t_kick_1", 0.0))
             if _acts_list:
                 _last_a = _acts_list[-1]
                 _la_start = round(sum(float(a.get("duration_sec", 0.0) or 0.0) for a in _acts_list[:-1]), 3)
                 _la_dur = float(_last_a.get("duration_sec", 0.0) or 0.0)
-                _trim_end = round(_t_k1 + 0.22, 3)
+                _trim_end = round(max(t_kick_1 + 0.22, t_react_start), 3)
                 if _la_start + _la_dur > _trim_end + 0.05 and _trim_end > _la_start + 0.25:
                     _new_dur = round(_trim_end - _la_start, 3)
                     _last_a["duration_sec"] = _new_dur
@@ -985,7 +987,7 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
                         _last_a["routes"] = [r for r in _r_list if float(r.get("t", 0.0)) < _new_dur - 1e-4] + [_last_r]
                     state.entity_end_times[actor] = round(_la_start + _new_dur, 3)
         earliest_actor_t = float(state.entity_end_times.get(actor, 0.0))
-        t_finish_start = round(max(t_kick_1 + 0.15, t_rebound - tapin_contact_sec), 3)
+        t_finish_start = round(max(t_react_start + 0.35, t_rebound - tapin_contact_sec), 3)
         # Realistische Sprintdauer aus Weltmetern (~7.5 m/s, max 0.90s), statt hart auf 0.25s zu komprimieren!
         _run_dist_m = None
         if hasattr(ctx.pitch, "screen_to_logical"):
@@ -1001,11 +1003,15 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
             raw_speed = float(step.speed or 6.5)
             speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
             ideal_run_dur = round(max(0.35, min(0.90, dist_px / max(180.0, speed_px))), 3)
-        t_run_start = round(max(earliest_actor_t, min(t_kick_1 + 0.05, t_finish_start - ideal_run_dur)), 3)
+        if actor == rebound_info.get("first_shooter"):
+            t_run_start = round(max(earliest_actor_t, t_react_start), 3)
+        else:
+            t_run_start = round(max(earliest_actor_t, min(t_gk_contact + 0.05, t_finish_start - ideal_run_dur)), 3)
         if t_finish_start < t_run_start + ideal_run_dur:
             t_finish_start = round(t_run_start + ideal_run_dur, 3)
         dur = round(max(ideal_run_dur, t_finish_start - t_run_start), 3)
         t_start = t_run_start
+        state.last_run_actual_start = t_run_start
     if not is_rebound_run_in:
         raw_speed = float(step.speed or 5.5)
         if step.duration:

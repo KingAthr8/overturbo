@@ -290,7 +290,10 @@ def _dispatch_sequence_steps(
         elif step.step_type == "turn":
             resolve_turn_step(step, state, ctx, next_step=next_actor_step)
         elif step.step_type == "run":
+            state.last_run_actual_start = None
             resolve_run_step(step, state, ctx, next_step=next_actor_step)
+            if getattr(state, "last_run_actual_start", None) is not None and step_start_times:
+                step_start_times[-1] = round(float(state.last_run_actual_start), 3)
         elif step.step_type == "idle":
             resolve_idle_step(step, state, ctx)
         elif step.step_type == "clearance_fail":
