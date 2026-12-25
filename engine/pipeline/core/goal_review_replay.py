@@ -134,9 +134,48 @@ def build_goal_review_replay_camera_track(
             {"t": t_end, "x": tx, "y": ty, "zoom": float(end_zoom), "ease": "linear", "pin_camera": True},
         ]
 
+    # Bei Rebound-Replays (1. Abschluss -> GK-Parade -> Nachschuss):
+    # Kamera zentriert auf das volle Tor (center_x=1276.8, beide Pfosten 911..1642 voll im 9:16-Bild!)
+    # halten, damit Parade + Ball am Handschuh + Abpraller nicht am rechten Bildrand abgeschnitten werden.
+    t_shot_rel = float((tl_gr.get("goal_event") or {}).get("t_shot") or 0.0)
+    if bool((tl_gr.get("goal_event") or {}).get("is_rebound")) and t_push_start > 0.35:
+        return [
+            {
+                "t": 0.0,
+                "x": round(center_x, 1),
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "linear",
+                "pin_camera": True,
+            },
+            {
+                "t": t_push_start,
+                "x": round(center_x, 1),
+                "y": center_y,
+                "zoom": float(start_zoom),
+                "ease": "ease_in_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_push_end,
+                "x": round(tx, 1),
+                "y": round(ty, 1),
+                "zoom": float(end_zoom),
+                "ease": "ease_out",
+                "pin_camera": True,
+            },
+            {
+                "t": t_end,
+                "x": round(tx, 1),
+                "y": round(ty, 1),
+                "zoom": float(end_zoom),
+                "ease": "linear",
+                "pin_camera": True,
+            },
+        ]
+
     # Bei mehrstufigen Replays mit sichtbarer Vorlage vor t_shot: sanfter Schwenk von
     # der Vorlagen-Position (z. B. Katic-Kopfball) zur Schussposition (Karaman) und ins Tor!
-    t_shot_rel = float((tl_gr.get("goal_event") or {}).get("t_shot") or 0.0)
     assist_cx = start_cx
     if use_dynamic_start_cx and t_shot_rel >= 0.70:
         ball_assist_x = None
@@ -839,6 +878,18 @@ def build_deadball_3act_timelines(
         t_trim_end = round(t_trim_start + 2.1, 3)
 
     tl_act3 = trim_timeline_for_replay(tl_gr_full, t_trim_start, t_trim_end)
+    # Entferne winzige (<0.05s) abgeschnittene Jubel-/Lauf-Reste am Replay-Ende (verhindert 1-Frame-VIEW_SNAP)
+    for _ent3 in tl_act3.get("entities") or []:
+        if str(_ent3.get("entity_id") or "") == "player_gk":
+            continue
+        _acts3 = _ent3.get("actions") or []
+        if len(_acts3) >= 2 and float(_acts3[-1].get("duration_sec", 0.0) or 0.0) < 0.05:
+            _sliver = float(_acts3[-1].get("duration_sec", 0.0) or 0.0)
+            _acts3.pop()
+            _acts3[-1]["duration_sec"] = round(float(_acts3[-1].get("duration_sec", 0.0) or 0.0) + _sliver, 3)
+            _r3 = _acts3[-1].get("routes") or []
+            if _r3:
+                _r3[-1]["t"] = _acts3[-1]["duration_sec"]
     replay_src_dur = round(float(t_trim_end - t_trim_start), 3)
     t_goal_rel = round(max(0.1, t_goal_full - t_trim_start), 3)
 

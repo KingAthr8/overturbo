@@ -376,8 +376,8 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             )
             if abs(_g_dy) > 5.0:
                 _glove_y = round(_gk_y_at_c + float(_g_dy), 1)
-                # Sanft auf reale Handschuhhöhe ausrichten (max 42px Anhebung über bt["ball_ty"])
-                contact_y = round(max(contact_gy - 42.0, min(contact_gy + 15.0, _glove_y)), 1)
+                # Sanft auf reale Handschuhhöhe ausrichten (sowohl für hohe Hechtsprünge als auch flache Boden-Blocks)
+                contact_y = round(max(contact_gy - 42.0, min(contact_gy + 32.0, _glove_y)), 1)
                 if ctx.is_front:
                     contact_gy = round(max(contact_gy, _gk_y_at_c), 1)
                 else:

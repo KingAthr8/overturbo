@@ -1840,13 +1840,14 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
     assert gk_freeze12["routes"][0]["x"] == gk_freeze12["routes"][-1]["x"]
     assert gk_freeze12["routes"][0]["y"] == gk_freeze12["routes"][-1]["y"]
 
-    # 5. act3 includes full header (sf=1) and full gk_jump_l (sf=1 / dur >= 0.9s)
+    # 5. act3 includes full header (sf=1) and full flat block dive (gk_block_short_l for goal_right_down, dur >= 0.9s)
     sch3 = next(e for e in tl3["entities"] if e["entity_id"] == "player_schlotterbeck")
     hdr3 = next(a for a in sch3["actions"] if a["action_id"] == "header")
     assert int(hdr3.get("start_frame") or 1) == 1, f"act3 header cut mid-action: sf={hdr3.get('start_frame')}"
     gk3 = next(e for e in tl3["entities"] if e["entity_id"] == "player_gk")
-    gkj3 = next(a for a in gk3["actions"] if "gk_jump" in str(a["action_id"]).lower())
-    assert float(gkj3["duration_sec"]) >= 0.9, f"act3 gk_jump cut too short: dur={gkj3['duration_sec']}"
+    gkj3 = next(a for a in gk3["actions"] if "gk_block" in str(a["action_id"]).lower() or "gk_jump" in str(a["action_id"]).lower())
+    assert gkj3["action_id"] == "gk_block_short_l", f"Expected flat gk_block_short_l for goal_right_down in goal_review, got {gkj3['action_id']}"
+    assert float(gkj3["duration_sec"]) >= 0.9, f"act3 gk dive cut too short: dur={gkj3['duration_sec']}"
 
     # 6. Preflight clean on both act12 and act3
     for tag, tl in (("act12", tl12), ("act3", tl3)):
@@ -1936,12 +1937,55 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
         f"World-space GK lateral parity mismatch: act12={gk12_ly_m:.2f}m vs act3={gk3_ly_m:.2f}m (> 0.20m)"
     )
 
-    # Check act3 ball parry height is lifted into GK glove window (<= 585px, not 603.5px under keeper)
+    # Check act3 ball parry height matches flat gk_block_short_l glove window (610..645px near turf, not 575px high)
+    # and camera stays centered on full goal (1276.8) across parry so both goalposts + ball are visible!
     ball3 = next(p for p in tl3["props"] if "ball" in str(p.get("prop_id", "")).lower())
     t_shot3 = float(tl3["goal_event"]["t_shot"])
     reb_seg3 = next(s for s in ball3["mode_timeline"] if abs(float(s["t_end"]) - t_shot3) <= 0.02)
     parry_pt3 = (reb_seg3.get("anim") or {}).get("pos", [{}])[0]
-    assert float(parry_pt3["y"]) <= 585.0, f"act3 parry ball too low under GK gloves: y={parry_pt3['y']}"
+    assert 610.0 <= float(parry_pt3["y"]) <= 645.0, f"act3 flat block parry ball outside low glove window: y={parry_pt3['y']}"
+    cam3_kfs = tl3.get("camera_track") or []
+    assert cam3_kfs and abs(float(cam3_kfs[0]["x"]) - 1276.8) <= 30.0, f"act3 rebound camera not centered on full goal: {cam3_kfs[:2]}"
+
+    # Check side_view:home (+x into pitch) + gk_jump_r parity (<= 0.25m)
+    pb_hm = json.loads(json.dumps(pb_3act))
+    pb_hm["out_name"] = "test_rebound_home_gk_r"
+    pb_hm["goal_side"] = "home"
+    pb_hm["is_away_goal"] = False
+    pb_hm["attacking_team"] = "bayern_muenchen"
+    pb_hm["defending_team"] = "borussia_dortmund"
+    pb_hm["cast"] = {"passer": "kimmich", "striker": "kane", "gk": "kobel", "defender": "schlotterbeck"}
+    pb_hm["player_tracks"] = {
+        "p1": {
+            "player_id": "kimmich", "role": "passer", "spawn_pos": {"goal_dist_m": 25.0, "lateral_m": -10.0},
+            "actions": [
+                {"action_type": "carry", "speed": 6.5, "target_pos": {"goal_dist_m": 20.0, "lateral_m": -8.0}},
+                {"action_type": "flank", "flight_dur": 0.78, "target_actor": "p2", "target_pos": {"goal_dist_m": 11.0, "lateral_m": 0.5}},
+            ],
+        },
+        "p2": {
+            "player_id": "kane", "role": "striker", "spawn_pos": {"goal_dist_m": 16.0, "lateral_m": -2.0},
+            "actions": [
+                {"action_type": "run", "speed": 6.5, "action_override": "fast_run", "target_pos": {"goal_dist_m": 11.0, "lateral_m": 0.5}},
+                {"action_type": "finish", "finish_type": "header", "action_override": "header", "finish_target": "goal_left_down", "outcome": "gk_block", "block_direction": "ins_feld", "target_pos": {"goal_dist_m": 3.4, "lateral_m": 0.5}},
+                {"action_type": "run", "action_override": "fast_run", "target_pos": {"goal_dist_m": 3.4, "lateral_m": 0.5}},
+                {"action_type": "finish", "finish_type": "header", "finish_target": "goal_right_corner", "outcome": "goal"},
+            ],
+        },
+    }
+    tl12_hm, tl3_hm, _ = build_deadball_3act_timelines(pb_hm, "test_rebound_home_gk_r")
+    gk12_hm = next(e for e in tl12_hm["entities"] if e["entity_id"] == "player_gk")
+    gk3_hm = next(e for e in tl3_hm["entities"] if e["entity_id"] == "player_gk")
+    assert any(a["action_id"] == "gk_jump_r" for a in gk12_hm["actions"])
+    assert any(a["action_id"] == "gk_block_short_r" for a in gk3_hm["actions"])
+    hm12_x = float(gk12_hm["spawn_offset"]["x"]) + sum((a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12_hm["actions"] if len(a.get("routes") or []) >= 2)
+    hm12_y = float(gk12_hm["spawn_offset"]["y"]) + sum((a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12_hm["actions"] if len(a.get("routes") or []) >= 2)
+    hm12_gl_x = 413.5 - (hm12_y - 863.5)
+    assert (hm12_x - hm12_gl_x) >= 30.0, f"side_view:home GK must move +x into pitch: fwd={hm12_x - hm12_gl_x:.1f}px"
+    hm12_ly_m = abs(hm12_y - 863.5) / 38.5 * 3.66
+    hm3_x = float(gk3_hm["spawn_offset"]["x"]) + sum((a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3_hm["actions"] if len(a.get("routes") or []) >= 2)
+    hm3_ly_m = abs(hm3_x - 1276.75) / 365.25 * 3.66
+    assert abs(hm12_ly_m - hm3_ly_m) <= 0.25, f"side_view:home vs goal_review GK parity mismatch: {hm12_ly_m:.2f}m vs {hm3_ly_m:.2f}m"
 
     # Check act3 volley contact aligns with kicking-foot contact_anchor offset (x shifted right of standing pivot, y lifted)
     volley_pt3 = (reb_seg3.get("anim") or {}).get("pos", [{}])[-1]

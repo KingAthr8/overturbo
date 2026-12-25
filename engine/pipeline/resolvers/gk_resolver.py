@@ -272,6 +272,9 @@ def resolve_gk_action(
         # Weite Ecke / Far Corner / Central dive:
         if not is_goal and gk_behavior == "catch":
             action_base = "gk_jump_catch"
+        elif is_front and (not is_goal) and gk_behavior == "block" and is_down and (not is_high) and (not is_corner):
+            # Front-View / goal_review flache Parade (goal_*_down): flacher Boden-Block statt hoch schwebendem gk_jump
+            action_base = "gk_block_short"
         else:
             action_base = "gk_jump"
 
@@ -2590,9 +2593,14 @@ def resolve_goalkeeper(
     else:
         gk_corner = None
 
-    # Target-Ecke:
+    # Target-Ecke (shot_context["target"] hat Vorrang vor Top-Level playbook.target bei Rebound-Erstschüssen!):
     _target_corner_thresh = (15.0 * _span_x_scale) if is_side_view else 15.0
-    target_str = str(target_side).lower() + " " + str(getattr(playbook, "target", "")).lower()
+    _ctx_target_str = str(shot_context.get("target") or "").lower()
+    target_str = (
+        (str(target_side).lower() + " " + _ctx_target_str)
+        if _ctx_target_str
+        else (str(target_side).lower() + " " + str(getattr(playbook, "target", "")).lower())
+    )
     if any(k in target_str for k in ("right", "rechts")):
         target_corner = "right"
     elif any(k in target_str for k in ("left", "links")):
@@ -2697,7 +2705,21 @@ def resolve_goalkeeper(
     if shared_gk_jump_action and str(shared_gk_jump_action).strip().startswith(
         ("gk_jump", "gk_block", "gk_grab", "gk_catch_middle")
     ):
-        gk_jump_action = str(shared_gk_jump_action).strip()
+        _sh_act = str(shared_gk_jump_action).strip()
+        # In front_view/goal_review bei flacher Block-Parade (goal_*_down): gleiche Sprungseite (_l/_r)
+        # wie in side_view behalten, aber flachen Boden-Block (gk_block_short_*) statt hoch schwebendem gk_jump_* nutzen!
+        if (
+            is_front
+            and (not is_goal_scored)
+            and gk_behavior == "block"
+            and is_down_shot
+            and (not is_corner_shot)
+            and (not is_high)
+            and _sh_act in ("gk_jump_l", "gk_jump_r")
+        ):
+            gk_jump_action = "gk_block_short_l" if _sh_act.endswith("_l") else "gk_block_short_r"
+        else:
+            gk_jump_action = _sh_act
 
     # 2b. Anchors laden — GK Route Targets als SSOT
     anchors = pitch.anchors
@@ -2894,12 +2916,26 @@ def resolve_goalkeeper(
                 landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
             else:
                 gk_route_x_ov = round((ball_tx - delta_anchor_x) - effective_gk_base_x, 2)
-                landing_x_ov = gk_route_x_ov
-                if is_grab_down and gk_behavior == "catch":
-                    grab_phys = _GK_PHYSICS.get("grab_down", {})
-                    landing_y_ov = float(grab_phys.get("forward_slide_y", 0.0))
-                else:
+                if is_block_short and gk_behavior == "block":
+                    # Gemeinsame 2D-World-Space-SSOT auch für flachen Front-View/goal_review-Block (gk_block_short_*):
+                    _goal_hw_px_s = _get_drawn_goal_half_width_px(bg_ctx, is_side_view=False, is_away_goal=is_away)
+                    _tgt_ls = str(shot_context.get("target") or target_side or "").lower()
+                    if any(k in _tgt_ls for k in ("down", "low", "mid", "center")):
+                        _tgt_ly_ms = 1.55
+                    elif any(k in _tgt_ls for k in ("corner", "top", "high", "upper")):
+                        _tgt_ly_ms = 2.00
+                    else:
+                        _tgt_ly_ms = 1.65
+                    _w_land_xs = round((1.0 if _screen_sign > 0 else -1.0) * (_tgt_ly_ms / 3.66) * _goal_hw_px_s, 2)
+                    landing_x_ov = round(max(gk_route_x_ov, _w_land_xs) if _screen_sign > 0 else min(gk_route_x_ov, _w_land_xs), 2)
                     landing_y_ov = fwd_land_y
+                else:
+                    landing_x_ov = gk_route_x_ov
+                    if is_grab_down and gk_behavior == "catch":
+                        grab_phys = _GK_PHYSICS.get("grab_down", {})
+                        landing_y_ov = float(grab_phys.get("forward_slide_y", 0.0))
+                    else:
+                        landing_y_ov = fwd_land_y
 
             if is_side_view:
                 if gk_behavior == "catch" and not is_goal_scored:
@@ -2908,6 +2944,9 @@ def resolve_goalkeeper(
                 else:
                     jump_lift = min(15.0, max(0.0, abs(ball_ty - delta_anchor_y - (gk_base_y + landing_y_ov)) * 0.25)) if (is_corner_shot or gk_is_diving_high) else 0.0
                     gk_route_y_ov = round(landing_y_ov - jump_lift, 2)
+            elif is_block_short and gk_behavior == "block":
+                # Flacher Boden-Block in front_view/goal_review: kein Hochziehen (-35px) ins obere Netzdrittel!
+                gk_route_y_ov = 0.0
             else:
                 raw_short_ry = (ball_ty - delta_anchor_y) - gk_base_y
                 gk_route_y_ov = round(max(-35.0, min(25.0, raw_short_ry)), 2)
