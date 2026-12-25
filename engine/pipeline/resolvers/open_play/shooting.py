@@ -123,7 +123,18 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
         from pipeline.core.common import resolve_player_preferred_foot
         _club_hint = getattr(ctx.playbook, "attacking_team", None) if hasattr(ctx, "playbook") else None
         f_foot = resolve_player_preferred_foot(ctx.project_root, shooter, club_id=_club_hint)
-    f_action = "powershot_l" if f_foot == "left" else "powershot_r"
+    if f_type in ("header", "flying_header"):
+        f_action = "header"
+    elif f_type == "volley":
+        f_action = "volley_l" if f_foot == "left" else "volley_r"
+    elif f_type in ("tap_in", "tapin", "square_finish"):
+        f_action = "pass_l" if f_foot == "left" else "pass_r"
+    elif f_type == "chip":
+        f_action = "chip_l" if f_foot == "left" else "chip_r"
+    elif f_type in ("scissor", "scissor_kick", "overhead_kick", "bicycle_kick"):
+        f_action = "scissor_kick_l" if f_foot == "left" else "scissor_kick_r"
+    else:
+        f_action = "powershot_l" if f_foot == "left" else "powershot_r"
     if step.action_override:
         f_action = step.action_override
 
@@ -590,11 +601,12 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             else:
                 shooter_view = "CAM_back"
         else:
-            # In side_view bei Volley/Dropkick: wenn der Spieler bereits sauber torwärts
+            # In side_view bei Volley/Dropkick/Header: wenn der Spieler bereits sauber torwärts
             # (CAM_side_right bei away, CAM_side_left bei home) einläuft, nicht unnötig auf
             # CAM_back_right/left kippen (vermeidet 45°-Kipp + Rück-Snap vor turn_to_run).
             _goal_facing_sv = "CAM_side_right" if ctx.is_away_goal else "CAM_side_left"
-            if "volley" in str(f_action).lower() and prev_shooter_view == _goal_facing_sv:
+            _f_act_l = str(f_action).lower()
+            if ("volley" in _f_act_l or "header" in _f_act_l) and prev_shooter_view == _goal_facing_sv:
                 shooter_view = prev_shooter_view
             else:
                 target_shot_view = resolve_actor_view_from_vectors(
@@ -772,8 +784,8 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         state.incoming_aerial_contact = None
     elif is_zero_stick_rebound:
         # Vollständiger physikalischer Rebound-Flug über dt_bridge = t_contact_2 - t_gk_block:
-        # Ersetzt den 0.40s-Platzhalter + vertikale Levitations-Brücke durch eine durchgehende
-        # Gravitations-Parabel mit 0, 1 oder 2 gedämpften Bounces und streng monotonem X (0s Stillstand!).
+        # Generische contact_anchor-Kalibrierung für ALLE Rebound-Abschlüsse (header, volley,
+        # scissor_kick, powershot, pass) — nie mehr auf Standbein/Rasen klebend!
         reb_pos_exact = (
             rebound_direct["ball_contact_pos"]
             if is_rebound_direct
@@ -781,30 +793,30 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         )
         reb_x = round(float(reb_pos_exact[0]), 1)
         reb_y = round(float(reb_pos_exact[1]), 1)
-        is_volley_reb = "volley" in str(f_action).lower()
+        _f_act_reb_l = str(f_action).lower()
+        is_volley_reb = "volley" in _f_act_reb_l
+        is_header_reb = "header" in _f_act_reb_l
+        is_scissor_reb = "scissor" in _f_act_reb_l
         end_gy = round(float(shot_pos[1]), 1) if abs(float(shot_pos[1]) - reb_y) <= 35.0 else reb_y
-        if is_volley_reb:
-            # Exakte Schussfuß-Kalibrierung aus contact_anchor (gleiche Projektionsskala wie compositor_cv2):
-            # Ball trifft exakt auf dem ausschwingenden Schussfuß statt am Standbein/Pivot!
-            _shooter_cfg_v = load_player_config(shooter, ctx.project_root)
-            _eff_sc_v = get_player_scale(float(shot_pos[1]), ctx.bg_ctx, player_cfg=_shooter_cfg_v)
-            _v_anc_x, _v_anc_y = get_action_contact_screen_offset(
-                f_action, shooter_view, _eff_sc_v, ctx.project_root / "config" / "actions"
-            )
-            if abs(_v_anc_x) > 1.0 or abs(_v_anc_y) > 1.0:
-                end_gx = round(float(shot_pos[0]) + float(_v_anc_x), 1)
-                ball_sy = round(float(shot_pos[1]) + float(_v_anc_y), 1)
-                volley_lift = max(0.0, round(end_gy - ball_sy, 1))
-            else:
-                volley_lift = 20.0 if ctx.is_front else 15.0
-                end_gx = reb_x
-                ball_sy = round(end_gy - volley_lift, 1)
-            ball_sx = end_gx
-        else:
-            volley_lift = 0.0
+
+        _shooter_cfg_c = load_player_config(shooter, ctx.project_root)
+        _eff_sc_c = get_player_scale(float(shot_pos[1]), ctx.bg_ctx, player_cfg=_shooter_cfg_c)
+        _c_anc_x, _c_anc_y = get_action_contact_screen_offset(
+            f_action, shooter_view, _eff_sc_c, ctx.project_root / "config" / "actions"
+        )
+        if abs(_c_anc_x) > 1.0 or abs(_c_anc_y) > 1.0:
+            end_gx = round(float(shot_pos[0]) + float(_c_anc_x), 1)
+            ball_sy = round(min(end_gy, float(shot_pos[1]) + float(_c_anc_y)), 1)
+            contact_lift = max(0.0, round(end_gy - ball_sy, 1))
+        elif is_volley_reb:
+            contact_lift = 20.0 if ctx.is_front else 15.0
             end_gx = reb_x
-            ball_sx = end_gx
+            ball_sy = round(end_gy - contact_lift, 1)
+        else:
+            contact_lift = 0.0
+            end_gx = reb_x
             ball_sy = round(end_gy, 1)
+        ball_sx = end_gx
 
         _reb_idx = rebound_info.get("reb_seg_idx") if isinstance(rebound_info, dict) else None
         if (
@@ -819,10 +831,12 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             sy = float(rebound_info["contact_y"])
             sgy = float(rebound_info["contact_gy"])
             h0 = max(0.0, sgy - sy)
-            h_contact = float(volley_lift)
+            h_contact = float(contact_lift)
 
-            # Bounce-Anzahl anhand dt_bridge (0 = kurzer direkter Bogen, 1 = Standard Halbvolley, 2 = langer Rebound)
-            if dt_bridge <= 0.48:
+            # Bounce-Anzahl: Bei hohen Luft-Nachschüssen (header / scissor) direkter hoher
+            # Abprall-Bogen (0 Bounces) direkt auf den Kopf statt unnatürlichem 2m-Rasen-Bounce.
+            # Bei Volley/Flachschuss 0/1/2 gedämpfte Bounces passend zu dt_bridge.
+            if is_header_reb or is_scissor_reb or dt_bridge <= 0.48:
                 n_bounces = 0
             elif dt_bridge <= 1.18:
                 n_bounces = 1
@@ -845,7 +859,7 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
                 gyk = round(sgy + (end_gy - sgy) * s_prog, 2)
 
                 if n_bounces == 0:
-                    z_arch = max(22.0, 0.25 * max(h0, h_contact) + 18.0)
+                    z_arch = max(28.0, 0.28 * max(h0, h_contact) + 22.0) if (is_header_reb or is_scissor_reb) else max(22.0, 0.25 * max(h0, h_contact) + 18.0)
                     zk = (1.0 - u) * h0 + u * h_contact + 4.0 * u * (1.0 - u) * z_arch
                 elif n_bounces == 1:
                     u_b1 = 0.58
