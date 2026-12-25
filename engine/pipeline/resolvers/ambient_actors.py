@@ -641,9 +641,12 @@ def _smooth_ambient_action_views(
 
     work = [dict(a) for a in actions]
 
-    # Pass 1: align initial stationary idle before immediate locomotion
+    # Pass 1: align short reaction/lead-in idle (<=0.50s) before immediate locomotion;
+    # longer waiting idles (e.g. corner setup facing the flag) keep their initial view and
+    # are smoothly bridged in Pass 2 without introducing >=90 deg VIEW_SNAPs.
     if (
         _is_stationary_idle_action(work[0])
+        and float(work[0].get("duration_sec", 0.0) or 0.0) <= 0.50
         and str(work[1].get("action_id") or "") in ("fast_run", "jog", "jockey_defend", "run")
     ):
         v0 = str(work[0].get("view") or "")
