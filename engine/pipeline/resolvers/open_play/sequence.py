@@ -954,8 +954,6 @@ def _attach_finish_ball_props(
             f_action = str(finish_result.get("action_id") or getattr(step, "action_override", "") or getattr(step, "finish_type", "")).lower()
             if is_deflected_shot:
                 finish_lbl = "ABGEFÄLSCHT"
-            elif is_rebound_seq:
-                finish_lbl = "ABSTAUBER"
             elif (
                 "free_kick" in f_action
                 or str(getattr(step, "step_type", "")).lower() == "free_kick"
@@ -970,6 +968,8 @@ def _attach_finish_ball_props(
                 finish_lbl = "LUPFER"
             elif "volley" in f_action:
                 finish_lbl = "DIREKTABNAHME"
+            elif is_rebound_seq:
+                finish_lbl = "ABSTAUBER"
             elif (
                 ("tap" in f_action or "square" in str(getattr(playbook, "passer_setup", "")).lower() or getattr(step, "finish_type", "") in ("tap_in", "tapin"))
                 and dist_m <= 7.5

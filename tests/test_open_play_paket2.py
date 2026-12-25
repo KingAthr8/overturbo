@@ -1738,3 +1738,113 @@ def test_finish_gk_block_run_finish_volley_rebound_chain_and_single_save_regress
     assert (tl_save.get("goal_event") or {}).get("is_goal") is False
     assert (tl_save.get("goal_event") or {}).get("outcome") == "gk_block"
     assert (tl_save.get("render") or {}).get("outcome") == "gk_block"
+
+
+def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
+    """Regression for api_job_1798234482079948300: side_view:away + goal_review rebound volley."""
+    import math
+    from config.path_resolver import load_paths_config
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.core.preflight_audit import audit_scene_artifacts
+    from pipeline.resolvers.ui_resolver import calculate_goal_distance_and_finish_label
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json", face_mode="stylized")
+    pb_3act = {
+        "playbook_type": "open_play",
+        "out_name": "test_rebound_3act_physics",
+        "view_id": "side_view",
+        "goal_side": "away",
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "home",
+        "face_mode": "stylized",
+        "outcome": "goal",
+        "body_part": "head",  # Deliberately stale body_part from 1st finish!
+        "cast": {
+            "passer": "chukwuemeka",
+            "striker": "schlotterbeck",
+            "gk": "urbig",
+            "defender": "tah",
+        },
+        "player_tracks": {
+            "p1": {
+                "player_id": "chukwuemeka",
+                "role": "passer",
+                "spawn_pos": {"x": 1233.3, "y": 816.3},
+                "actions": [
+                    {"action_type": "carry", "speed": 6.5, "target_pos": {"x": 1387.9, "y": 816.4}},
+                    {"action_type": "flank", "flight_dur": 0.78, "target_actor": "p2", "target_pos": {"x": 1740.3, "y": 871.5}},
+                ],
+            },
+            "p2": {
+                "player_id": "schlotterbeck",
+                "role": "striker",
+                "spawn_pos": {"x": 1486.8, "y": 848.7},
+                "actions": [
+                    {"action_type": "run", "speed": 6.5, "action_override": "fast_run", "target_pos": {"x": 1740.3, "y": 871.5}},
+                    {"action_type": "finish", "finish_type": "header", "action_override": "header", "finish_target": "goal_right_down", "outcome": "gk_block", "block_direction": "ins_feld", "target_pos": {"x": 2031.7, "y": 865.7}},
+                    {"action_type": "run", "action_override": "fast_run", "target_pos": {"x": 2031.7, "y": 865.7}},
+                    {"action_type": "finish", "finish_type": "volley", "finish_foot": "right", "finish_target": "goal_left_corner", "outcome": "goal"},
+                ],
+            },
+        },
+    }
+
+    tl12, tl3, _meta = build_deadball_3act_timelines(pb_3act, "test_rebound_3act_physics")
+
+    # 1. Finish label reflects actual 2nd finish (volley -> DIREKTABNAHME, never KOPFBALL!)
+    ge12 = tl12["goal_event"]
+    assert ge12["finish_label"] == "DIREKTABNAHME", f"Expected DIREKTABNAHME, got {ge12['finish_label']}"
+    assert float(ge12["distance_m"]) < 6.0, f"Expected realistic rebound distance (<6m), got {ge12['distance_m']}"
+    _d_ui, _lbl_ui = calculate_goal_distance_and_finish_label({"goal_event": ge12, "body_part": "head"})
+    assert _lbl_ui == "DIREKTABNAHME", f"Stale body_part='head' must not override rebound finish_label, got {_lbl_ui}"
+
+    # 2. Rebound fast_run duration & speed cap + zero volley slideback in act12 and act3
+    for tag, tl in (("act12", tl12), ("act3", tl3)):
+        sch = next(e for e in tl["entities"] if e["entity_id"] == "player_schlotterbeck")
+        volley_act = next(a for a in sch["actions"] if "volley" in str(a["action_id"]).lower())
+        vr0, vr1 = volley_act["routes"][0], volley_act["routes"][-1]
+        v_slide = math.hypot(vr1["x"] - vr0["x"], vr1["y"] - vr0["y"])
+        assert v_slide <= 30.0, f"[{tag}] volley slideback too large: {v_slide:.1f}px"
+
+        for a in sch["actions"]:
+            if a["action_id"] == "fast_run":
+                r0, r1 = a["routes"][0], a["routes"][-1]
+                spd = math.hypot(r1["x"] - r0["x"], r1["y"] - r0["y"]) / max(0.001, float(a["duration_sec"]))
+                assert spd <= 550.0, f"[{tag}] fast_run teleport speed: {spd:.0f}px/s (dur={a['duration_sec']})"
+
+        # 3. Zero ball time gap before volley contact_frame
+        ball = next(p for p in tl["props"] if "ball" in str(p.get("prop_id", "")).lower())
+        segs = ball["mode_timeline"]
+        for i in range(1, len(segs)):
+            gap = float(segs[i]["t_start"]) - float(segs[i - 1]["t_end"])
+            assert gap <= 0.02, f"[{tag}] ball gap {gap:.3f}s between seg {i-1} and {i}"
+
+    # 4. side_view GK dive stays within goal bounds (not +70px behind goal line / +80px past near post)
+    gk12 = next(e for e in tl12["entities"] if e["entity_id"] == "player_gk")
+    gk_jump12 = next(a for a in gk12["actions"] if "gk_jump" in str(a["action_id"]).lower())
+    jr0, jr1 = gk_jump12["routes"][0], gk_jump12["routes"][-1]
+    assert abs(jr1["x"] - jr0["x"]) <= 45.0, f"side_view GK dive dx too large: {jr1['x'] - jr0['x']:.1f}px"
+    assert abs(jr1["y"] - jr0["y"]) <= 45.0, f"side_view GK dive dy too large: {jr1['y'] - jr0['y']:.1f}px"
+    gk_freeze12 = gk12["actions"][-1]
+    assert int(gk_freeze12.get("start_frame", 0)) == 84
+    assert gk_freeze12["routes"][0]["x"] == gk_freeze12["routes"][-1]["x"]
+    assert gk_freeze12["routes"][0]["y"] == gk_freeze12["routes"][-1]["y"]
+
+    # 5. act3 includes full header (sf=1) and full gk_jump_l (sf=1 / dur >= 0.9s)
+    sch3 = next(e for e in tl3["entities"] if e["entity_id"] == "player_schlotterbeck")
+    hdr3 = next(a for a in sch3["actions"] if a["action_id"] == "header")
+    assert int(hdr3.get("start_frame") or 1) == 1, f"act3 header cut mid-action: sf={hdr3.get('start_frame')}"
+    gk3 = next(e for e in tl3["entities"] if e["entity_id"] == "player_gk")
+    gkj3 = next(a for a in gk3["actions"] if "gk_jump" in str(a["action_id"]).lower())
+    assert float(gkj3["duration_sec"]) >= 0.9, f"act3 gk_jump cut too short: dur={gkj3['duration_sec']}"
+
+    # 6. Preflight clean on both act12 and act3
+    for tag, tl in (("act12", tl12), ("act3", tl3)):
+        job = generate_composite_job(tl, paths_cfg)
+        rep = audit_scene_artifacts(job, timeline=tl, playbook=pb_3act, project_root=ROOT, check_assets=True)
+        assert rep.error_count == 0, f"[{tag}] preflight errors:\n{rep.format_brief()}"

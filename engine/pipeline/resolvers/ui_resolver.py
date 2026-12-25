@@ -458,8 +458,17 @@ def calculate_goal_distance_and_finish_label(render_cfg: dict[str, Any], base_di
         try:
             d_val = float(dist)
             if d_val > 0.0:
-                f_val = explicit_finish or str(finish or "").strip().upper()
+                _ge_finish_upper = str(finish or "").strip().upper()
                 is_reb = bool(goal_event.get("is_rebound"))
+                # Bei Rebound-Toren (oder explizitem Spezial-Finish im goal_event) darf ein altes
+                # Top-Level body_part="head" vom 1. Abschluss das echte Tor-Finish nicht überschreiben.
+                if _ge_finish_upper and (
+                    is_reb
+                    or _ge_finish_upper in ("DIREKTABNAHME", "VOLLEY", "SEITFALLZIEHER", "LUPFER", "FREISTOSS", "ABGEFÄLSCHT")
+                ):
+                    f_val = _ge_finish_upper
+                else:
+                    f_val = explicit_finish or _ge_finish_upper
                 # Paket I2.5: Kein veraltetes "ABSTAUBER"-Label nach manueller Distanz-Änderung > 7.5m ohne Rebound
                 if f_val == "ABSTAUBER" and d_val > 7.5 and not is_reb:
                     f_val = "DISTANZSCHUSS" if d_val >= 22.0 else "TOR"
