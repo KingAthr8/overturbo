@@ -975,3 +975,33 @@ def test_no_hardcoded_raw_assets_actions_paths_in_pipeline():
     assert not violations, "Hardcoded raw assets/actions path joins found in engine/pipeline/:\n" + "\n".join(violations)
 
 
+def test_siuu_subrange_timing_guard_allows_frame2_to_75_in_blend_1_to_75():
+    """celebrate_signature_siuu sets timing.allow_subrange=True so blend=[1, 75] -> json=[2, 75] passes."""
+    from types import SimpleNamespace
+    from engine.commands.cmd_action import _validate_action_timing_guard
+
+    siuu_json = PROJECT_ROOT / "config" / "actions" / "celebration" / "celebrate_signature_siuu.json"
+    cfg = json.loads(siuu_json.read_text(encoding="utf-8-sig"))
+    timing = cfg["timing"]
+    assert timing["frame_start"] == 2
+    assert timing["frame_end"] == 75
+    assert timing["frame_end"] - timing["frame_start"] + 1 == 74
+    assert timing.get("allow_subrange") is True
+
+    fake_act = SimpleNamespace(frame_range=(1.0, 75.0))
+    fake_scene = SimpleNamespace(render=SimpleNamespace(fps=30, fps_base=1.0))
+
+    # Passes with allow_subrange=True
+    _validate_action_timing_guard(
+        fake_act, "celebrate_sii", timing["frame_start"], timing["frame_end"], timing["fps"],
+        scene=fake_scene, allow_subrange=bool(timing["allow_subrange"]),
+    )
+    # Still fails fast if allow_subrange=False
+    with pytest.raises(RuntimeError, match="frame_range Mismatch"):
+        _validate_action_timing_guard(
+            fake_act, "celebrate_sii", timing["frame_start"], timing["frame_end"], timing["fps"],
+            scene=fake_scene, allow_subrange=False,
+        )
+
+
+

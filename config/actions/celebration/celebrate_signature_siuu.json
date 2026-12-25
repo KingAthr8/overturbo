@@ -7,7 +7,8 @@
     "frame_start": 2,
     "frame_end": 75,
     "duration_sec": 2.467,
-    "apex_frame": 45
+    "apex_frame": 45,
+    "allow_subrange": true
   },
   "loop": false,
   "views": [
