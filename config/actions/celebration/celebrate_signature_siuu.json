@@ -1,0 +1,58 @@
+{
+  "action_id": "celebrate_signature_siuu",
+  "blender_action": "celebrate_sii",
+  "description": "Signature-Siuu-Sprungjubel mit 180°-Drehung und frontaler Landepose für das 9:16-Act-2-Closeup.",
+  "timing": {
+    "fps": 30.0,
+    "frame_start": 2,
+    "frame_end": 75,
+    "duration_sec": 2.467,
+    "apex_frame": 45
+  },
+  "loop": false,
+  "views": [
+    "CAM_front"
+  ],
+  "role": "outfield",
+  "category": "celebration",
+  "motion_class": "celebration",
+  "semantic_role": "celebration",
+  "tags": [
+    "celebration",
+    "closeup",
+    "signature",
+    "siuu",
+    "jump"
+  ],
+  "usage": {
+    "allowed_roles": [
+      "field_player"
+    ],
+    "ball_required": false,
+    "supports_ball": false
+  },
+  "hubs": {
+    "start_hub": "HUB_IDLE",
+    "end_hub": "HUB_IDLE"
+  },
+  "anchors_by_view": {
+    "CAM_front": {
+      "start_anchor": {
+        "frame": 2,
+        "anchor": "sole_center",
+        "x": 505.4,
+        "y": 731.8,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      },
+      "end_anchor": {
+        "frame": 75,
+        "anchor": "root",
+        "x": 512.0,
+        "y": 552.9,
+        "canvas_w": 1024,
+        "canvas_h": 1080
+      }
+    }
+  }
+}

@@ -203,7 +203,7 @@ def test_all_fifty_seven_action_jsons_have_1024_anchors_across_eight_cameras():
     assert len(all_action_files) >= 57, f"Expected at least 57 action files, got {len(all_action_files)}"
 
     for action_file in all_action_files:
-        # Post-Away-Kit backlog: unrendered fakeshoot_* stubs intentionally excluded
+        # fakeshoot_* rendered on disk (18/18 clubs), pending anchors_by_view measurement
         if action_file.stem.startswith("fakeshoot_"):
             continue
         with open(action_file, "r", encoding="utf-8-sig") as f:

@@ -1149,7 +1149,7 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
         "celebrate_boxing",
         "celebrate_bow",
     )
-    expected = (*closeup_only_six, "silly_jump_celebrate")
+    expected = (*closeup_only_six, "silly_jump_celebrate", "celebrate_signature_siuu")
     expected_active = tuple(a for a in expected if a != "celebrate_sweet")
     assert NEW_CELEBRATION_ACTIONS == expected_active
     assert CLOSEUP_ONLY_CELEBRATION_ACTIONS == expected
@@ -1181,7 +1181,8 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
         assert jf.is_file(), f"Missing action JSON: {jf}"
         data = json.loads(jf.read_text(encoding="utf-8-sig"))
         assert data["action_id"] == act
-        assert data["timing"]["frame_start"] == 1
+        expected_fs = 2 if act == "celebrate_signature_siuu" else 1
+        assert data["timing"]["frame_start"] == expected_fs
         assert int(data["timing"]["frame_end"]) >= 2
         if act in closeup_only_six:
             assert data["loop"] is False
@@ -1454,11 +1455,11 @@ def test_signature_celebration_three_tier_priority_and_batch_tasks(tmp_path):
     assert picks.issubset({"celebrate_boxing", "celebrate_salute", "celebrate_bow", "raise_arms"})
     assert len(picks) >= 2, f"Expected deterministic variety across cached pool, got {picks}"
 
-    # Batch-Skript: exklusives signature_celebration nur für karaman, nicht für sylla/katic
+    # Batch-Skript: celebrate_signature_siuu ist jetzt im Standard-Pool (für alle Feldspieler)
     t_karaman = build_player_celebration_tasks("schalke_04", "karaman", CELEBRATION_ACTIONS, project_root=tmp_path)
     t_sylla = build_player_celebration_tasks("schalke_04", "sylla", CELEBRATION_ACTIONS, project_root=tmp_path)
     assert "celebrate_signature_siuu" in t_karaman
-    assert "celebrate_signature_siuu" not in t_sylla
+    assert "celebrate_signature_siuu" in t_sylla
 
 
 def test_colab_archive_filename_protects_full_home_tar_on_celebrate_only():

@@ -36,6 +36,7 @@ CLOSEUP_ONLY_CELEBRATION_ACTIONS = (
     "celebrate_boxing",
     "celebrate_bow",
     "silly_jump_celebrate",
+    "celebrate_signature_siuu",
 )
 
 _HUB_CACHE: Dict[str, Tuple[Optional[str], Optional[str]]] = {}

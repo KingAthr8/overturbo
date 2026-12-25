@@ -340,13 +340,13 @@ def test_api_v1_actions_excludes_archived_preview_pose_and_reverse_aliases() -> 
         assert "preview_pose" not in cat_actions
         assert "bind_run_to_idle" not in cat_actions
 
-    # Must match the exact 59 active SSOT catalog actions (31 outfield + 7 front_cam_celebrations + 22 GK, sharing fast_run)
+    # Must match the exact 60 active SSOT catalog actions (31 outfield + 8 front_cam_celebrations + 22 GK, sharing fast_run)
     expected_active = (
         set(get_actions_for_role("outfield"))
         | set(get_front_cam_celebrations())
         | set(get_actions_for_role("gk"))
     )
-    assert len(expected_active) == 59
+    assert len(expected_active) == 60
     assert returned == expected_active
 
 
@@ -562,7 +562,7 @@ def test_audit_player_action_library_counts_and_single_cam_celebrations(tmp_path
         face_mode="stylized",
         strict_kit=True,
     )
-    assert audit_out["total_actions"] == 38
+    assert audit_out["total_actions"] == 39
     for celeb in get_front_cam_celebrations():
         assert celeb in audit_out["action_details"]
         assert audit_out["action_details"][celeb]["missing_cameras"] == ["CAM_front"]
@@ -743,13 +743,14 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
     )
     from scripts.render_celebrations_batch import CELEBRATION_ACTIONS, _is_cached
 
-    expected_7 = get_front_cam_celebrations()
-    assert len(expected_7) == 7
-    assert "silly_jump_celebrate" in expected_7
-    assert "celebrate" not in expected_7
+    expected_8 = get_front_cam_celebrations()
+    assert len(expected_8) == 8
+    assert "silly_jump_celebrate" in expected_8
+    assert "celebrate_signature_siuu" in expected_8
+    assert "celebrate" not in expected_8
 
     # 1. director_overrides
-    assert VALID_CELEBRATION_STYLES == ("auto", *expected_7, "raise_arms")
+    assert VALID_CELEBRATION_STYLES == ("auto", *expected_8, "raise_arms")
     assert len(VALID_CELEBRATION_STYLES) == len(set(VALID_CELEBRATION_STYLES))
     assert "celebrate" not in VALID_CELEBRATION_STYLES
     for style in VALID_CELEBRATION_STYLES:
@@ -759,7 +760,7 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
         DirectorOverrideRequest(celebration_style="celebrate")
 
     # 2. render_celebrations_batch
-    assert CELEBRATION_ACTIONS == expected_7
+    assert CELEBRATION_ACTIONS == expected_8
     assert len(CELEBRATION_ACTIONS) == len(set(CELEBRATION_ACTIONS))
     assert "celebrate" not in CELEBRATION_ACTIONS
 
@@ -779,8 +780,9 @@ def test_celebration_ssot_across_director_overrides_batch_closeup_and_ui(tmp_pat
     clear_rendered_action_cache()
     assert _is_cached("fc_test", "home", "striker", "silly_jump_celebrate", project_root=tmp_path) is True
 
-    # 3. celebration_closeup (celebrate_sweet [2 frames] intentionally excluded from closeup pool in Batch 1)
-    expected_pool_new = tuple(a for a in expected_7 if a != "celebrate_sweet")
+    # 3. celebration_closeup (celebrate_sweet [2 frames] intentionally excluded from closeup pool; siuu is pool-enabled)
+    expected_pool_new = tuple(a for a in expected_8 if a != "celebrate_sweet")
+    assert "celebrate_signature_siuu" in expected_pool_new
     assert NEW_CELEBRATION_ACTIONS == expected_pool_new
     assert CELEBRATION_CLOSEUP_POOL == (*expected_pool_new, "raise_arms")
     assert len(CELEBRATION_CLOSEUP_POOL) == len(set(CELEBRATION_CLOSEUP_POOL))

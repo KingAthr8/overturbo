@@ -61,7 +61,7 @@
   },
   "roles": {
     "outfield": {
-      "description": "Actions applicable to outfield players (field players). Contains 31 active 8-view actions across defense, locomotion, passive, and shoots (plus 7 CAM_front celebrations in front_cam_celebrations; bind_run_to_idle is resolved as a reverse playback alias of bind_idle_to_run; archived: bind_ground_to_idle, bind_ground_to_run, bind_run_to_idle, block_chest_turn_l, block_chest_turn_r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l, spin_to_r, tpose, turn_to_l, turn_to_r).",
+      "description": "Actions applicable to outfield players (field players). Contains 31 active 8-view actions across defense, locomotion, passive, and shoots (plus 8 CAM_front celebrations in front_cam_celebrations; bind_run_to_idle is resolved as a reverse playback alias of bind_idle_to_run; archived: bind_ground_to_idle, bind_ground_to_run, bind_run_to_idle, block_chest_turn_l, block_chest_turn_r, celebrate, celebrate_thankful, jump, run_to_idle, spin_to_l, spin_to_r, tpose, turn_to_l, turn_to_r).",
       "action_count": 31,
       "actions": [
         "jockey_defend",
@@ -134,7 +134,8 @@
       "celebrate_muskle",
       "celebrate_breakdance",
       "celebrate_boxing",
-      "celebrate_bow"
+      "celebrate_bow",
+      "celebrate_signature_siuu"
     ],
     "defense": [
       "jockey_defend",
@@ -213,7 +214,8 @@
       "celebrate_breakdance",
       "celebrate_boxing",
       "celebrate_bow",
-      "silly_jump_celebrate"
+      "silly_jump_celebrate",
+      "celebrate_signature_siuu"
     ]
   },
   "hubs": {

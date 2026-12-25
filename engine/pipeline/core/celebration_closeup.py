@@ -65,6 +65,10 @@ CELEBRATION_STYLE_MAP: Dict[str, str] = {
     "celebrate_bow": "celebrate_bow",
     "raise_arms": "raise_arms",
     "silly_jump_celebrate": "silly_jump_celebrate",
+    "siuu": "celebrate_signature_siuu",
+    "sii": "celebrate_signature_siuu",
+    "celebrate_sii": "celebrate_signature_siuu",
+    "celebrate_signature_siuu": "celebrate_signature_siuu",
 }
 
 # Per-Action Framing-Offsets & Dauer/Loop-Konfiguration für Act 2 (9:16 Close-Up)
@@ -100,6 +104,11 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "y_offset_px": 0,
         "closeup_duration_sec": 3.00,
         "loop_mode": "loop",
+        "skip_sec": 0.0,
+    },
+    "celebrate_signature_siuu": {
+        "y_offset_px": 0,
+        "closeup_duration_sec": 2.50,
         "skip_sec": 0.0,
     },
 }
