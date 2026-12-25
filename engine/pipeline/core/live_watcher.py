@@ -68,6 +68,7 @@ class LiveWatcherConfig:
     celebration_closeup: bool = True
     compositor: str = DEFAULT_LIVE_COMPOSITOR  # "cv2" (Default; Env OVERTURBO_COMPOSITOR=ffmpeg ueberschreibt) | "ffmpeg"
     expect_catalog_sha: str = DEFAULT_EXPECT_CATALOG_SHA  # 12-char CATALOG_SHA guard (Env OVERTURBO_EXPECT_CATALOG_SHA ueberschreibt)
+    speculative_render: bool = True  # Vor-Render ab DETECTED (Env OVERTURBO_SPECULATIVE_RENDER=0 deaktiviert)
 
     def normalized(self) -> "LiveWatcherConfig":
         mode_clean = str(self.mode or "inbox").strip().lower()
@@ -98,6 +99,7 @@ class LiveWatcherConfig:
             celebration_closeup=bool(self.celebration_closeup),
             compositor=comp_clean,
             expect_catalog_sha=sha_clean,
+            speculative_render=bool(self.speculative_render),
         )
 
     def to_dict(self) -> Dict[str, Any]:
@@ -112,6 +114,7 @@ class LiveWatcherConfig:
             "celebration_closeup": self.celebration_closeup,
             "compositor": self.compositor,
             "expect_catalog_sha": self.expect_catalog_sha,
+            "speculative_render": self.speculative_render,
         }
 
 
@@ -999,6 +1002,15 @@ class LiveMatchdayWatcher:
                             existing_item["hydration"] = hydration
                             self.seen_keys.add(gkey)
                             newly_ready.append(existing_item["item_id"])
+                        elif (
+                            self.config.mode == "auto_render"
+                            and self._is_speculative_enabled()
+                            and not existing_item.get("speculative_hydration")
+                        ):
+                            try:
+                                existing_item["speculative_hydration"] = self._hydrate_goal_for_inbox(fx, ev, gkey)
+                            except Exception:
+                                pass
 
                 # VAR-Schutz: DETECTED-Tore dieses Fixtures, die nicht mehr in `events` stehen -> CANCELLED_VAR!
                 for item_id, item in list(self.inbox.items()):
@@ -1011,6 +1023,9 @@ class LiveMatchdayWatcher:
 
             self.live_fixtures = live_summary
             self._save_state()
+
+        for cid in cancelled_var:
+            self._discard_speculative_item(cid)
 
         return {
             "poll_count": self.poll_count,
@@ -1030,6 +1045,38 @@ class LiveMatchdayWatcher:
         self.last_error = None
         self._consecutive_errors = 0
         return self.process_inplay_snapshot(fixtures)
+
+    _NON_VISUAL_PLAYBOOK_KEYS: Set[str] = {
+        "commentary",
+        "commentary_text",
+        "commentary_script",
+        "audio",
+        "audio_config",
+        "audio_override_wav",
+        "tts_provider",
+        "tts_voice_id",
+        "tts_model",
+        "tts_credits",
+        "meta",
+        "notes",
+        "description",
+        "event_id",
+    }
+
+    def _is_speculative_enabled(self) -> bool:
+        env_val = os.environ.get("OVERTURBO_SPECULATIVE_RENDER", "").strip().lower()
+        if env_val in ("0", "false", "off", "no"):
+            return False
+        if env_val in ("1", "true", "on", "yes"):
+            return True
+        return bool(getattr(self.config, "speculative_render", True))
+
+    @classmethod
+    def _visual_fingerprint(cls, playbook_dict: Dict[str, Any]) -> str:
+        """SHA-256 fingerprint over all visual/choreography fields, ignoring pure commentary/audio/meta."""
+        vis = {k: v for k, v in (playbook_dict or {}).items() if k not in cls._NON_VISUAL_PLAYBOOK_KEYS}
+        raw = json.dumps(vis, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:16]
 
     @staticmethod
     def _playbook_fingerprint(playbook_dict: Dict[str, Any]) -> str:
@@ -1380,15 +1427,255 @@ class LiveMatchdayWatcher:
         }
         return (len(blocking) == 0), info
 
+    def _cleanup_speculative_files(self, spec_mp4: Optional[Path | str]) -> None:
+        if not spec_mp4:
+            return
+        p = Path(spec_mp4)
+        for cand in (p, p.with_suffix(".comp.json"), p.with_suffix(".composite_summary.json")):
+            try:
+                if cand.is_file():
+                    cand.unlink()
+            except OSError:
+                pass
+
+    def _discard_speculative_item(self, item_id: str) -> None:
+        """Cancels any running speculative task/subprocess and deletes *_spec.mp4 artifacts."""
+        with self._lock:
+            spec_procs = getattr(self, "_spec_procs", None) or {}
+            proc = spec_procs.pop(item_id, None)
+            spec_tasks = getattr(self, "_spec_tasks", None) or {}
+            task = spec_tasks.pop(item_id, None)
+            item = self.inbox.get(item_id)
+            spec_path = item.get("speculative_mp4") if item else None
+            if item is not None:
+                if item.get("speculative_state") or spec_path or item.get("speculative_hydration"):
+                    item["speculative_state"] = "DISCARDED"
+                item["speculative_mp4"] = None
+                item["speculative_visual_fp"] = None
+                item["speculative_render_meta"] = None
+                item["speculative_hydration"] = None
+                self._save_state()
+
+        if proc is not None:
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+            except Exception:
+                pass
+        if task is not None:
+            try:
+                if not task.done():
+                    task.cancel()
+            except Exception:
+                pass
+        self._cleanup_speculative_files(spec_path)
+
+    def _mux_speculative_to_final(
+        self,
+        spec_mp4: Path,
+        playbook_dict: Dict[str, Any],
+        out_mp4: Path,
+    ) -> Path:
+        """Finalizes a visual-fingerprint-matched *_spec.mp4 into out_mp4 via c:v copy (+ optional TTS audio mux)."""
+        import shutil as _shutil
+
+        out_mp4.parent.mkdir(parents=True, exist_ok=True)
+        mux_fn = getattr(self, "_mux_fn", None)
+        if callable(mux_fn):
+            res = Path(mux_fn(spec_mp4, playbook_dict, out_mp4))
+            self._cleanup_speculative_files(spec_mp4)
+            return res
+
+        audio_wav = str(playbook_dict.get("audio_override_wav") or "").strip()
+        if audio_wav and Path(audio_wav).is_file():
+            from config.path_resolver import load_paths_config
+            paths_cfg = load_paths_config(self.project_root / "config" / "paths_config.json")
+            ffmpeg_bin = str(paths_cfg.get("ffmpeg") or "ffmpeg")
+            tmp_out = out_mp4.with_suffix(".mux_tmp.mp4")
+            # Mix existing SFX track (0:a?) with new commentary WAV (1:a) while keeping video lossless (-c:v copy)
+            cmd = [
+                ffmpeg_bin, "-nostdin", "-y",
+                "-i", str(spec_mp4),
+                "-i", audio_wav,
+                "-filter_complex", "[0:a][1:a]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
+                "-map", "0:v:0",
+                "-map", "[aout]",
+                "-c:v", "copy",
+                "-c:a", "aac", "-b:a", "192k",
+                "-movflags", "+faststart",
+                str(tmp_out),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if proc.returncode != 0 or not tmp_out.is_file():
+                # Fallback if spec_mp4 had no audio stream: direct replace audio with -c:v copy
+                cmd_fb = [
+                    ffmpeg_bin, "-nostdin", "-y",
+                    "-i", str(spec_mp4),
+                    "-i", audio_wav,
+                    "-map", "0:v:0", "-map", "1:a:0",
+                    "-c:v", "copy", "-c:a", "aac", "-b:a", "192k",
+                    "-shortest", "-movflags", "+faststart",
+                    str(tmp_out),
+                ]
+                proc2 = subprocess.run(cmd_fb, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if proc2.returncode != 0 or not tmp_out.is_file():
+                    raise RuntimeError(f"Speculative audio mux failed: {(proc2.stderr or proc.stderr)[-400:]}")
+            if out_mp4.exists():
+                out_mp4.unlink()
+            tmp_out.rename(out_mp4)
+        else:
+            _shutil.copy2(spec_mp4, out_mp4)
+
+        self._cleanup_speculative_files(spec_mp4)
+        return out_mp4
+
+    def _render_speculative_item_sync(self, item_id: str) -> Optional[Path]:
+        """Speculatively pre-renders video for a DETECTED item into *_spec.mp4 (never final output!)."""
+        if not self._is_speculative_enabled():
+            return None
+
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or item.get("status") != "DETECTED":
+                return None
+            spec_hyd = item.get("speculative_hydration") or item.get("hydration")
+            if not spec_hyd or not spec_hyd.get("playbook"):
+                return None
+            spec_pb = copy.deepcopy(spec_hyd["playbook"])
+            spec_pb["tts_provider"] = "none"
+            fid = int(item.get("fixture_id") or 0)
+            slug = _slugify_filename(f"{item.get('minute', '')}_{item.get('scorer_name', 'goal')}")
+            out_dir = self.project_root / "output" / "live_matchday" / str(fid)
+            spec_mp4 = out_dir / f"{item_id}_{slug}_spec.mp4"
+
+        allowed, pf_info = self._run_auto_render_preflight(spec_pb)
+        if not allowed:
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["speculative_state"] = "BLOCKED_PREFLIGHT"
+                    self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
+                    self._save_state()
+            return None
+
+        vis_fp = self._visual_fingerprint(spec_pb)
+        with self._lock:
+            item = self.inbox.get(item_id)
+            if not item or item.get("status") in ("CANCELLED_VAR", "DISMISSED"):
+                return None
+            item["speculative_state"] = "RUNNING"
+            item["speculative_mp4"] = str(spec_mp4)
+            item["speculative_visual_fp"] = vis_fp
+            item["updated_ts"] = round(float(self._clock()), 3)
+            self._save_state()
+
+        try:
+            if self._render_fn is not None:
+                rendered_p = Path(self._render_fn(spec_pb, spec_mp4))
+            else:
+                rendered_p = self._default_render_item(spec_pb, spec_mp4, prebuilt=pf_info.get("prebuilt"))
+
+            with self._lock:
+                meta_map = getattr(self, "_last_render_meta", None) or {}
+                render_meta = meta_map.pop(str(spec_mp4), None)
+            if render_meta is None:
+                sidecar = rendered_p.with_suffix(".composite_summary.json")
+                if sidecar.is_file():
+                    try:
+                        render_meta = json.loads(sidecar.read_text(encoding="utf-8"))
+                    except Exception:
+                        render_meta = None
+
+            # VAR race guard: if cancelled/dismissed while rendering, discard immediately!
+            with self._lock:
+                cur_item = self.inbox.get(item_id)
+                if not cur_item or cur_item.get("status") in ("CANCELLED_VAR", "DISMISSED"):
+                    if cur_item is not None:
+                        cur_item["speculative_state"] = "DISCARDED"
+                        cur_item["speculative_mp4"] = None
+                        cur_item["speculative_visual_fp"] = None
+                        cur_item["speculative_render_meta"] = None
+                        self._save_state()
+                    self._cleanup_speculative_files(rendered_p)
+                    return None
+                cur_item["speculative_state"] = "READY_CACHE"
+                cur_item["speculative_mp4"] = str(rendered_p)
+                cur_item["speculative_visual_fp"] = vis_fp
+                cur_item["speculative_render_meta"] = render_meta or {"status": "OK", "missing_assets": []}
+                cur_item["updated_ts"] = round(float(self._clock()), 3)
+                self._save_state()
+            return rendered_p
+        except Exception:
+            self._cleanup_speculative_files(spec_mp4)
+            with self._lock:
+                if item_id in self.inbox and self.inbox[item_id].get("speculative_state") == "RUNNING":
+                    self.inbox[item_id]["speculative_state"] = "DISCARDED"
+                    self.inbox[item_id]["speculative_mp4"] = None
+                    self._save_state()
+            return None
+
+    def _schedule_speculative_renders(self, newly_detected_ids: List[str]) -> None:
+        if self.config.mode != "auto_render" or not newly_detected_ids or not self._is_speculative_enabled():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        sem = self._get_render_semaphore()
+        spec_tasks = getattr(self, "_spec_tasks", None)
+        if spec_tasks is None:
+            spec_tasks = {}
+            self._spec_tasks = spec_tasks
+
+        async def _serialized_spec(target_id: str) -> None:
+            async with sem:
+                await asyncio.to_thread(self._render_speculative_item_sync, target_id)
+
+        for iid in newly_detected_ids:
+            with self._lock:
+                it = self.inbox.get(iid)
+                if not it or it.get("status") != "DETECTED" or not it.get("speculative_hydration"):
+                    continue
+            task = loop.create_task(_serialized_spec(iid))
+            spec_tasks[iid] = task
+            self._render_tasks.add(task)
+            def _done(t, _iid=iid):
+                self._render_tasks.discard(t)
+                spec_tasks.pop(_iid, None)
+            task.add_done_callback(_done)
+
     def _render_inbox_item_sync(self, item_id: str, auto_triggered: bool = False) -> Optional[str]:
         with self._lock:
             item = self.inbox.get(item_id)
             if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
                 return None
             pb = copy.deepcopy(item["hydration"]["playbook"])
+            spec_mp4_str = item.get("speculative_mp4")
+            spec_vis_fp = item.get("speculative_visual_fp")
+            spec_state = item.get("speculative_state")
+            spec_render_meta = copy.deepcopy(item.get("speculative_render_meta"))
+
+        # Check speculative cache BEFORE running full preflight/render
+        ready_vis_fp = self._visual_fingerprint(pb)
+        spec_hit = bool(
+            self._is_speculative_enabled()
+            and spec_state == "READY_CACHE"
+            and spec_mp4_str
+            and Path(spec_mp4_str).is_file()
+            and spec_vis_fp == ready_vis_fp
+        )
+        if spec_mp4_str and not spec_hit and spec_state == "READY_CACHE":
+            # Visual fields changed after commentary arrived -> invalidate & clean up *_spec.mp4
+            self._cleanup_speculative_files(spec_mp4_str)
+            with self._lock:
+                if item_id in self.inbox:
+                    self.inbox[item_id]["speculative_state"] = "INVALIDATED"
+                    self.inbox[item_id]["speculative_mp4"] = None
+                    self.inbox[item_id]["speculative_visual_fp"] = None
+                    self.inbox[item_id]["speculative_render_meta"] = None
+                    self._save_state()
 
         prebuilt_from_pf: Optional[Dict[str, Any]] = None
-        if auto_triggered:
+        if auto_triggered and not spec_hit:
             allowed, pf_info = self._run_auto_render_preflight(pb)
             if not allowed:
                 with self._lock:
@@ -1419,14 +1706,23 @@ class LiveMatchdayWatcher:
             self._save_state()
 
         try:
-            if self._render_fn is not None:
+            render_meta: Optional[Dict[str, Any]] = None
+            if spec_hit:
+                final_path = self._mux_speculative_to_final(Path(spec_mp4_str), pb, out_mp4)
+                render_meta = spec_render_meta
+                with self._lock:
+                    if item_id in self.inbox:
+                        self.inbox[item_id]["speculative_state"] = "USED_MUX"
+                        self.inbox[item_id]["speculative_mp4"] = None
+            elif self._render_fn is not None:
                 final_path = self._render_fn(pb, out_mp4)
             else:
                 final_path = self._default_render_item(pb, out_mp4, prebuilt=prebuilt_from_pf)
 
-            with self._lock:
-                meta_map = getattr(self, "_last_render_meta", None) or {}
-                render_meta = meta_map.pop(str(out_mp4), None)
+            if render_meta is None:
+                with self._lock:
+                    meta_map = getattr(self, "_last_render_meta", None) or {}
+                    render_meta = meta_map.pop(str(out_mp4), None)
             if render_meta is None:
                 sidecar = Path(final_path).with_suffix(".composite_summary.json")
                 if sidecar.is_file():
@@ -1509,6 +1805,7 @@ class LiveMatchdayWatcher:
             while self.running:
                 try:
                     res = await asyncio.to_thread(self.poll_once)
+                    self._schedule_speculative_renders(res.get("newly_detected") or [])
                     self._schedule_auto_renders(res.get("newly_ready") or [])
                     sleep_sec = self.config.poll_interval_sec
                 except asyncio.CancelledError:
