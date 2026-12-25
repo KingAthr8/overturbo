@@ -527,5 +527,67 @@ def test_open_play_pre_pass_run_aligns_view_without_90_deg_snap():
         assert rep.error_count == 0, f"Expected 0 errors on {r['minute']}, got: {rep.format_brief()}"
 
 
+def test_matchday_ssot_resolve_fixture_falls_back_to_other_md_files():
+    from engine.pipeline.core.matchday_ssot import resolve_fixture_context
+
+    root = Path(__file__).resolve().parent.parent
+    # active_matchday.json points to md_34.json, but fixture 19735084 lives in md_13.json
+    ctx = resolve_fixture_context(19735084, project_root=root)
+    assert ctx is not None, "Expected fallback lookup to find fixture 19735084 in md_13.json"
+    assert ctx["matchday"] == 13
+    assert ctx["home_club"] == "hamburger_sv"
+    assert ctx["away_club"] == "schalke_04"
+
+
+def test_api_import_cached_fixture_surfaces_brief_kits_and_approval_gate(tmp_path):
+    import asyncio
+    from api.routes_live_watcher import (
+        InboxImportJsonRequest,
+        import_live_watcher_inbox_json,
+        set_live_watcher,
+    )
+    from engine.pipeline.core.live_watcher import LiveMatchdayWatcher, LiveWatcherConfig
+
+    root = Path(__file__).resolve().parent.parent
+    fx_path = root / "cache" / "sportmonks" / "fixture_19433683.json"
+    if not fx_path.is_file():
+        return
+
+    watcher = LiveMatchdayWatcher(
+        project_root=root,
+        state_file=tmp_path / "inbox_test.json",
+        config=LiveWatcherConfig(mode="inbox"),
+    )
+    set_live_watcher(watcher)
+    try:
+        data = asyncio.run(
+            import_live_watcher_inbox_json(
+                InboxImportJsonRequest(source="fixture_19433683", clear_existing=True)
+            )
+        )
+        assert data["ok"] is True
+        assert data["imported_count"] == 5
+        inbox = data["status"]["inbox"]
+        by_min = {x["minute"]: x for x in inbox}
+
+        # 26' Schlotterbeck: home/away kits, open_play, preflight_brief present, PLAYER_REMAPPED -> needs_approval=True
+        g26 = by_min["26'"]
+        assert g26["match_kit"] == "borussia_dortmund/home vs bayern_muenchen/away"
+        assert g26["playbook_type"] == "open_play"
+        assert g26["needs_approval"] is True
+        assert "PLAYER_REMAPPED" in g26["approval_reason"]
+        assert "CATALOG_SHA" in g26["preflight_brief"]
+        assert g26["error_count"] == 0
+
+        # 70' Kane penalty: clean AUTO OK (needs_approval=False)
+        g70 = by_min["70'"]
+        assert g70["playbook_type"] == "penalty"
+        assert g70["needs_approval"] is False
+        assert g70["error_count"] == 0
+    finally:
+        set_live_watcher(None)
+
+
+
 
 

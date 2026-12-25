@@ -289,11 +289,27 @@ def resolve_fixture_context(
     dem angegebenen Tor (`goal_index`, 1-basiert) bzw. aktuellen Stand für `fixture_id`.
     """
     ssot = load_matchday_ssot(matchday=matchday, project_root=project_root)
-    if not ssot:
-        return None
     fid = int(fixture_id)
-    fx = next((f for f in (ssot.get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid), None)
-    if fx is None:
+    fx = next((f for f in ((ssot or {}).get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid), None)
+    if fx is None and matchday is None:
+        # Fallback: scan other data/matchdays/md_*.json (active matchday always had priority above)
+        md_dir = _matchdays_dir(project_root)
+        if md_dir.is_dir():
+            cand_files = sorted(md_dir.glob("md_*.json"), reverse=True)
+            for cf in cand_files:
+                try:
+                    cand_ssot = json.loads(cf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                found = next(
+                    (f for f in (cand_ssot.get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid),
+                    None,
+                )
+                if found is not None:
+                    ssot = cand_ssot
+                    fx = found
+                    break
+    if fx is None or not ssot:
         return None
 
     home = fx.get("home") or {}
@@ -352,11 +368,27 @@ def record_fixture_goal(
 ) -> Optional[Dict[str, int]]:
     """Protokolliert ein Tor chronologisch in `spieltags.json` und gibt Vorher/Nachher-Stand zurück."""
     ssot = load_matchday_ssot(matchday=matchday, project_root=project_root)
-    if not ssot:
-        return None
     fid = int(fixture_id)
-    fx = next((f for f in (ssot.get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid), None)
-    if fx is None:
+    fx = next((f for f in ((ssot or {}).get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid), None)
+    if fx is None and matchday is None:
+        # Fallback: scan other data/matchdays/md_*.json (active matchday always had priority above)
+        md_dir = _matchdays_dir(project_root)
+        if md_dir.is_dir():
+            cand_files = sorted(md_dir.glob("md_*.json"), reverse=True)
+            for cf in cand_files:
+                try:
+                    cand_ssot = json.loads(cf.read_text(encoding="utf-8"))
+                except Exception:
+                    continue
+                found = next(
+                    (f for f in (cand_ssot.get("fixtures") or []) if int(f.get("fixture_id") or 0) == fid),
+                    None,
+                )
+                if found is not None:
+                    ssot = cand_ssot
+                    fx = found
+                    break
+    if fx is None or not ssot:
         return None
 
     goals = fx.setdefault("goals", [])

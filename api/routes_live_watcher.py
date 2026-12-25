@@ -166,6 +166,8 @@ class InboxRenderRequest(BaseModel):
 
 class InboxImportJsonRequest(BaseModel):
     path: Optional[str] = None
+    source: Optional[str] = None  # "st13" | "fixture_19433683" | "fixture_19735076" | "fixture:<id>"
+    clear_existing: bool = True
     apply_goal01_volley_preset: bool = True
 
 
@@ -174,10 +176,19 @@ async def import_live_watcher_inbox_json(req: Optional[InboxImportJsonRequest] =
     watcher = get_live_watcher()
     body = req or InboxImportJsonRequest()
     try:
-        summary = watcher.import_matchday_goals_json(
-            json_path=body.path,
-            apply_goal01_volley_preset=body.apply_goal01_volley_preset,
-        )
+        src_sel = str(body.source or "").strip().lower()
+        if src_sel.startswith("fixture_") or src_sel.startswith("fixture:"):
+            fid_str = src_sel.replace("fixture_", "").replace("fixture:", "").strip()
+            summary = watcher.import_cached_fixture_goals(
+                fixture_id=int(fid_str),
+                clear_existing=body.clear_existing,
+            )
+        else:
+            summary = watcher.import_matchday_goals_json(
+                json_path=body.path,
+                apply_goal01_volley_preset=body.apply_goal01_volley_preset,
+                clear_existing=body.clear_existing,
+            )
     except FileNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     except Exception as exc:

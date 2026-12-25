@@ -84,8 +84,16 @@
             .replace(/'/g, '&#39;');
     }
 
-    function statusBadgeHtml(status) {
+    function statusBadgeHtml(status, item) {
         const s = String(status || '').toUpperCase();
+        const needsApproval = Boolean(item && item.needs_approval);
+        const errCnt = Number((item && item.error_count) || 0);
+        const isDegraded = String((item && item.compositor_status) || '').toUpperCase() === 'DEGRADED';
+        if (needsApproval || errCnt > 0 || isDegraded) {
+            const reason = String((item && item.approval_reason) || (isDegraded ? 'COMPOSITOR_DEGRADED' : (errCnt > 0 ? `ERRORS=${errCnt}` : 'Prüfen')));
+            const shortReason = reason.length > 26 ? `${reason.slice(0, 24)}…` : reason;
+            return `<span title="${esc(reason)}" style="font-size:9px; padding:2px 6px; border-radius:4px; background:rgba(245,158,11,0.22); color:#fbbf24; border:1px solid rgba(245,158,11,0.6); font-weight:700;">⚠️ Freigabe nötig (${esc(shortReason)})</span>`;
+        }
         if (s === 'DETECTED') {
             return '<span style="font-size:9px; padding:2px 6px; border-radius:4px; background:rgba(250,204,21,0.16); color:#facc15; border:1px solid rgba(250,204,21,0.4);">⏳ Warte auf Kommentar</span>';
         }
@@ -142,10 +150,15 @@
                 </button>
             </div>
 
-            <div style="margin-bottom:8px;">
+            <div style="display:flex; gap:5px; align-items:center; margin-bottom:8px;">
+                <select id="lw_import_source" style="flex:1.1; padding:5px 6px; font-size:10px; background:var(--bg-dark); border:1px solid rgba(0,229,255,0.35); border-radius:6px; color:#e2e8f0;">
+                    <option value="fixture_19433683">BVB vs. FCB (Fixture 19433683)</option>
+                    <option value="fixture_19735076">FCA vs. SCP (Fixture 19735076)</option>
+                    <option value="st13">Spieltag 13 (matchday_goals.json)</option>
+                </select>
                 <button type="button" id="lw_btn_import_st13"
-                    style="width:100%; padding:5px 8px; font-size:10.5px; font-weight:700; border-radius:6px; border:1px solid rgba(0,229,255,0.45); background:rgba(0,229,255,0.10); color:#7dd3fc; cursor:pointer;">
-                    📥 Spieltag-13-Tore in Inbox laden
+                    style="flex:1; padding:5px 8px; font-size:10.5px; font-weight:700; border-radius:6px; border:1px solid rgba(0,229,255,0.45); background:rgba(0,229,255,0.10); color:#7dd3fc; cursor:pointer;">
+                    📥 Frisch in Inbox laden
                 </button>
             </div>
 
@@ -174,7 +187,7 @@
 
             <details id="lw_matchday_setup" style="margin-bottom:8px; padding:6px 8px; border-radius:6px; background:rgba(255,255,255,0.025); border:1px solid rgba(255,255,255,0.08);">
                 <summary style="cursor:pointer; font-size:10px; font-weight:700; color:#cbd5e1; list-style:none; display:flex; justify-content:space-between; align-items:center;">
-                    <span>📋 Spieltags-Setup (spieltags.json)</span>
+                    <span>📋 Spieltags-Setup (Matchday-SSOT)</span>
                     <span id="lw_md_badge" style="font-size:9px; color:var(--text-dim);">Nicht geladen</span>
                 </summary>
                 <div style="margin-top:6px;">
@@ -319,12 +332,21 @@
                 : `<b>${esc(saRaw || sbRaw)}</b>`;
             const ingestWarnings = Array.isArray(item.ingest_warnings) ? item.ingest_warnings : [];
             const isSetupOpen = Boolean(uiState.openConsoleIds[item.item_id]);
+            const metaChips = [
+                item.match_kit ? `👕 ${item.match_kit}` : '',
+                item.playbook_type ? `🎯 ${item.playbook_type}${item.finish_type ? '/' + item.finish_type : ''}` : '',
+                item.speculative_state ? `⚡ ${item.speculative_state}` : '',
+                item.compositor_status ? `🎞️ ${item.compositor_status}` : '',
+            ].filter(Boolean);
+            const rawComment = String(item.raw_comment || item.commentary || '').trim();
+            const shortComment = rawComment.length > 120 ? `${rawComment.slice(0, 117)}…` : rawComment;
+            const briefTxt = String(item.preflight_brief || '').trim();
             return `
-                <div style="padding:7px 8px; border-radius:6px; background:rgba(255,255,255,0.035); border:1px solid rgba(255,255,255,0.10); font-size:11px;">
+                <div style="padding:7px 8px; border-radius:6px; background:rgba(255,255,255,0.035); border:1px solid ${item.needs_approval ? 'rgba(245,158,11,0.45)' : 'rgba(255,255,255,0.10)'}; font-size:11px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; gap:4px; margin-bottom:4px;">
                         <span style="font-weight:700; color:#fff;">⚽ ${esc(item.minute)} · ${scoreFlip}</span>
                         <div style="display:flex; align-items:center; gap:4px;">
-                            ${statusBadgeHtml(item.status)}
+                            ${statusBadgeHtml(item.status, item)}
                             <button type="button" data-lw-dismiss="${esc(item.item_id)}" title="Ausblenden"
                                 style="padding:1px 5px; font-size:10px; border-radius:4px; border:1px solid rgba(255,255,255,0.12); background:transparent; color:var(--text-dim); cursor:pointer;">✕</button>
                         </div>
@@ -332,8 +354,11 @@
                     <div style="font-size:11px; color:#e2e8f0; font-weight:600;">
                         ${esc(item.scorer_name)} <span style="font-weight:400; color:#94a3b8;">(${esc(item.scoring_team_name)})</span>
                     </div>
-                    ${item.context_hint ? `<div style="font-size:9.5px; color:#fde047; background:rgba(250,204,21,0.09); border:1px solid rgba(250,204,21,0.28); border-radius:4px; padding:3px 5px; margin-top:4px; line-height:1.3;">📌 ${esc(item.context_hint)}</div>` : (item.commentary ? `<div style="font-size:10px; color:#cbd5e1; margin-top:3px; line-height:1.35;">${esc(item.commentary)}</div>` : '')}
+                    ${metaChips.length ? `<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px; font-size:9px; color:#cbd5e1;">${metaChips.map(c => `<span style="padding:1px 5px; border-radius:3px; background:rgba(255,255,255,0.06); border:1px solid rgba(255,255,255,0.10);">${esc(c)}</span>`).join('')}</div>` : ''}
+                    ${item.needs_approval && item.approval_reason ? `<div style="font-size:9.5px; color:#fde68a; background:rgba(245,158,11,0.14); border:1px solid rgba(245,158,11,0.45); border-radius:4px; padding:3px 6px; margin-top:4px; line-height:1.3;">🛡️ Gate: ${esc(item.approval_reason)}</div>` : ''}
+                    ${shortComment ? `<div style="font-size:9.5px; color:#cbd5e1; margin-top:3px; line-height:1.35;">💬 ${esc(shortComment)}</div>` : ''}
                     ${ingestWarnings.length ? `<div style="font-size:10px; color:#fecaca; background:rgba(127,29,29,0.28); border:1px solid rgba(248,113,113,0.55); border-radius:4px; padding:4px 6px; margin-top:4px; line-height:1.35;">⚠️ Spieler-Zuordnung prüfen: ${ingestWarnings.map(esc).join(' · ')}</div>` : ''}
+                    ${briefTxt ? `<details style="margin-top:4px;"><summary style="cursor:pointer; font-size:9.5px; color:#93c5fd;">📋 Pre-Flight Brief (E:${Number(item.error_count || 0)} / W:${Number(item.warn_count || 0)})</summary><pre style="margin:4px 0 0; padding:5px; font-size:8.5px; line-height:1.3; max-height:180px; overflow:auto; background:rgba(0,0,0,0.45); border:1px solid rgba(255,255,255,0.10); border-radius:4px; color:#e2e8f0; white-space:pre-wrap;">${esc(briefTxt)}</pre></details>` : ''}
                     ${item.render_error ? `<div style="font-size:10px; color:#f87171; margin-top:3px;">${esc(item.render_error)}</div>` : ''}
                     <div style="display:flex; gap:5px; margin-top:6px;">
                         ${canOpen ? `
@@ -483,11 +508,13 @@
 
     async function importMatchdayGoalsJson() {
         try {
-            setMsg('📥 Lade Spieltag-13-Tore in Live-Inbox...', false);
+            const sel = document.getElementById('lw_import_source');
+            const source = (sel && sel.value) ? sel.value : 'fixture_19433683';
+            setMsg(`📥 Lade ${source} frisch über Ingest + Pre-Flight in Live-Inbox...`, false);
             const res = await fetch('/api/live-watcher/inbox/import-json', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}),
+                body: JSON.stringify({ source, clear_existing: true }),
             });
             const data = await res.json().catch(() => ({}));
             if (!res.ok) {
@@ -499,7 +526,7 @@
             } else {
                 await fetchStatus();
             }
-            setMsg(`✅ ${data.imported_count ?? data.imported ?? 0} Spieltag-13-Tore in die Live-Inbox geladen.`, false);
+            setMsg(`✅ ${data.imported_count ?? data.imported ?? 0} Szenen (${data.source || source}) frisch in Live-Inbox geladen.`, false);
         } catch (err) {
             setMsg(`❌ ${err.message}`, true);
         }

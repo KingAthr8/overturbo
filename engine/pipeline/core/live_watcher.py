@@ -479,6 +479,11 @@ def _resolve_import_scores(ev: Dict[str, Any], g: Dict[str, Any], is_home_atk: b
 
     norm_b = score_before.replace("-", ":")
     norm_a = raw_after.replace("-", ":")
+    if norm_a == "0:0":
+        # 0:0 is impossible as a post-goal score -> treat as pre-goal 0:0 and increment scoring side
+        sa_h = 1 if is_home_atk else 0
+        sa_a = 0 if is_home_atk else 1
+        return "0:0", f"{sa_h}:{sa_a}"
     if not raw_before and norm_a == norm_b:
         # `ev` already stored post-goal score -> derive pre-goal score cleanly
         parts = norm_a.split(":")
@@ -1960,14 +1965,77 @@ class LiveMatchdayWatcher:
                 pass
         return out_item
 
+    def import_cached_fixture_goals(
+        self,
+        fixture_id: int,
+        *,
+        clear_existing: bool = True,
+    ) -> Dict[str, Any]:
+        """
+        Baut alle Tore eines lokal gecachten Sportmonks-Fixtures (`cache/sportmonks/fixture_<id>.json`)
+        frisch über die aktuelle `sportmonks_connector -> event_ingest -> preflight_audit`-Kette
+        in die Live-Inbox (0 Live-API-/TTS-Calls).
+        """
+        fx_path = self.project_root / "cache" / "sportmonks" / f"fixture_{int(fixture_id)}.json"
+        if not fx_path.is_file():
+            raise FileNotFoundError(f"Gecachtes Sportmonks-Fixture nicht gefunden: {fx_path}")
+
+        fx = _unwrap_fixture(json.loads(fx_path.read_text(encoding="utf-8")))
+        if clear_existing:
+            self.reset_state()
+
+        # Alle Tore direkt mit Kommentaren (commentary_wait_sec=0 für deterministischen Sofort-READY-Import)
+        orig_wait = self.config.commentary_wait_sec
+        self.config.commentary_wait_sec = 0.0
+        try:
+            t_imp = round(float(self._clock()), 3)
+            res = self.process_inplay_snapshot([fx], now_ts=t_imp)
+            imported_ids = list(res.get("newly_ready") or [])
+            still_det = [iid for iid in (res.get("newly_detected") or []) if iid not in imported_ids]
+            if still_det:
+                res2 = self.process_inplay_snapshot([fx], now_ts=t_imp + 1.0)
+                imported_ids.extend(iid for iid in (res2.get("newly_ready") or []) if iid not in imported_ids)
+        finally:
+            self.config.commentary_wait_sec = orig_wait
+        for iid in imported_ids:
+            with self._lock:
+                it = self.inbox.get(iid)
+                if not it or not (it.get("hydration") or {}).get("playbook"):
+                    continue
+                pb = copy.deepcopy(it["hydration"]["playbook"])
+                pb["tts_provider"] = "none"
+                it["hydration"]["playbook"] = pb
+            allowed, pf_info = self._run_auto_render_preflight(pb)
+            with self._lock:
+                if iid in self.inbox:
+                    self.inbox[iid]["needs_approval"] = not allowed
+                    self.inbox[iid]["approval_reason"] = ", ".join(pf_info.get("blocking_codes") or [])
+                    self.inbox[iid]["preflight_findings"] = pf_info.get("findings") or []
+                    self.inbox[iid]["preflight_brief"] = pf_info.get("brief") or ""
+                    self.inbox[iid]["error_count"] = sum(
+                        1 for f in (pf_info.get("findings") or []) if f.get("severity") == "ERROR"
+                    )
+                    self.inbox[iid]["warn_count"] = sum(
+                        1 for f in (pf_info.get("findings") or []) if f.get("severity") == "WARN"
+                    )
+                    self._save_state()
+
+        return {
+            "source": f"fixture_{int(fixture_id)}",
+            "fixture_id": int(fixture_id),
+            "imported_count": len(imported_ids),
+            "imported_ids": imported_ids,
+        }
+
     def import_matchday_goals_json(
         self,
         json_path: Optional[Path | str] = None,
         apply_goal01_volley_preset: bool = True,
+        clear_existing: bool = True,
     ) -> Dict[str, Any]:
         """
         Importiert Tore aus `tmp/last_matchday_goals/matchday_goals.json` (Spieltag 13)
-        in die persistente Live-Inbox — automatisch auf lokal gecachte Core-15-Klubs & Spieler gemappt.
+        frisch über die aktuelle `event_ingest -> preflight_audit`-Kette in die Live-Inbox.
         """
         from pipeline.core.director_overrides import DirectorOverrideRequest, _load_club_number_lookup
         from pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
@@ -1980,6 +2048,9 @@ class LiveMatchdayWatcher:
         src = Path(json_path) if json_path else (self.project_root / "tmp" / "last_matchday_goals" / "matchday_goals.json")
         if not src.is_file():
             raise FileNotFoundError(f"Matchday-Goals-JSON nicht gefunden: {src}")
+
+        if clear_existing:
+            self.reset_state()
 
         data = json.loads(src.read_text(encoding="utf-8"))
         goals = list(data.get("goals") or [])
@@ -1998,19 +2069,28 @@ class LiveMatchdayWatcher:
             is_home_atk = (atk == ht)
 
             # Nur lokal gecachte Core-15-Klubs zulassen (0 Blender-Fallbacks!)
+            team_remapped: List[Dict[str, Any]] = []
             if cached_clubs and ht not in cached_clubs:
+                orig_ht = ht
                 ht = "bayer_leverkusen" if at != "bayer_leverkusen" else "borussia_dortmund"
+                team_remapped.append({"role": "home_team", "original": orig_ht, "mapped": ht})
             if cached_clubs and at not in cached_clubs:
+                orig_at = at
                 at = "werder_bremen" if ht != "werder_bremen" else "sc_freiburg"
+                team_remapped.append({"role": "away_team", "original": orig_at, "mapped": at})
             atk = ht if is_home_atk else at
             def_t = at if is_home_atk else ht
+
+            h_kit_def, _ = _pick_default_kits_for_club(ht, self.project_root, preferred_kit="home")
+            a_kit_def, _ = _pick_default_kits_for_club(at, self.project_root, preferred_kit="away", avoid_kit=h_kit_def)
+            fx_ctx_pre = resolve_fixture_context(fid, project_root=self.project_root)
 
             ev["home_team"] = ht
             ev["away_team"] = at
             ev["attacking_team"] = atk
             ev["defending_team"] = def_t
-            ev["home_kit"] = "home"
-            ev["away_kit"] = "home"
+            ev["home_kit"] = (fx_ctx_pre or {}).get("home_kit") or h_kit_def
+            ev["away_kit"] = (fx_ctx_pre or {}).get("away_kit") or a_kit_def
             ev["run_mode"] = "competitive_mode"
 
             ingest_warnings: List[str] = []
@@ -2194,11 +2274,38 @@ class LiveMatchdayWatcher:
                 pb_dict["ingest_warnings"] = list(
                     dict.fromkeys([*(pb_dict.get("ingest_warnings") or []), *ingest_warnings])
                 )
+            _pb_meta_imp = pb_dict.setdefault("meta", {})
+            if isinstance(_pb_meta_imp, dict):
+                _imp_comment = str(g.get("comment") or ev.get("ticker_text") or "").strip()
+                if _imp_comment:
+                    _pb_meta_imp.setdefault("raw_comment", _imp_comment)
+                _imp_prov = dict(_pb_meta_imp.get("provenance") or {})
+                if team_remapped:
+                    _imp_prov["team_remapped"] = team_remapped
+                if unresolved_scorer and scorer_name:
+                    _pr = list(_imp_prov.get("player_remapped") or [])
+                    _pr.append({"role": "shooter_id", "requested": scorer_name, "original": scorer_name, "mapped": str(ev.get("shooter_id") or "unresolved"), "mapped_to": str(ev.get("shooter_id") or "unresolved"), "team": atk, "source": "st13_import"})
+                    _imp_prov["player_remapped"] = _pr
+                _pb_meta_imp["provenance"] = _imp_prov
+
+            from pipeline.core.preflight_audit import audit_scene_artifacts
+            _pf_rep = audit_scene_artifacts(
+                comp_job={"layers": []},
+                timeline=None,
+                playbook=pb_dict,
+                project_root=self.project_root,
+                check_assets=False,
+                expect_catalog_sha=self.config.expect_catalog_sha or None,
+            )
+            _pf_blocking = [
+                f for f in _pf_rep.findings
+                if f.severity == "ERROR" or f.code in ("TEAM_REMAPPED", "PLAYER_REMAPPED", "CATALOG_SHA_MISMATCH")
+            ]
 
             is_goal_01 = (idx == 1 and ht == "hamburger_sv" and at == "schalke_04")
             item_id = "goal_01_hsv_s04" if is_goal_01 else f"st13_goal_{idx:02d}"
             goal_key = f"{fid}:{idx}"
-            fx_ctx = resolve_fixture_context(fid, project_root=self.project_root)
+            fx_ctx = fx_ctx_pre
 
             match_name = str(g.get("match") or f"{ht} vs {at}")
             parts_m = match_name.split(" vs. ") if " vs. " in match_name else [ht, at]
@@ -2248,6 +2355,12 @@ class LiveMatchdayWatcher:
                     "video_url": preview_rel,
                     "last_silent_preview": True if preview_rel else None,
                     "render_error": None,
+                    "needs_approval": len(_pf_blocking) > 0,
+                    "approval_reason": ", ".join(sorted({f.code for f in _pf_blocking})),
+                    "preflight_brief": _pf_rep.format_brief(),
+                    "preflight_findings": [f.__dict__ for f in _pf_rep.findings],
+                    "error_count": _pf_rep.error_count,
+                    "warn_count": _pf_rep.warn_count,
                     "dismissed": False,
                     "hydration": {
                         "fixture_id": fid,
@@ -2351,6 +2464,17 @@ class LiveMatchdayWatcher:
                 resolved_defaults = _build_resolved_defaults(
                     hyd, atk_club, def_club, atk_lineup, def_lineup, self.project_root
                 )
+                pb_for_ui = hyd.get("playbook") if isinstance(hyd.get("playbook"), dict) else {}
+                pb_meta_ui = pb_for_ui.get("meta") if isinstance(pb_for_ui.get("meta"), dict) else {}
+                ht_ui = pb_for_ui.get("home_team") or hyd.get("home_team") or ""
+                at_ui = pb_for_ui.get("away_team") or hyd.get("away_team") or ""
+                hk_ui = pb_for_ui.get("home_kit") or event_payload.get("home_kit") or "?"
+                ak_ui = pb_for_ui.get("away_kit") or event_payload.get("away_kit") or "?"
+                match_kit_str = f"{ht_ui}/{hk_ui} vs {at_ui}/{ak_ui}" if (ht_ui and at_ui) else ""
+                raw_comment_ui = str(
+                    pb_meta_ui.get("raw_comment") or item.get("commentary") or hyd.get("commentary") or ""
+                ).strip()
+
                 items_summary.append({
                     "item_id": item["item_id"],
                     "goal_key": item["goal_key"],
@@ -2370,6 +2494,7 @@ class LiveMatchdayWatcher:
                     "ready_ts": item.get("ready_ts"),
                     "ready_reason": item.get("ready_reason"),
                     "commentary": item.get("commentary") or hyd.get("commentary") or "",
+                    "raw_comment": raw_comment_ui,
                     "pre_events": hyd.get("pre_events") or [],
                     "context_hint": hyd.get("context_hint") or "",
                     "ingest_warnings": hyd.get("ingest_warnings") or [],
@@ -2378,12 +2503,23 @@ class LiveMatchdayWatcher:
                     "defending_lineup": def_lineup,
                     "resolved_defaults": resolved_defaults,
                     "last_silent_preview": item.get("last_silent_preview"),
-                    "playbook_type": item.get("playbook_type"),
+                    "playbook_type": item.get("playbook_type") or pb_for_ui.get("playbook_type"),
+                    "finish_type": pb_for_ui.get("raw_finish_type") or event_payload.get("finish_type"),
+                    "match_kit": match_kit_str,
                     "badge": item.get("badge"),
                     "label": item.get("label") or "",
                     "has_hydration": bool(item.get("hydration")),
                     "video_url": item.get("video_url"),
                     "render_error": item.get("render_error"),
+                    "needs_approval": bool(item.get("needs_approval", False)),
+                    "approval_reason": str(item.get("approval_reason") or ""),
+                    "preflight_brief": str(item.get("preflight_brief") or ""),
+                    "error_count": int(item.get("error_count") or 0),
+                    "warn_count": int(item.get("warn_count") or 0),
+                    "speculative_state": item.get("speculative_state"),
+                    "compositor_status": item.get("compositor_status"),
+                    "missing_assets": list(item.get("missing_assets") or []),
+                    "provenance": pb_meta_ui.get("provenance") if isinstance(pb_meta_ui.get("provenance"), dict) else {},
                     "dismissed": bool(item.get("dismissed", False)),
                 })
 
