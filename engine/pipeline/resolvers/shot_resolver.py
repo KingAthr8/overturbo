@@ -419,12 +419,12 @@ def resolve_shot_physics(
             vkey = "side_view" if is_side_view else "front_view"
             cfg_v = post_cfg.get(vkey, {})
 
-            t_cush = min(0.12, float(cfg_v.get("t_cushion", 0.16)))
+            t_cush = min(0.07, float(cfg_v.get("t_cushion", 0.16)))
             h_drop = max(0.0, ball_ty_low - ball_ty)
 
-            # Fallzeit dynamisch skaliert anhand der Fallhoehe, sodass jeder Torball in <= 0.40s im Netz landet
-            t_fall_min = min(0.10, float(cfg_v.get("t_fall_min", 0.12)))
-            t_fall_max = min(0.28, float(cfg_v.get("t_fall_max", 0.42)))
+            # Fallzeit dynamisch skaliert anhand der Fallhoehe, sodass jeder Torball knackig (<= 0.29s) im Netz landet
+            t_fall_min = min(0.08, float(cfg_v.get("t_fall_min", 0.12)))
+            t_fall_max = min(0.22, float(cfg_v.get("t_fall_max", 0.42)))
             t_fall = max(t_fall_min, min(t_fall_max, t_fall_min + (h_drop / 114.0) * (t_fall_max - t_fall_min)))
             t_land = t_goal + t_cush + t_fall
 

@@ -94,17 +94,26 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     else:
         shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
 
-    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart (>= 8.0 m vor Torlinie, nie in den Keeper!)
+    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart:
+    # Bei Rebound-/Abstauber-Nachschüssen realistische Fünfer-Zone (>= 3.2 m vor Torlinie),
+    # damit der Spieler nicht während volley_r / tap_in 150px rückwärts vom Tor weggleitet!
+    _is_reb_finish_pos = bool(getattr(state, "is_rebound_sequence", False) and getattr(state, "rebound_info", None))
+    _min_goal_clearance_m = 3.2 if _is_reb_finish_pos else 8.0
     if hasattr(ctx.pitch, "screen_to_logical"):
         try:
             _slx_c, _sly_c = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
             _gx_c = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
             _dir_c = 1.0 if _gx_c > 0 else -1.0
-            if abs(_gx_c - _slx_c) < 8.0 and abs(_sly_c) <= 14.0:
-                _slx_c = _gx_c - _dir_c * 8.0
+            if abs(_gx_c - _slx_c) < _min_goal_clearance_m and abs(_sly_c) <= 14.0:
+                _slx_c = _gx_c - _dir_c * _min_goal_clearance_m
                 shot_pos = ctx.pitch.logical_to_screen(_slx_c, _sly_c)
         except Exception:
             pass
+    # Wenn der Nachschuss-Schütze gerade erst an den Rebound-Punkt gelaufen ist, dort sauber abschließen
+    # statt mit einem Positions-Sprung wegzurutschen.
+    if _is_reb_finish_pos and shooter_cur_pos is not None:
+        if math.hypot(float(shot_pos[0]) - float(shooter_cur_pos[0]), float(shot_pos[1]) - float(shooter_cur_pos[1])) <= 35.0:
+            shot_pos = shooter_cur_pos
 
     f_type = (step.finish_type or "power").lower()
     raw_finish_foot = str(getattr(step, "finish_foot", "") or "").strip().lower()
@@ -379,6 +388,7 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     state.ball_carrier = None
     state.current_time = t_rebound
     state.rebound_info = {
+        "first_shooter": shooter,
         "t_kick_1": t_kick,
         "t_contact": t_contact,
         "t_rebound": t_rebound,
@@ -427,17 +437,26 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
     else:
         shot_pos = resolve_pos_to_screen(step.start_pos, ctx.pitch, state.ball_pos or (1280.0, 720.0))
 
-    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart (>= 8.0 m vor Torlinie, nie in den Keeper!)
+    # Harter Strafraum-/Fünfer-Clamp vor dem Torwart:
+    # Bei Rebound-/Abstauber-Nachschüssen realistische Fünfer-Zone (>= 3.2 m vor Torlinie),
+    # damit der Spieler nicht während volley_r / tap_in 150px rückwärts vom Tor weggleitet!
+    _is_reb_finish_pos = bool(getattr(state, "is_rebound_sequence", False) and getattr(state, "rebound_info", None))
+    _min_goal_clearance_m = 3.2 if _is_reb_finish_pos else 8.0
     if hasattr(ctx.pitch, "screen_to_logical"):
         try:
             _slx_c, _sly_c = ctx.pitch.screen_to_logical(float(shot_pos[0]), float(shot_pos[1]))
             _gx_c = 52.5 if (not ctx.is_front and ctx.is_away_goal) else -52.5
             _dir_c = 1.0 if _gx_c > 0 else -1.0
-            if abs(_gx_c - _slx_c) < 8.0 and abs(_sly_c) <= 14.0:
-                _slx_c = _gx_c - _dir_c * 8.0
+            if abs(_gx_c - _slx_c) < _min_goal_clearance_m and abs(_sly_c) <= 14.0:
+                _slx_c = _gx_c - _dir_c * _min_goal_clearance_m
                 shot_pos = ctx.pitch.logical_to_screen(_slx_c, _sly_c)
         except Exception:
             pass
+    # Wenn der Nachschuss-Schütze gerade erst an den Rebound-Punkt gelaufen ist, dort sauber abschließen
+    # statt mit einem Positions-Sprung wegzurutschen.
+    if _is_reb_finish_pos and shooter_cur_pos is not None:
+        if math.hypot(float(shot_pos[0]) - float(shooter_cur_pos[0]), float(shot_pos[1]) - float(shooter_cur_pos[1])) <= 35.0:
+            shot_pos = shooter_cur_pos
 
     direct_flank = getattr(state, "direct_flank_finish", None)
     is_direct_flank = bool(direct_flank and direct_flank.get("shooter") == shooter)
@@ -693,13 +712,51 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         ball_sy = round(float(incoming_aerial["ball_xy"][1]), 1)
         state.incoming_aerial_contact = None
     elif is_zero_stick_rebound:
-        # Abpraller trifft exakt bei t_kick == t_rebound ein -> 0.0ms Klebezeit & C0-stetig!
+        # Abpraller-Kontinuität bis zum exakten Kontakt-Frame (0.000s Ball-Lücke, kein 70px ground_y-Pop):
         reb_pos_exact = (
             rebound_direct["ball_contact_pos"]
             if is_rebound_direct
             else (rebound_info["reb_target"] if rebound_info else (state.ball_pos or shot_pos))
         )
-        ball_sx, ball_sy = round(float(reb_pos_exact[0]), 1), round(float(reb_pos_exact[1]), 1)
+        reb_x = round(float(reb_pos_exact[0]), 1)
+        reb_y = round(float(reb_pos_exact[1]), 1)
+        t_reb_end = float(
+            rebound_direct["t_rebound"]
+            if is_rebound_direct
+            else (rebound_info["t_rebound"] if rebound_info else t_kick)
+        )
+        if state.mode_timeline:
+            t_reb_end = max(t_reb_end, float(state.mode_timeline[-1].get("t_end", t_reb_end)))
+        is_volley_reb = "volley" in str(f_action).lower()
+        volley_lift = (20.0 if ctx.is_front else 14.0) if is_volley_reb else 0.0
+        end_gx = reb_x
+        end_gy = round(float(shot_pos[1]), 1) if abs(float(shot_pos[1]) - reb_y) <= 35.0 else reb_y
+        ball_sx = end_gx
+        ball_sy = round(end_gy - volley_lift, 1)
+        if t_kick > t_reb_end + 0.005:
+            bridge_dur = round(t_kick - t_reb_end, 4)
+            n_br = max(4, int(round(bridge_dur * 30.0)))
+            b_sc_start = get_step_ball_scale(reb_y, ctx)
+            b_sc_end = get_step_ball_scale(end_gy, ctx)
+            br_pos = []
+            br_sc = []
+            br_rot = []
+            for bi in range(n_br + 1):
+                u = bi / float(n_br)
+                tk = round(t_reb_end + bridge_dur * u, 4)
+                xk = round(reb_x + (end_gx - reb_x) * u, 2)
+                gyk = round(reb_y + (end_gy - reb_y) * u, 2)
+                if is_volley_reb:
+                    # Natürlicher Aufsprung vom Rasen (u=0 -> z=0) auf Volley-/Schienbeinhöhe am Kontakt-Frame (u=1 -> z=volley_lift)
+                    yk = round(gyk - volley_lift * math.sin(u * math.pi * 0.5), 2)
+                else:
+                    yk = gyk
+                sck = round(b_sc_start + (b_sc_end - b_sc_start) * u, 4)
+                br_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+                br_sc.append({"t": tk, "s": sck})
+                br_rot.append({"t": tk, "r": round(1080.0 + 180.0 * u, 1)})
+            br_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": end_gy}
+            state.add_ball_segment(t_reb_end, t_kick, br_pos, br_sc, br_rot)
         state.rebound_direct_finish = None
     elif is_dead_ball_fk:
         # Dead-Ball Direct Free Kick: keep ball 100% motionless (`ball_still`, 0.0 px drift)
