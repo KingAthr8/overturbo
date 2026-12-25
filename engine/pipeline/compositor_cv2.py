@@ -53,18 +53,162 @@ def get_cv2_worker_count(default: int = 4) -> int:
     return default
 
 
+_DRAWBOX_ALLOWED_KEYS = frozenset({
+    "type", "sub_type", "x", "y", "w", "h", "color", "t", "thickness", "enable",
+})
+
+_NAMED_COLORS_BGR: Dict[str, Tuple[int, int, int, float]] = {
+    "black": (0, 0, 0, 1.0),
+    "white": (255, 255, 255, 1.0),
+    "red": (0, 0, 255, 1.0),
+    "green": (0, 128, 0, 1.0),
+    "blue": (255, 0, 0, 1.0),
+    "yellow": (0, 255, 255, 1.0),
+    "gray": (128, 128, 128, 1.0),
+    "grey": (128, 128, 128, 1.0),
+    "transparent": (0, 0, 0, 0.0),
+}
+
+
+def parse_drawbox_color(color_str: Any) -> Tuple[int, int, int, float]:
+    """Parses FFmpeg drawbox color syntax ('black@0.5', '#1B7F49@0.95', 'white') -> (B, G, R, alpha)."""
+    raw = str(color_str or "").strip()
+    if not raw:
+        raise ValueError("empty drawbox color")
+    if "@" in raw:
+        base_s, alpha_s = raw.split("@", 1)
+        alpha = float(alpha_s.strip())
+        if not (0.0 <= alpha <= 1.0):
+            raise ValueError(f"drawbox alpha out of range: {alpha}")
+        has_alpha = True
+    else:
+        base_s = raw
+        alpha = 1.0
+        has_alpha = False
+    base = base_s.strip().lower()
+    if base in _NAMED_COLORS_BGR:
+        b, g, r, def_a = _NAMED_COLORS_BGR[base]
+        return b, g, r, (alpha if has_alpha else def_a)
+    hex_s = base[1:] if base.startswith("#") else (base[2:] if base.startswith("0x") else "")
+    if len(hex_s) == 6 and all(c in "0123456789abcdef" for c in hex_s):
+        r = int(hex_s[0:2], 16)
+        g = int(hex_s[2:4], 16)
+        b = int(hex_s[4:6], 16)
+        return b, g, r, alpha
+    raise ValueError(f"unsupported drawbox color: {color_str!r}")
+
+
+def parse_ui_enable_window(enable_str: Any) -> Optional[Tuple[str, float, float]]:
+    """Parses simple FFmpeg temporal enable expressions: between(t,a,b), gte/gt/lte/lt(t,a)."""
+    if enable_str is None:
+        return None
+    s = str(enable_str).strip()
+    if not s:
+        return None
+    m = re.fullmatch(r"between\(\s*t\s*,\s*([+-]?\d+(?:\.\d+)?)\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)", s)
+    if m:
+        return ("between", float(m.group(1)), float(m.group(2)))
+    m = re.fullmatch(r"(gte|gt|lte|lt)\(\s*t\s*,\s*([+-]?\d+(?:\.\d+)?)\s*\)", s)
+    if m:
+        op, val = m.group(1), float(m.group(2))
+        if op in ("gte", "gt"):
+            return (op, val, float("inf"))
+        return (op, float("-inf"), val)
+    raise ValueError(f"unsupported UI enable expression: {enable_str!r}")
+
+
+def is_ui_enable_active(window: Optional[Tuple[str, float, float]], t: float) -> bool:
+    if window is None:
+        return True
+    op, t0, t1 = window
+    eps = 1e-6
+    if op == "between":
+        return (t0 - eps) <= t <= (t1 + eps)
+    if op == "gte":
+        return t >= (t0 - eps)
+    if op == "gt":
+        return t > (t0 + eps)
+    if op == "lte":
+        return t <= (t1 + eps)
+    if op == "lt":
+        return t < (t1 - eps)
+    return False
+
+
+def validate_drawbox_ui(ui: Dict[str, Any], out_w: int = 1920, out_h: int = 1080) -> Tuple[bool, str]:
+    """Validates that a drawbox UI element uses only the supported cv2 subset."""
+    extra_keys = set(ui.keys()) - _DRAWBOX_ALLOWED_KEYS
+    if extra_keys:
+        return False, f"unsupported drawbox param(s): {', '.join(sorted(extra_keys))}"
+    for req in ("x", "y", "w", "h", "color"):
+        if req not in ui or ui[req] is None or str(ui[req]).strip() == "":
+            return False, f"drawbox missing required param: {req}"
+    t_val = ui.get("t") if ui.get("t") is not None else ui.get("thickness", "fill")
+    if str(t_val).strip().lower() != "fill":
+        return False, f"unsupported drawbox thickness/t: {t_val!r}"
+    if "thickness" in ui and ui["thickness"] is not None and str(ui["thickness"]).strip().lower() != "fill":
+        return False, f"unsupported drawbox thickness: {ui['thickness']!r}"
+    try:
+        for k in ("x", "y", "w", "h"):
+            _eval_ui_coord(ui[k], out_w, out_h, 0, 0)
+        parse_drawbox_color(ui["color"])
+        if "enable" in ui and ui["enable"] is not None:
+            parse_ui_enable_window(ui["enable"])
+    except Exception as exc:
+        return False, str(exc)
+    return True, "ok"
+
+
+def blend_drawbox_bgr(
+    dst_bgr: np.ndarray,
+    x: int,
+    y: int,
+    w: int,
+    h: int,
+    bgr: Tuple[int, int, int],
+    alpha: float,
+) -> None:
+    """Alpha-blends a filled BGR rectangle onto dst_bgr in-place."""
+    if w <= 0 or h <= 0 or alpha <= 0.0:
+        return
+    dh, dw = dst_bgr.shape[:2]
+    x0 = max(0, int(x))
+    y0 = max(0, int(y))
+    x1 = min(dw, int(x) + int(w))
+    y1 = min(dh, int(y) + int(h))
+    if x1 <= x0 or y1 <= y0:
+        return
+    if alpha >= 1.0 - 1e-6:
+        dst_bgr[y0:y1, x0:x1] = bgr
+        return
+    roi = dst_bgr[y0:y1, x0:x1]
+    a = float(alpha)
+    inv_a = 1.0 - a
+    color_arr = np.array(bgr, dtype=np.float32)
+    blended = roi.astype(np.float32) * inv_a + color_arr * a + 0.5
+    roi[:] = np.clip(blended, 0, 255).astype(np.uint8)
+
+
 def can_render_with_cv2(job: Dict[str, Any], preview_png: bool = False) -> Tuple[bool, str]:
     """Checks whether `job` is fully supported by the cv2 compositor."""
     if preview_png:
         return False, "preview_png mode uses FFmpeg path"
-    if not job.get("camera"):
+    cam = job.get("camera")
+    if not cam:
         return False, "missing camera config"
     stadium_mode = str(job.get("stadium_mode") or ("loop" if job.get("stadium_loop") else "static")).strip().lower()
     if stadium_mode == "loop" or bool(job.get("stadium_loop", False)):
         return False, "animated stadium_loop background requires FFmpeg"
+    out_w = int(cam.get("w", 1920) or 1920)
+    out_h = int(cam.get("h", 1080) or 1080)
     for ui in job.get("ui_elements") or []:
-        if ui.get("type") not in ("overlay", "drawtext"):
-            return False, f"unsupported ui_element type: {ui.get('type')}"
+        u_type = ui.get("type")
+        if u_type == "drawbox":
+            ok_box, reason_box = validate_drawbox_ui(ui, out_w=out_w, out_h=out_h)
+            if not ok_box:
+                return False, reason_box
+        elif u_type not in ("overlay", "drawtext"):
+            return False, f"unsupported ui_element type: {u_type}"
     for L in job.get("layers") or []:
         pl = L.get("placement") or {}
         if pl.get("colorchannelmixer"):
@@ -334,8 +478,15 @@ def resolve_layer_frame_schedule(
     }
 
 
-def _eval_ui_coord(val: Any, out_w: int, out_h: int, ov_w: int, ov_h: int) -> int:
-    """Evaluates numeric or simple FFmpeg overlay coordinate expressions (e.g. 'W-w-56', '(W-w)/2')."""
+def _eval_ui_coord(
+    val: Any,
+    out_w: int,
+    out_h: int,
+    ov_w: int,
+    ov_h: int,
+    extra_vars: Optional[Dict[str, float]] = None,
+) -> int:
+    """Evaluates numeric or simple FFmpeg overlay/drawbox/drawtext coordinate expressions."""
     if isinstance(val, (int, float)):
         return int(round(float(val)))
     s = str(val or "0").strip()
@@ -347,11 +498,13 @@ def _eval_ui_coord(val: Any, out_w: int, out_h: int, ov_w: int, ov_h: int) -> in
     import operator as _op
 
     _vars = {
-        "W": float(out_w), "main_w": float(out_w),
-        "H": float(out_h), "main_h": float(out_h),
+        "W": float(out_w), "main_w": float(out_w), "iw": float(out_w),
+        "H": float(out_h), "main_h": float(out_h), "ih": float(out_h),
         "w": float(ov_w), "overlay_w": float(ov_w),
         "h": float(ov_h), "overlay_h": float(ov_h),
     }
+    if extra_vars:
+        _vars.update(extra_vars)
     _binops = {ast.Add: _op.add, ast.Sub: _op.sub, ast.Mult: _op.mul, ast.Div: _op.truediv}
     _unops = {ast.UAdd: _op.pos, ast.USub: _op.neg}
 
@@ -508,6 +661,60 @@ def render_scorebug_text_variants(
     return variants, t_flip
 
 
+def render_static_drawtext_sprite(
+    dt: Dict[str, Any],
+    out_w: int,
+    out_h: int,
+) -> Optional[Dict[str, Any]]:
+    """Pre-renders a static FFmpeg drawtext UI element into a TightSpriteFrame with exact coordinates."""
+    text = str(dt.get("text") or "")
+    if not text or "%{eif" in text:
+        return None
+    fsize = max(8, int(round(float(dt.get("fontsize", 32) or 32))))
+    font_path = str(dt.get("fontfile") or "")
+    if font_path and os.path.exists(font_path):
+        font = ImageFont.truetype(font_path, fsize)
+    else:
+        font = ImageFont.load_default()
+    bbox = font.getbbox(text)
+    tw = max(1, int(bbox[2] - bbox[0]))
+    th = max(1, int(bbox[3] - bbox[1]))
+    extra = {"text_w": float(tw), "tw": float(tw), "text_h": float(th), "th": float(th)}
+    x = _eval_ui_coord(dt.get("x", 0), out_w, out_h, tw, th, extra_vars=extra)
+    y = _eval_ui_coord(dt.get("y", 0), out_w, out_h, tw, th, extra_vars=extra)
+
+    b_c, g_c, r_c, a_c = parse_drawbox_color(dt.get("fontcolor", "white"))
+    fill_rgba = (r_c, g_c, b_c, int(round(a_c * 255)))
+
+    pad = 4
+    # FFmpeg drawtext y places the top of the ascender/em box at y (matching Pillow draw.text at (0, 0) + pad)
+    cw = tw + 2 * pad + max(0, int(bbox[0]))
+    ch = max(th, int(bbox[3])) + 2 * pad
+    im = Image.new("RGBA", (cw, ch), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(im)
+    if dt.get("shadowcolor"):
+        sx = int(round(float(dt.get("shadowx", 1) or 1)))
+        sy = int(round(float(dt.get("shadowy", 1) or 1)))
+        try:
+            sb, sg, sr, sa = parse_drawbox_color(dt["shadowcolor"])
+            sh_rgba = (sr, sg, sb, int(round(sa * 255)))
+        except Exception:
+            sh_rgba = (0, 0, 0, 140)
+        draw.text((pad - bbox[0] + sx, pad + sy), text, font=font, fill=sh_rgba)
+    draw.text((pad - bbox[0], pad), text, font=font, fill=fill_rgba)
+    bgra = cv2.cvtColor(np.asarray(im, dtype=np.uint8), cv2.COLOR_RGBA2BGRA)
+    fr = crop_to_tight_premul(bgra, pad=1)
+    if fr.is_empty:
+        return None
+    en_win = parse_ui_enable_window(dt.get("enable")) if dt.get("enable") is not None else None
+    return {
+        "frame": fr,
+        "x": x - pad,
+        "y": y - pad,
+        "enable_win": en_win,
+    }
+
+
 def _resolve_background_plate(
     job: Dict[str, Any],
     paths: Dict[str, Any],
@@ -646,11 +853,30 @@ def render_job_cv2(
 
     layer_specs.sort(key=lambda s: (s["z_index"], s["idx"]))
 
-    # UI overlays & drawtext
+    # UI overlays, drawbox & drawtext (preserving exact job['ui_elements'] Z-order)
     ui_specs: List[Dict[str, Any]] = []
+    ui_render_items: List[Tuple[str, Any]] = []
     drawtext_items = [u for u in (job.get("ui_elements") or []) if u.get("type") == "drawtext"]
-    for u in job.get("ui_elements") or []:
-        if u.get("type") != "overlay":
+    raw_ui_elements = list(job.get("ui_elements") or [])
+    for u in raw_ui_elements:
+        u_type = u.get("type")
+        if u_type == "drawbox":
+            bx = _eval_ui_coord(u.get("x", 0), out_w, out_h, 0, 0)
+            by = _eval_ui_coord(u.get("y", 0), out_w, out_h, 0, 0)
+            bw = _eval_ui_coord(u.get("w", 0), out_w, out_h, 0, 0)
+            bh = _eval_ui_coord(u.get("h", 0), out_w, out_h, 0, 0)
+            cb, cg, cr, ca = parse_drawbox_color(u.get("color", "black@1.0"))
+            en_win = parse_ui_enable_window(u.get("enable")) if u.get("enable") is not None else None
+            ui_render_items.append(("drawbox", {
+                "x": bx, "y": by, "w": bw, "h": bh,
+                "bgr": (cb, cg, cr), "alpha": ca,
+                "enable_win": en_win,
+            }))
+            continue
+        if u_type == "drawtext":
+            ui_render_items.append(("drawtext_raw", u))
+            continue
+        if u_type != "overlay":
             continue
         src = str(u["src"]).replace("\\", "/")
         is_seq = "%04d" in src
@@ -702,6 +928,7 @@ def render_job_cv2(
                     ov_h = _ih
             except Exception:
                 pass
+        u_idx = len(ui_specs)
         ui_specs.append({
             "key": key,
             "src": src,
@@ -716,8 +943,19 @@ def render_job_cv2(
             "fade_out": float(u.get("fade_out_sec", 0.0) or 0.0),
             "schedule": sched_u,
         })
+        ui_render_items.append(("overlay", u_idx))
 
     sb_idx = match_scorebug_overlay_index(ui_specs, drawtext_items)
+    resolved_ui_items: List[Tuple[str, Any]] = []
+    for kind_u, payload_u in ui_render_items:
+        if kind_u == "drawtext_raw":
+            if sb_idx is not None:
+                continue
+            dt_sp = render_static_drawtext_sprite(payload_u, out_w, out_h)
+            if dt_sp is not None:
+                resolved_ui_items.append(("drawtext", dt_sp))
+        else:
+            resolved_ui_items.append((kind_u, payload_u))
 
     # Parallel decode & tight-BBox crop of ONLY needed frames
     load_tasks: List[Tuple[Tuple[str, bool, int, Optional[Tuple[int, int]]], int, Path]] = []
@@ -888,25 +1126,43 @@ def render_job_cv2(
         out_frame = cv2.warpAffine(canvas_roi, M_cam, (out_w, out_h), flags=cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
         t_bg_dt += time.perf_counter() - t_up0
 
-        # 4. Tight-ROI HUD overlays (skipping empty transparent frames!)
+        # 4. Tight-ROI HUD elements in exact job['ui_elements'] Z-order
         thud0 = time.perf_counter()
-        for u_idx, u in enumerate(ui_specs):
-            fn_u = u["schedule"].get(f_idx)
-            if fn_u is None:
-                continue
-            if u_idx == sb_idx and scorebug_variants:
-                after_g = (t >= t_goal_flip) if (int(math.floor(t)), True) in scorebug_variants else False
-                fr_u = scorebug_variants.get((int(math.floor(t)), after_g))
-            else:
-                fr_u = frame_bank[u["key"]].get(fn_u)
-            if fr_u is None or fr_u.is_empty:
-                continue
-            a_mul = 1.0
-            if u["fade_in"] > 0.005 and (t - u["t_start"]) < u["fade_in"]:
-                a_mul = max(0.0, min(1.0, (t - u["t_start"]) / u["fade_in"]))
-            if u["fade_out"] > 0.005 and (u["t_end"] - t) < u["fade_out"]:
-                a_mul = min(a_mul, max(0.0, (u["t_end"] - t) / u["fade_out"]))
-            _blend_premul_bgra(out_frame, fr_u.bgra_premul, u["x"] + fr_u.x0, u["y"] + fr_u.y0, alpha_mul=a_mul)
+        for kind_u, payload_u in resolved_ui_items:
+            if kind_u == "drawbox":
+                if is_ui_enable_active(payload_u["enable_win"], t):
+                    blend_drawbox_bgr(
+                        out_frame,
+                        payload_u["x"],
+                        payload_u["y"],
+                        payload_u["w"],
+                        payload_u["h"],
+                        payload_u["bgr"],
+                        payload_u["alpha"],
+                    )
+            elif kind_u == "drawtext":
+                if is_ui_enable_active(payload_u["enable_win"], t):
+                    fr_dt = payload_u["frame"]
+                    _blend_premul_bgra(out_frame, fr_dt.bgra_premul, payload_u["x"] + fr_dt.x0, payload_u["y"] + fr_dt.y0)
+            elif kind_u == "overlay":
+                u_idx = payload_u
+                u = ui_specs[u_idx]
+                fn_u = u["schedule"].get(f_idx)
+                if fn_u is None:
+                    continue
+                if u_idx == sb_idx and scorebug_variants:
+                    after_g = (t >= t_goal_flip) if (int(math.floor(t)), True) in scorebug_variants else False
+                    fr_u = scorebug_variants.get((int(math.floor(t)), after_g))
+                else:
+                    fr_u = frame_bank[u["key"]].get(fn_u)
+                if fr_u is None or fr_u.is_empty:
+                    continue
+                a_mul = 1.0
+                if u["fade_in"] > 0.005 and (t - u["t_start"]) < u["fade_in"]:
+                    a_mul = max(0.0, min(1.0, (t - u["t_start"]) / u["fade_in"]))
+                if u["fade_out"] > 0.005 and (u["t_end"] - t) < u["fade_out"]:
+                    a_mul = min(a_mul, max(0.0, (u["t_end"] - t) / u["fade_out"]))
+                _blend_premul_bgra(out_frame, fr_u.bgra_premul, u["x"] + fr_u.x0, u["y"] + fr_u.y0, alpha_mul=a_mul)
         t_hud_sh_net_dt += time.perf_counter() - thud0
 
         t_frame_total = time.perf_counter() - tf0

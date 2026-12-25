@@ -541,3 +541,54 @@ def test_api_run_and_stream_defaults_to_cv2_and_respects_ffmpeg_rollback(monkeyp
     assert layer_needs_shadow("", "", "contact_shadow_away_0", {"anchor": "center", "z_index": 1950.0}, False) is False
     assert layer_needs_shadow("fullscreen", "", "bg_goal_frame_front_view", {"z_index": 1950.0}, False) is False
 
+
+def test_drawbox_fill_alpha_enable_and_honest_ffmpeg_fallback():
+    from engine.pipeline.compositor_cv2 import (
+        blend_drawbox_bgr,
+        is_ui_enable_active,
+        parse_drawbox_color,
+        parse_ui_enable_window,
+    )
+
+    base_job = {"camera": {"w": 1920, "h": 1080}, "layers": []}
+    valid_box = {
+        "type": "drawbox",
+        "x": "(W-700)/2",
+        "y": "150",
+        "w": "700",
+        "h": "120",
+        "color": "black@0.5",
+        "t": "fill",
+        "enable": "between(t,0.5,10.0)",
+    }
+    ok, reason = can_render_with_cv2({**base_job, "ui_elements": [valid_box]})
+    assert ok is True, reason
+
+    # Hex color + alpha + gte enable
+    hex_box = {**valid_box, "color": "#1B7F49@0.95", "enable": "gte(t,2.0)"}
+    assert can_render_with_cv2({**base_job, "ui_elements": [hex_box]})[0] is True
+
+    # Honest fallback on unsupported thickness, unknown param, unknown enable, or unknown filter
+    assert can_render_with_cv2({**base_job, "ui_elements": [{**valid_box, "t": "4"}]})[0] is False
+    assert can_render_with_cv2({**base_job, "ui_elements": [{**valid_box, "replace": 1}]})[0] is False
+    assert can_render_with_cv2({**base_job, "ui_elements": [{**valid_box, "enable": "sin(t)"}]})[0] is False
+    assert can_render_with_cv2({**base_job, "ui_elements": [{"type": "drawgrid"}]})[0] is False
+
+    # Color parsing + alpha blending math
+    b, g, r, a = parse_drawbox_color("black@0.5")
+    assert (b, g, r, a) == (0, 0, 0, 0.5)
+    b2, g2, r2, a2 = parse_drawbox_color("#1B7F49@0.95")
+    assert (b2, g2, r2) == (0x49, 0x7F, 0x1B) and abs(a2 - 0.95) < 1e-6
+
+    frame = np.full((100, 100, 3), 200, dtype=np.uint8)
+    blend_drawbox_bgr(frame, 10, 20, 30, 40, (0, 0, 0), 0.5)
+    assert tuple(frame[30, 20]) == (100, 100, 100)
+    assert tuple(frame[5, 5]) == (200, 200, 200)
+
+    # Temporal enable window evaluation
+    win = parse_ui_enable_window("between(t,0.5,10.0)")
+    assert is_ui_enable_active(win, 0.49) is False
+    assert is_ui_enable_active(win, 0.50) is True
+    assert is_ui_enable_active(win, 5.00) is True
+    assert is_ui_enable_active(win, 10.01) is False
+
