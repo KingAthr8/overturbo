@@ -581,6 +581,7 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
             "CAM_back_left": (-0.707, -0.707),
         }
         ux, uy = _oct_vecs.get(exit_view, (1.0 if skill_id == "fakeshoot_l" else -1.0, 0.0))
+        fwd_x, fwd_y = _oct_vecs.get(skill_view, (0.0, -1.0))
 
         timing_cfg = skill_cfg.get("timing") or {}
         f_start = int(timing_cfg.get("frame_start", 1))
@@ -622,10 +623,24 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
             if _prev_r:
                 prev_rot = float(_prev_r[-1].get("r", 0.0))
 
-        # Ball stays controlled near foot until peak_fake_frame, then accelerates cleanly into cut-exit
-        p0 = state.ball_pos if state.ball_pos is not None else skill_pos
-        hold_dist = 6.0 * p_sc
-        exit_dist = cut_step_dist + 16.0 * p_sc
+        # Ball sits clearly IN FRONT of the plant foot (fwd_lead, measured in sprite space
+        # against F15 sole at y=-36px from start_anchor) and on the faking-foot side (-exit)
+        # during F1..peak_fake_frame so the player NEVER stands on top of the ball;
+        # then hooks cleanly across in front of the forefoot (F40 toe at +71px) into the cut-exit.
+        fwd_lead = 76.0 * p_sc
+        fake_side_off = 32.0 * p_sc
+        peak_ball_x = skill_pos[0] + fwd_x * fwd_lead - ux * fake_side_off
+        peak_ball_y = skill_pos[1] + fwd_y * fwd_lead - uy * fake_side_off
+
+        exit_fwd_lead = 36.0 * p_sc
+        exit_side_lead = cut_step_dist + 115.0 * p_sc
+        exit_ball_x = skill_pos[0] + fwd_x * exit_fwd_lead + ux * exit_side_lead
+        exit_ball_y = skill_pos[1] + fwd_y * exit_fwd_lead + uy * exit_side_lead
+
+        p0 = state.ball_pos if (state.mode_timeline and state.ball_pos is not None) else (
+            skill_pos[0] + fwd_x * (fwd_lead * 0.85) - ux * (fake_side_off * 0.6),
+            skill_pos[1] + fwd_y * (fwd_lead * 0.85) - uy * (fake_side_off * 0.6),
+        )
         spin_sign = 1.0 if ux >= 0.0 else -1.0
 
         ball_pos_keys = []
@@ -637,15 +652,15 @@ def resolve_skill_step(step: PlayStep, state: PlayState, ctx: StepContext):
             t_curr = round(t_start + (p * skill_dur), 3)
             if p <= p_peak:
                 u = p / p_peak
-                cur_x = p0[0] + (skill_pos[0] - p0[0]) * u + ux * (hold_dist * u)
-                cur_y = p0[1] + (skill_pos[1] - p0[1]) * u + uy * (hold_dist * u)
+                cur_x = p0[0] + (peak_ball_x - p0[0]) * u
+                cur_y = p0[1] + (peak_ball_y - p0[1]) * u
                 rot = prev_rot + spin_sign * (u * 90.0)
             else:
                 u = (p - p_peak) / max(1e-6, 1.0 - p_peak)
                 # Smooth acceleration into cut-exit (no artificial braking to ~0 at F40!)
-                u_accel = math.pow(u, 1.35)
-                cur_x = skill_pos[0] + ux * (hold_dist + (exit_dist - hold_dist) * u_accel)
-                cur_y = skill_pos[1] + uy * (hold_dist + (exit_dist - hold_dist) * u_accel)
+                u_accel = math.pow(u, 1.1)
+                cur_x = peak_ball_x + (exit_ball_x - peak_ball_x) * u_accel
+                cur_y = peak_ball_y + (exit_ball_y - peak_ball_y) * u_accel
                 rot = prev_rot + spin_sign * (90.0 + u_accel * 450.0)
             b_sc = get_step_ball_scale(cur_y, ctx)
             ball_pos_keys.append({"t": t_curr, "x": round(cur_x, 2), "y": round(cur_y, 2), "ground_y": round(cur_y, 2)})

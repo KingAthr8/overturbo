@@ -68,9 +68,10 @@ def test_fakeshoot_l_and_r_duration_mirror_ball_curve_and_exit_view():
     seg_l = ball_l["mode_timeline"][0]["anim"]["pos"]
     seg_r = ball_r["mode_timeline"][0]["anim"]["pos"]
 
-    # At peak (~index 4 of 12, t~0.44s), displacement from 1280 is small (< 8px)
-    assert abs(float(seg_l[4]["x"]) - 1280.0) < 8.0
-    assert abs(float(seg_r[4]["x"]) - 1280.0) < 8.0
+    # At peak (~index 4 of 12, t~0.44s), ball sits cleanly IN FRONT of plant foot (y < 980 in CAM_back)
+    # and slightly on the faking-foot side (not underneath the plant foot!)
+    assert float(seg_l[4]["y"]) < 972.0 and float(seg_r[4]["y"]) < 972.0
+    assert float(seg_l[4]["x"]) < 1280.0 and float(seg_r[4]["x"]) > 1280.0
 
     # At exit (F40), fakeshoot_l pushes ball right (+x), fakeshoot_r pushes ball left (-x), mirror-symmetric
     dx_l = float(seg_l[-1]["x"]) - 1280.0
