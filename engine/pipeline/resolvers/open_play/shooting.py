@@ -352,14 +352,16 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     contact_gy = float(bt["ball_ty"])
     contact_y = round(contact_gy, 1)
     if (not is_defender_block) and (not is_post_hit) and isinstance(gk_entity, dict):
-        # Berechne reale Handschuh-Y-Position am Ende von gk_jump_* / gk_block_* aus contact_anchor
+        # Berechne reale Handschuh-Position (X & Y) am Ende von gk_jump_* / gk_block_* aus contact_anchor
         _gk_sp = gk_entity.get("spawn_offset") or {}
+        _gk_x_at_c = float(_gk_sp.get("x", bt["ball_tx"]))
         _gk_y_at_c = float(_gk_sp.get("y", contact_gy))
         _gk_jump_aid = None
         _gk_jump_view = str(gk_entity.get("view") or "CAM_front")
         for _ga in gk_entity.get("actions") or []:
             _gr = _ga.get("routes") or []
             if len(_gr) >= 2:
+                _gk_x_at_c += float(_gr[-1].get("x", 0.0)) - float(_gr[0].get("x", 0.0))
                 _gk_y_at_c += float(_gr[-1].get("y", 0.0)) - float(_gr[0].get("y", 0.0))
             _gaid = str(_ga.get("action_id") or "")
             if "gk_jump" in _gaid or "gk_block" in _gaid:
@@ -374,10 +376,17 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             )
             if abs(_g_dy) > 5.0:
                 _glove_y = round(_gk_y_at_c + float(_g_dy), 1)
-                # Sanft auf reale Handschuhhöhe ausrichten (max 38px Anhebung über bt["ball_ty"])
-                contact_y = round(max(contact_gy - 38.0, min(contact_gy + 15.0, _glove_y)), 1)
+                # Sanft auf reale Handschuhhöhe ausrichten (max 42px Anhebung über bt["ball_ty"])
+                contact_y = round(max(contact_gy - 42.0, min(contact_gy + 15.0, _glove_y)), 1)
                 if ctx.is_front:
                     contact_gy = round(max(contact_gy, _gk_y_at_c), 1)
+                else:
+                    # In side_view hechtet der GK vor der Torlinie ins Feld -> Ball-Treffpunkt X/gy
+                    # exakt an seine Handschuh-Position vor der Linie binden (nicht hinter ihm am Pfosten!).
+                    _glove_x = round(_gk_x_at_c + float(_g_dx), 1)
+                    bt["ball_tx"] = _glove_x
+                    contact_gy = round(_gk_y_at_c, 1)
+                    contact_y = round(_glove_y, 1)
     elif (not ctx.is_front) and (not is_defender_block) and (not is_post_hit):
         contact_y = round(contact_gy - 34.0, 1)
 

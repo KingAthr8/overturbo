@@ -759,8 +759,14 @@ def build_gk_dive_actions(is_goal: bool,
     ground_slide_px = float(current_physics.get("jump", {}).get("corner_dive_slide_px", 20.0))
 
     if is_side_view:
-        fall_x_land_val = 0.0
-        fall_x_end_val = 0.0
+        if not is_goal and gk_behavior in ("block", "save") and abs(target_final_x - jump_x_contact_val) > 2.0:
+            # Side-View Paraden-Ausrollen ins Feld vor die Torlinie (identisch zur front_view-Tiefe ~1.3m)
+            delta_x = target_final_x - jump_x_contact_val
+            fall_x_land_val = round(delta_x * 0.78, 2)
+            fall_x_end_val = round(delta_x, 2)
+        else:
+            fall_x_land_val = 0.0
+            fall_x_end_val = 0.0
     elif abs(target_final_x - jump_x_contact_val) > 10.0:
         # Explizite Differenz zum World-Space-SSOT Landing-Target:
         # Exakte Endposition = step_x + jump_x_contact_val + fall_x_end_val == landing_x_override!
@@ -2944,29 +2950,47 @@ def resolve_goalkeeper(
         # Weite Sprünge (Contact Anchor aus Blender abziehen):
         hand_reach_screen = abs(delta_anchor_x) if delta_anchor_x != 0.0 else (float(_GK_PHYSICS.get("jump", {}).get("hand_reach_px", 373.0)) * gk_scale)
         if not is_goal_scored and not gk_jumped_wrong_way:
-            # ── CATCH / BLOCK / SAVE (is_goal = False): Gemeinsame World-Space-SSOT ──
-            # Berechne die relative Tor-Zielposition (Anteil der Torhalbbreite 3.66m) view-invariant
-            # für side_view UND front_view/goal_review, sodass der sitzende Keeper (F84) in beiden
-            # Ansichten auf derselben Welt-Meter-Koordinate (<= 2.25m von 3.66m, Puffer zum Pfosten) landet.
+            # ── CATCH / BLOCK / SAVE (is_goal = False): Gemeinsame 2D-World-Space-SSOT (ly & lx vor Torlinie) ──
+            # Sowohl seitliche Position (ly_m auf Torhalbbreite 3.66m) als auch Tiefe VOR der Torlinie
+            # (~1.30m im Fünferraum, statt auf der Linie vor dem Pfosten!) sind view-invariant über
+            # side_view, front_view und goal_review synchronisiert.
             raw_route_x = ball_tx - effective_gk_base_x
             _goal_hw_px = _get_drawn_goal_half_width_px(bg_ctx, is_side_view=is_side_view, is_away_goal=is_away)
-            _shot_rel_frac = min(1.0, abs(raw_route_x) / max(10.0, _goal_hw_px))
-            _target_end_ly_m = min(2.20, max(1.30, _shot_rel_frac * 2.45))
+            _tgt_l = str(shot_context.get("target") or target_side or "").lower()
+            if gk_behavior == "block":
+                # View-invariantes semantisches Welt-Meter-Ziel (unabhängig von View-spezifischen goal_targets-Offsets):
+                # down/mid -> 1.55m (~42% Torhalbbreite), corner/top -> 2.00m (~55% Torhalbbreite)
+                if any(k in _tgt_l for k in ("down", "low", "mid", "center")):
+                    _target_end_ly_m = 1.55
+                elif any(k in _tgt_l for k in ("corner", "top", "high", "upper")):
+                    _target_end_ly_m = 2.00
+                else:
+                    _shot_rel_frac = min(1.0, abs(raw_route_x) / max(10.0, _goal_hw_px))
+                    _target_end_ly_m = min(2.05, max(1.30, _shot_rel_frac * 2.20))
+            else:
+                _shot_rel_frac = min(1.0, abs(raw_route_x) / max(10.0, _goal_hw_px))
+                _target_end_ly_m = min(2.20, max(1.30, _shot_rel_frac * 2.45))
             _target_end_frac = (1.0 if _screen_sign > 0 else -1.0) * (_target_end_ly_m / 3.66)
 
             if is_side_view:
                 # Side-View: Torlinien-Halbbreite = _goal_hw_px (~38.5px in X & Y, dy/dx = ±1.0).
-                # roll_to_sit bewegt in side_view nicht nach (fall_x_end=0), daher entspricht
-                # gk_route_x_ov direkt dem Welt-Meter-Ziel _target_end_frac * _goal_hw_px.
-                gk_route_x_ov = round(_target_end_frac * _goal_hw_px, 2)
+                # Bei block/save: wie in front_view/goal_review (~1.30m = 42px) VOR der Torlinie ins Feld
+                # hechten & abrollen (24px im Sprung + 18px beim Abrollen), sodass der GK frei im Fünfer
+                # sitzt statt am nahen Pfosten zu kleben!
+                _lat_px = round(_target_end_frac * _goal_hw_px, 2)
+                _fwd_sign = 1.0 if not is_away else -1.0
                 if is_penalty:
-                    fwd_pitch_x = 14.0 if not is_away else -14.0
-                    fwd_pitch_y = 0.0
+                    _fwd_dive_x = _fwd_sign * 14.0
+                    _fwd_total_x = _fwd_sign * 20.0
+                elif gk_behavior in ("block", "save"):
+                    _fwd_dive_x = _fwd_sign * 16.0
+                    _fwd_total_x = _fwd_sign * 42.0
                 else:
-                    fwd_pitch_x = 8.0 if not is_away else -8.0
-                    fwd_pitch_y = 0.0
-                landing_x_ov = round(gk_route_x_ov + fwd_pitch_x, 2)
-                landing_y_ov = round(gk_route_x_ov * _goalline_slope_dy_dx + fwd_pitch_y, 2)
+                    _fwd_dive_x = _fwd_sign * 8.0
+                    _fwd_total_x = _fwd_sign * 8.0
+                gk_route_x_ov = round(_lat_px + _fwd_dive_x, 2)
+                landing_x_ov = round(_lat_px + _fwd_total_x, 2)
+                landing_y_ov = round(_lat_px * _goalline_slope_dy_dx, 2)
             else:
                 if delta_anchor_x != 0.0:
                     raw_target_x = (ball_tx - delta_anchor_x) - effective_gk_base_x
@@ -2980,10 +3004,9 @@ def resolve_goalkeeper(
                     else:
                         gk_route_x_ov = round(min(-20.0, raw_route_x + hand_reach_screen), 2)
                 # Front-View / goal_review: Kontakt-Frame (F34) bleibt exakt an ball_tx (gk_route_x_ov),
-                # und roll_to_sit landet exakt auf dem gemeinsamen Welt-Meter-Ziel (_target_end_frac * _goal_hw_px)!
+                # und roll_to_sit landet exakt auf demselben Welt-Meter-Ziel (_target_end_frac * _goal_hw_px)!
                 if gk_behavior == "block":
                     _world_land_x = round(_target_end_frac * _goal_hw_px, 2)
-                    # Immer mindestens bis zum Kontakt-Pivot und in Sprungrichtung
                     if _screen_sign > 0:
                         landing_x_ov = round(max(gk_route_x_ov, _world_land_x), 2)
                     else:

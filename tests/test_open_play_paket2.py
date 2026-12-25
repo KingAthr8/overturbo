@@ -1910,23 +1910,30 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
             cur_stall = 0.0
     assert max_stall <= 0.05, f"Ball X-stalled/levitated for {max_stall:.3f}s (> 0.05s) during rebound"
 
-    # 8. Shared World-Space GK SSOT parity (abs(act12_ly_m - act3_ly_m) <= 0.35m, <= 2.8m inside posts)
-    #    & glove parry height across act12 (side_view) and act3 (goal_review)
-    #    + Volley contact point in act3 aligned to kicking-foot offset (no jump to hand height)
+    # 8. Shared 2D World-Space GK SSOT parity across act12 (side_view) and act3 (goal_review):
+    #    - Lateral world_ly_m relative to true drawn goalposts (38.5px in side_view, 365.25px in goal_review == 3.66m)
+    #    - Forward depth IN FRONT OF the goal line in side_view (clear of near post, matching goal_review's ~1.3m!)
+    gk12_end_x = float(gk12["spawn_offset"]["x"]) + sum(
+        (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
+    )
     gk12_end_y = float(gk12["spawn_offset"]["y"]) + sum(
         (a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
     )
-    # side_view away goal half-width = 38.5 px (center y=863.5 -> near post y=902.0) == 3.66 m
     gk12_ly_m = abs(gk12_end_y - 863.5) / 38.5 * 3.66
+    # Diagonal away goal line at gk12_end_y: x_gl = 2145.5 + (gk12_end_y - 863.5)
+    gk12_goalline_x = 2145.5 + (gk12_end_y - 863.5)
+    gk12_fwd_px = gk12_goalline_x - gk12_end_x  # positive = in front of goal line into the pitch!
+    assert gk12_fwd_px >= 30.0, f"act12 GK still hanging on/near goalpost: fwd_px={gk12_fwd_px:.1f}px (want >= 30px into pitch)"
+
     gk3_end_x = float(gk3["spawn_offset"]["x"]) + sum(
         (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3["actions"] if len(a.get("routes") or []) >= 2
     )
-    # goal_review goal half-width = 188.75 px (center x=1279.25 -> right post x=1468.0) == 3.66 m
-    gk3_ly_m = abs(gk3_end_x - 1279.25) / 188.75 * 3.66
-    assert 1.1 <= gk12_ly_m <= 2.8, f"act12 GK end out of safe goal bounds: {gk12_ly_m:.2f}m"
-    assert 1.1 <= gk3_ly_m <= 2.8, f"act3 GK end out of safe goal bounds: {gk3_ly_m:.2f}m"
-    assert abs(gk12_ly_m - gk3_ly_m) <= 0.35, (
-        f"World-space GK parity mismatch: act12={gk12_ly_m:.2f}m vs act3={gk3_ly_m:.2f}m (> 0.35m)"
+    # goal_review true drawn goalposts: 911.5..1642.0 -> center=1276.75, half-width=365.25px == 3.66m
+    gk3_ly_m = abs(gk3_end_x - 1276.75) / 365.25 * 3.66
+    assert 1.1 <= gk12_ly_m <= 2.6, f"act12 GK end out of safe goal bounds: {gk12_ly_m:.2f}m"
+    assert 1.1 <= gk3_ly_m <= 2.6, f"act3 GK end out of safe goal bounds: {gk3_ly_m:.2f}m"
+    assert abs(gk12_ly_m - gk3_ly_m) <= 0.20, (
+        f"World-space GK lateral parity mismatch: act12={gk12_ly_m:.2f}m vs act3={gk3_ly_m:.2f}m (> 0.20m)"
     )
 
     # Check act3 ball parry height is lifted into GK glove window (<= 585px, not 603.5px under keeper)
