@@ -280,12 +280,19 @@ def test_deadball_miss_over_and_miss_wide_no_gk_catch_or_ball_snap(pb_type: str,
     gk_acts = [str(a.get("action_id", "")) for a in gk.get("actions", [])]
     assert not any("catch" in act for act in gk_acts), f"Unexpected GK catch action on {pb_type}/{outcome}: {gk_acts}"
 
-    # 2. Ball must continue flying past t_goal to total_duration (no catch_hide truncation!)
+    # 2. Ball must continue flying past t_goal to total_duration (no catch_hide truncation or -2000 teleport!)
     ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
     dur = float(tl["render"]["duration_sec"])
     max_t_end = max(float(seg.get("t_end", 0.0)) for seg in ball["mode_timeline"])
     assert max_t_end >= dur - 0.15, f"Ball truncated early at {max_t_end}s (dur={dur}s) on {pb_type}/{outcome}"
+    all_pts = [pt for seg in ball["mode_timeline"] for pt in (seg.get("anim") or {}).get("pos", [])]
+    assert all(float(pt["x"]) > -500.0 and float(pt["y"]) > -500.0 for pt in all_pts), (
+        f"Unexpected -2000 catch-hide teleport in miss trajectory on {pb_type}/{outcome}"
+    )
     if outcome == "miss_over" and view == "side_view":
-        # Ball must cross behind the home goal (x < 300) instead of snapping back into pitch/GK
+        # Ball must cross over crossbar at ~t_goal (NOT t_kick+1.3 fallback) and settle behind home goal (x < 360, goal line ~413)
         last_pos = ball["mode_timeline"][-1]["anim"]["pos"][-1]
-        assert float(last_pos["x"]) < 300.0, f"Expected miss_over ball behind home goal, got x={last_pos['x']}"
+        assert 0.0 <= float(last_pos["x"]) < 360.0, f"Expected miss_over ball behind home goal (<360), got x={last_pos['x']}"
+        assert float(ball["mode_timeline"][-1]["t_start"]) < 3.0, (
+            f"miss_over crossbar switch too late (t_goal fallback?): {ball['mode_timeline'][-1]['t_start']}"
+        )

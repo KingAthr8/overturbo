@@ -1009,7 +1009,8 @@ def _resolve_cross_goalkeeper(
             "use_projection_scale": True,
             "actions": gk_actions,
         }
-        return gk_entity, {"type": "miss", "t_impact": t_header_contact + float(shot_context.get("flight_duration", 0.5)), "has_contact": False}
+        _t_imp_cross = round(t_header_contact + float(shot_context.get("flight_duration", 0.5)), 3)
+        return gk_entity, {"type": "miss", "t_goal": _t_imp_cross, "t_impact": _t_imp_cross, "has_contact": False}
 
     gk_scale = get_player_scale(gk_base_y, bg_ctx, player_cfg=gk_cfg)
 
@@ -2102,7 +2103,7 @@ def resolve_goalkeeper(
                 ],
             }],
         }
-        return gk_entity, {"type": "miss", "t_impact": _t_imp, "has_contact": False}
+        return gk_entity, {"type": "miss", "t_goal": round(_t_imp, 3), "t_impact": round(_t_imp, 3), "has_contact": False}
 
     # 🚀 EARLY EXIT: Chip Shot / Lupfer (Überlupfen mit flachem Spekulieren & Keeper Freeze) 🚀
     traj_name = getattr(playbook, "ball_trajectory", "") or shot_context.get("ball_trajectory", "")

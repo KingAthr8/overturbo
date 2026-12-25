@@ -389,7 +389,15 @@ def resolve_shot_physics(
             # and by get_ball_scale in side_view.
             s = 1.0 if use_proj_for_view else (scale_start + (scale_target - scale_start) * p)
             rot_val = initial_rot + p * flight_spin
-        elif ((getattr(playbook, "gk_behavior", "block") in ("catch", "claim_cross") or getattr(playbook, "outcome", "") == "gk_catch" or shot_context.get("gk_behavior") in ("catch", "claim_cross")) and not is_goal_val) and t > t_goal:
+        elif (
+            not (
+                bool(shot_context.get("is_miss", False))
+                or str(shot_context.get("miss_outcome") or getattr(playbook, "outcome", "") or "").strip().lower() in ("miss_over", "miss_wide")
+                or (isinstance(ball_impact, dict) and ball_impact.get("type") == "miss")
+            )
+            and (getattr(playbook, "gk_behavior", "block") in ("catch", "claim_cross") or getattr(playbook, "outcome", "") == "gk_catch" or shot_context.get("gk_behavior") in ("catch", "claim_cross"))
+            and not is_goal_val
+        ) and t > t_goal:
             # Catch - hide the standalone ball because it's now attached to the GK model
             xs, ys, s, rot_val = -2000.0, -2000.0, 0.5, 0.0
             ys_base = ys
