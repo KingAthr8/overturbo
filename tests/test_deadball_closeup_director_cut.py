@@ -84,7 +84,7 @@ def test_deadball_closeup_hits_local_stylized_cache_100_percent():
         assert info["action_id"] in (
             "celebrate_salute", "celebrate_sweet", "celebrate_muskle",
             "celebrate_breakdance", "celebrate_boxing", "celebrate_bow",
-            "silly_jump_celebrate", "raise_arms",
+            "silly_jump_celebrate", "celebrate_signature_siuu", "raise_arms",
         )
         assert info["camera"] in ("CAM_closeup", "CAM_front")
         act_override = CLOSEUP_ACTION_OVERRIDES.get(info["action_id"], {})
