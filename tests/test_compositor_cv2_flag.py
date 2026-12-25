@@ -281,6 +281,9 @@ def test_clamped_closeup_celebrations_stay_inside_1080x1920_safe_margins():
         if act == "celebrate_muskle":
             # Anchored closer to Scorer Card (pos_y~1358) without floating gap
             assert vis_y1 >= 1200.0, f"celebrate_muskle floats too high above Scorer Card: vis_y1={vis_y1:.1f}"
+        if act == "celebrate_breakdance":
+            # Entire breakdance sprite fits cleanly between scorebug (260) and Scorer Card (1358)
+            assert vis_y1 <= 1358.0, f"celebrate_breakdance overlaps Scorer Card: vis_y1={vis_y1:.1f}"
 
 
 def test_live_watcher_defaults_cv2_and_catalog_sha_with_ffmpeg_rollback(monkeypatch, tmp_path):
@@ -339,3 +342,159 @@ def test_live_watcher_defaults_cv2_and_catalog_sha_with_ffmpeg_rollback(monkeypa
     monkeypatch.setenv("OVERTURBO_COMPOSITOR", "ffmpeg")
     watcher._default_render_item({"type": "open_play"}, tmp_path / "out.mp4")
     assert captured_env.get("OVERTURBO_COMPOSITOR") == "ffmpeg"
+
+
+def test_postpass_encoder_qsv_default_fallback_and_env_rollback(monkeypatch, tmp_path):
+    import engine.pipeline.core.celebration_closeup as cc
+
+    # Prepare minimal fake part1 mp4 and stubbed sprite/bg/card so only the FFmpeg encoder loop runs
+    p1 = tmp_path / "part1.mp4"
+    p1.write_bytes(b"fake_p1")
+    fake_spr = tmp_path / "0001.webp"
+    fake_spr.write_bytes(b"spr")
+    fake_bg = tmp_path / "bg.png"
+    fake_bg.write_bytes(b"bg")
+    fake_card = tmp_path / "card.png"
+    fake_card.write_bytes(b"card")
+
+    monkeypatch.setattr(cc, "resolve_scorer_closeup_sprite", lambda *a, **k: {
+        "pattern": str(tmp_path / "%04d.webp"),
+        "start_number": 1,
+        "frame_count": 30,
+        "camera": "CAM_front",
+        "action_id": "celebrate_muskle",
+        "is_native_closeup": False,
+        "sample_files": [fake_spr],
+    })
+    monkeypatch.setattr(cc, "compute_sprite_alpha_bbox", lambda *a, **k: (1024, 1080, (350, 260, 680, 780)))
+    monkeypatch.setattr(cc, "resolve_or_generate_closeup_bg", lambda *a, **k: (fake_bg, False))
+    monkeypatch.setattr(cc, "render_closeup_scorer_card", lambda *a, **k: (fake_card, 80, 1358))
+
+    job = {
+        "fps": 30,
+        "celebration_closeup": {
+            "enabled": True,
+            "out_w": 1080,
+            "out_h": 1920,
+            "t_cut": 2.0,
+            "closeup_duration_sec": 2.0,
+            "transition": "cut",
+            "club_id": "bayern_muenchen",
+            "kit_id": "home",
+            "scorer_id": "kane",
+            "use_animated_lower_third": False,
+            "keep_scorebug_in_closeup": False,
+        },
+    }
+    paths = {"project_root": str(PROJ_ROOT), "assets_root": str(PROJ_ROOT / "assets")}
+
+    class _Res:
+        def __init__(self, rc, stderr=""):
+            self.returncode = rc
+            self.stderr = stderr
+            self.stdout = ""
+
+    # 1. Default -> h264_qsv succeeds on first attempt
+    calls = []
+    def _run_qsv_ok(cmd, **kw):
+        calls.append(list(cmd))
+        Path(cmd[-1]).write_bytes(b"qsv_out")
+        return _Res(0)
+
+    monkeypatch.delenv("OVERTURBO_POSTPASS_ENCODER", raising=False)
+    monkeypatch.setattr(cc.subprocess, "run", _run_qsv_ok)
+    r1 = cc.apply_celebration_closeup_postpass("ffmpeg", str(p1), job, paths)
+    assert r1["encoder_used"] == "h264_qsv"
+    assert r1["encoder_fallback"] is None
+    assert len(calls) == 1 and "h264_qsv" in calls[0]
+
+    # 2. Automatic fallback: h264_qsv fails -> retries with libx264
+    calls.clear()
+    def _run_qsv_fail_then_x264(cmd, **kw):
+        calls.append(list(cmd))
+        if "h264_qsv" in cmd:
+            return _Res(1, "No QSV device")
+        Path(cmd[-1]).write_bytes(b"x264_out")
+        return _Res(0)
+
+    monkeypatch.setattr(cc.subprocess, "run", _run_qsv_fail_then_x264)
+    r2 = cc.apply_celebration_closeup_postpass("ffmpeg", str(p1), job, paths)
+    assert r2["encoder_used"] == "libx264"
+    assert r2["encoder_fallback"] and "h264_qsv" in r2["encoder_fallback"]
+    assert len(calls) == 2 and "h264_qsv" in calls[0] and "libx264" in calls[1]
+
+    # 3. Explicit rollback via env OVERTURBO_POSTPASS_ENCODER=libx264
+    calls.clear()
+    monkeypatch.setenv("OVERTURBO_POSTPASS_ENCODER", "libx264")
+    monkeypatch.setattr(cc.subprocess, "run", _run_qsv_ok)
+    r3 = cc.apply_celebration_closeup_postpass("ffmpeg", str(p1), job, paths)
+    assert r3["encoder_used"] == "libx264"
+    assert len(calls) == 1 and "libx264" in calls[0]
+
+
+def test_live_watcher_preflight_build_reuse_and_degraded_gate(monkeypatch, tmp_path):
+    from engine.pipeline.core.live_watcher import LiveMatchdayWatcher, LiveWatcherConfig
+    from engine.pipeline.core.preflight_audit import PreflightReport
+
+    watcher = LiveMatchdayWatcher(
+        config=LiveWatcherConfig(mode="auto_render"),
+        project_root=PROJ_ROOT,
+        state_file=tmp_path / "inbox.json",
+    )
+
+    counts = {"tl": 0, "comp": 0}
+    def _fake_tl(pb):
+        counts["tl"] += 1
+        return {"view_id": "front_view", "duration_sec": 3.0, "entities": []}
+
+    def _fake_comp(tl, pcfg):
+        counts["comp"] += 1
+        return {"layers": [], "out_mp4": ""}
+
+    monkeypatch.setattr("pipeline.playbook_to_timeline.generate_timeline_from_playbook", _fake_tl)
+    monkeypatch.setattr("pipeline.timeline_to_composite.generate_composite_job", _fake_comp)
+    monkeypatch.setattr(
+        "engine.pipeline.core.preflight_audit.audit_scene_artifacts",
+        lambda **kw: PreflightReport(catalog_sha="e368e4123e22"),
+    )
+
+    class _ProcDegraded:
+        returncode = 0
+        stdout = '[COMPOSITE_SUMMARY] {"status": "DEGRADED", "missing_assets": [{"layer": "player_kane_idle", "src": "missing.webp"}]}\nCOMPOSITE DEGRADED (missing_assets=1)\n'
+        stderr = ""
+
+    def _fake_sub(cmd, **kw):
+        job_path = Path(cmd[cmd.index("--job") + 1])
+        job_data = json.loads(job_path.read_text(encoding="utf-8"))
+        out_p = Path(job_data["out_mp4"])
+        out_p.parent.mkdir(parents=True, exist_ok=True)
+        out_p.write_bytes(b"mp4")
+        return _ProcDegraded()
+
+    monkeypatch.setattr("engine.pipeline.core.live_watcher.subprocess.run", _fake_sub)
+
+    watcher.inbox["item_deg"] = {
+        "item_id": "item_deg",
+        "fixture_id": 2025,
+        "minute": "42'",
+        "scorer_name": "Kane",
+        "status": "READY",
+        "hydration": {"playbook": {"type": "open_play", "face_mode": "stylized"}},
+    }
+
+    url = watcher._render_inbox_item_sync("item_deg", auto_triggered=True)
+    assert url is not None
+    # Preflight build was reused: only 1x timeline + 1x composite build!
+    assert counts == {"tl": 1, "comp": 1}, f"Expected single build via preflight reuse, got {counts}"
+
+    # Post-render DEGRADED must trigger needs_approval=True + COMPOSITOR_DEGRADED reason
+    it = watcher.inbox["item_deg"]
+    assert it["compositor_status"] == "DEGRADED"
+    assert len(it["missing_assets"]) == 1
+    assert it["needs_approval"] is True
+    assert "COMPOSITOR_DEGRADED" in str(it.get("approval_reason") or "")
+    assert "player_kane_idle" in str(it.get("approval_reason") or "")
+
+    # Direct call without prebuilt still builds cleanly
+    watcher._default_render_item({"type": "open_play", "face_mode": "stylized"}, tmp_path / "direct.mp4")
+    assert counts == {"tl": 2, "comp": 2}

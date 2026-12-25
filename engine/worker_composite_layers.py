@@ -2914,6 +2914,16 @@ def main() -> None:
         if _cv2_ok:
             print("[Compositor-CV2] Aktiv via OVERTURBO_COMPOSITOR=cv2", flush=True)
             render_job_cv2(job, ffmpeg, paths, sys.modules[__name__])
+            _missing_assets = list(job.get("_render_missing_assets") or [])
+            _comp_status = "DEGRADED" if _missing_assets else "OK"
+            print(
+                f"[COMPOSITE_SUMMARY] {json.dumps({'status': _comp_status, 'missing_assets': _missing_assets}, ensure_ascii=False)}",
+                flush=True,
+            )
+            if _missing_assets:
+                print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
+            else:
+                print("COMPOSITE OK", flush=True)
             return
         print(f"[Compositor-CV2] Fallback auf FFmpeg: {_cv2_reason}", flush=True)
 

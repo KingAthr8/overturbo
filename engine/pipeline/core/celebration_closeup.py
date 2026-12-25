@@ -110,6 +110,8 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "celebrate_breakdance": {
         "y_offset_px": -250,
         "bottom_frac": 1.0,
+        "max_height_frac": 0.54,
+        "max_width_frac": 0.92,
         "min_head_y_frac": 0.145,
         "closeup_duration_sec": 3.00,
         "loop_mode": "loop",
@@ -508,6 +510,9 @@ def compute_closeup_crop_and_placement(
             max_w_frac = act_ov_all.get("max_width_frac")
             if max_w_frac is not None and crop_w * scale > out_w * float(max_w_frac):
                 scale = (out_w * float(max_w_frac)) / float(crop_w)
+            max_h_frac = act_ov_all.get("max_height_frac")
+            if max_h_frac is not None and crop_h * scale > out_h * float(max_h_frac):
+                scale = (out_h * float(max_h_frac)) / float(crop_h)
         else:
             max_scale = 5.40 if is_portrait else 3.40
             scale = min(max_scale, desired_h / float(crop_h))
@@ -1767,48 +1772,84 @@ def apply_celebration_closeup_postpass(
     total_joined_dur = round(t_cut + closeup_dur, 3)
 
     Path(fc_script).write_text(fc_str, encoding="utf-8")
-    cmd += [
+    base_cmd = list(cmd) + [
         "-filter_complex_script", fc_script,
         "-map", final_label,
         "-t", f"{total_joined_dur:.3f}",
         "-r", str(fps),
-        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-        "-pix_fmt", "yuv420p", "-movflags", "+faststart",
-        tmp_out,
     ]
+
+    enc_pref = os.environ.get("OVERTURBO_POSTPASS_ENCODER", "").strip().lower()
+    if enc_pref == "libx264":
+        encoder_attempts: List[Tuple[str, List[str]]] = [
+            ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]),
+        ]
+    else:
+        encoder_attempts = [
+            ("h264_qsv", ["-c:v", "h264_qsv", "-preset", "faster", "-global_quality", "23", "-pix_fmt", "nv12"]),
+            ("libx264", ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]),
+        ]
 
     print(
         f"[Closeup] Paket E1 Postpass: cam={sprite_info['camera']} ({sprite_info['action_id']}) | "
         f"bg={'custom' if used_custom_bg else 'bokeh'} | transition={transition} @ t_cut={t_cut:.2f}s + {closeup_dur:.2f}s",
         flush=True,
     )
-    res = subprocess.run(
-        cmd,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        cwd=os.path.dirname(os.path.abspath(part1_mp4_path)),
-    )
-    if os.path.exists(fc_script):
-        try:
-            os.remove(fc_script)
-        except OSError:
-            pass
-    if res.returncode != 0 or not os.path.isfile(tmp_out):
-        if os.path.exists(tmp_out):
+
+    used_enc = encoder_attempts[0][0]
+    fallback_reason: Optional[str] = None
+    last_res = None
+    try:
+        for att_idx, (enc_name, enc_args) in enumerate(encoder_attempts):
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
+            run_cmd = base_cmd + enc_args + ["-movflags", "+faststart", tmp_out]
+            res = subprocess.run(
+                run_cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                cwd=os.path.dirname(os.path.abspath(part1_mp4_path)),
+            )
+            last_res = res
+            if res.returncode == 0 and os.path.isfile(tmp_out):
+                used_enc = enc_name
+                break
+            if att_idx + 1 < len(encoder_attempts):
+                next_enc = encoder_attempts[att_idx + 1][0]
+                err_tail = ((res.stderr or "").strip().splitlines() or [""])[-1][:160]
+                fallback_reason = f"{enc_name} exit={res.returncode}: {err_tail}"
+                print(
+                    f"[Closeup] WARN: {enc_name} fehlgeschlagen (exit={res.returncode}), Fallback auf {next_enc}",
+                    flush=True,
+                )
+        else:
+            if os.path.exists(tmp_out):
+                try:
+                    os.remove(tmp_out)
+                except OSError:
+                    pass
+            rc_fail = last_res.returncode if last_res is not None else -1
+            stderr_fail = (last_res.stderr or "")[-1200:] if last_res is not None else ""
+            raise RuntimeError(f"Celebration Close-Up FFmpeg failed (exit={rc_fail}):\n{stderr_fail}")
+    finally:
+        if os.path.exists(fc_script):
             try:
-                os.remove(tmp_out)
+                os.remove(fc_script)
             except OSError:
                 pass
-        raise RuntimeError(f"Celebration Close-Up FFmpeg failed (exit={res.returncode}):\n{(res.stderr or '')[-1200:]}")
 
     if os.path.exists(part1_mp4_path):
         os.remove(part1_mp4_path)
     os.rename(tmp_out, part1_mp4_path)
 
     elapsed = round(time.perf_counter() - t0, 2)
-    print(f"[Closeup] OK in {elapsed:.2f}s -> {part1_mp4_path} (total={total_joined_dur:.2f}s)", flush=True)
+    fb_note = f" (fallback: {fallback_reason})" if fallback_reason else ""
+    print(f"[Closeup] OK in {elapsed:.2f}s [enc={used_enc}]{fb_note} -> {part1_mp4_path} (total={total_joined_dur:.2f}s)", flush=True)
     return {
         "applied": True,
         "camera_used": sprite_info["camera"],
@@ -1818,4 +1859,6 @@ def apply_celebration_closeup_postpass(
         "t_cut": t_cut,
         "total_duration_sec": total_joined_dur,
         "postpass_sec": elapsed,
+        "encoder_used": used_enc,
+        "encoder_fallback": fallback_reason,
     }

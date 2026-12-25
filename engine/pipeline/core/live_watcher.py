@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import copy
+import hashlib
 import json
 import os
 import re
@@ -1030,7 +1031,39 @@ class LiveMatchdayWatcher:
         self._consecutive_errors = 0
         return self.process_inplay_snapshot(fixtures)
 
-    def _default_render_item(self, playbook_dict: Dict[str, Any], out_mp4: Path) -> Path:
+    @staticmethod
+    def _playbook_fingerprint(playbook_dict: Dict[str, Any]) -> str:
+        raw = json.dumps(playbook_dict, sort_keys=True, ensure_ascii=False, default=str).encode("utf-8")
+        return hashlib.sha256(raw).hexdigest()[:16]
+
+    @staticmethod
+    def _parse_composite_summary(stdout_text: str) -> Dict[str, Any]:
+        for ln in reversed((stdout_text or "").splitlines()):
+            s = ln.strip()
+            if "[COMPOSITE_SUMMARY]" in s:
+                idx = s.find("[COMPOSITE_SUMMARY]") + len("[COMPOSITE_SUMMARY]")
+                payload = s[idx:].strip()
+                try:
+                    data = json.loads(payload)
+                    if isinstance(data, dict):
+                        missing = list(data.get("missing_assets") or [])
+                        status = str(data.get("status") or ("DEGRADED" if missing else "OK")).upper()
+                        if missing:
+                            status = "DEGRADED"
+                        return {"status": status, "missing_assets": missing}
+                except Exception:
+                    pass
+        if "COMPOSITE DEGRADED" in (stdout_text or ""):
+            return {"status": "DEGRADED", "missing_assets": []}
+        return {"status": "OK", "missing_assets": []}
+
+    def _default_render_item(
+        self,
+        playbook_dict: Dict[str, Any],
+        out_mp4: Path,
+        *,
+        prebuilt: Optional[Dict[str, Any]] = None,
+    ) -> Path:
         from config.path_resolver import load_paths_config, normalize_face_mode
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
         from pipeline.timeline_to_composite import generate_composite_job
@@ -1040,8 +1073,18 @@ class LiveMatchdayWatcher:
         )
         paths_json = self.project_root / "config" / "paths_config.json"
         paths_cfg = load_paths_config(paths_json, face_mode=eff_face_mode)
-        tl = generate_timeline_from_playbook(playbook_dict)
-        comp_job = generate_composite_job(tl, paths_cfg)
+
+        pb_sha = self._playbook_fingerprint(playbook_dict)
+        if (
+            isinstance(prebuilt, dict)
+            and prebuilt.get("playbook_sha") == pb_sha
+            and prebuilt.get("face_mode") == eff_face_mode
+            and isinstance(prebuilt.get("comp_job"), dict)
+        ):
+            comp_job = copy.deepcopy(prebuilt["comp_job"])
+        else:
+            tl = generate_timeline_from_playbook(playbook_dict)
+            comp_job = generate_composite_job(tl, paths_cfg)
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         comp_job["out_mp4"] = str(out_mp4)
         comp_job["face_mode"] = eff_face_mode
@@ -1075,6 +1118,13 @@ class LiveMatchdayWatcher:
         )
         if proc.returncode != 0 or not out_mp4.is_file():
             raise RuntimeError(f"Auto-Render fehlgeschlagen (rc={proc.returncode}): {(proc.stderr or proc.stdout)[-400:]}")
+        summary = self._parse_composite_summary(proc.stdout or "")
+        with self._lock:
+            meta_map = getattr(self, "_last_render_meta", None)
+            if meta_map is None:
+                meta_map = {}
+                self._last_render_meta = meta_map
+            meta_map[str(out_mp4)] = summary
         return out_mp4
 
     def apply_inbox_item_overrides(
@@ -1289,6 +1339,7 @@ class LiveMatchdayWatcher:
         )
         comp_job: Dict[str, Any] = {"layers": []}
         tl: Optional[Dict[str, Any]] = None
+        prebuilt: Optional[Dict[str, Any]] = None
         if self._render_fn is None:
             from config.path_resolver import load_paths_config, normalize_face_mode
             from pipeline.playbook_to_timeline import generate_timeline_from_playbook
@@ -1300,6 +1351,12 @@ class LiveMatchdayWatcher:
             paths_cfg = load_paths_config(self.project_root / "config" / "paths_config.json", face_mode=eff_face_mode)
             tl = generate_timeline_from_playbook(playbook_dict)
             comp_job = generate_composite_job(tl, paths_cfg)
+            prebuilt = {
+                "playbook_sha": self._playbook_fingerprint(playbook_dict),
+                "face_mode": eff_face_mode,
+                "timeline": tl,
+                "comp_job": comp_job,
+            }
 
         rep = audit_scene_artifacts(
             comp_job=comp_job,
@@ -1319,6 +1376,7 @@ class LiveMatchdayWatcher:
             "blocking_codes": sorted({f.code for f in blocking}),
             "findings": [f.__dict__ for f in rep.findings],
             "brief": rep.format_brief(),
+            "prebuilt": prebuilt,
         }
         return (len(blocking) == 0), info
 
@@ -1329,6 +1387,7 @@ class LiveMatchdayWatcher:
                 return None
             pb = copy.deepcopy(item["hydration"]["playbook"])
 
+        prebuilt_from_pf: Optional[Dict[str, Any]] = None
         if auto_triggered:
             allowed, pf_info = self._run_auto_render_preflight(pb)
             if not allowed:
@@ -1342,11 +1401,14 @@ class LiveMatchdayWatcher:
                         self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
                         self._save_state()
                 return None
+            prebuilt_from_pf = pf_info.get("prebuilt")
 
         with self._lock:
             item = self.inbox.get(item_id)
             if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
                 return None
+            # Re-read playbook in case hydration/commentary updated while preflight ran
+            pb = copy.deepcopy(item["hydration"]["playbook"])
             item["status"] = "RENDERING"
             item["needs_approval"] = False
             item["updated_ts"] = round(float(self._clock()), 3)
@@ -1357,14 +1419,47 @@ class LiveMatchdayWatcher:
             self._save_state()
 
         try:
-            rfn = self._render_fn or self._default_render_item
-            final_path = rfn(pb, out_mp4)
+            if self._render_fn is not None:
+                final_path = self._render_fn(pb, out_mp4)
+            else:
+                final_path = self._default_render_item(pb, out_mp4, prebuilt=prebuilt_from_pf)
+
+            with self._lock:
+                meta_map = getattr(self, "_last_render_meta", None) or {}
+                render_meta = meta_map.pop(str(out_mp4), None)
+            if render_meta is None:
+                sidecar = Path(final_path).with_suffix(".composite_summary.json")
+                if sidecar.is_file():
+                    try:
+                        render_meta = json.loads(sidecar.read_text(encoding="utf-8"))
+                    except Exception:
+                        render_meta = None
+            comp_status = str((render_meta or {}).get("status") or "OK").upper()
+            missing_assets = list((render_meta or {}).get("missing_assets") or [])
+            if missing_assets:
+                comp_status = "DEGRADED"
+
             rel_url = f"/output/live_matchday/{fid}/{Path(final_path).name}"
             with self._lock:
                 if item_id in self.inbox:
                     self.inbox[item_id]["status"] = "RENDERED"
                     self.inbox[item_id]["video_url"] = rel_url
                     self.inbox[item_id]["render_error"] = None
+                    self.inbox[item_id]["compositor_status"] = comp_status
+                    self.inbox[item_id]["missing_assets"] = missing_assets
+                    if comp_status == "DEGRADED":
+                        layer_names = [
+                            str(m.get("layer") or m.get("entity_id") or m.get("action_id") or "?")
+                            if isinstance(m, dict) else str(m)
+                            for m in missing_assets[:3]
+                        ]
+                        detail = f"({len(missing_assets)}: {', '.join(layer_names)})" if layer_names else f"({len(missing_assets)})"
+                        deg_tag = f"COMPOSITOR_DEGRADED{detail}"
+                        prev_reason = str(self.inbox[item_id].get("approval_reason") or "").strip()
+                        self.inbox[item_id]["needs_approval"] = True
+                        self.inbox[item_id]["approval_reason"] = (
+                            f"{prev_reason}, {deg_tag}" if prev_reason and deg_tag not in prev_reason else deg_tag
+                        )
                     self.inbox[item_id]["updated_ts"] = round(float(self._clock()), 3)
                     self._save_state()
             return rel_url

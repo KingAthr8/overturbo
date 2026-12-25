@@ -553,10 +553,25 @@ def render_job_cv2(
     raw_layers = list(job.get("layers") or [])
     needed_frames: Dict[Tuple[str, bool, int, Optional[Tuple[int, int]]], Set[int]] = collections.defaultdict(set)
     layer_specs: List[Dict[str, Any]] = []
+    missing_assets: List[Dict[str, Any]] = []
+    job["_render_missing_assets"] = missing_assets
 
     for idx_l, L in enumerate(raw_layers):
         sp = resolve_layer_frame_schedule(L, face_mode, pb_cfg, fps, duration, n_frames)
-        if sp is None or not sp["used_nums"]:
+        if sp is None:
+            src_d = L.get("src") if isinstance(L.get("src"), dict) else {}
+            src_hint = str(src_d.get("pattern") or src_d.get("png") or L.get("png") or "").strip()
+            ts_l = float(L.get("t_start", 0.0))
+            te_l = float(L.get("t_end", duration))
+            if src_hint and te_l > ts_l and ts_l < duration - 1e-4:
+                missing_assets.append({
+                    "layer": str(L.get("name") or L.get("id") or L.get("entity_id") or f"layer_{idx_l}"),
+                    "entity_id": str(L.get("entity_id") or ""),
+                    "action_id": str(L.get("action_id") or ""),
+                    "src": src_hint,
+                })
+            continue
+        if not sp["used_nums"]:
             continue
         sp["idx"] = idx_l
         pad = 0 if sp["kind"] == "fullscreen" else 2
@@ -956,6 +971,8 @@ def render_job_cv2(
             "qsv_flush_audio": round(qsv_flush_s * 1000.0 / n_frames, 2),
         },
         "out_size_mb": round(out_mp4.stat().st_size / (1024 * 1024), 2),
+        "compositor_status": "DEGRADED" if missing_assets else "OK",
+        "missing_assets": list(missing_assets),
     }
     print(
         f"[Compositor-CV2] Fertig ({n_workers}T): load={metrics['load_s']}s, "
