@@ -50,6 +50,8 @@ from .sportmonks_connector import (
 MIN_POLL_INTERVAL_SEC = 10.0
 DEFAULT_POLL_INTERVAL_SEC = 15.0
 DEFAULT_COMMENTARY_WAIT_SEC = 35.0
+DEFAULT_LIVE_COMPOSITOR = "cv2"
+DEFAULT_EXPECT_CATALOG_SHA = "e368e4123e22"
 TERMINAL_OR_READY_STATUSES = {"READY", "RENDERING", "RENDERED", "ERROR", "DISMISSED"}
 
 
@@ -63,8 +65,8 @@ class LiveWatcherConfig:
     view: str = "front_view"
     aspect_ratio: str = "9:16"
     celebration_closeup: bool = True
-    compositor: str = ""  # "" = Env OVERTURBO_COMPOSITOR (Default: ffmpeg) | "ffmpeg" | "cv2"
-    expect_catalog_sha: str = ""  # optional 12-char CATALOG_SHA guard (or Env OVERTURBO_EXPECT_CATALOG_SHA)
+    compositor: str = DEFAULT_LIVE_COMPOSITOR  # "cv2" (Default; Env OVERTURBO_COMPOSITOR=ffmpeg ueberschreibt) | "ffmpeg"
+    expect_catalog_sha: str = DEFAULT_EXPECT_CATALOG_SHA  # 12-char CATALOG_SHA guard (Env OVERTURBO_EXPECT_CATALOG_SHA ueberschreibt)
 
     def normalized(self) -> "LiveWatcherConfig":
         mode_clean = str(self.mode or "inbox").strip().lower()
@@ -73,8 +75,8 @@ class LiveWatcherConfig:
         view_clean = str(self.view or "front_view").strip() or "front_view"
         aspect_clean = str(self.aspect_ratio or "9:16").strip() or "9:16"
         comp_clean = str(self.compositor or "").strip().lower()
-        if comp_clean not in ("", "ffmpeg", "cv2"):
-            comp_clean = ""
+        if comp_clean not in ("ffmpeg", "cv2"):
+            comp_clean = DEFAULT_LIVE_COMPOSITOR
         sha_clean = str(self.expect_catalog_sha or "").strip()[:12]
         leagues: List[int] = []
         for lid in (self.league_ids or []):
@@ -1050,7 +1052,8 @@ class LiveMatchdayWatcher:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["OVERTURBO_FACE_MODE"] = eff_face_mode
-        eff_compositor = self.config.compositor or os.environ.get("OVERTURBO_COMPOSITOR", "").strip().lower()
+        env_comp = os.environ.get("OVERTURBO_COMPOSITOR", "").strip().lower()
+        eff_compositor = env_comp if env_comp in ("ffmpeg", "cv2") else (self.config.compositor or DEFAULT_LIVE_COMPOSITOR)
         if eff_compositor in ("ffmpeg", "cv2"):
             env["OVERTURBO_COMPOSITOR"] = eff_compositor
         cmd = [
@@ -1278,9 +1281,10 @@ class LiveMatchdayWatcher:
         """
         from .preflight_audit import audit_scene_artifacts
 
+        env_sha = os.environ.get("OVERTURBO_EXPECT_CATALOG_SHA", "").strip()[:12]
         expect_sha = (
-            self.config.expect_catalog_sha
-            or os.environ.get("OVERTURBO_EXPECT_CATALOG_SHA", "").strip()[:12]
+            env_sha
+            or (self.config.expect_catalog_sha or "").strip()[:12]
             or None
         )
         comp_job: Dict[str, Any] = {"layers": []}

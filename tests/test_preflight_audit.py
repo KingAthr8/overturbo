@@ -370,3 +370,39 @@ def test_live_watcher_auto_render_approval_gate_and_semaphore(tmp_path: Path):
     assert sorted(rendered_ids) == ["item_ok_0", "item_ok_1", "item_ok_2"]
     assert max_concurrent == 1, f"Expected Semaphore(1) serialization, got max_concurrent={max_concurrent}"
 
+
+def test_ambient_view_smoother_eliminates_90_and_135_degree_snaps():
+    from engine.pipeline.playbook_helpers import get_octant_distance
+    from engine.pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+
+    # 1. Initial idle before fast_run (90 deg) -> aligned to run view
+    chain_run = [
+        {"action_id": "idle", "duration_sec": 0.467, "view": "CAM_side_right", "t_start": 0.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.467, "x": 0.0, "y": 0.0}]},
+        {"action_id": "fast_run", "duration_sec": 0.5, "view": "CAM_back", "t_start": 0.467, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.5, "x": 0.0, "y": -60.0}]},
+    ]
+    out_run = _smooth_ambient_action_views(chain_run)
+    assert out_run[0]["view"] == "CAM_back"
+    assert get_octant_distance(out_run[0]["view"], out_run[1]["view"]) == 0
+
+    # 2. Jockey -> idle -> disappointed (2 -> 1 -> 3) -> idle bridged to 2 (<=45 deg each step)
+    chain_jock = [
+        {"action_id": "jockey_defend", "duration_sec": 1.5, "view": "CAM_side_right", "t_start": 0.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.5, "x": 30.0, "y": 10.0}]},
+        {"action_id": "idle", "duration_sec": 0.3, "view": "CAM_front_right", "t_start": 1.5, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.3, "x": 0.0, "y": 0.0}]},
+        {"action_id": "disappointed", "duration_sec": 3.0, "view": "CAM_back_right", "t_start": 1.8, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 3.0, "x": 0.0, "y": 0.0}]},
+    ]
+    out_jock = _smooth_ambient_action_views(chain_jock)
+    assert len(out_jock) == 3
+    for a, b in zip(out_jock, out_jock[1:]):
+        assert get_octant_distance(a["view"], b["view"]) <= 1
+
+    # 3. Long idle -> raise_arms (135 deg) -> split into 45 deg turning idle steps, total duration invariant
+    chain_135 = [
+        {"action_id": "idle", "duration_sec": 2.6, "view": "CAM_back_right", "t_start": 0.0, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 2.6, "x": 0.0, "y": 0.0}]},
+        {"action_id": "raise_arms", "duration_sec": 4.0, "view": "CAM_front", "t_start": 2.6, "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 4.0, "x": 0.0, "y": 0.0}]},
+    ]
+    out_135 = _smooth_ambient_action_views(chain_135)
+    assert abs(sum(a["duration_sec"] for a in out_135) - 6.6) < 1e-3
+    for a, b in zip(out_135, out_135[1:]):
+        assert get_octant_distance(a["view"], b["view"]) <= 1
+
+

@@ -1173,8 +1173,8 @@ def test_seven_new_celebration_actions_jsons_hubs_overrides_and_closeup_fallback
 
     f_base = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_bow", stand_bbox=(350, 260, 680, 780))
     f_brk = compute_closeup_crop_and_placement(1024, 1080, (350, 260, 680, 780), 1440, 2560, False, action_id="celebrate_breakdance", stand_bbox=(350, 260, 680, 780))
-    assert f_brk["overlay_y"] <= f_base["overlay_y"] - 230, (
-        f"Breakdance overlay_y ({f_brk['overlay_y']}) must sit >=230px higher than default ({f_base['overlay_y']})"
+    assert f_brk["overlay_y"] <= f_base["overlay_y"] - 160, (
+        f"Breakdance overlay_y ({f_brk['overlay_y']}) must sit >=160px higher than default ({f_base['overlay_y']}) while staying below scorebug"
     )
     for act in expected:
         if act != "celebrate_sweet":

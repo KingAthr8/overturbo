@@ -23,6 +23,7 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 
 from pipeline.core.vector_math import resolve_actor_view_from_vectors
 from pipeline.physics.player_physics import get_player_scale
+from pipeline.playbook_helpers import CAMERA_OCTANTS, get_octant_distance
 
 _CONFIG_CACHE: Optional[Dict[str, Any]] = None
 
@@ -587,6 +588,119 @@ class _BehaviourTrack:
                 self.hold_until(total, look_target)
             else:
                 self._append(action_id, total - self.t, self.view, loop=False)
+
+
+def _is_stationary_idle_action(act: Dict[str, Any]) -> bool:
+    if str(act.get("action_id") or "") != "idle":
+        return False
+    rts = act.get("routes") or []
+    dx = float(rts[-1].get("x", 0.0)) if rts else 0.0
+    dy = float(rts[-1].get("y", 0.0)) if rts else 0.0
+    return math.hypot(dx, dy) < 2.0
+
+
+def _shortest_octant_intermediates(v_from: str, v_to: str) -> List[str]:
+    """Returns intermediate CAMERA_OCTANTS strictly between v_from and v_to along the shortest arc."""
+    i_a = CAMERA_OCTANTS.index(v_from)
+    i_b = CAMERA_OCTANTS.index(v_to)
+    cw = (i_b - i_a) % 8
+    ccw = (i_a - i_b) % 8
+    if cw <= ccw:
+        return [CAMERA_OCTANTS[(i_a + k) % 8] for k in range(1, cw)]
+    return [CAMERA_OCTANTS[(i_a - k) % 8] for k in range(1, ccw)]
+
+
+def _step_one_octant(v_from: str, v_to: str) -> str:
+    """Steps 1 octant (45 deg) from v_from toward v_to along the shortest arc."""
+    i_a = CAMERA_OCTANTS.index(v_from)
+    i_b = CAMERA_OCTANTS.index(v_to)
+    cw = (i_b - i_a) % 8
+    ccw = (i_a - i_b) % 8
+    if cw == 0:
+        return v_from
+    return CAMERA_OCTANTS[(i_a + 1) % 8] if cw <= ccw else CAMERA_OCTANTS[(i_a - 1) % 8]
+
+
+def _smooth_ambient_action_views(
+    actions: List[Dict[str, Any]],
+    *,
+    allow_split: bool = True,
+) -> List[Dict[str, Any]]:
+    """
+    Eliminates >=90 deg view snaps in ambient player action chains without changing
+    total duration or non-idle movement vectors:
+      1. Initial stationary `idle` before a run/jog/jockey aligns to the movement view
+         (so carved `bind_idle_to_run` bridges also match the run direction).
+      2. Intermediate stationary `idle`s bridge smoothly via a single <=45 deg midpoint
+         view when possible, or split their tail into 45 deg turning `idle` steps.
+      3. Remaining >=90 deg jumps (e.g. non-splittable boundaries) clamp the target
+         view to 1 octant (45 deg) from the preceding view.
+    """
+    if len(actions) < 2:
+        return actions
+
+    work = [dict(a) for a in actions]
+
+    # Pass 1: align initial stationary idle before immediate locomotion
+    if (
+        _is_stationary_idle_action(work[0])
+        and str(work[1].get("action_id") or "") in ("fast_run", "jog", "jockey_defend", "run")
+    ):
+        v0 = str(work[0].get("view") or "")
+        v1 = str(work[1].get("view") or "")
+        if v0 in CAMERA_OCTANTS and v1 in CAMERA_OCTANTS and get_octant_distance(v0, v1) >= 2:
+            work[0]["view"] = v1
+
+    # Pass 2: forward sweep ensuring every adjacent pair has octant distance <= 1
+    out: List[Dict[str, Any]] = [work[0]]
+    for nxt_raw in work[1:]:
+        nxt = dict(nxt_raw)
+        prev = out[-1]
+        v_prev = str(prev.get("view") or "")
+        v_nxt = str(nxt.get("view") or "")
+        if v_prev in CAMERA_OCTANTS and v_nxt in CAMERA_OCTANTS and get_octant_distance(v_prev, v_nxt) >= 2:
+            bridged = False
+            if _is_stationary_idle_action(prev) and len(out) >= 2:
+                v_pp = str(out[-2].get("view") or "")
+                if v_pp in CAMERA_OCTANTS:
+                    if get_octant_distance(v_pp, v_nxt) <= 1:
+                        prev["view"] = v_pp
+                        bridged = True
+                    else:
+                        for cand in CAMERA_OCTANTS:
+                            if get_octant_distance(v_pp, cand) <= 1 and get_octant_distance(cand, v_nxt) <= 1:
+                                prev["view"] = cand
+                                bridged = True
+                                break
+            if not bridged and allow_split and _is_stationary_idle_action(prev):
+                mids = _shortest_octant_intermediates(v_prev, v_nxt)
+                dur_prev = float(prev.get("duration_sec", 0.0))
+                t0_prev = float(prev.get("t_start", 0.0))
+                n_parts = len(mids) + 1
+                if mids and dur_prev >= n_parts * 0.14:
+                    step_dur = round(min(0.22, dur_prev / n_parts), 3)
+                    keep_dur = round(dur_prev - len(mids) * step_dur, 3)
+                    if keep_dur >= 0.10:
+                        prev["duration_sec"] = keep_dur
+                        prev["routes"] = [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": keep_dur, "x": 0.0, "y": 0.0}]
+                        t_cur = round(t0_prev + keep_dur, 3)
+                        for mid_i, v_mid in enumerate(mids):
+                            seg_d = round(t0_prev + dur_prev - t_cur, 3) if mid_i == len(mids) - 1 else step_dur
+                            out.append({
+                                "action_id": "idle",
+                                "duration_sec": seg_d,
+                                "view": v_mid,
+                                "t_start": t_cur,
+                                "loop_allowed": True,
+                                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": seg_d, "x": 0.0, "y": 0.0}],
+                            })
+                            t_cur = round(t_cur + seg_d, 3)
+                        bridged = True
+            if not bridged:
+                nxt["view"] = _step_one_octant(v_prev, v_nxt)
+        out.append(nxt)
+
+    return out
 
 
 def _lateral_safe_spot(
@@ -2119,6 +2233,13 @@ def inject_ambient_actors(
         else:
             z_idx = round(2000.0 + safe_sy * 0.5, 2)
 
+        smoothed_actions = _smooth_ambient_action_views(
+            trk.actions,
+            allow_split=(playbook_type != "corner"),
+        )
+        trk.actions = smoothed_actions
+        eff_init_view = str(smoothed_actions[0].get("view") or idle_view) if smoothed_actions else idle_view
+
         ent_id = f"player_ambient_{role}_{idx + 1}"
         p["entity_id"] = ent_id
         timeline.setdefault("entities", []).append({
@@ -2127,13 +2248,13 @@ def inject_ambient_actors(
             "player_id": p["pid"],
             "club_id": p["club"],
             "kit_id": p["kit"],
-            "view": idle_view,
+            "view": eff_init_view,
             "spawn_offset": {"x": round(safe_sx, 2), "y": round(safe_sy, 2)},
             "scale_mul": round(scale_mul, 3),
             "z_index": z_idx,
             "use_projection_scale": True,
             "is_ambient": True,
-            "actions": trk.actions,
+            "actions": smoothed_actions,
         })
 
         if playbook_type == "open_play" and not use_shared_goal_review_ambients:
@@ -2350,6 +2471,7 @@ def inject_ambient_actors(
                     act_d["start_frame"] = int(s["start_frame"])
                 actions_out.append(act_d)
 
+            actions_out = _smooth_ambient_action_views(actions_out, allow_split=True)
             role_s = str(item.get("role") or "defender")
             ent_id_s = str(item.get("entity_id") or f"player_ambient_{role_s}_{t_idx + 1}")
             scale_mul_s = get_player_scale(sy_init, bg_ctx)

@@ -93,7 +93,7 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
         "skip_sec": 0.0,
     },
     "celebrate_muskle": {
-        "y_offset_px": 0,
+        "y_offset_px": 280,
         "closeup_duration_sec": 2.60,
         "skip_sec": 0.0,
         "bottom_frac": 0.88,
@@ -110,6 +110,7 @@ CLOSEUP_ACTION_OVERRIDES: Dict[str, Dict[str, Any]] = {
     "celebrate_breakdance": {
         "y_offset_px": -250,
         "bottom_frac": 1.0,
+        "min_head_y_frac": 0.145,
         "closeup_duration_sec": 3.00,
         "loop_mode": "loop",
         "skip_sec": 0.0,
@@ -533,11 +534,19 @@ def compute_closeup_crop_and_placement(
         anchor_bottom_y = int(out_h * 0.94)
         overlay_y = max(int(out_h * 0.06), anchor_bottom_y - scaled_h)
 
-    # Per-Action Framing-Offset (z.B. celebrate_breakdance -250px höher über Lower-Third)
+    # Per-Action Framing-Offset (Referenz 2560px Hoehe -> aufloesungsunabhaengig auf out_h skalieren)
     act_ov = CLOSEUP_ACTION_OVERRIDES.get(str(action_id or "").strip().lower()) or {}
-    y_off_px = int(act_ov.get("y_offset_px", 0) or 0)
-    if y_off_px != 0:
-        overlay_y = max(int(out_h * 0.04), overlay_y + y_off_px)
+    raw_y_off_px = int(act_ov.get("y_offset_px", 0) or 0)
+    if raw_y_off_px != 0:
+        y_off_px = int(round(raw_y_off_px * (float(out_h) / 2560.0)))
+        min_ov_after = int(out_h * 0.04)
+        if is_portrait and act_ov.get("min_head_y_frac") is not None:
+            head_in_crop = float(by0) - float(crop_y0)
+            min_ov_after = max(
+                min_ov_after,
+                int(round(out_h * float(act_ov["min_head_y_frac"]) - head_in_crop * scale)),
+            )
+        overlay_y = max(min_ov_after, overlay_y + y_off_px)
 
     return {
         "crop_x": crop_x0,

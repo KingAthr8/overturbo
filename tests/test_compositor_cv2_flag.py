@@ -252,7 +252,13 @@ def test_clamped_closeup_celebrations_stay_inside_1080x1920_safe_margins():
     )
 
     kane_root = PROJ_ROOT / "assets" / "actions_stylized" / "bayern_muenchen" / "home" / "kane"
-    for act in ("celebrate_muskle", "celebrate_signature_siuu", "celebrate_bow", "silly_jump_celebrate"):
+    for act in (
+        "celebrate_breakdance",
+        "celebrate_muskle",
+        "celebrate_signature_siuu",
+        "celebrate_bow",
+        "silly_jump_celebrate",
+    ):
         adir = kane_root / act / "CAM_front"
         if not adir.is_dir():
             continue
@@ -268,6 +274,68 @@ def test_clamped_closeup_celebrations_stay_inside_1080x1920_safe_margins():
         vis_x0 = fr["overlay_x"] + (bbox[0] - fr["crop_x"]) * sc
         vis_x1 = fr["overlay_x"] + (bbox[2] - fr["crop_x"]) * sc
         vis_y0 = fr["overlay_y"] + (bbox[1] - fr["crop_y"]) * sc
+        vis_y1 = fr["overlay_y"] + (bbox[3] - fr["crop_y"]) * sc
         assert vis_x0 >= 24.0, f"{act} left edge clipped: vis_x0={vis_x0:.1f}"
         assert vis_x1 <= 1056.0, f"{act} right edge clipped: vis_x1={vis_x1:.1f}"
         assert vis_y0 >= 260.0, f"{act} clips scorebug: vis_y0={vis_y0:.1f}"
+        if act == "celebrate_muskle":
+            # Anchored closer to Scorer Card (pos_y~1358) without floating gap
+            assert vis_y1 >= 1200.0, f"celebrate_muskle floats too high above Scorer Card: vis_y1={vis_y1:.1f}"
+
+
+def test_live_watcher_defaults_cv2_and_catalog_sha_with_ffmpeg_rollback(monkeypatch, tmp_path):
+    from engine.pipeline.core.live_watcher import (
+        DEFAULT_EXPECT_CATALOG_SHA,
+        DEFAULT_LIVE_COMPOSITOR,
+        LiveWatcherConfig,
+        LiveMatchdayWatcher,
+    )
+
+    cfg = LiveWatcherConfig().normalized()
+    assert cfg.compositor == DEFAULT_LIVE_COMPOSITOR == "cv2"
+    assert cfg.expect_catalog_sha == DEFAULT_EXPECT_CATALOG_SHA == "e368e4123e22"
+
+    # Explicit config rollback to ffmpeg works when env is unset
+    monkeypatch.delenv("OVERTURBO_COMPOSITOR", raising=False)
+    cfg_ff = LiveWatcherConfig(compositor="ffmpeg").normalized()
+    assert cfg_ff.compositor == "ffmpeg"
+
+    # Env OVERTURBO_COMPOSITOR=ffmpeg overrides the default cv2 in _default_render_item
+    watcher = LiveMatchdayWatcher(
+        config=LiveWatcherConfig(),
+        project_root=PROJ_ROOT,
+        state_file=tmp_path / "inbox.json",
+    )
+    captured_env = {}
+
+    class _DummyProc:
+        returncode = 0
+        stdout = ""
+        stderr = ""
+
+    def _fake_run(cmd, cwd=None, env=None, **kwargs):
+        captured_env.update(env or {})
+        out_mp4 = tmp_path / "out.mp4"
+        out_mp4.write_bytes(b"mp4")
+        return _DummyProc()
+
+    monkeypatch.setattr("engine.pipeline.core.live_watcher.subprocess.run", _fake_run)
+    monkeypatch.setattr(
+        "pipeline.playbook_to_timeline.generate_timeline_from_playbook",
+        lambda pb: {"view_id": "front_view", "duration_sec": 3.0, "entities": []},
+    )
+    monkeypatch.setattr(
+        "pipeline.timeline_to_composite.generate_composite_job",
+        lambda tl, pcfg: {"layers": []},
+    )
+
+    # 1. Default without env -> cv2
+    monkeypatch.delenv("OVERTURBO_COMPOSITOR", raising=False)
+    watcher._default_render_item({"type": "open_play"}, tmp_path / "out.mp4")
+    assert captured_env.get("OVERTURBO_COMPOSITOR") == "cv2"
+
+    # 2. Rollback via env -> ffmpeg overrides default cv2
+    captured_env.clear()
+    monkeypatch.setenv("OVERTURBO_COMPOSITOR", "ffmpeg")
+    watcher._default_render_item({"type": "open_play"}, tmp_path / "out.mp4")
+    assert captured_env.get("OVERTURBO_COMPOSITOR") == "ffmpeg"
