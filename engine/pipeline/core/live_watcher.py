@@ -1146,6 +1146,7 @@ class LiveMatchdayWatcher:
         from config.path_resolver import load_paths_config, normalize_face_mode
         from pipeline.playbook_to_timeline import generate_timeline_from_playbook
         from pipeline.timeline_to_composite import generate_composite_job
+        from .stage_timer import parse_timing_json
 
         eff_face_mode = normalize_face_mode(
             playbook_dict.get("face_mode") or os.environ.get("OVERTURBO_FACE_MODE") or "stylized"
@@ -1154,6 +1155,7 @@ class LiveMatchdayWatcher:
         paths_cfg = load_paths_config(paths_json, face_mode=eff_face_mode)
 
         pb_sha = self._playbook_fingerprint(playbook_dict)
+        build_s = 0.0
         if (
             isinstance(prebuilt, dict)
             and prebuilt.get("playbook_sha") == pb_sha
@@ -1162,8 +1164,10 @@ class LiveMatchdayWatcher:
         ):
             comp_job = copy.deepcopy(prebuilt["comp_job"])
         else:
+            t_b0 = time.perf_counter()
             tl = generate_timeline_from_playbook(playbook_dict)
             comp_job = generate_composite_job(tl, paths_cfg)
+            build_s = time.perf_counter() - t_b0
         out_mp4.parent.mkdir(parents=True, exist_ok=True)
         comp_job["out_mp4"] = str(out_mp4)
         comp_job["face_mode"] = eff_face_mode
@@ -1174,6 +1178,7 @@ class LiveMatchdayWatcher:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["OVERTURBO_FACE_MODE"] = eff_face_mode
+        env["OVERTURBO_TIMING_PARENT"] = "1"
         env_comp = os.environ.get("OVERTURBO_COMPOSITOR", "").strip().lower()
         eff_compositor = env_comp if env_comp in ("ffmpeg", "cv2") else (self.config.compositor or DEFAULT_LIVE_COMPOSITOR)
         if eff_compositor in ("ffmpeg", "cv2"):
@@ -1186,6 +1191,7 @@ class LiveMatchdayWatcher:
             "--paths",
             str(paths_json),
         ]
+        t_w0 = time.perf_counter()
         proc = subprocess.run(
             cmd,
             cwd=str(self.project_root),
@@ -1195,15 +1201,27 @@ class LiveMatchdayWatcher:
             encoding="utf-8",
             errors="replace",
         )
+        t_w_dt = time.perf_counter() - t_w0
         if proc.returncode != 0 or not out_mp4.is_file():
             raise RuntimeError(f"Auto-Render fehlgeschlagen (rc={proc.returncode}): {(proc.stderr or proc.stdout)[-400:]}")
         summary = self._parse_composite_summary(proc.stdout or "")
+        worker_timing = parse_timing_json(proc.stdout or "")
         with self._lock:
             meta_map = getattr(self, "_last_render_meta", None)
             if meta_map is None:
                 meta_map = {}
                 self._last_render_meta = meta_map
             meta_map[str(out_mp4)] = summary
+            t_map = getattr(self, "_last_render_timing", None)
+            if t_map is None:
+                t_map = {}
+                self._last_render_timing = t_map
+            t_map[str(out_mp4)] = {
+                "build": build_s,
+                "worker_wall": t_w_dt,
+                "worker": worker_timing,
+                "mode": eff_compositor,
+            }
         return out_mp4
 
     def apply_inbox_item_overrides(
@@ -1360,8 +1378,27 @@ class LiveMatchdayWatcher:
             self._save_state()
 
         try:
+            from .stage_timer import StageTimer
+
+            timer = StageTimer()
             rfn = self._render_fn or self._default_render_item
+            t_r0 = time.perf_counter()
             final_path = rfn(pb, out_mp4)
+            t_r_dt = time.perf_counter() - t_r0
+            with self._lock:
+                t_info = (getattr(self, "_last_render_timing", None) or {}).pop(str(out_mp4), None)
+            if isinstance(t_info, dict):
+                if t_info.get("build"):
+                    timer.add("build", float(t_info["build"]))
+                if isinstance(t_info.get("worker"), dict):
+                    timer.merge_payload(t_info["worker"])
+                else:
+                    timer.add("encode", float(t_info.get("worker_wall") or t_r_dt))
+                timer.set_meta(mode=t_info.get("mode"))
+            else:
+                timer.add("encode", t_r_dt)
+            timer.finish()
+            timer.emit_summary(spec="none")
             rel_url = f"/output/live_matchday/{fid}/{Path(final_path).name}"
             with self._lock:
                 if item_id in self.inbox:
@@ -1419,17 +1456,20 @@ class LiveMatchdayWatcher:
         comp_job: Dict[str, Any] = {"layers": []}
         tl: Optional[Dict[str, Any]] = None
         prebuilt: Optional[Dict[str, Any]] = None
+        build_s = 0.0
         if self._render_fn is None:
             from config.path_resolver import load_paths_config, normalize_face_mode
             from pipeline.playbook_to_timeline import generate_timeline_from_playbook
             from pipeline.timeline_to_composite import generate_composite_job
 
+            t_b0 = time.perf_counter()
             eff_face_mode = normalize_face_mode(
                 playbook_dict.get("face_mode") or os.environ.get("OVERTURBO_FACE_MODE") or "stylized"
             )
             paths_cfg = load_paths_config(self.project_root / "config" / "paths_config.json", face_mode=eff_face_mode)
             tl = generate_timeline_from_playbook(playbook_dict)
             comp_job = generate_composite_job(tl, paths_cfg)
+            build_s = time.perf_counter() - t_b0
             prebuilt = {
                 "playbook_sha": self._playbook_fingerprint(playbook_dict),
                 "face_mode": eff_face_mode,
@@ -1437,6 +1477,7 @@ class LiveMatchdayWatcher:
                 "comp_job": comp_job,
             }
 
+        t_a0 = time.perf_counter()
         rep = audit_scene_artifacts(
             comp_job=comp_job,
             timeline=tl,
@@ -1445,6 +1486,7 @@ class LiveMatchdayWatcher:
             check_assets=(self._render_fn is None),
             expect_catalog_sha=expect_sha,
         )
+        audit_s = time.perf_counter() - t_a0
         blocking = [
             f for f in rep.findings
             if f.severity == "ERROR" or f.code in ("TEAM_REMAPPED", "PLAYER_REMAPPED", "CATALOG_SHA_MISMATCH")
@@ -1456,6 +1498,7 @@ class LiveMatchdayWatcher:
             "findings": [f.__dict__ for f in rep.findings],
             "brief": rep.format_brief(),
             "prebuilt": prebuilt,
+            "timings": {"build": round(build_s, 4), "audit": round(audit_s, 4)},
         }
         return (len(blocking) == 0), info
 
@@ -1566,6 +1609,9 @@ class LiveMatchdayWatcher:
         if not self._is_speculative_enabled():
             return None
 
+        from .stage_timer import StageTimer
+
+        timer = StageTimer()
         with self._lock:
             item = self.inbox.get(item_id)
             if not item or item.get("status") != "DETECTED":
@@ -1581,6 +1627,9 @@ class LiveMatchdayWatcher:
             spec_mp4 = out_dir / f"{item_id}_{slug}_spec.mp4"
 
         allowed, pf_info = self._run_auto_render_preflight(spec_pb)
+        for _pk, _pv in (pf_info.get("timings") or {}).items():
+            if _pv:
+                timer.add(_pk, float(_pv))
         if not allowed:
             with self._lock:
                 if item_id in self.inbox:
@@ -1601,14 +1650,27 @@ class LiveMatchdayWatcher:
             self._save_state()
 
         try:
+            t_r0 = time.perf_counter()
             if self._render_fn is not None:
                 rendered_p = Path(self._render_fn(spec_pb, spec_mp4))
             else:
                 rendered_p = self._default_render_item(spec_pb, spec_mp4, prebuilt=pf_info.get("prebuilt"))
+            t_r_dt = time.perf_counter() - t_r0
 
             with self._lock:
                 meta_map = getattr(self, "_last_render_meta", None) or {}
                 render_meta = meta_map.pop(str(spec_mp4), None)
+                t_info = (getattr(self, "_last_render_timing", None) or {}).pop(str(spec_mp4), None)
+            if isinstance(t_info, dict):
+                if t_info.get("build"):
+                    timer.add("build", float(t_info["build"]))
+                if isinstance(t_info.get("worker"), dict):
+                    timer.merge_payload(t_info["worker"])
+                else:
+                    timer.add("encode", float(t_info.get("worker_wall") or t_r_dt))
+                timer.set_meta(mode=t_info.get("mode"))
+            else:
+                timer.add("encode", t_r_dt)
             if render_meta is None:
                 sidecar = rendered_p.with_suffix(".composite_summary.json")
                 if sidecar.is_file():
@@ -1633,8 +1695,11 @@ class LiveMatchdayWatcher:
                 cur_item["speculative_mp4"] = str(rendered_p)
                 cur_item["speculative_visual_fp"] = vis_fp
                 cur_item["speculative_render_meta"] = render_meta or {"status": "OK", "missing_assets": []}
+                cur_item["speculative_mode"] = timer.meta.get("mode") or self.config.compositor or DEFAULT_LIVE_COMPOSITOR
                 cur_item["updated_ts"] = round(float(self._clock()), 3)
                 self._save_state()
+            timer.finish()
+            timer.emit_summary(spec="READY_CACHE")
             return rendered_p
         except Exception:
             self._cleanup_speculative_files(spec_mp4)
@@ -1676,6 +1741,9 @@ class LiveMatchdayWatcher:
             task.add_done_callback(_done)
 
     def _render_inbox_item_sync(self, item_id: str, auto_triggered: bool = False) -> Optional[str]:
+        from .stage_timer import StageTimer
+
+        timer = StageTimer()
         with self._lock:
             item = self.inbox.get(item_id)
             if not item or not item.get("hydration") or not item["hydration"].get("playbook"):
@@ -1685,6 +1753,7 @@ class LiveMatchdayWatcher:
             spec_vis_fp = item.get("speculative_visual_fp")
             spec_state = item.get("speculative_state")
             spec_render_meta = copy.deepcopy(item.get("speculative_render_meta"))
+            spec_mode = item.get("speculative_mode") or self.config.compositor or DEFAULT_LIVE_COMPOSITOR
 
         # Check speculative cache BEFORE running full preflight/render
         ready_vis_fp = self._visual_fingerprint(pb)
@@ -1695,8 +1764,10 @@ class LiveMatchdayWatcher:
             and Path(spec_mp4_str).is_file()
             and spec_vis_fp == ready_vis_fp
         )
+        spec_invalidated = False
         if spec_mp4_str and not spec_hit and spec_state == "READY_CACHE":
             # Visual fields changed after commentary arrived -> invalidate & clean up *_spec.mp4
+            spec_invalidated = True
             self._cleanup_speculative_files(spec_mp4_str)
             with self._lock:
                 if item_id in self.inbox:
@@ -1709,6 +1780,9 @@ class LiveMatchdayWatcher:
         prebuilt_from_pf: Optional[Dict[str, Any]] = None
         if auto_triggered and not spec_hit:
             allowed, pf_info = self._run_auto_render_preflight(pb)
+            for _pk, _pv in (pf_info.get("timings") or {}).items():
+                if _pv:
+                    timer.add(_pk, float(_pv))
             if not allowed:
                 with self._lock:
                     if item_id in self.inbox:
@@ -1740,16 +1814,41 @@ class LiveMatchdayWatcher:
         try:
             render_meta: Optional[Dict[str, Any]] = None
             if spec_hit:
-                final_path = self._mux_speculative_to_final(Path(spec_mp4_str), pb, out_mp4)
+                with timer.stage("mux"):
+                    final_path = self._mux_speculative_to_final(Path(spec_mp4_str), pb, out_mp4)
                 render_meta = spec_render_meta
                 with self._lock:
                     if item_id in self.inbox:
                         self.inbox[item_id]["speculative_state"] = "USED_MUX"
                         self.inbox[item_id]["speculative_mp4"] = None
-            elif self._render_fn is not None:
-                final_path = self._render_fn(pb, out_mp4)
+                ready_to_mp4 = timer.finish()
+                timer.emit_summary(
+                    mode=str(spec_mode),
+                    enc="copy",
+                    spec="USED_MUX",
+                    ready_to_mp4=ready_to_mp4,
+                )
             else:
-                final_path = self._default_render_item(pb, out_mp4, prebuilt=prebuilt_from_pf)
+                t_r0 = time.perf_counter()
+                if self._render_fn is not None:
+                    final_path = self._render_fn(pb, out_mp4)
+                else:
+                    final_path = self._default_render_item(pb, out_mp4, prebuilt=prebuilt_from_pf)
+                t_r_dt = time.perf_counter() - t_r0
+                with self._lock:
+                    t_info = (getattr(self, "_last_render_timing", None) or {}).pop(str(out_mp4), None)
+                if isinstance(t_info, dict):
+                    if t_info.get("build"):
+                        timer.add("build", float(t_info["build"]))
+                    if isinstance(t_info.get("worker"), dict):
+                        timer.merge_payload(t_info["worker"])
+                    else:
+                        timer.add("encode", float(t_info.get("worker_wall") or t_r_dt))
+                    timer.set_meta(mode=t_info.get("mode"))
+                else:
+                    timer.add("encode", t_r_dt)
+                timer.finish()
+                timer.emit_summary(spec="INVALIDATED" if spec_invalidated else "none")
 
             if render_meta is None:
                 with self._lock:

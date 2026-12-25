@@ -471,7 +471,11 @@ class SpotterRenderRequest(_SpotterBaseModel):
 
 
 def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
+    from engine.pipeline.core.stage_timer import StageTimer, parse_timing_json
+
     t0 = time.perf_counter()
+    timer = StageTimer()
+    t_ingest0 = time.perf_counter()
     eff_face_mode = get_default_face_mode(req.face_mode)
     meta = _collect_spotter_meta(face_mode=eff_face_mode)
     clubs_by_id = {c["club_id"]: c for c in meta.get("clubs", [])}
@@ -584,29 +588,31 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
     safe_ev = f"{safe_pb}_{safe_shooter}"
     stem = f"spotter_{ts_tag}_{uniq_ms:03d}_{safe_ev}"
     pb_dict["out_name"] = stem
+    timer.add("ingest", time.perf_counter() - t_ingest0)
 
-    timeline = generate_timeline_from_playbook(pb_dict)
-    timeline["out_name"] = stem
-    if "render" in timeline and isinstance(timeline["render"], dict):
-        timeline["render"]["out_name"] = stem
+    with timer.stage("build"):
+        timeline = generate_timeline_from_playbook(pb_dict)
+        timeline["out_name"] = stem
+        if "render" in timeline and isinstance(timeline["render"], dict):
+            timeline["render"]["out_name"] = stem
 
-    paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
-    jobs_root = Path(paths_cfg["jobs_root"])
-    spotter_out_dir = OUTPUT_DIR / "spotter"
-    spotter_out_dir.mkdir(parents=True, exist_ok=True)
-    spotter_mp4 = spotter_out_dir / f"{stem}.mp4"
-    spotter_png = spotter_out_dir / f"{stem}.png"
+        paths_cfg = load_paths_config(PATHS_JSON, face_mode=eff_face_mode)
+        jobs_root = Path(paths_cfg["jobs_root"])
+        spotter_out_dir = OUTPUT_DIR / "spotter"
+        spotter_out_dir.mkdir(parents=True, exist_ok=True)
+        spotter_mp4 = spotter_out_dir / f"{stem}.mp4"
+        spotter_png = spotter_out_dir / f"{stem}.png"
 
-    from pipeline.timeline_to_composite import generate_composite_job
-    comp_job = generate_composite_job(timeline, paths_cfg)
-    comp_job["out_mp4"] = str(spotter_mp4)
-    comp_job["face_mode"] = eff_face_mode
+        from pipeline.timeline_to_composite import generate_composite_job
+        comp_job = generate_composite_job(timeline, paths_cfg)
+        comp_job["out_mp4"] = str(spotter_mp4)
+        comp_job["face_mode"] = eff_face_mode
 
-    comp_dir = jobs_root / "composite" / "generated"
-    comp_dir.mkdir(parents=True, exist_ok=True)
-    comp_json_path = comp_dir / f"{stem}_comp.json"
-    with comp_json_path.open("w", encoding="utf-8") as cf:
-        json.dump(comp_job, cf, indent=2)
+        comp_dir = jobs_root / "composite" / "generated"
+        comp_dir.mkdir(parents=True, exist_ok=True)
+        comp_json_path = comp_dir / f"{stem}_comp.json"
+        with comp_json_path.open("w", encoding="utf-8") as cf:
+            json.dump(comp_job, cf, indent=2)
 
     ge = timeline.get("goal_event") or {}
     t_goal = float(ge.get("t_goal", 1.75) or 1.75)
@@ -621,6 +627,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
         env["PYTHONUTF8"] = "1"
         env["PYTHONIOENCODING"] = "utf-8"
         env["OVERTURBO_FACE_MODE"] = eff_face_mode
+        env["OVERTURBO_TIMING_PARENT"] = "1"
         cmd = [
             sys.executable,
             str(paths_cfg["worker_composite_layers_py"]),
@@ -629,6 +636,7 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
             "--paths",
             str(PATHS_JSON),
         ]
+        t_worker0 = time.perf_counter()
         proc = subprocess.run(
             cmd,
             cwd=str(BASE_DIR),
@@ -638,30 +646,40 @@ def _run_spotter_render_sync(req: SpotterRenderRequest) -> Dict[str, Any]:
             encoding="utf-8",
             errors="replace",
         )
+        t_worker_dt = time.perf_counter() - t_worker0
         if proc.returncode != 0 or not spotter_mp4.is_file():
             err_tail = (proc.stderr or proc.stdout or "")[-800:]
             raise RuntimeError(f"Compositor failed (exit={proc.returncode}): {err_tail}")
 
+        w_timing = parse_timing_json(proc.stdout or "")
+        if w_timing:
+            timer.merge_payload(w_timing)
+        else:
+            timer.add("encode", t_worker_dt)
+
         # Extract 1 crisp preview PNG near impact
         ffmpeg_exe = str(paths_cfg.get("ffmpeg_exe", "ffmpeg"))
         snap_sec = max(0.3, min(duration_sec - 0.15, t_goal - 0.12))
-        subprocess.run(
-            [
-                ffmpeg_exe,
-                "-y",
-                "-ss",
-                f"{snap_sec:.3f}",
-                "-i",
-                str(spotter_mp4),
-                "-vframes",
-                "1",
-                str(spotter_png),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
+        with timer.stage("postpass"):
+            subprocess.run(
+                [
+                    ffmpeg_exe,
+                    "-y",
+                    "-ss",
+                    f"{snap_sec:.3f}",
+                    "-i",
+                    str(spotter_mp4),
+                    "-vframes",
+                    "1",
+                    str(spotter_png),
+                ],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
         if spotter_png.is_file():
             preview_url = f"/output/spotter/{spotter_png.name}"
+        timer.finish()
+        timer.emit_summary(spec="none")
     else:
         preview_url = f"/output/spotter/{spotter_png.name}"
 
@@ -713,11 +731,21 @@ async def render_spotter_video(req: SpotterRenderRequest):
         raise HTTPException(status_code=500, detail=f"Spotter Render Error: {e}")
 
 
-async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, face_mode: Optional[str] = None):
+async def run_and_stream(
+    cmd,
+    job_id,
+    step_name,
+    track_id=None,
+    log_file=None,
+    face_mode: Optional[str] = None,
+    timing_out: Optional[Dict[str, Any]] = None,
+):
     """
     Hilfsfunktion: Führt einen Subprozess aus und streamt den Output in Echtzeit.
     Auf Windows nutzen wir einen Thread, um event-loop-internen Subprozess-Support zu vermeiden.
     """
+    from engine.pipeline.core.stage_timer import TIMING_JSON_PREFIX, parse_timing_json
+
     track_id = track_id or job_id
     print(f"   ⚙️ [{job_id}] Starte Prozess: {step_name}...", flush=True)
 
@@ -727,6 +755,7 @@ async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, f
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
     env["OVERTURBO_FACE_MODE"] = get_default_face_mode(face_mode)
+    env["OVERTURBO_TIMING_PARENT"] = "1"
 
     def _run_process_sync():
         process = subprocess.Popen(
@@ -746,6 +775,12 @@ async def run_and_stream(cmd, job_id, step_name, track_id=None, log_file=None, f
             if log_file:
                 with open(log_file, "a", encoding="utf-8") as lf:
                     lf.write(f"[{step_name}] {line_clean}\n")
+
+            if TIMING_JSON_PREFIX in line_clean:
+                parsed_t = parse_timing_json(line_clean)
+                if parsed_t and timing_out is not None:
+                    timing_out.update(parsed_t)
+                continue
 
             if line_clean and not any(phrase in line_clean for phrase in ignore_phrases):
                 print(f"      [{step_name}] {line_clean}", flush=True)
@@ -842,12 +877,15 @@ async def run_build_pipeline(
     parent_job_id: str = None,
     pb_type: str = "unknown",
     face_mode: Optional[str] = None,
+    timing_out: Optional[Dict[str, Any]] = None,
 ):
     """
     Der eigentliche Worker-Prozess. Wird asynchron im Hintergrund ausgeführt.
     Fängt Fehler sauber ab und aktualisiert den JOB_STORE.
     """
+    from engine.pipeline.core.stage_timer import StageTimer
 
+    timer = StageTimer()
     track_id = parent_job_id or job_id
     eff_face_mode = get_default_face_mode(
         face_mode or timeline.get("face_mode") or (timeline.get("render") or {}).get("face_mode")
@@ -883,13 +921,14 @@ async def run_build_pipeline(
         for stale_j in action_out.glob("*.json"):
             stale_j.unlink(missing_ok=True)
         
-        await run_and_stream([
-            sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_action.py"),
-            "--timeline", str(timeline_path),
-            "--paths", str(PATHS_JSON),
-            "--out_dir", str(action_out),
-            "--face-mode", eff_face_mode,
-        ], job_id, "Action-Gen", track_id, log_file_path, face_mode=eff_face_mode)
+        with timer.stage("build"):
+            await run_and_stream([
+                sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_action.py"),
+                "--timeline", str(timeline_path),
+                "--paths", str(PATHS_JSON),
+                "--out_dir", str(action_out),
+                "--face-mode", eff_face_mode,
+            ], job_id, "Action-Gen", track_id, log_file_path, face_mode=eff_face_mode)
 
         # 3. AUTO-RENDER IN BLENDER (Cache Fill)
         blender_exe = paths_cfg["blender_exe"]
@@ -948,22 +987,24 @@ async def run_build_pipeline(
                 print(f"   ⏳ [{job_id}] {step_msg}", flush=True)
                 JOB_STORE[track_id] = {"status": "processing", "step": step_msg}
 
-                await run_and_stream([
-                    str(blender_exe), str(blend_file), "--background", "--factory-startup",
-                    "--python", str(run_job_py), "--", "--job", str(action_job_path),
-                    "--paths", str(PATHS_JSON), "--scene", str(scene_map)
-                ], job_id, f"Blender-{action_job_path.stem}", track_id, log_file_path, face_mode=eff_face_mode)
+                with timer.stage("blender"):
+                    await run_and_stream([
+                        str(blender_exe), str(blend_file), "--background", "--factory-startup",
+                        "--python", str(run_job_py), "--", "--job", str(action_job_path),
+                        "--paths", str(PATHS_JSON), "--scene", str(scene_map)
+                    ], job_id, f"Blender-{action_job_path.stem}", track_id, log_file_path, face_mode=eff_face_mode)
 
         # 4. COMPOSITE-JOB GENERIEREN
         print(f"   ⏳ [{job_id}] Berechne Physik & Layer (Resolver, face_mode={eff_face_mode})...")
         JOB_STORE[track_id] = {"status": "processing", "step": "Berechne Physik & Layer (Resolver)..."}
         comp_out = jobs_root / "composite" / "generated" / f"{job_id}_comp.json"
-        await run_and_stream([
-            sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_composite.py"),
-            "--timeline", str(timeline_path), "--paths", str(PATHS_JSON),
-            "--comp_out", str(comp_out),
-            "--face-mode", eff_face_mode,
-        ], job_id, "Resolver", track_id, log_file_path, face_mode=eff_face_mode)
+        with timer.stage("build"):
+            await run_and_stream([
+                sys.executable, str(BASE_DIR / "engine" / "pipeline" / "timeline_to_composite.py"),
+                "--timeline", str(timeline_path), "--paths", str(PATHS_JSON),
+                "--comp_out", str(comp_out),
+                "--face-mode", eff_face_mode,
+            ], job_id, "Resolver", track_id, log_file_path, face_mode=eff_face_mode)
             
         # 5. FFmpeg WORKER
         print(f"   ⏳ [{job_id}] Video wird codiert (FFmpeg)...")
@@ -980,7 +1021,16 @@ async def run_build_pipeline(
             ffmpeg_cmd.append("--preview_png")
             ffmpeg_cmd.extend(["--preview_sec", str(timeline.get("render", {}).get("preview_sec", 0.0))])
             
-        await run_and_stream(ffmpeg_cmd, job_id, ffmpeg_step_msg, track_id, log_file_path, face_mode=eff_face_mode)
+        worker_timing: Dict[str, Any] = {}
+        t_worker0 = time.perf_counter()
+        await run_and_stream(
+            ffmpeg_cmd, job_id, ffmpeg_step_msg, track_id, log_file_path,
+            face_mode=eff_face_mode, timing_out=worker_timing,
+        )
+        if worker_timing:
+            timer.merge_payload(worker_timing)
+        else:
+            timer.add("encode", time.perf_counter() - t_worker0)
             
         # Extract actual output path from composite job config before cleanup
         out_mp4_path = None
@@ -1049,7 +1099,11 @@ async def run_build_pipeline(
             rel_path = f"{out_name}.{ext}"
 
         print(f"   ✅ [{job_id}] SUCCESS! {'Vorschau-Bild' if is_preview else 'Video'} gespeichert unter: {rel_path}")
+        timer.finish()
+        if timing_out is not None:
+            timing_out.update(timer.to_payload())
         if not parent_job_id:
+            timer.emit_summary(spec="none")
             JOB_STORE[track_id] = {
                 "status": "success",
                 "video_url": f"/videos/{rel_path}?t={int(time.time())}",
@@ -1150,6 +1204,9 @@ async def run_batch_build_pipeline(
     face_mode: Optional[str] = None,
 ):
     """Führt mehrere Render-Jobs sequenziell in einem Batch aus."""
+    from engine.pipeline.core.stage_timer import StageTimer
+
+    timer = StageTimer()
     try:
         total = len(timelines)
         last_video_url = ""
@@ -1159,13 +1216,20 @@ async def run_batch_build_pipeline(
             view_id = timeline.get("world", {}).get("view_id", str(i))
             
             JOB_STORE[job_id] = {"status": "processing", "step": f"Starte Render {i+1}/{total} ({view_id})..."}
-            await run_build_pipeline(timeline, sub_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=face_mode)
+            sub_timing: Dict[str, Any] = {}
+            await run_build_pipeline(
+                timeline, sub_job_id, parent_job_id=job_id, pb_type=pb_type,
+                face_mode=face_mode, timing_out=sub_timing,
+            )
+            timer.merge_payload(sub_timing)
             if JOB_STORE.get(job_id, {}).get("status") == "error":
                 raise RuntimeError(JOB_STORE[job_id].get("detail") or f"Teil-Render {sub_job_id} fehlgeschlagen")
             
             last_video_url = JOB_STORE[job_id].get("video_url", last_video_url)
             
         print(f"   . [{job_id}] BATCH SUCCESS! Alle {total} Jobs abgeschlossen.")
+        timer.finish()
+        timer.emit_summary(spec="none")
         JOB_STORE[job_id] = {
             "status": "success",
             "video_url": last_video_url,
@@ -1236,11 +1300,19 @@ async def run_highlight_pipeline(
     2. Render Seg 2 (Front Replay Trimmed + REPLAY overlay)
     3. Concatenate via FFmpeg xfade (0.2s fadewhite)
     """
+    from engine.pipeline.core.stage_timer import StageTimer
+
+    timer = StageTimer()
     try:
         eff_face_mode = get_default_face_mode(face_mode or tl_seg1.get("face_mode"))
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 1/2: Live Side-View..."}
         seg1_job_id = f"{job_id}_seg1"
-        await run_build_pipeline(tl_seg1, seg1_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        t_seg1: Dict[str, Any] = {}
+        await run_build_pipeline(
+            tl_seg1, seg1_job_id, parent_job_id=job_id, pb_type=pb_type,
+            face_mode=eff_face_mode, timing_out=t_seg1,
+        )
+        timer.merge_payload(t_seg1)
         if JOB_STORE.get(job_id, {}).get("status") == "error":
             raise RuntimeError(JOB_STORE[job_id].get("detail") or "Highlight Segment 1 fehlgeschlagen")
 
@@ -1258,7 +1330,12 @@ async def run_highlight_pipeline(
 
         JOB_STORE[job_id] = {"status": "processing", "step": "Highlight Segment 2/2: Front-View Replay..."}
         seg2_job_id = f"{job_id}_seg2"
-        await run_build_pipeline(tl_seg2, seg2_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode)
+        t_seg2: Dict[str, Any] = {}
+        await run_build_pipeline(
+            tl_seg2, seg2_job_id, parent_job_id=job_id, pb_type=pb_type,
+            face_mode=eff_face_mode, timing_out=t_seg2,
+        )
+        timer.merge_payload(t_seg2, as_stage="replay")
         if JOB_STORE.get(job_id, {}).get("status") == "error":
             raise RuntimeError(JOB_STORE[job_id].get("detail") or "Highlight Segment 2 fehlgeschlagen")
 
@@ -1283,22 +1360,8 @@ async def run_highlight_pipeline(
         ffmpeg_exe = paths_cfg.get("ffmpeg_exe") or paths_cfg.get("ffmpeg") or "ffmpeg"
 
         # Windows-kompatibel unter Uvicorn SelectorEventLoop (kein asyncio.create_subprocess_exec!)
-        cmd = build_highlight_stitch_ffmpeg_cmd(
-            ffmpeg_exe=str(ffmpeg_exe),
-            seg1_mp4=str(seg1_mp4),
-            seg2_mp4=str(seg2_mp4),
-            final_mp4=str(final_mp4),
-            dur_seg1=dur1,
-            dur_seg2=dur2,
-            trans_dur=trans_dur,
-            with_audio=has_audio,
-        )
-        proc = await asyncio.to_thread(
-            subprocess.run, cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-        )
-        if proc.returncode != 0 and has_audio:
-            # Fallback falls eines der Segmente keinen Audio-Stream enthaelt
-            cmd_no_audio = build_highlight_stitch_ffmpeg_cmd(
+        with timer.stage("mux"):
+            cmd = build_highlight_stitch_ffmpeg_cmd(
                 ffmpeg_exe=str(ffmpeg_exe),
                 seg1_mp4=str(seg1_mp4),
                 seg2_mp4=str(seg2_mp4),
@@ -1306,29 +1369,46 @@ async def run_highlight_pipeline(
                 dur_seg1=dur1,
                 dur_seg2=dur2,
                 trans_dur=trans_dur,
-                with_audio=False,
+                with_audio=has_audio,
             )
             proc = await asyncio.to_thread(
-                subprocess.run, cmd_no_audio, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                subprocess.run, cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE
             )
-        if proc.returncode != 0:
-            # Fallback: plain concat of both video streams without xfade
-            cmd_concat = [
-                str(ffmpeg_exe), "-y",
-                "-i", str(seg1_mp4),
-                "-i", str(seg2_mp4),
-                "-filter_complex", "[0:v]fps=30,format=yuv420p,setsar=1[v0];[1:v]fps=30,format=yuv420p,setsar=1[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
-                "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final_mp4),
-            ]
-            proc = await asyncio.to_thread(
-                subprocess.run, cmd_concat, stdout=subprocess.PIPE, stderr=subprocess.PIPE
-            )
+            if proc.returncode != 0 and has_audio:
+                # Fallback falls eines der Segmente keinen Audio-Stream enthaelt
+                cmd_no_audio = build_highlight_stitch_ffmpeg_cmd(
+                    ffmpeg_exe=str(ffmpeg_exe),
+                    seg1_mp4=str(seg1_mp4),
+                    seg2_mp4=str(seg2_mp4),
+                    final_mp4=str(final_mp4),
+                    dur_seg1=dur1,
+                    dur_seg2=dur2,
+                    trans_dur=trans_dur,
+                    with_audio=False,
+                )
+                proc = await asyncio.to_thread(
+                    subprocess.run, cmd_no_audio, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
+            if proc.returncode != 0:
+                # Fallback: plain concat of both video streams without xfade
+                cmd_concat = [
+                    str(ffmpeg_exe), "-y",
+                    "-i", str(seg1_mp4),
+                    "-i", str(seg2_mp4),
+                    "-filter_complex", "[0:v]fps=30,format=yuv420p,setsar=1[v0];[1:v]fps=30,format=yuv420p,setsar=1[v1];[v0][v1]concat=n=2:v=1:a=0[v]",
+                    "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(final_mp4),
+                ]
+                proc = await asyncio.to_thread(
+                    subprocess.run, cmd_concat, stdout=subprocess.PIPE, stderr=subprocess.PIPE
+                )
         if proc.returncode != 0:
             err_txt = (proc.stderr or b"").decode("utf-8", errors="replace")
             print(f"[HIGHLIGHT ERROR] FFmpeg stitch failed: {err_txt}")
             final_mp4 = seg1_mp4
 
         rel_path = final_mp4.relative_to(VIDEOS_DIR).as_posix() if final_mp4.exists() else final_mp4.name
+        timer.finish()
+        timer.emit_summary(spec="none")
         JOB_STORE[job_id] = {
             "status": "success",
             "video_url": f"/videos/{rel_path}?t={int(time.time())}",
@@ -1356,6 +1436,9 @@ async def run_deadball_3act_pipeline(
     2. Render Akt 3 (`goal_review` Torkamera Replay + REPLAY-Badge)
     3. Stitch mit 0.7x Slow-Mo auf Akt 3, 0.2s White-Flash (`fadewhite`) & nahtlosem Audio (`acrossfade`)
     """
+    from engine.pipeline.core.stage_timer import StageTimer
+
+    timer = StageTimer(has_parallel=True)
     try:
         from pipeline.core.goal_review_replay import build_3act_stitch_ffmpeg_cmd
         from worker_composite_layers import _probe_video_duration_sec
@@ -1369,10 +1452,20 @@ async def run_deadball_3act_pipeline(
         JOB_STORE[job_id] = {"status": "processing", "step": "3-Akt Deadball (1-2/3): Akt 1+2 & Akt 3 parallel..."}
         seg12_job_id = f"{job_id}_act12"
         seg3_job_id = f"{job_id}_act3"
+        t_act12: Dict[str, Any] = {}
+        t_act3: Dict[str, Any] = {}
         await asyncio.gather(
-            run_build_pipeline(tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode),
-            run_build_pipeline(tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type, face_mode=eff_face_mode),
+            run_build_pipeline(
+                tl_act12, seg12_job_id, parent_job_id=job_id, pb_type=pb_type,
+                face_mode=eff_face_mode, timing_out=t_act12,
+            ),
+            run_build_pipeline(
+                tl_act3, seg3_job_id, parent_job_id=job_id, pb_type=pb_type,
+                face_mode=eff_face_mode, timing_out=t_act3,
+            ),
         )
+        timer.merge_payload(t_act12, parallel=True)
+        timer.merge_payload(t_act3, parallel=True, as_stage="replay")
         if JOB_STORE.get(job_id, {}).get("status") == "error":
             raise RuntimeError(JOB_STORE[job_id].get("detail") or "3-Akt Segment-Render fehlgeschlagen")
 
@@ -1421,18 +1514,19 @@ async def run_deadball_3act_pipeline(
         from pipeline.core.commentary_director import build_commentary_track
 
         video_only_tmp = final_mp4.with_name(f"{final_mp4.stem}.video_only.mp4")
-        cmd_no_audio = build_3act_stitch_ffmpeg_cmd(
-            ffmpeg_exe=str(ffmpeg_exe),
-            act12_mp4=str(act12_mp4),
-            act3_mp4=str(act3_mp4),
-            final_mp4=str(video_only_tmp),
-            dur_act12=dur_act12,
-            slowmo_speed=slowmo_speed,
-            trans_dur=0.20,
-            with_audio=False,
-            dur_act3_out=dur_act3_out,
-        )
-        proc = await asyncio.to_thread(_run_stitch, cmd_no_audio, "video_only")
+        with timer.stage("stitch"):
+            cmd_no_audio = build_3act_stitch_ffmpeg_cmd(
+                ffmpeg_exe=str(ffmpeg_exe),
+                act12_mp4=str(act12_mp4),
+                act3_mp4=str(act3_mp4),
+                final_mp4=str(video_only_tmp),
+                dur_act12=dur_act12,
+                slowmo_speed=slowmo_speed,
+                trans_dur=0.20,
+                with_audio=False,
+                dur_act3_out=dur_act3_out,
+            )
+            proc = await asyncio.to_thread(_run_stitch, cmd_no_audio, "video_only")
         if proc.returncode != 0:
             if video_only_tmp.exists():
                 video_only_tmp.unlink(missing_ok=True)
@@ -1445,62 +1539,66 @@ async def run_deadball_3act_pipeline(
             tts_prov = os.environ.get("OVERTURBO_TTS_PROVIDER", "none").strip().lower()
             if tts_prov not in ("none", "off", "false", "0", ""):
                 ffprobe_exe = paths_cfg.get("ffprobe_exe") or paths_cfg.get("ffprobe") or "ffprobe"
-                c_res = await asyncio.to_thread(
-                    build_commentary_track,
-                    tl_act12=tl_act12,
-                    total_dur=max(0.5, dur_act12 + dur_act3_out - 0.20),
-                    out_wav=commentary_tmp,
-                    playbook=tl_act12.get("playbook") or {"playbook_type": pb_type},
-                    provider=tts_prov,
-                    project_root=BASE_DIR,
-                    ffmpeg_exe=str(ffmpeg_exe),
-                    ffprobe_exe=str(ffprobe_exe),
-                )
+                with timer.stage("tts"):
+                    c_res = await asyncio.to_thread(
+                        build_commentary_track,
+                        tl_act12=tl_act12,
+                        total_dur=max(0.5, dur_act12 + dur_act3_out - 0.20),
+                        out_wav=commentary_tmp,
+                        playbook=tl_act12.get("playbook") or {"playbook_type": pb_type},
+                        provider=tts_prov,
+                        project_root=BASE_DIR,
+                        ffmpeg_exe=str(ffmpeg_exe),
+                        ffprobe_exe=str(ffprobe_exe),
+                    )
                 commentary_wav_path = c_res.get("commentary_wav")
         except Exception as _ce:
             print(f"[CommentaryDirector WARN] Uebersprungen ({_ce}) -> SFX-Only.", flush=True)
             commentary_wav_path = None
 
-        audio_plan = build_3act_master_audio_plan(
-            tl_act12=tl_act12,
-            tl_act3=tl_act3,
-            meta=meta,
-            dur_act12=dur_act12,
-            dur_act3_out=dur_act3_out,
-            project_root=BASE_DIR,
-            trans_dur=0.20,
-            commentary_wav=commentary_wav_path,
-        )
-        audio_proc = await asyncio.to_thread(
-            apply_3act_master_audio,
-            str(ffmpeg_exe),
-            str(video_only_tmp),
-            str(final_mp4),
-            audio_plan,
-        )
-        video_only_tmp.unlink(missing_ok=True)
-        if commentary_tmp.exists():
-            commentary_tmp.unlink(missing_ok=True)
-        if audio_proc.returncode != 0:
-            err_a = (audio_proc.stderr or b"").decode("utf-8", errors="replace")[-800:]
-            print(f"[AudioDirector WARN] Master-Mux fehlgeschlagen, Fallback auf acrossfade:\n{err_a}", flush=True)
-            cmd_fb = build_3act_stitch_ffmpeg_cmd(
-                ffmpeg_exe=str(ffmpeg_exe),
-                act12_mp4=str(act12_mp4),
-                act3_mp4=str(act3_mp4),
-                final_mp4=str(final_mp4),
+        with timer.stage("mux"):
+            audio_plan = build_3act_master_audio_plan(
+                tl_act12=tl_act12,
+                tl_act3=tl_act3,
+                meta=meta,
                 dur_act12=dur_act12,
-                slowmo_speed=slowmo_speed,
-                trans_dur=0.20,
-                with_audio=True,
                 dur_act3_out=dur_act3_out,
+                project_root=BASE_DIR,
+                trans_dur=0.20,
+                commentary_wav=commentary_wav_path,
             )
-            proc_fb = await asyncio.to_thread(_run_stitch, cmd_fb, "with_audio_fallback")
-            if proc_fb.returncode != 0:
-                err_txt = (proc_fb.stderr or b"").decode("utf-8", errors="replace")
-                raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc_fb.returncode}): {err_txt[-800:]}")
+            audio_proc = await asyncio.to_thread(
+                apply_3act_master_audio,
+                str(ffmpeg_exe),
+                str(video_only_tmp),
+                str(final_mp4),
+                audio_plan,
+            )
+            video_only_tmp.unlink(missing_ok=True)
+            if commentary_tmp.exists():
+                commentary_tmp.unlink(missing_ok=True)
+            if audio_proc.returncode != 0:
+                err_a = (audio_proc.stderr or b"").decode("utf-8", errors="replace")[-800:]
+                print(f"[AudioDirector WARN] Master-Mux fehlgeschlagen, Fallback auf acrossfade:\n{err_a}", flush=True)
+                cmd_fb = build_3act_stitch_ffmpeg_cmd(
+                    ffmpeg_exe=str(ffmpeg_exe),
+                    act12_mp4=str(act12_mp4),
+                    act3_mp4=str(act3_mp4),
+                    final_mp4=str(final_mp4),
+                    dur_act12=dur_act12,
+                    slowmo_speed=slowmo_speed,
+                    trans_dur=0.20,
+                    with_audio=True,
+                    dur_act3_out=dur_act3_out,
+                )
+                proc_fb = await asyncio.to_thread(_run_stitch, cmd_fb, "with_audio_fallback")
+                if proc_fb.returncode != 0:
+                    err_txt = (proc_fb.stderr or b"").decode("utf-8", errors="replace")
+                    raise RuntimeError(f"FFmpeg Stitch fehlgeschlagen (rc={proc_fb.returncode}): {err_txt[-800:]}")
 
         rel_path = final_mp4.relative_to(VIDEOS_DIR).as_posix() if final_mp4.exists() else final_mp4.name
+        timer.finish()
+        timer.emit_summary(spec="none")
         JOB_STORE[job_id] = {
             "status": "success",
             "video_url": f"/videos/{rel_path}?t={int(time.time())}",

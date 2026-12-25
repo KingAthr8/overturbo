@@ -2894,6 +2894,9 @@ def main() -> None:
     import sys
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from config.path_resolver import load_paths_config, normalize_face_mode
+    from engine.pipeline.core.stage_timer import StageTimer
+
+    timer = StageTimer()
     eff_face_mode = normalize_face_mode(a.face_mode if a.face_mode is not None else job.get("face_mode"))
     job["face_mode"] = eff_face_mode
     paths = load_paths_config(a.paths, face_mode=eff_face_mode)
@@ -2913,7 +2916,10 @@ def main() -> None:
         _cv2_ok, _cv2_reason = can_render_with_cv2(job, preview_png=bool(a.preview_png))
         if _cv2_ok:
             print("[Compositor-CV2] Aktiv via OVERTURBO_COMPOSITOR=cv2", flush=True)
-            render_job_cv2(job, ffmpeg, paths, sys.modules[__name__])
+            cv2_metrics = render_job_cv2(job, ffmpeg, paths, sys.modules[__name__]) or {}
+            for _sk, _sv in (cv2_metrics.get("stage_timings") or {}).items():
+                timer.add(str(_sk), float(_sv))
+            _cv2_enc = str(cv2_metrics.get("encoder_used") or "h264_qsv")
             _missing_assets = list(job.get("_render_missing_assets") or [])
             _comp_status = "DEGRADED" if _missing_assets else "OK"
             print(
@@ -2924,10 +2930,22 @@ def main() -> None:
                 print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
             else:
                 print("COMPOSITE OK", flush=True)
+            timer.finish()
+            timer.emit_json(mode="cv2", enc=_cv2_enc)
+            if os.environ.get("OVERTURBO_TIMING_PARENT") != "1":
+                timer.emit_summary(mode="cv2", enc=_cv2_enc, spec="none")
             return
         print(f"[Compositor-CV2] Fallback auf FFmpeg: {_cv2_reason}", flush=True)
 
-    args, fc, out_file = build(job, ffmpeg, paths, a.preview_png, a.preview_sec)
+    with timer.stage("build"):
+        args, fc, out_file = build(job, ffmpeg, paths, a.preview_png, a.preview_sec)
+
+    enc_name = _DETECTED_ENCODER_CONFIG[0] if _DETECTED_ENCODER_CONFIG else "unknown"
+    if enc_name == "unknown":
+        for _i, _tok in enumerate(args):
+            if str(_tok) == "-c:v" and _i + 1 < len(args):
+                enc_name = str(args[_i + 1])
+                break
 
     if a.debug:
         print("FILTERGRAPH")
@@ -2938,50 +2956,51 @@ def main() -> None:
     out_dir_cwd = os.path.dirname(os.path.abspath(out_file))
     os.makedirs(out_dir_cwd, exist_ok=True)
 
-    if a.preview_png:
-        import time
-        print("\n--- FFMPEG PREVIEW COMMAND ---", flush=True)
-        print(" ".join(str(a) for a in args), flush=True)
-        print("------------------------------\n", flush=True)
-        t_start = time.time()
-        print("[FFmpeg] Rendere 1 Frame Vorschau (1280x720)...", flush=True)
-        result = subprocess.run(args, stdout=None, stderr=None, cwd=out_dir_cwd)
-        t_elapsed = time.time() - t_start
-        print(f"[FFmpeg] Vorschau-PNG in {t_elapsed:.2f}s fertig gerendert!", flush=True)
-        p_returncode = result.returncode
-    else:
-        # MP4-Modus: Progress-Balken via -progress pipe:1
-        p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, encoding='utf-8', errors='replace', cwd=out_dir_cwd)
-        fps_val = float(job.get("fps", 30))
-        duration_val = float(job.get("duration_sec", 1.0))
-        total_frames = int(fps_val * duration_val)
+    with timer.stage("encode"):
+        if a.preview_png:
+            import time
+            print("\n--- FFMPEG PREVIEW COMMAND ---", flush=True)
+            print(" ".join(str(a) for a in args), flush=True)
+            print("------------------------------\n", flush=True)
+            t_start = time.time()
+            print("[FFmpeg] Rendere 1 Frame Vorschau (1280x720)...", flush=True)
+            result = subprocess.run(args, stdout=None, stderr=None, cwd=out_dir_cwd)
+            t_elapsed = time.time() - t_start
+            print(f"[FFmpeg] Vorschau-PNG in {t_elapsed:.2f}s fertig gerendert!", flush=True)
+            p_returncode = result.returncode
+        else:
+            # MP4-Modus: Progress-Balken via -progress pipe:1
+            p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                 text=True, encoding='utf-8', errors='replace', cwd=out_dir_cwd)
+            fps_val = float(job.get("fps", 30))
+            duration_val = float(job.get("duration_sec", 1.0))
+            total_frames = int(fps_val * duration_val)
 
-        progress_dict = {}
-        last_printed_frame = -1
-        for line in p.stdout:
-            val = line.strip()
-            if val:
-                if "=" in val and len(val.split("=", 1)) == 2:
-                    k, v = val.split("=", 1)
-                    progress_dict[k] = v.strip()
-                    if k == "progress" and v in ["continue", "end"]:
-                        try:
-                            f_val = int(progress_dict.get("frame", 0))
-                            if f_val - last_printed_frame >= 5 or v == "end":
-                                last_printed_frame = f_val
-                                speed = progress_dict.get("speed", "N/A")
-                                pct = min(100, int((f_val / total_frames) * 100)) if total_frames > 0 else 0
-                                bar_len = 20
-                                filled = int(bar_len * pct / 100)
-                                bar = "\u2588" * filled + "-" * (bar_len - filled)
-                                print(f"\U0001f3a5 Render-Fortschritt: [{bar}] {pct}% | Frame: {f_val}/{total_frames} | Speed: {speed}", flush=True)
-                        except Exception:
-                            pass
-                elif "deprecated pixel format" not in val.lower():
-                    print(f"   > {val}", flush=True)
-        p.wait()
-        p_returncode = p.returncode
+            progress_dict = {}
+            last_printed_frame = -1
+            for line in p.stdout:
+                val = line.strip()
+                if val:
+                    if "=" in val and len(val.split("=", 1)) == 2:
+                        k, v = val.split("=", 1)
+                        progress_dict[k] = v.strip()
+                        if k == "progress" and v in ["continue", "end"]:
+                            try:
+                                f_val = int(progress_dict.get("frame", 0))
+                                if f_val - last_printed_frame >= 5 or v == "end":
+                                    last_printed_frame = f_val
+                                    speed = progress_dict.get("speed", "N/A")
+                                    pct = min(100, int((f_val / total_frames) * 100)) if total_frames > 0 else 0
+                                    bar_len = 20
+                                    filled = int(bar_len * pct / 100)
+                                    bar = "\u2588" * filled + "-" * (bar_len - filled)
+                                    print(f"\U0001f3a5 Render-Fortschritt: [{bar}] {pct}% | Frame: {f_val}/{total_frames} | Speed: {speed}", flush=True)
+                            except Exception:
+                                pass
+                    elif "deprecated pixel format" not in val.lower():
+                        print(f"   > {val}", flush=True)
+            p.wait()
+            p_returncode = p.returncode
 
     if p_returncode != 0:
         raise RuntimeError(f"FFmpeg failed with exit code {p_returncode}")
@@ -2998,23 +3017,25 @@ def main() -> None:
     if job.get("celebration_closeup", {}).get("enabled") and not a.preview_png:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         from pipeline.core.celebration_closeup import apply_celebration_closeup_postpass
-        apply_celebration_closeup_postpass(
-            ffmpeg_cmd=ffmpeg,
-            part1_mp4_path=out_file,
-            job=job,
-            paths=paths,
-        )
+        with timer.stage("postpass"):
+            apply_celebration_closeup_postpass(
+                ffmpeg_cmd=ffmpeg,
+                part1_mp4_path=out_file,
+                job=job,
+                paths=paths,
+            )
 
     # ── Audio-Mix (Post-Render, separater FFmpeg-Aufruf über das gesamte Video) ──
     audio_entries = job.get("audio", [])
     if audio_entries and not a.preview_png:
-        mix_audio_into_video(
-            ffmpeg_cmd=ffmpeg,
-            video_path=out_file,
-            audio_entries=audio_entries,
-            out_path=out_file,
-            fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
-        )
+        with timer.stage("audio"):
+            mix_audio_into_video(
+                ffmpeg_cmd=ffmpeg,
+                video_path=out_file,
+                audio_entries=audio_entries,
+                out_path=out_file,
+                fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
+            )
 
     _missing_assets = list(job.get("_render_missing_assets") or [])
     _comp_status = "DEGRADED" if _missing_assets else "OK"
@@ -3025,7 +3046,11 @@ def main() -> None:
     if _missing_assets:
         print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
     else:
-        print("COMPOSITE OK")
+        print("COMPOSITE OK", flush=True)
+    timer.finish()
+    timer.emit_json(mode="ffmpeg", enc=enc_name)
+    if os.environ.get("OVERTURBO_TIMING_PARENT") != "1":
+        timer.emit_summary(mode="ffmpeg", enc=enc_name, spec="none")
 
 
 if __name__ == "__main__":

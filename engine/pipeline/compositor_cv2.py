@@ -918,6 +918,7 @@ def render_job_cv2(
         raise RuntimeError(f"FFmpeg cv2-pipe failed ({rc}): {stderr_out}")
 
     postpass_s = 0.0
+    audio_s = 0.0
     if cc_enabled:
         t_pp0 = time.perf_counter()
         from engine.pipeline.core.celebration_closeup import apply_celebration_closeup_postpass
@@ -927,7 +928,9 @@ def render_job_cv2(
             job=job,
             paths=paths,
         )
+        postpass_s = time.perf_counter() - t_pp0
         if audio_cues:
+            t_aud0 = time.perf_counter()
             wcl_mod.mix_audio_into_video(
                 ffmpeg_cmd=ffmpeg_bin,
                 video_path=str(out_mp4),
@@ -935,15 +938,26 @@ def render_job_cv2(
                 out_path=str(out_mp4),
                 fallback_duration_sec=float(job.get("duration_sec") or 0.0) or None,
             )
+            audio_s = time.perf_counter() - t_aud0
             use_audio = True
-        postpass_s = time.perf_counter() - t_pp0
 
     # Residual loop/popen overhead so sub-timings sum to 100.0% of warm_total_s
     loop_overhead_s = max(0.0, warm_total_s - (wait_acc + write_acc + qsv_flush_s))
-    cold_total_s = load_s + warm_total_s + postpass_s
+    cold_total_s = load_s + warm_total_s + postpass_s + audio_s
+
+    stage_timings: Dict[str, float] = {
+        "decode": round(load_s, 3),
+        "blend": round(wait_acc, 3),
+        "encode": round(write_acc + qsv_flush_s, 3),
+    }
+    if postpass_s > 0.0:
+        stage_timings["postpass"] = round(postpass_s, 3)
+    if audio_s > 0.0:
+        stage_timings["audio"] = round(audio_s, 3)
 
     metrics = {
         "backend": "cv2",
+        "encoder_used": "h264_qsv",
         "workers": n_workers,
         "out_mp4": str(out_mp4),
         "frames": n_frames,
@@ -951,7 +965,10 @@ def render_job_cv2(
         "ram_mb": round(ram_mb, 2),
         "load_s": round(load_s, 3),
         "warm_total_s": round(warm_total_s, 3),
+        "postpass_s": round(postpass_s, 3),
+        "audio_s": round(audio_s, 3),
         "cold_total_s": round(cold_total_s, 3),
+        "stage_timings": stage_timings,
         "warm_ms_per_frame": round(warm_total_s * 1000.0 / n_frames, 2),
         "scorebug_matched": sb_idx is not None,
         "with_audio": use_audio,
