@@ -2090,6 +2090,14 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
             "target_world_3d": shared_target_world,
         }
 
+    if _fk_is_miss_outcome:
+        shot_context["ball_tx"] = ball_tx
+        shot_context["ball_ty"] = ball_ty
+        shot_context["is_miss"] = True
+        shot_context["miss_outcome"] = _fk_raw_outcome
+        shot_context["gk_behavior"] = "stay_on_line"
+        shot_context["block_direction"] = "ueber_tor" if _fk_raw_outcome == "miss_over" else "neben_tor"
+
     gk_entity, ball_impact = resolve_goalkeeper(playbook, shot_context, pitch, bg_ctx)
     if not playbook.is_goal and block_dir == "ins_feld" and has_followup:
         from pipeline.resolvers.gk_resolver import sanitize_gk_entity_timeline

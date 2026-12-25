@@ -855,8 +855,10 @@ def _resolve_cross_goalkeeper(
     # gk_jump_catch_* für Catches, gefolgt von roll_to_sit_right / roll_to_sit_left.
     # WICHTIG: gk_jump_short_* darf bei Toren NICHT genutzt werden, da in Frame 27-83
     # ein 3D-Ball im Sprite gerendert ist (Phantom-Ball in Torwarthänden bei Tor!).
+    _miss_out_cross = str(shot_context.get("miss_outcome") or getattr(playbook, "outcome", "") or "").strip().lower()
+    is_miss_shot = bool(shot_context.get("is_miss", False)) or _miss_out_cross in ("miss_over", "miss_wide")
     dive_to_screen_left = (ball_tx < goal_mid_x)
-    is_catch = (gk_behavior == "catch" and not is_goal_scored)
+    is_catch = (not is_miss_shot) and (gk_behavior == "catch" and not is_goal_scored)
 
     if is_catch:
         dive_action = "gk_jump_catch_r" if dive_to_screen_left else "gk_jump_catch_l"
@@ -971,6 +973,43 @@ def _resolve_cross_goalkeeper(
         gk_root_before_jump_x = goal_mid_x
 
     gk_id, gk_club, gk_kit_id, gk_cfg = _resolve_gk_club_and_kit(playbook, bg_ctx=bg_ctx)
+
+    if is_miss_shot:
+        _elapsed_pre = round(sum(float(a.get("duration_sec", 0.0)) for a in gk_actions), 3)
+        _rem_idle = round(max(0.1, total_duration - _elapsed_pre), 3)
+        gk_actions.append({
+            "action_id": "gk_idle",
+            "duration_sec": _rem_idle,
+            "start_frame": 0,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": _rem_idle, "x": 0.0, "y": 0.0},
+            ],
+        })
+        for act in gk_actions:
+            if not act.get("view"):
+                act["view"] = gk_view
+        from pipeline.core.action_hubs import insert_hub_bridges_into_actions
+        gk_actions = insert_hub_bridges_into_actions(
+            gk_actions,
+            is_goalkeeper=True,
+            default_view=gk_view,
+        )
+        gk_entity = {
+            "entity_id": "player_gk",
+            "entity_type": "player",
+            "player_id": gk_id,
+            "club_id": gk_club,
+            "kit_id": gk_kit_id,
+            "view": gk_view,
+            "spawn_anchor": None,
+            "spawn_offset": {"x": gk_base_x, "y": gk_base_y},
+            "scale_mul": get_player_scale(gk_base_y, bg_ctx, player_cfg=gk_cfg),
+            "z_index": 3100.0 if is_side_view else Z_GK,
+            "use_projection_scale": True,
+            "actions": gk_actions,
+        }
+        return gk_entity, {"type": "miss", "t_impact": t_header_contact + float(shot_context.get("flight_duration", 0.5)), "has_contact": False}
 
     gk_scale = get_player_scale(gk_base_y, bg_ctx, player_cfg=gk_cfg)
 
@@ -2032,6 +2071,38 @@ def resolve_goalkeeper(
     # 🚀 EARLY EXIT: Freistoss-Flanke (cross) 🚀
     if shot_context.get("is_cross", False):
         return _resolve_cross_goalkeeper(playbook, shot_context, pitch, bg_ctx)
+
+    # 🚀 EARLY EXIT: Miss Over / Miss Wide (kein GK-Catch/Block, Ball fliegt vorbei/drüber) 🚀
+    _miss_out_main = str(shot_context.get("miss_outcome") or getattr(playbook, "outcome", "") or "").strip().lower()
+    if bool(shot_context.get("is_miss", False)) or _miss_out_main in ("miss_over", "miss_wide"):
+        gk_id, gk_club, gk_kit_id, gk_cfg = _resolve_gk_club_and_kit(playbook, bg_ctx=bg_ctx)
+        _is_side = "side" in str(bg_ctx.get("view_id", "")).lower() if bg_ctx else False
+        _tot_dur = float(shot_context.get("total_duration", 6.0))
+        _t_imp = float(shot_context.get("t_kick", 0.0)) + float(shot_context.get("flight_duration", 0.6))
+        gk_entity = {
+            "entity_id": "player_gk",
+            "entity_type": "player",
+            "player_id": gk_id,
+            "club_id": gk_club,
+            "kit_id": gk_kit_id,
+            "view": gk_view,
+            "spawn_anchor": None,
+            "spawn_offset": {"x": gk_base_x, "y": gk_base_y},
+            "scale_mul": get_player_scale(gk_base_y, bg_ctx, player_cfg=gk_cfg),
+            "z_index": 3100.0 if _is_side else Z_GK,
+            "use_projection_scale": True,
+            "actions": [{
+                "action_id": "gk_idle",
+                "duration_sec": round(max(0.1, _tot_dur), 3),
+                "start_frame": 0,
+                "view": gk_view,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": round(max(0.1, _tot_dur), 3), "x": 0.0, "y": 0.0},
+                ],
+            }],
+        }
+        return gk_entity, {"type": "miss", "t_impact": _t_imp, "has_contact": False}
 
     # 🚀 EARLY EXIT: Chip Shot / Lupfer (Überlupfen mit flachem Spekulieren & Keeper Freeze) 🚀
     traj_name = getattr(playbook, "ball_trajectory", "") or shot_context.get("ball_trajectory", "")

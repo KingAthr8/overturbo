@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import pytest
 
 from engine.pipeline.core.event_ingest import MatchEventPayload, convert_match_event_to_playbook
 from engine.pipeline.core.goal_review_replay import build_deadball_3act_timelines
@@ -226,3 +227,65 @@ def test_open_play_deep_counter_passer_not_clamped_to_28m():
     assert float(passer["spawn_offset"]["x"]) > 1020.0, (
         f"Deep counter passer was clamped back to 28m: spawn_x={passer['spawn_offset']['x']}"
     )
+
+
+@pytest.mark.parametrize("pb_type,outcome,view", [
+    ("corner", "miss_over", "side_view"),
+    ("corner", "miss_wide", "side_view"),
+    ("freekick", "miss_over", "front_view"),
+    ("freekick", "miss_wide", "front_view"),
+])
+def test_deadball_miss_over_and_miss_wide_no_gk_catch_or_ball_snap(pb_type: str, outcome: str, view: str):
+    if pb_type == "corner":
+        pb = {
+            "playbook_type": "corner",
+            "view": view,
+            "goal_side": "home",
+            "aspect_ratio": "9:16",
+            "home_team": "bayern_muenchen",
+            "away_team": "bayer_leverkusen",
+            "attacking_team": "bayern_muenchen",
+            "defending_team": "bayer_leverkusen",
+            "corner_side": "left",
+            "delivery_type": "cross",
+            "finish_type": "header",
+            "outcome": outcome,
+            "gk_behavior": "catch",  # even if default/explicit catch, miss must override it
+            "cast": {"kicker": "kimmich", "striker": "kane", "gk": "flekken"},
+        }
+    else:
+        pb = {
+            "playbook_type": "freekick",
+            "view": view,
+            "goal_side": "home",
+            "aspect_ratio": "9:16",
+            "home_team": "bayern_muenchen",
+            "away_team": "bayer_leverkusen",
+            "attacking_team": "bayern_muenchen",
+            "defending_team": "bayer_leverkusen",
+            "delivery_type": "direct_shot",
+            "target": "goal_left_corner",
+            "outcome": outcome,
+            "gk_behavior": "catch",
+            "spot_pos": [-30.0, 4.0],
+            "cast": {"shooter": "kane", "gk": "flekken", "wall": ["tapsoba", "bade"]},
+        }
+
+    tl = generate_timeline_from_playbook(pb)
+    assert tl["goal_event"]["is_goal"] is False
+    assert tl["goal_event"]["outcome"] == outcome
+
+    # 1. GK must NEVER play a catch-dive action (no baked-ball sprite!)
+    gk = next(e for e in tl["entities"] if e.get("entity_id") == "player_gk")
+    gk_acts = [str(a.get("action_id", "")) for a in gk.get("actions", [])]
+    assert not any("catch" in act for act in gk_acts), f"Unexpected GK catch action on {pb_type}/{outcome}: {gk_acts}"
+
+    # 2. Ball must continue flying past t_goal to total_duration (no catch_hide truncation!)
+    ball = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+    dur = float(tl["render"]["duration_sec"])
+    max_t_end = max(float(seg.get("t_end", 0.0)) for seg in ball["mode_timeline"])
+    assert max_t_end >= dur - 0.15, f"Ball truncated early at {max_t_end}s (dur={dur}s) on {pb_type}/{outcome}"
+    if outcome == "miss_over" and view == "side_view":
+        # Ball must cross behind the home goal (x < 300) instead of snapping back into pitch/GK
+        last_pos = ball["mode_timeline"][-1]["anim"]["pos"][-1]
+        assert float(last_pos["x"]) < 300.0, f"Expected miss_over ball behind home goal, got x={last_pos['x']}"

@@ -526,7 +526,16 @@ def resolve_shot_physics(
 
             s = 1.0 if use_proj_for_view else scale_target
         elif not is_goal_val:
-            block_dir = getattr(playbook, "block_direction", shot_context.get("block_direction", "ins_feld"))
+            _miss_out_loop = str(shot_context.get("miss_outcome") or getattr(playbook, "outcome", "") or "").strip().lower()
+            _is_miss_loop = (
+                bool(shot_context.get("is_miss", False))
+                or _miss_out_loop in ("miss_over", "miss_wide")
+                or (isinstance(ball_impact, dict) and ball_impact.get("type") == "miss")
+            )
+            if _is_miss_loop:
+                block_dir = "ueber_tor" if _miss_out_loop == "miss_over" else "neben_tor"
+            else:
+                block_dir = getattr(playbook, "block_direction", shot_context.get("block_direction", "ins_feld"))
             has_followup = bool(getattr(playbook, "has_followup", shot_context.get("has_followup", False)))
             rebound_anchor = shot_context.get("rebound_anchor") or getattr(playbook, "rebound_anchor", None)
             t_reb_contact = float(shot_context.get("t_rebound_contact", t_goal + 0.75))
@@ -977,12 +986,22 @@ def resolve_shot_physics(
             }
         ])
     else:
-        block_dir = getattr(playbook, "block_direction", shot_context.get("block_direction", "ins_feld"))
-        is_catch = (
-            getattr(playbook, "gk_behavior", "block") == "catch"
-            or getattr(playbook, "outcome", "") == "gk_catch"
-            or shot_context.get("gk_behavior") == "catch"
+        _miss_out_tl = str(shot_context.get("miss_outcome") or getattr(playbook, "outcome", "") or "").strip().lower()
+        _is_miss_tl = (
+            bool(shot_context.get("is_miss", False))
+            or _miss_out_tl in ("miss_over", "miss_wide")
+            or (isinstance(ball_impact, dict) and ball_impact.get("type") == "miss")
         )
+        if _is_miss_tl:
+            block_dir = "ueber_tor" if _miss_out_tl == "miss_over" else "neben_tor"
+            is_catch = False
+        else:
+            block_dir = getattr(playbook, "block_direction", shot_context.get("block_direction", "ins_feld"))
+            is_catch = (
+                getattr(playbook, "gk_behavior", "block") == "catch"
+                or getattr(playbook, "outcome", "") == "gk_catch"
+                or shot_context.get("gk_behavior") == "catch"
+            )
         if is_catch:
             # Standalone Ball endet exakt 1 Frame bevor der Blender-Ball im GK-Sprite
             # am Kontaktframe sichtbar wird (kein Doppelball, kein Leerframe).
