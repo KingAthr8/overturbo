@@ -467,10 +467,10 @@ def resolve_shot_physics(
                     ys = ys_base - z_curr
                     rot_val = rot_base + spin_dir * pc * 90.0
                 elif t < t_land:
-                    # Phase 2: Free fall down along the back-net to the turf inside goal
+                    # Phase 2: Free fall down along the back-net to the turf inside goal (C0-continuous with 0.95*h_drop at t_cush)
                     pf = (t - (t_goal + t_cush)) / max(0.01, t_fall)
                     xs = ball_tx + roll_dir_x * (32.0 + 4.0 * pf)
-                    z_curr = h_drop * (1.0 - (pf ** 1.8))
+                    z_curr = (0.95 * h_drop) * (1.0 - (pf ** 1.8))
                     ys_base = ball_ty_low
                     ys = ys_base - z_curr
                     rot_val = rot_base + spin_dir * (90.0 + pf * 180.0)
@@ -511,10 +511,10 @@ def resolve_shot_physics(
                     ys = ys_base - z_curr
                     rot_val = rot_base + spin_dir * pc * 90.0
                 elif t < t_land:
-                    # Phase 2: Freier Fall am Netz entlang bis zum Torboden (Turf)
+                    # Phase 2: Freier Fall am Netz entlang bis zum Torboden (C0-stetig mit 0.95*h_drop bei t_cush)
                     pf = (t - (t_goal + t_cush)) / max(0.01, t_fall)
                     xs = ball_tx + (roll_dir_x * 2.0 * pf)
-                    z_curr = h_drop * (1.0 - (pf ** 1.8))
+                    z_curr = (0.95 * h_drop) * (1.0 - (pf ** 1.8))
                     ys_base = ball_ty_low
                     ys = ys_base - z_curr
                     rot_val = rot_base + spin_dir * (90.0 + pf * 180.0)

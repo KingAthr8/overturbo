@@ -307,14 +307,35 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
 
     t_contact = round(t_kick + flight_dur, 3)
 
-    # Ballflug Segment 1: Schuss zum Torwart (bzw. zum Block-Kontaktpunkt bei defender_block)
-    b_sc_target = get_step_ball_scale(bt["ball_ty"], ctx)
-    shot_pos_keys = [
-        {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": shot_pos[1]},
-        {"t": t_contact, "x": bt["ball_tx"], "y": bt["ball_ty"], "ground_y": bt["ball_ty"]},
-    ]
-    shot_scale_keys = [{"t": t_kick, "s": b_sc_shot}, {"t": t_contact, "s": b_sc_target}]
-    shot_rot_keys = [{"t": t_kick, "r": 0.0}, {"t": t_contact, "r": 720.0}]
+    # Ballflug Segment 1: Physikalische Gravitations-Kurve zum Torwart (bzw. Block-Kontaktpunkt)
+    # In side_view liegt bt["ball_ty"] bei goal_*_down auf Rasen-Höhe (~898px); auf reale TW-Handschuhhöhe anheben.
+    contact_gy = float(bt["ball_ty"])
+    if (not ctx.is_front) and (not is_defender_block) and (not is_post_hit):
+        contact_y = round(contact_gy - 34.0, 1)
+    else:
+        contact_y = round(contact_gy, 1)
+
+    b_sc_target = get_step_ball_scale(contact_gy, ctx)
+    n_s1 = max(14, int(round(flight_dur * 30.0)))
+    z0_s1 = max(0.0, float(shot_pos[1]) - float(ball_sy))
+    z1_s1 = max(0.0, contact_gy - contact_y)
+    z_arc_s1 = 14.0 if z0_s1 > 30.0 else 20.0
+    shot_pos_keys = []
+    shot_scale_keys = []
+    shot_rot_keys = []
+    for si in range(n_s1 + 1):
+        u = si / float(n_s1)
+        tk = round(t_kick + flight_dur * u, 4)
+        xk = round(ball_sx + (bt["ball_tx"] - ball_sx) * u, 2)
+        gyk = round(float(shot_pos[1]) + (contact_gy - float(shot_pos[1])) * u, 2)
+        zk = (1.0 - u) * z0_s1 + u * z1_s1 + 4.0 * u * (1.0 - u) * z_arc_s1
+        yk = round(gyk - zk, 2)
+        sck = round(b_sc_shot + (b_sc_target - b_sc_shot) * u, 4)
+        shot_pos_keys.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
+        shot_scale_keys.append({"t": tk, "s": sck})
+        shot_rot_keys.append({"t": tk, "r": round(720.0 * u, 1)})
+    shot_pos_keys[0] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": round(float(shot_pos[1]), 2)}
+    shot_pos_keys[-1] = {"t": t_contact, "x": bt["ball_tx"], "y": contact_y, "ground_y": round(contact_gy, 2)}
     state.add_ball_segment(t_kick, t_contact, shot_pos_keys, shot_scale_keys, shot_rot_keys)
 
     gk_entity = None
@@ -375,9 +396,10 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
     t_reb_dur = 0.36 if is_defender_block else 0.40
     t_rebound = round(t_contact + t_reb_dur, 3)
     b_sc_reb = get_step_ball_scale(reb_target[1], ctx)
+    reb_seg_idx = len(state.mode_timeline)
     reb_pos_keys = [
-        {"t": t_contact, "x": bt["ball_tx"], "y": bt["ball_ty"], "ground_y": bt["ball_ty"]},
-        {"t": round(t_contact + t_reb_dur * 0.5, 3), "x": round((bt["ball_tx"] + reb_target[0]) / 2.0, 1), "y": round((bt["ball_ty"] + reb_target[1]) / 2.0 - 25.0, 1), "ground_y": round((bt["ball_ty"] + reb_target[1]) / 2.0, 1)},
+        {"t": t_contact, "x": bt["ball_tx"], "y": contact_y, "ground_y": round(contact_gy, 2)},
+        {"t": round(t_contact + t_reb_dur * 0.5, 3), "x": round((bt["ball_tx"] + reb_target[0]) / 2.0, 1), "y": round((contact_y + reb_target[1]) / 2.0 - 25.0, 1), "ground_y": round((contact_gy + reb_target[1]) / 2.0, 1)},
         {"t": t_rebound, "x": reb_target[0], "y": reb_target[1], "ground_y": reb_target[1]},
     ]
     reb_scale_keys = [{"t": t_contact, "s": b_sc_target}, {"t": t_rebound, "s": b_sc_reb}]
@@ -393,6 +415,10 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
         "t_contact": t_contact,
         "t_rebound": t_rebound,
         "reb_target": reb_target,
+        "reb_seg_idx": reb_seg_idx,
+        "contact_x": bt["ball_tx"],
+        "contact_y": contact_y,
+        "contact_gy": round(contact_gy, 2),
         "is_defender_block": is_defender_block,
         "block_direction": str(getattr(step, "block_direction", None) or "ins_feld"),
     }
@@ -719,7 +745,9 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         ball_sy = round(float(incoming_aerial["ball_xy"][1]), 1)
         state.incoming_aerial_contact = None
     elif is_zero_stick_rebound:
-        # Abpraller-Kontinuität bis zum exakten Kontakt-Frame (0.000s Ball-Lücke, kein 70px ground_y-Pop):
+        # Vollständiger physikalischer Rebound-Flug über dt_bridge = t_contact_2 - t_gk_block:
+        # Ersetzt den 0.40s-Platzhalter + vertikale Levitations-Brücke durch eine durchgehende
+        # Gravitations-Parabel mit 0, 1 oder 2 gedämpften Bounces und streng monotonem X (0s Stillstand!).
         reb_pos_exact = (
             rebound_direct["ball_contact_pos"]
             if is_rebound_direct
@@ -727,43 +755,109 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
         )
         reb_x = round(float(reb_pos_exact[0]), 1)
         reb_y = round(float(reb_pos_exact[1]), 1)
-        t_reb_end = float(
-            rebound_direct["t_rebound"]
-            if is_rebound_direct
-            else (rebound_info["t_rebound"] if rebound_info else t_kick)
-        )
-        if state.mode_timeline:
-            t_reb_end = max(t_reb_end, float(state.mode_timeline[-1].get("t_end", t_reb_end)))
         is_volley_reb = "volley" in str(f_action).lower()
-        volley_lift = (20.0 if ctx.is_front else 14.0) if is_volley_reb else 0.0
+        volley_lift = (20.0 if ctx.is_front else 15.0) if is_volley_reb else 0.0
         end_gx = reb_x
         end_gy = round(float(shot_pos[1]), 1) if abs(float(shot_pos[1]) - reb_y) <= 35.0 else reb_y
         ball_sx = end_gx
         ball_sy = round(end_gy - volley_lift, 1)
-        if t_kick > t_reb_end + 0.005:
-            bridge_dur = round(t_kick - t_reb_end, 4)
-            n_br = max(4, int(round(bridge_dur * 30.0)))
-            b_sc_start = get_step_ball_scale(reb_y, ctx)
+
+        _reb_idx = rebound_info.get("reb_seg_idx") if isinstance(rebound_info, dict) else None
+        if (
+            isinstance(rebound_info, dict)
+            and _reb_idx is not None
+            and 0 <= int(_reb_idx) < len(state.mode_timeline)
+            and "contact_x" in rebound_info
+        ):
+            t_gk_blk = float(rebound_info["t_contact"])
+            dt_bridge = round(max(0.12, t_kick - t_gk_blk), 4)
+            sx = float(rebound_info["contact_x"])
+            sy = float(rebound_info["contact_y"])
+            sgy = float(rebound_info["contact_gy"])
+            h0 = max(0.0, sgy - sy)
+            h_contact = float(volley_lift)
+
+            # Bounce-Anzahl anhand dt_bridge (0 = kurzer direkter Bogen, 1 = Standard Halbvolley, 2 = langer Rebound)
+            if dt_bridge <= 0.48:
+                n_bounces = 0
+            elif dt_bridge <= 1.18:
+                n_bounces = 1
+            else:
+                n_bounces = 2
+
+            n_br = max(22, int(round(dt_bridge * 30.0)))
+            b_sc_start = get_step_ball_scale(sgy, ctx)
             b_sc_end = get_step_ball_scale(end_gy, ctx)
             br_pos = []
             br_sc = []
             br_rot = []
+            drag = 0.22
             for bi in range(n_br + 1):
                 u = bi / float(n_br)
-                tk = round(t_reb_end + bridge_dur * u, 4)
-                xk = round(reb_x + (end_gx - reb_x) * u, 2)
-                gyk = round(reb_y + (end_gy - reb_y) * u, 2)
-                if is_volley_reb:
-                    # Natürlicher Aufsprung vom Rasen (u=0 -> z=0) auf Volley-/Schienbeinhöhe am Kontakt-Frame (u=1 -> z=volley_lift)
-                    yk = round(gyk - volley_lift * math.sin(u * math.pi * 0.5), 2)
+                tk = round(t_gk_blk + dt_bridge * u, 4)
+                # Leicht abgebremste, streng monotone Bodenbewegung (ds/du >= 0.78 -> 0.000s X-Stillstand)
+                s_prog = (1.0 - drag) * u + drag * (1.0 - math.pow(max(0.0, 1.0 - u), 1.35))
+                xk = round(sx + (end_gx - sx) * s_prog, 2)
+                gyk = round(sgy + (end_gy - sgy) * s_prog, 2)
+
+                if n_bounces == 0:
+                    z_arch = max(22.0, 0.35 * max(h0, h_contact) + 18.0)
+                    zk = (1.0 - u) * h0 + u * h_contact + 4.0 * u * (1.0 - u) * z_arch
+                elif n_bounces == 1:
+                    u_b1 = 0.58
+                    if u <= u_b1:
+                        w = u / u_b1
+                        zk = (1.0 - w) * h0 + 4.0 * w * (1.0 - w) * 28.0
+                    else:
+                        w = (u - u_b1) / (1.0 - u_b1)
+                        h_arch = max(12.0, 26.0 - 0.5 * h_contact)
+                        zk = w * h_contact + 4.0 * w * (1.0 - w) * h_arch
                 else:
-                    yk = gyk
-                sck = round(b_sc_start + (b_sc_end - b_sc_start) * u, 4)
+                    u_b1, u_b2 = 0.44, 0.78
+                    if u <= u_b1:
+                        w = u / u_b1
+                        zk = (1.0 - w) * h0 + 4.0 * w * (1.0 - w) * 32.0
+                    elif u <= u_b2:
+                        w = (u - u_b1) / (u_b2 - u_b1)
+                        zk = 4.0 * w * (1.0 - w) * 40.0
+                    else:
+                        w = (u - u_b2) / (1.0 - u_b2)
+                        h_arch = max(8.0, 22.0 - 0.5 * h_contact)
+                        zk = w * h_contact + 4.0 * w * (1.0 - w) * h_arch
+
+                yk = round(gyk - max(0.0, zk), 2)
+                sck = round(b_sc_start + (b_sc_end - b_sc_start) * s_prog, 4)
                 br_pos.append({"t": tk, "x": xk, "y": yk, "ground_y": gyk})
                 br_sc.append({"t": tk, "s": sck})
-                br_rot.append({"t": tk, "r": round(1080.0 + 180.0 * u, 1)})
-            br_pos[-1] = {"t": t_kick, "x": ball_sx, "y": ball_sy, "ground_y": end_gy}
-            state.add_ball_segment(t_reb_end, t_kick, br_pos, br_sc, br_rot)
+                br_rot.append({"t": tk, "r": round(720.0 + 360.0 * dt_bridge * s_prog, 1)})
+
+            br_pos[0] = {"t": round(t_gk_blk, 4), "x": round(sx, 2), "y": round(sy, 2), "ground_y": round(sgy, 2)}
+            br_pos[-1] = {"t": round(t_kick, 4), "x": ball_sx, "y": ball_sy, "ground_y": end_gy}
+
+            # Ersetze den Platzhalter-Rebound-Abschnitt in-place (0s Lücke, 0s Levitation)
+            seg_t0 = round(t_gk_blk, 3)
+            seg_t1 = round(t_kick, 3)
+            state.mode_timeline[int(_reb_idx)] = {
+                "prop_mode_id": "ball_flight",
+                "t_start": seg_t0,
+                "t_end": seg_t1,
+                "anim": {
+                    "pos": [
+                        {**p, "t": round(float(p["t"]) - seg_t0, 4)}
+                        for p in br_pos
+                    ],
+                    "scale": [
+                        {**sc, "t": round(float(sc["t"]) - seg_t0, 4)}
+                        for sc in br_sc
+                    ],
+                    "rot": [
+                        {**rt, "t": round(float(rt["t"]) - seg_t0, 4)}
+                        for rt in br_rot
+                    ],
+                },
+            }
+            rebound_info["dt_bridge"] = dt_bridge
+            rebound_info["n_bounces"] = n_bounces
         state.rebound_direct_finish = None
     elif is_dead_ball_fk:
         # Dead-Ball Direct Free Kick: keep ball 100% motionless (`ball_still`, 0.0 px drift)

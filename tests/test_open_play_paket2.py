@@ -1709,13 +1709,17 @@ def test_finish_gk_block_run_finish_volley_rebound_chain_and_single_save_regress
 
     job = generate_composite_job(tl, paths_cfg)
     assert not any(u.get("sub_type") == "nongoal_lower_third" for u in (job.get("ui_elements") or []))
-    # Verify rebound ball segment arrives at configured rebound_pos (1253.3, 726.7)
+    # Verify rebound ball segment arrives at configured rebound_pos (x=1253.3, ground_y=726.7; volley y lifted above turf)
     ball_pts = [
         pt for L in (job.get("layers") or []) if L.get("entity_id") == "ball"
         for pt in ((L.get("anim") or {}).get("pos") or [])
     ]
-    assert any(abs(float(p["x"]) - 1253.3) <= 2.0 and abs(float(p["y"]) - 726.7) <= 2.0 for p in ball_pts), (
-        "Expected rebound ball to arrive at configured rebound_pos (1253.3, 726.7)"
+    assert any(
+        abs(float(p["x"]) - 1253.3) <= 2.0
+        and abs(float(p.get("ground_y", p["y"])) - 726.7) <= 2.0
+        for p in ball_pts
+    ), (
+        "Expected rebound ball to arrive at configured rebound_pos (1253.3, ground_y=726.7)"
     )
 
     rep = audit_scene_artifacts(job, timeline=tl, playbook=pb_chain, project_root=ROOT, check_assets=True)
@@ -1848,3 +1852,59 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
         job = generate_composite_job(tl, paths_cfg)
         rep = audit_scene_artifacts(job, timeline=tl, playbook=pb_3act, project_root=ROOT, check_assets=True)
         assert rep.error_count == 0, f"[{tag}] preflight errors:\n{rep.format_brief()}"
+
+    # 7. Ease-In -> Cruise -> Ease-Out run curves & sprint start >= t_gk_block + parabolic rebound ball (0s X-stall)
+    sch12 = next(e for e in tl12["entities"] if e["entity_id"] == "player_schlotterbeck")
+    # Find rebound run chain (bind_idle_to_run -> fast_run -> bind_run_to_idle after header)
+    hdr_idx = next(idx for idx, a in enumerate(sch12["actions"]) if a["action_id"] == "header")
+    t_cur = 0.0
+    reb_run_start_t = None
+    reb_chain = []
+    for idx, a in enumerate(sch12["actions"]):
+        if idx > hdr_idx and a["action_id"] in ("bind_idle_to_run", "fast_run", "bind_run_to_idle"):
+            if reb_run_start_t is None:
+                reb_run_start_t = t_cur
+            reb_chain.append(a)
+            if a["action_id"] == "bind_run_to_idle":
+                break
+        t_cur += float(a["duration_sec"])
+    assert [a["action_id"] for a in reb_chain] == ["bind_idle_to_run", "fast_run", "bind_run_to_idle"]
+    assert all(len(a.get("routes") or []) >= 6 for a in reb_chain), "Expected >= 6 route keyframes per run segment"
+
+    def _seg_v(rs, i0, i1):
+        return math.hypot(rs[i1]["x"] - rs[i0]["x"], rs[i1]["y"] - rs[i0]["y"]) / max(1e-4, rs[i1]["t"] - rs[i0]["t"])
+
+    v_start = _seg_v(reb_chain[0]["routes"], 0, 1)
+    v_cruise = _seg_v(reb_chain[1]["routes"], 1, 2)
+    v_end = _seg_v(reb_chain[2]["routes"], -2, -1)
+    assert v_start < v_cruise * 0.75, f"bind_idle_to_run must ease in: v_start={v_start:.1f} vs cruise={v_cruise:.1f}"
+    assert v_end < v_cruise * 0.75, f"bind_run_to_idle must ease out: v_end={v_end:.1f} vs cruise={v_cruise:.1f}"
+
+    # Verify volley_r stays on CAM_side_right in side_view
+    volley12 = next(a for a in sch12["actions"] if "volley" in str(a["action_id"]).lower())
+    assert volley12.get("view") == "CAM_side_right", f"Expected volley_r@CAM_side_right, got {volley12.get('view')}"
+
+    # Check ball segments: curved initial shot (>= 10 KF) & monotonic parabolic rebound (>= 15 KF, max X-stall <= 0.05s)
+    ball12 = next(p for p in tl12["props"] if "ball" in str(p.get("prop_id", "")).lower())
+    t_shot12 = float(tl12["goal_event"]["t_shot"])
+    reb_seg = next(s for s in ball12["mode_timeline"] if abs(float(s["t_end"]) - t_shot12) <= 0.02)
+    t_gk_block = float(reb_seg["t_start"])
+    assert reb_run_start_t is not None and reb_run_start_t >= t_gk_block, (
+        f"Rebound sprint started before GK block: {reb_run_start_t:.3f} < {t_gk_block:.3f}"
+    )
+    init_shot_seg = next(s for s in ball12["mode_timeline"] if abs(float(s["t_end"]) - t_gk_block) <= 0.02)
+    assert len((init_shot_seg.get("anim") or {}).get("pos") or []) >= 10, "Initial shot must be curved (>= 10 KF)"
+
+    reb_pos = (reb_seg.get("anim") or {}).get("pos") or []
+    assert len(reb_pos) >= 15, f"Rebound flight must have >= 15 KF, got {len(reb_pos)}"
+    max_stall = 0.0
+    cur_stall = 0.0
+    for k in range(1, len(reb_pos)):
+        dt_k = float(reb_pos[k]["t"]) - float(reb_pos[k - 1]["t"])
+        dx_k = abs(float(reb_pos[k]["x"]) - float(reb_pos[k - 1]["x"]))
+        if dx_k < 0.05:
+            cur_stall += dt_k
+            max_stall = max(max_stall, cur_stall)
+        else:
+            cur_stall = 0.0
+    assert max_stall <= 0.05, f"Ball X-stalled/levitated for {max_stall:.3f}s (> 0.05s) during rebound"
