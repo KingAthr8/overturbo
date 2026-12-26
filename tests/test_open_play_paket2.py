@@ -1916,30 +1916,41 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
             cur_stall = 0.0
     assert max_stall <= 0.05, f"Ball X-stalled/levitated for {max_stall:.3f}s (> 0.05s) during rebound"
 
-    # 8. Shared 2D World-Space GK SSOT parity across act12 (side_view) and act3 (goal_review):
-    #    - Lateral world_ly_m relative to true drawn goalposts (38.5px in side_view, 365.25px in goal_review == 3.66m)
-    #    - Forward depth IN FRONT OF the goal line in side_view (clear of near post, matching goal_review's ~1.3m!)
+    # 8. Shared 3D Camera SSOT GK parity across act12 (side_view:away) and act3 (goal_review):
+    #    - Unproject both GK landing points via `camera_3d.unproject_to_plane` into FIFA pitch meters
+    #    - Verify both forward depth (`fwd_m` in front of goal line) and lateral goal fraction (`|gy_norm|`, FIFA y_m)
+    from engine.pipeline.core.camera_3d import goal_norm_to_y_m, unproject_to_plane
+
     gk12_end_x = float(gk12["spawn_offset"]["x"]) + sum(
         (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
     )
     gk12_end_y = float(gk12["spawn_offset"]["y"]) + sum(
         (a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12["actions"] if len(a.get("routes") or []) >= 2
     )
-    gk12_ly_m = abs(gk12_end_y - 863.5) / 38.5 * 3.66
-    # Diagonal away goal line at gk12_end_y: x_gl = 2145.5 + (gk12_end_y - 863.5)
-    gk12_goalline_x = 2145.5 + (gk12_end_y - 863.5)
-    gk12_fwd_px = gk12_goalline_x - gk12_end_x  # positive = in front of goal line into the pitch!
-    assert gk12_fwd_px >= 30.0, f"act12 GK still hanging on/near goalpost: fwd_px={gk12_fwd_px:.1f}px (want >= 30px into pitch)"
-
     gk3_end_x = float(gk3["spawn_offset"]["x"]) + sum(
         (a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3["actions"] if len(a.get("routes") or []) >= 2
     )
-    # goal_review true drawn goalposts: 911.5..1642.0 -> center=1276.75, half-width=365.25px == 3.66m
-    gk3_ly_m = abs(gk3_end_x - 1276.75) / 365.25 * 3.66
-    assert 1.1 <= gk12_ly_m <= 2.6, f"act12 GK end out of safe goal bounds: {gk12_ly_m:.2f}m"
-    assert 1.1 <= gk3_ly_m <= 2.6, f"act3 GK end out of safe goal bounds: {gk3_ly_m:.2f}m"
-    assert abs(gk12_ly_m - gk3_ly_m) <= 0.20, (
-        f"World-space GK lateral parity mismatch: act12={gk12_ly_m:.2f}m vs act3={gk3_ly_m:.2f}m (> 0.20m)"
+    gk3_end_y = float(gk3["spawn_offset"]["y"]) + sum(
+        (a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk3["actions"] if len(a.get("routes") or []) >= 2
+    )
+
+    x12_m, y12_m = unproject_to_plane("side_view_away", gk12_end_x, gk12_end_y)
+    x3_m, y3_m = unproject_to_plane("goal_review", gk3_end_x, gk3_end_y)
+    gk12_fwd_m = 52.5 - x12_m
+    gk3_fwd_m = x3_m - (-52.5)
+    assert 0.85 <= gk12_fwd_m <= 1.35, f"act12 GK depth out of safe pre-line bounds: fwd_m={gk12_fwd_m:.2f}m"
+    assert 0.85 <= gk3_fwd_m <= 1.35, f"act3 GK depth out of safe pre-line bounds: fwd_m={gk3_fwd_m:.2f}m"
+    assert abs(gk12_fwd_m - gk3_fwd_m) <= 0.15, f"3D GK depth parity mismatch: act12={gk12_fwd_m:.2f}m vs act3={gk3_fwd_m:.2f}m"
+
+    vis_half_w_m = 0.5774 / 0.104765
+    gk12_gy_norm = abs(y12_m) / vis_half_w_m
+    gk3_gy_norm = abs(y3_m) / vis_half_w_m
+    gk12_ly_fifa = goal_norm_to_y_m(gk12_gy_norm)
+    gk3_ly_fifa = goal_norm_to_y_m(gk3_gy_norm)
+    assert 1.1 <= gk12_ly_fifa <= 2.6, f"act12 GK end out of safe FIFA goal bounds: {gk12_ly_fifa:.2f}m"
+    assert 1.1 <= gk3_ly_fifa <= 2.6, f"act3 GK end out of safe FIFA goal bounds: {gk3_ly_fifa:.2f}m"
+    assert abs(gk12_gy_norm - gk3_gy_norm) <= 0.05, (
+        f"3D GK lateral parity mismatch: act12={gk12_gy_norm:.3f} ({gk12_ly_fifa:.2f}m) vs act3={gk3_gy_norm:.3f} ({gk3_ly_fifa:.2f}m)"
     )
 
     # Check act3 ball parry height matches flat gk_block_short_l glove window (610..645px near turf, not 575px high)

@@ -189,6 +189,11 @@ def project_goal(
     meta = entry["meta"]
     s = float(meta["scale_bu_per_m"])
 
+    # Anchor gz_norm=0.0 on the exact turf plane (`turf_z_bu`) so ground-level goal projections
+    # round-trip with zero Z-parallax against `unproject_to_plane(..., z_m=0.0)`, while gz_norm=1.0
+    # still lands on the exact crossbar (`front_z_max`).
+    z_base = float(meta["turf_z_bu"])
+
     # Note: side_view_away is the exact horizontal flip of side_view_home (home_goal geometry).
     # Using home_goal geometry when mirroring around y_mid_bu keeps goal height identical to the flipped plate!
     if view_id == "side_view_away" and end == "away":
@@ -200,7 +205,7 @@ def project_goal(
         y_mid = float(meta["y_mid_bu"])
         by_home = float(g["y_goalline"]) + float(fwd_m) * s
         by = 2.0 * y_mid - by_home
-        bz = float(g["front_z_min"]) + float(gz_norm) * (float(g["front_z_max"]) - float(g["front_z_min"]))
+        bz = z_base + float(gz_norm) * (float(g["front_z_max"]) - z_base)
         return _project_bu(view_id, bx, by, bz, res=res, cfg_path=cfg_path)
 
     g = entry["away_goal"] if end == "away" else entry["home_goal"]
@@ -209,7 +214,7 @@ def project_goal(
     bx = x_mid + float(gy_norm) * x_half
     sgn_fwd = -1.0 if end == "away" else 1.0
     by = float(g["y_goalline"]) + sgn_fwd * float(fwd_m) * s
-    bz = float(g["front_z_min"]) + float(gz_norm) * (float(g["front_z_max"]) - float(g["front_z_min"]))
+    bz = z_base + float(gz_norm) * (float(g["front_z_max"]) - z_base)
     return _project_bu(view_id, bx, by, bz, res=res, cfg_path=cfg_path)
 
 
