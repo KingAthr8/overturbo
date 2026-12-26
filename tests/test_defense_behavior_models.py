@@ -25,6 +25,19 @@ def _make_pitch(view_id: str = "front_view") -> Pitch:
     return Pitch(bg_ctx=bg_ctx)
 
 
+def _assert_set_piece_defender_views_smooth(entities):
+    from pipeline.playbook_helpers import get_octant_distance
+
+    for entity in entities:
+        actions = entity.get("actions") or []
+        for previous, current in zip(actions, actions[1:]):
+            distance = get_octant_distance(str(previous.get("view") or ""), str(current.get("view") or ""))
+            assert distance <= 1, (
+                f"{entity.get('entity_id')} snaps {previous.get('action_id')}@{previous.get('view')} "
+                f"to {current.get('action_id')}@{current.get('view')}"
+            )
+
+
 def test_defense_behavior_none_spawns_no_auto_chain():
     pitch = _make_pitch("front_view")
     ents = build_defense_behavior_entities(
@@ -465,6 +478,7 @@ def test_corner_timeline_corner_box_defense_zonal_slots_no_clones_and_cross_view
     chain_12 = [e for e in tl12["entities"] if e.get("is_defense_chain")]
     assert len(chain_12) >= 5
     assert all(e.get("defense_behavior_model") == "corner_box_defense" for e in chain_12)
+    _assert_set_piece_defender_views_smooth(chain_12)
     roles_12 = {e.get("corner_role") for e in chain_12}
     assert "six_yard_center" in roles_12 and "box_edge_near" in roles_12
     assert "friedl" not in {str(e.get("player_id")).lower() for e in chain_12}
@@ -528,6 +542,7 @@ def test_freekick_timeline_corner_box_defense_cross_vs_direct_keeps_wall_and_915
     chain_ents = [e for e in tl["entities"] if e.get("is_defense_chain")]
     assert len(chain_ents) >= 3
     assert all(e.get("defense_behavior_model") == "corner_box_defense" for e in chain_ents)
+    _assert_set_piece_defender_views_smooth(chain_ents)
     if delivery == "cross":
         assert all(e.get("corner_role") != "near_post" for e in chain_ents)
 

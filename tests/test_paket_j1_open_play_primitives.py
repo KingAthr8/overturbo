@@ -90,6 +90,35 @@ def _assert_ball_timeline_gapless(tl: dict, max_gap_sec: float = 0.06) -> None:
         assert gap <= max_gap_sec, f"Ball-Timeline Lücke von {gap:.3f}s zwischen Segment {i} und {i+1}"
 
 
+def test_rebound_pass_starts_at_visible_ball_segment_endpoint():
+    from types import SimpleNamespace
+    from pipeline.resolvers.open_play.passing import _rebound_ball_position_at_time
+
+    state = SimpleNamespace(
+        is_rebound_sequence=True,
+        ball_pos=(1957.78, 769.15),
+        mode_timeline=[
+            {
+                "prop_mode_id": "ball_still",
+                "t_start": 5.994,
+                "t_end": 6.878,
+                "anim": {
+                    "pos": [
+                        {"t": 0.0, "x": 1934.6, "y": 781.6},
+                        {"t": 0.884, "x": 1934.6, "y": 781.6},
+                    ],
+                },
+            },
+        ],
+    )
+
+    start = _rebound_ball_position_at_time(state, 6.878)
+    visible_end = state.mode_timeline[-1]["anim"]["pos"][-1]
+    gap = math.hypot(start[0] - visible_end["x"], start[1] - visible_end["y"])
+    assert gap <= 1.0
+    assert start == (1934.6, 781.6)
+
+
 @pytest.mark.parametrize("view_id", ["side_view", "front_view"])
 def test_j1_aerial_duel_and_self_layoff_sync_no_overlap_speed_and_ambient_dedupe(view_id: str):
     """

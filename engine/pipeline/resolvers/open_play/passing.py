@@ -75,6 +75,25 @@ from pipeline.resolvers.open_play.primitives import (
     resolve_volley_action_id,
 )
 
+
+def _rebound_ball_position_at_time(state: PlayState, t: float) -> Optional[Tuple[float, float]]:
+    if not getattr(state, "is_rebound_sequence", False):
+        return None
+    if not state.mode_timeline:
+        return None
+    segment = state.mode_timeline[-1]
+    if (
+        segment.get("prop_mode_id") != "ball_still"
+        or abs(float(segment.get("t_end", 0.0)) - float(t)) > 0.01
+    ):
+        return None
+    pos_keys = (segment.get("anim") or {}).get("pos") or []
+    if not pos_keys:
+        return None
+    last = pos_keys[-1]
+    return float(last["x"]), float(last["y"])
+
+
 def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_step: Optional[PlayStep] = None):
     """Pass / Flanke / Steilpass von Passer zu Receiver mit optionalem Körperdrehungs-Übergang
     (turn_to_run_l/r von Frame 10 bis 35) und SSOT Contact-Anchor Timing.
@@ -92,6 +111,10 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
         pass_start_pos = state.ball_pos
     else:
         pass_start_pos = user_start
+
+    rebound_ball_start = _rebound_ball_position_at_time(state, t_start)
+    if rebound_ball_start is not None:
+        state.ball_pos = rebound_ball_start
 
     # Wenn der Passgeber bereits einen eröffnenden Lauf absolviert hat bevor der erste
     # Ball-Segment-Eintrag entstand (z.B. `run` -> `pass` im Doppelpass), startet der Pass
@@ -337,7 +360,11 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             turn_dur=turn_dur,
             s_frame=s_frame,
             e_frame=e_frame,
-            start_ball_pos=state.ball_pos if (state.mode_timeline and state.ball_carrier == passer) else pass_start_pos,
+            start_ball_pos=(
+                rebound_ball_start
+                if rebound_ball_start is not None
+                else (state.ball_pos if (state.mode_timeline and state.ball_carrier == passer) else pass_start_pos)
+            ),
             exit_ball_pos=pass_kick_pos,
         )
         state.add_ball_segment(t_start, round(t_start + turn_dur, 3), turn_pos_keys, turn_scale_keys, turn_rot_keys)
@@ -619,7 +646,11 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
                 },
             })
     elif not (is_aerial_header_kick and isinstance(incoming_aerial, dict)):
-        windup_start_pos = state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos
+        windup_start_pos = (
+            rebound_ball_start
+            if rebound_ball_start is not None
+            else (state.ball_pos if (state.mode_timeline and state.ball_carrier == passer and state.ball_pos is not None) else kick_ball_pos)
+        )
         if is_aerial_header_kick:
             windup_y = round(min(float(windup_start_pos[1]), float(kick_ball_pos[1])), 2)
             p1_pos = [

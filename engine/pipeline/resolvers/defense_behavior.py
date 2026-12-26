@@ -892,6 +892,10 @@ def build_corner_defense_entities(
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
             })
 
+        if len(actions) >= 2:
+            from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+            actions = _smooth_ambient_action_views(actions, allow_split=True)
+
         assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 
         ent_prefix = "defense_fk_defender" if sp_type.startswith("freekick") else "defense_corner"
