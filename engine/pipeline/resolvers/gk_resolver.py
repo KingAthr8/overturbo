@@ -3825,29 +3825,42 @@ def append_gk_second_save_action(
             })
             t_cursor = round(t_cursor + idle_gap, 3)
 
-    # Gemeinsame 2D-World-Space-SSOT für die 2. Parade/Hechtsprung-Endposition:
-    # Identische laterale Welt-Meter-Position (1.65m auf Torhalbbreite 3.66m) UND identische
-    # Tiefe VOR der Torlinie (~42px ins Feld in side_view) in act12 (side_view) & act3 (goal_review)!
-    gk_base_x_sp = float(sp.get("x", gk_cur_x))
-    gk_base_y_sp = float(sp.get("y", gk_cur_y))
-    sign_2 = 1.0 if side_2 == "_l" else -1.0
+    # Gemeinsame 3D-Kamera-SSOT (`camera_3d.project_goal`) für die 2. Parade/Hechtsprung-Endposition:
+    # Identische laterale Tor-Position (`gy_norm` aus FIFA `target_ly_m_2 = 1.65 m`) UND identische
+    # Tiefe VOR der Torlinie (`fwd_m_2 = 1.05 m`, konsistent zu Save 1) in act12 (side_view) & act3 (goal_review).
+    from pipeline.core.camera_3d import goal_y_m_to_norm, project_goal
+
     target_ly_m_2 = 1.65
+    fwd_m_2 = 1.05
+    _raw_vid = str((bg_ctx or {}).get("view_id") or "").strip().lower()
     if is_side_view:
-        _hw_sv = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=True, is_away_goal=is_away)
-        _slope_sv = get_goalline_slope_dx_dy(bg_ctx or {}, is_away_goal=is_away)
-        _dy_slope = 1.0 if not is_away else 1.0
-        _target_lat_px = sign_2 * (target_ly_m_2 / 3.66) * _hw_sv
-        _target_y_2 = gk_base_y_sp + _target_lat_px * _dy_slope
-        _fwd_px_2 = -42.0 if is_away else 42.0
-        _target_x_2 = gk_base_x_sp + (_target_y_2 - gk_base_y_sp) * _slope_sv + _fwd_px_2
-        dx2 = round(_target_x_2 - gk_cur_x, 2)
-        dy2 = round(_target_y_2 - gk_cur_y, 2)
+        _cam3d_view = "side_view_away" if is_away else "side_view_home"
+        _cam3d_end = "away" if is_away else "home"
     else:
-        _hw_fr = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=False, is_away_goal=is_away)
-        _target_x_2 = gk_base_x_sp + sign_2 * (target_ly_m_2 / 3.66) * _hw_fr
-        dx2 = round(_target_x_2 - gk_cur_x, 2)
-        raw_dy2 = float(ball_ty_2) - gk_cur_y
-        dy2 = round(max(-20.0, min(20.0, raw_dy2 * 0.20)), 2)
+        if _raw_vid == "goal_review":
+            _cam3d_view = "goal_review"
+        elif _raw_vid == "front_view":
+            _cam3d_view = "front_view"
+        else:
+            _hw_probe = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=False, is_away_goal=is_away)
+            _cam3d_view = "goal_review" if _hw_probe > 260.0 else "front_view"
+        _cam3d_end = "home"
+
+    _canvas = (bg_ctx or {}).get("canvas") if isinstance(bg_ctx, dict) else None
+    _res_3d = (
+        (int(_canvas["w"]), int(_canvas["h"]))
+        if isinstance(_canvas, dict) and "w" in _canvas and "h" in _canvas
+        else None
+    )
+    # side_2 == "_r" -> Angreifer-links (goal_left_*); side_2 == "_l" -> Angreifer-rechts (goal_right_*).
+    # In Blender-Weltkoordinaten liegt +X (gy_norm > 0) an der nahen Seitenlinie:
+    # - home-Tor (front/goal_review/side_view_home): +X = Angreifer-links
+    # - away-Tor (side_view_away):                   +X = Angreifer-rechts -> Vorzeichen spiegeln
+    sign_attacker_left = 1.0 if side_2 == "_r" else -1.0
+    gy_norm_2 = (-sign_attacker_left if (is_side_view and is_away) else sign_attacker_left) * goal_y_m_to_norm(target_ly_m_2)
+    _target_x_2, _target_y_2, _ = project_goal(_cam3d_view, _cam3d_end, gy_norm_2, 0.0, fwd_m=fwd_m_2, res=_res_3d)
+    dx2 = round(_target_x_2 - gk_cur_x, 2)
+    dy2 = round(_target_y_2 - gk_cur_y, 2)
 
     t_c2 = round(max(0.15, (contact_f2 - sf_2) / fps), 3)
     if act2_id.startswith("gk_save_rebound_"):

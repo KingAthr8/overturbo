@@ -176,3 +176,74 @@ def test_pixel_height_monotonicity_and_slope_vs_cameras_json():
         assert heights[0] < heights[1] < heights[2]
         for r in ratios:
             assert 0.95 <= r <= 1.05, f"{view_id}: ratio {r:.4f} outside ±5%"
+
+
+def test_second_save_act12_vs_act3_3d_parity():
+    """Verify append_gk_second_save_action lands at matching fwd_m and |gy_norm| in side_view_away and goal_review."""
+    from engine.pipeline.resolvers.gk_resolver import append_gk_second_save_action
+
+    def _run_case(view_id: str, is_front: bool, is_away: bool, spawn_xy: tuple[float, float], save1_dxy: tuple[float, float]):
+        gk_ent = {
+            "entity_id": "player_gk",
+            "club_id": "bayern_muenchen",
+            "kit_id": "gk_home",
+            "player_id": "urbig",
+            "spawn_offset": {"x": spawn_xy[0], "y": spawn_xy[1]},
+            "actions": [
+                {
+                    "action_id": "gk_save_rebound_l",
+                    "view": "CAM_front" if is_front else "CAM_side_left",
+                    "duration_sec": 2.633,
+                    "start_frame": 1,
+                    "end_frame": 80,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": 0.633, "x": save1_dxy[0], "y": save1_dxy[1]},
+                        {"t": 2.633, "x": save1_dxy[0], "y": save1_dxy[1]},
+                    ],
+                }
+            ],
+        }
+        bg_ctx = {"view_id": view_id, "canvas": {"w": 2560, "h": 1440}}
+        res_ent = append_gk_second_save_action(
+            gk_ent,
+            t_kick_2=2.0,
+            t_goal_2=2.7,
+            ball_tx_2=1100.0,
+            ball_ty_2=600.0,
+            is_goal_2=True,
+            gk_behavior_2="dive",
+            is_front=is_front,
+            is_away=is_away,
+            total_duration=6.5,
+            bg_ctx=bg_ctx,
+            target_side_2="goal_left_corner",
+        )
+        ex = float(res_ent["spawn_offset"]["x"])
+        ey = float(res_ent["spawn_offset"]["y"])
+        for a in res_ent["actions"]:
+            rts = a.get("routes") or []
+            if len(rts) >= 2:
+                ex += float(rts[-1]["x"]) - float(rts[0]["x"])
+                ey += float(rts[-1]["y"]) - float(rts[0]["y"])
+        return (ex, ey)
+
+    u12, v12 = _run_case("side_view", is_front=False, is_away=True, spawn_xy=(2145.5, 863.5), save1_dxy=(-31.4, 10.6))
+    u3, v3 = _run_case("goal_review", is_front=True, is_away=True, spawn_xy=(1265.2, 639.5), save1_dxy=(126.7, 20.0))
+
+    x12, y12 = unproject_to_plane("side_view_away", u12, v12)
+    x3, y3 = unproject_to_plane("goal_review", u3, v3)
+    fwd_12 = 52.5 - x12
+    fwd_3 = x3 - (-52.5)
+
+    # Convert visual goal pitch-meters (~5.51 m half-width) back to normalized gy_norm
+    vis_half_w_m = 0.5774 / 0.104765
+    gy_12 = abs(y12) / vis_half_w_m
+    gy_3 = abs(y3) / vis_half_w_m
+
+    assert abs(fwd_12 - fwd_3) <= 0.15, f"Depth parity mismatch: fwd_12={fwd_12:.3f}m vs fwd_3={fwd_3:.3f}m"
+    assert abs(gy_12 - gy_3) <= 0.05, f"Lateral gy_norm parity mismatch: gy_12={gy_12:.3f} vs gy_3={gy_3:.3f}"
+    assert 0.90 <= fwd_12 <= 1.30 and 0.90 <= fwd_3 <= 1.30
+    assert abs(gy_12 - goal_y_m_to_norm(1.65)) <= 0.03
+    assert abs(gy_3 - goal_y_m_to_norm(1.65)) <= 0.03
+
