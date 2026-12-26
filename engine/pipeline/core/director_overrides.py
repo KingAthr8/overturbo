@@ -91,6 +91,9 @@ class DirectorOverrideRequest(BaseModel):
         "chase_trailing",
         "lost_marker",
         "aerial_challenge",
+        "block",
+        "slide_tackle_miss",
+        "slide_tackle_foul",
         "failed_clearance",
         "tackle_duel",
     ]] = None
@@ -101,6 +104,9 @@ class DirectorOverrideRequest(BaseModel):
         "chase_trailing",
         "lost_marker",
         "aerial_challenge",
+        "block",
+        "slide_tackle_miss",
+        "slide_tackle_foul",
     ]] = None
 
 

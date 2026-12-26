@@ -232,6 +232,7 @@ def _dispatch_sequence_steps(
 
     for i, step in enumerate(steps):
         step_start_times.append(round(float(state.current_time), 3))
+        _step_res: Optional[Dict[str, Any]] = None
         imm_next = steps[i + 1] if i + 1 < len(steps) else None
         cur_act = resolve_actor_id(step.actor or state.ball_carrier, playbook, default_role="striker")
         next_actor_step = next(
@@ -315,6 +316,7 @@ def _dispatch_sequence_steps(
                 resolve_parry_coupled_shot(step, state, ctx, resolve_actor_id, parry_step=imm_next)
             elif step_is_rebound_initial:
                 res = resolve_initial_rebound_shot(step, state, ctx)
+                _step_res = res if isinstance(res, dict) else None
                 state.direct_flank_finish = None
                 state.first_gk_entity = res.get("gk_entity")
                 state.is_rebound_sequence = True
@@ -322,9 +324,69 @@ def _dispatch_sequence_steps(
                     state.t_post = res.get("t_post")
             else:
                 finish_result = resolve_finish_step(step, state, ctx)
+                _step_res = finish_result if isinstance(finish_result, dict) else None
                 if getattr(state, "first_gk_entity", None):
                     finish_result["gk_entity"] = state.first_gk_entity
                     finish_result["is_rebound"] = True
+
+        # Record exact resolved time window for (source_track_id, source_action_index)
+        _src_tid = getattr(step, "source_track_id", None)
+        _src_aidx = getattr(step, "source_action_index", None)
+        _t_w0 = float(step_start_times[-1]) if step_start_times else 0.0
+        _t_w1 = round(max(_t_w0, float(state.current_time), float(state.entity_end_times.get(cur_act, _t_w0))), 3)
+        _is_rel = step.step_type in ("pass", "flank", "finish", "lob_finish", "clearance", "free_kick", "corner_kick")
+        if step.step_type in ("finish", "lob_finish"):
+            _f_tshot = None
+            if isinstance(_step_res, dict):
+                _raw_ts = _step_res.get("t_shot") if _step_res.get("t_shot") is not None else _step_res.get("t_kick")
+                if _raw_ts is not None:
+                    _f_tshot = float(_raw_ts)
+            if _f_tshot is None and state.mode_timeline:
+                _last_mt = float(state.mode_timeline[-1].get("t_start", 0.0))
+                if _last_mt >= _t_w0 - 0.15:
+                    _f_tshot = _last_mt
+            _t_imp = round(_f_tshot, 3) if _f_tshot is not None else round(_t_w0 + 0.35 * max(0.0, _t_w1 - _t_w0), 3)
+        elif step.step_type in ("pass", "flank", "clearance", "free_kick", "corner_kick"):
+            _lp = getattr(state, "last_pass_info", None) or {}
+            if _lp.get("t_kick") is not None and float(_lp["t_kick"]) >= _t_w0 - 0.05:
+                _t_imp = round(float(_lp["t_kick"]), 3)
+            elif state.mode_timeline and float(state.mode_timeline[-1].get("t_start", 0.0)) >= _t_w0 - 0.05:
+                _t_imp = round(float(state.mode_timeline[-1]["t_start"]), 3)
+            else:
+                _t_imp = round(_t_w0 + min(0.35, 0.45 * max(0.0, _t_w1 - _t_w0)), 3)
+        else:
+            _t_imp = round(0.5 * (_t_w0 + _t_w1), 3)
+
+        _win_entry = {
+            "t_start": round(_t_w0, 3),
+            "t_end": round(_t_w1, 3),
+            "t_impact": round(_t_imp, 3),
+            "actor_id": cur_act,
+            "step_type": step.step_type,
+            "is_ball_release": _is_rel,
+            "t_release": round(_t_imp, 3) if _is_rel else None,
+        }
+        if _src_tid is not None and _src_aidx is not None:
+            state.track_action_windows[(str(_src_tid), int(_src_aidx))] = dict(_win_entry)
+            if cur_act and str(cur_act).lower() != str(_src_tid).lower():
+                state.track_action_windows[(str(cur_act).lower(), int(_src_aidx))] = dict(_win_entry)
+        _rec_src_tid = getattr(step, "receiver_source_track_id", None)
+        _rec_src_aidx = getattr(step, "receiver_source_action_index", None)
+        if _rec_src_tid is not None and _rec_src_aidx is not None:
+            _rec_act_id = resolve_actor_id(step.secondary_actor, playbook, default_role="striker")
+            _rec_w1 = round(max(_t_w0, float(state.current_time), float(state.entity_end_times.get(_rec_act_id, _t_w1))), 3)
+            _rec_entry = {
+                "t_start": round(_t_w0, 3),
+                "t_end": _rec_w1,
+                "t_impact": round(0.5 * (_t_w0 + _rec_w1), 3),
+                "actor_id": _rec_act_id,
+                "step_type": "run",
+                "is_ball_release": False,
+                "t_release": None,
+            }
+            state.track_action_windows[(str(_rec_src_tid), int(_rec_src_aidx))] = dict(_rec_entry)
+            if _rec_act_id and str(_rec_act_id).lower() != str(_rec_src_tid).lower():
+                state.track_action_windows[(str(_rec_act_id).lower(), int(_rec_src_aidx))] = dict(_rec_entry)
 
     return finish_result, step_start_times
 
@@ -1526,6 +1588,19 @@ def _apply_defense_model(
                 build_defender_matchup_entity,
             )
 
+            _track_actor_map: Dict[str, str] = {}
+            _raw_tracks = getattr(playbook, "player_tracks", None) or {}
+            if isinstance(_raw_tracks, dict):
+                for _tk, _tv in _raw_tracks.items():
+                    _tpid = (
+                        _tv.get("player_id")
+                        if isinstance(_tv, dict)
+                        else getattr(_tv, "player_id", None)
+                    )
+                    if _tpid:
+                        _track_actor_map[str(_tk)] = str(_tpid).strip().lower()
+                        _track_actor_map[str(_tk).lower()] = str(_tpid).strip().lower()
+
             for _m_idx, _m_raw in enumerate(_defender_matchups):
                 try:
                     _m_obj = _m_raw if isinstance(_m_raw, DefenderMatchup) else DefenderMatchup.model_validate(_m_raw)
@@ -1552,6 +1627,8 @@ def _apply_defense_model(
                         if _m_idx == 0
                         else None
                     ),
+                    track_action_windows=getattr(state, "track_action_windows", None),
+                    track_actor_map=_track_actor_map,
                 )
                 if _m_ent is not None:
                     tl["entities"].append(_m_ent)

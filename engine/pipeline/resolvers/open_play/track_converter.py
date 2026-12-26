@@ -256,6 +256,7 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
         act = t_acts[idx]
         a_type = get_val(act, "action_type", "run")
         p_actor = actor_id_map[cur_k]
+        _step_len_before = len(steps)
 
         if a_type == "carry":
             t_pos = resolve_pos_to_screen(get_val(act, "target_pos"), pitch, cur_pos[cur_k])
@@ -323,6 +324,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 view_override=get_val(act, "view_override", "auto"),
                 start_pos=cur_pos[cur_k],
                 target_pos=fk_target_pos,
+                source_track_id=cur_k,
+                source_action_index=idx,
             ))
             cursors[cur_k] += 1
             fk_out = str(get_val(act, "outcome", "goal") or "goal").strip().lower()
@@ -385,7 +388,9 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                         action_override=get_val(next_rec_act, "action_override", "turn_to_run_r"),
                         view_override=t_view,
                         duration=get_val(next_rec_act, "duration", 0.7),
-                        start_pos=cur_pos[rec_k]
+                        start_pos=cur_pos[rec_k],
+                        source_track_id=rec_k,
+                        source_action_index=rec_idx,
                     ))
                     cursors[rec_k] += 1
                     rec_idx += 1
@@ -395,7 +400,9 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                         **camera_fields(next_rec_act),
                         actor=rec_actor,
                         duration=get_val(next_rec_act, "duration", 1.0),
-                        start_pos=cur_pos[rec_k]
+                        start_pos=cur_pos[rec_k],
+                        source_track_id=rec_k,
+                        source_action_index=rec_idx,
                     ))
                     cursors[rec_k] += 1
                     rec_idx += 1
@@ -403,11 +410,13 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     break
 
             rec_start_pos = cur_pos.get(rec_k, pass_target)
+            _folded_rec_idx: Optional[int] = None
 
             # 2. Anlauf-Aktion (run/carry) des Empfängers zum Passempfangspunkt
             if rec_idx < len(rec_acts):
                 next_rec_act = rec_acts[rec_idx]
                 if get_val(next_rec_act, "action_type") in ("run", "carry"):
+                    _folded_rec_idx = rec_idx
                     receiver_camera = camera_fields(next_rec_act)
                     if pass_camera["camera_focus"] == "auto" and receiver_camera["camera_focus"] != "auto":
                         pass_camera["camera_focus"] = receiver_camera["camera_focus"]
@@ -455,7 +464,11 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     receiver_action=rec_action,
                     receiver_start_pos=rec_start_pos,
                     start_pos=cur_pos[cur_k],
-                    target_pos=pass_target
+                    target_pos=pass_target,
+                    source_track_id=cur_k,
+                    source_action_index=idx,
+                    receiver_source_track_id=rec_k if _folded_rec_idx is not None else None,
+                    receiver_source_action_index=_folded_rec_idx,
                 ))
             else:
                 steps.append(PlayStep(
@@ -476,7 +489,11 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                     receiver_action=rec_action,
                     receiver_start_pos=rec_start_pos,
                     start_pos=cur_pos[cur_k],
-                    target_pos=pass_target
+                    target_pos=pass_target,
+                    source_track_id=cur_k,
+                    source_action_index=idx,
+                    receiver_source_track_id=rec_k if _folded_rec_idx is not None else None,
+                    receiver_source_action_index=_folded_rec_idx,
                 ))
 
             cursors[cur_k] += 1
@@ -502,7 +519,9 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                 shot_modifier=get_val(act, "shot_modifier", None),
                 rebound_pos=f_reb_pos,
                 target_pos=f_reb_pos,
-                start_pos=cur_pos[cur_k]
+                start_pos=cur_pos[cur_k],
+                source_track_id=cur_k,
+                source_action_index=idx,
             ))
             cursors[cur_k] += 1
             next_act_same_track = actions_map[cur_k][cursors[cur_k]] if cursors[cur_k] < len(actions_map[cur_k]) else None
@@ -673,6 +692,8 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
                         primitive_camera["camera_focus"] = receiver_camera["camera_focus"]
                     if primitive_camera["camera_zoom"] is None:
                         primitive_camera["camera_zoom"] = receiver_camera["camera_zoom"]
+            primitive_camera["source_track_id"] = cur_k
+            primitive_camera["source_action_index"] = idx
             steps.append(p_step.model_copy(update=primitive_camera))
             cursors[cur_k] += 1
             if a_type == "lob_finish":
@@ -700,6 +721,11 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
 
         else:
             cursors[cur_k] += 1
+
+        for _st_new in steps[_step_len_before:]:
+            if _st_new.source_track_id is None:
+                _st_new.source_track_id = cur_k
+                _st_new.source_action_index = idx
 
     return steps
 

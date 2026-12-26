@@ -446,6 +446,7 @@ class PlayState:
     wall_entities: List[Dict[str, Any]] = field(default_factory=list)
     pending_deadball_runup: Optional[Dict[str, Any]] = None
     free_kick_deadball_info: Optional[Dict[str, Any]] = None
+    track_action_windows: Dict[Tuple[str, int], Dict[str, Any]] = field(default_factory=dict)
 
     def schedule_actor_action(
         self,

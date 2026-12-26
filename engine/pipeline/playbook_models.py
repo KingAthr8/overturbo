@@ -667,6 +667,11 @@ class PlayStep(BaseModel):
     parry_height: Optional[Literal["auto", "low", "mid", "high"]] = "auto"
     dive_side: Optional[Literal["auto", "left", "right"]] = "auto"
     recovery_mode: Optional[Literal["stay_down", "scramble"]] = "stay_down"
+    # Optional provenance from player_tracks (for exact DefenderMatchup action/route anchoring):
+    source_track_id: Optional[str] = None
+    source_action_index: Optional[int] = None
+    receiver_source_track_id: Optional[str] = None
+    receiver_source_action_index: Optional[int] = None
 
 
 # ── Option A: Multi-Player Track System ───────────────────────────────────────

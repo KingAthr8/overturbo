@@ -13,9 +13,19 @@ import math
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Literal, Optional, Tuple
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
-VALID_MATCHUP_MODES = ("auto", "tight_press", "chase_trailing", "lost_marker", "aerial_challenge")
+VALID_MATCHUP_MODES = (
+    "auto",
+    "tight_press",
+    "chase_trailing",
+    "lost_marker",
+    "aerial_challenge",
+    "block",
+    "slide_tackle_miss",
+    "slide_tackle_foul",
+)
+EXPLICIT_TACKLE_MATCHUP_MODES = ("slide_tackle_miss", "slide_tackle_foul")
 PRIMITIVE_DUEL_MODES = ("failed_clearance", "tackle_duel")
 VALID_TARGET_ROLES = ("shooter", "passer", "striker", "taker")
 _AERIAL_STRIKE_PREFIXES = ("header", "volley", "scissor_kick")
@@ -45,11 +55,24 @@ _OCTANTS_CW = (
 
 
 class DefenderMatchup(BaseModel):
-    """Explicit Layer-1/2 defender matchup against a target attacking role."""
+    """Explicit Layer-1/2 defender matchup against a target attacking role or track action."""
 
     defender_id: Optional[str] = None
     target_role: Literal["shooter", "passer", "striker", "taker", "relay"] = "shooter"
-    mode: Literal["auto", "tight_press", "chase_trailing", "lost_marker", "aerial_challenge"] = "auto"
+    mode: Literal[
+        "auto",
+        "tight_press",
+        "chase_trailing",
+        "lost_marker",
+        "aerial_challenge",
+        "block",
+        "slide_tackle_miss",
+        "slide_tackle_foul",
+    ] = "auto"
+    target_actor: Optional[str] = None
+    target_action_index: Optional[int] = None
+    trigger_phase: Optional[Literal["start", "mid", "end", "impact"]] = None
+    trigger_progress: Optional[float] = Field(default=None, ge=0.0, le=1.0)
 
 
 def is_primitive_duel_mode(mode: Optional[str]) -> bool:
@@ -225,8 +248,10 @@ def _resolve_target_entity(
     target_role: str,
     defending_club: str,
     scorer_id: Optional[str] = None,
+    target_actor: Optional[str] = None,
+    track_actor_map: Optional[Dict[str, str]] = None,
 ) -> Optional[Dict[str, Any]]:
-    """Finds the target attacking entity in `entities` matching `target_role`."""
+    """Finds the target attacking entity in `entities` matching `target_actor` or `target_role`."""
     def_c = str(defending_club or "").strip().lower()
     attackers: List[Dict[str, Any]] = []
     for e in entities:
@@ -241,6 +266,19 @@ def _resolve_target_entity(
 
     if not attackers:
         return None
+
+    if target_actor and str(target_actor).strip():
+        ta_raw = str(target_actor).strip()
+        ta_low = ta_raw.lower()
+        mapped = (track_actor_map or {}).get(ta_raw) or (track_actor_map or {}).get(ta_low)
+        cands = {ta_low}
+        if mapped:
+            cands.add(str(mapped).strip().lower())
+        for e in attackers:
+            eid = str(e.get("entity_id") or "").lower()
+            pid = str(e.get("player_id") or "").lower()
+            if pid in cands or eid in cands or any(eid == f"player_{c}" for c in cands):
+                return e
 
     role = str(target_role or "shooter").strip().lower()
     sc_low = str(scorer_id or "").strip().lower()
@@ -283,6 +321,218 @@ def _pick_8way_view(dx_scr: float, dy_scr: float, fallback: str) -> str:
     return _OCTANTS_CW[int(round(angle_deg / 45.0)) % 8]
 
 
+def _resolve_matchup_anchor_window(
+    m: DefenderMatchup,
+    target_ent: Dict[str, Any],
+    track_action_windows: Optional[Dict[Tuple[str, int], Dict[str, Any]]],
+    track_actor_map: Optional[Dict[str, str]],
+) -> Optional[Dict[str, Any]]:
+    """Looks up the resolved `{t_start, t_end, t_impact, ...}` window for `(target_actor, target_action_index)`."""
+    if not track_action_windows or m.target_action_index is None:
+        return None
+    idx = int(m.target_action_index)
+    keys: List[str] = []
+    if m.target_actor and str(m.target_actor).strip():
+        ta = str(m.target_actor).strip()
+        keys.extend([ta, ta.lower()])
+        mapped = (track_actor_map or {}).get(ta) or (track_actor_map or {}).get(ta.lower())
+        if mapped:
+            keys.append(str(mapped).strip().lower())
+    pid = str(target_ent.get("player_id") or "").strip().lower()
+    if pid:
+        keys.append(pid)
+    for k in keys:
+        win = track_action_windows.get((k, idx))
+        if win is not None:
+            return win
+    return None
+
+
+def _resolve_anchor_trigger_time(
+    m: DefenderMatchup,
+    eff_mode: str,
+    target_ent: Dict[str, Any],
+    track_action_windows: Optional[Dict[Tuple[str, int], Dict[str, Any]]],
+    track_actor_map: Optional[Dict[str, str]],
+    t_active_end: float,
+) -> Tuple[float, Optional[Dict[str, Any]]]:
+    """Resolves `t_trigger` from an action/route anchor or falls back to sensible phase timing."""
+    win = _resolve_matchup_anchor_window(m, target_ent, track_action_windows, track_actor_map)
+    if win is not None:
+        t0 = float(win.get("t_start", 0.0))
+        t1 = max(t0, float(win.get("t_end", t0)))
+        timp = float(win.get("t_impact", 0.5 * (t0 + t1)))
+        if m.trigger_progress is not None:
+            t_trig = t0 + float(m.trigger_progress) * max(0.0, t1 - t0)
+        else:
+            phase = m.trigger_phase or ("impact" if eff_mode in ("block", "slide_tackle_foul") else "mid")
+            if phase == "start":
+                t_trig = t0
+            elif phase == "end":
+                t_trig = t1
+            elif phase == "impact":
+                t_trig = timp
+            else:
+                t_trig = 0.5 * (t0 + t1)
+        return round(max(0.15, min(t_active_end, t_trig)), 3), win
+
+    # Fallback without explicit track_action_index: find last ball-release window for target_ent
+    pid = str(target_ent.get("player_id") or "").strip().lower()
+    if track_action_windows and pid:
+        rel_wins = [
+            w for (wk, _), w in track_action_windows.items()
+            if (str(w.get("actor_id") or "").strip().lower() == pid or str(wk).strip().lower() == pid)
+            and w.get("is_ball_release")
+        ]
+        if rel_wins and eff_mode in ("block", "slide_tackle_foul"):
+            last_w = max(rel_wins, key=lambda w: float(w.get("t_impact", w.get("t_end", 0.0))))
+            return round(max(0.15, min(t_active_end, float(last_w.get("t_impact", t_active_end - 0.35)))), 3), last_w
+
+    if eff_mode in ("block", "slide_tackle_foul"):
+        # Scan target_ent actions for shot/pass/kick action
+        t_acc = float(target_ent.get("t_offset", 0.0) or 0.0)
+        last_kick_t = None
+        for act in (target_ent.get("actions") or []):
+            aid = str(act.get("action_id") or "").lower()
+            ad = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
+            if any(aid.startswith(p) for p in ("powershot", "finesse", "volley", "header", "chip", "pass_", "free_kick", "scissor")):
+                last_kick_t = t_acc + min(0.45, 0.45 * ad)
+            t_acc += ad
+        if last_kick_t is not None:
+            return round(max(0.15, min(t_active_end, last_kick_t)), 3), None
+        return round(max(0.25, t_active_end - 0.35), 3), None
+
+    return round(max(0.25, 0.5 * t_active_end), 3), None
+
+
+def _find_ghost_ball_release_time(
+    target_ent: Dict[str, Any],
+    t_trigger: float,
+    track_action_windows: Optional[Dict[Tuple[str, int], Dict[str, Any]]],
+    target_actor: Optional[str] = None,
+) -> Optional[float]:
+    """Returns the latest ball-release timestamp at or after `t_trigger - 0.05s` for `target_ent`.
+
+    Prevents ghost balls in `slide_tackle_foul` by deferring the foul impact until after
+    any scheduled pass/flank/finish release (`t_release + 0.08s`).
+    """
+    pid = str(target_ent.get("player_id") or "").strip().lower()
+    ta_low = str(target_actor or "").strip().lower()
+    latest_rel: Optional[float] = None
+    if track_action_windows:
+        for (wk, _), w in track_action_windows.items():
+            w_act = str(w.get("actor_id") or "").strip().lower()
+            wk_low = str(wk).strip().lower()
+            if pid and (w_act == pid or wk_low == pid or (ta_low and wk_low == ta_low)):
+                if w.get("is_ball_release") and w.get("t_release") is not None:
+                    tr = float(w["t_release"])
+                    if tr >= t_trigger - 0.05:
+                        latest_rel = tr if latest_rel is None else max(latest_rel, tr)
+    if latest_rel is None:
+        # Fallback scan directly on target_ent actions
+        t_acc = float(target_ent.get("t_offset", 0.0) or 0.0)
+        for act in (target_ent.get("actions") or []):
+            aid = str(act.get("action_id") or "").lower()
+            ad = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
+            if any(aid.startswith(p) for p in ("powershot", "finesse", "volley", "header", "chip", "pass_", "free_kick", "scissor")):
+                tr = round(t_acc + min(0.45, 0.45 * ad), 3)
+                if tr >= t_trigger - 0.05:
+                    latest_rel = tr if latest_rel is None else max(latest_rel, tr)
+            t_acc += ad
+    return latest_rel
+
+
+def _apply_foul_victim_get_tackled(
+    target_ent: Dict[str, Any],
+    t_contact: float,
+    total_duration: float,
+    victim_view: str,
+) -> None:
+    """Truncates `target_ent['actions']` cleanly at `t_contact` and appends `get_tackled` + ground freeze."""
+    orig_actions = list(target_ent.get("actions") or [])
+    t_acc = float(target_ent.get("t_offset", 0.0) or 0.0)
+    new_actions: List[Dict[str, Any]] = []
+    cut_t = max(t_acc, float(t_contact))
+
+    for act in orig_actions:
+        dur = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
+        if t_acc + dur <= cut_t + 1e-4:
+            new_actions.append(act)
+            t_acc += dur
+            continue
+        rem_slice = round(max(0.0, cut_t - t_acc), 3)
+        if rem_slice > 0.01:
+            clamped = dict(act)
+            clamped["duration_sec"] = rem_slice
+            rts = list(act.get("routes") or [])
+            if rts:
+                clamped_rts: List[Dict[str, float]] = []
+                end_x = float(rts[0].get("x", 0.0))
+                end_y = float(rts[0].get("y", 0.0))
+                for r0, r1 in zip(rts, rts[1:]):
+                    rt0, rt1 = float(r0.get("t", 0.0)), float(r1.get("t", 0.0))
+                    if rt0 <= rem_slice:
+                        clamped_rts.append({"t": round(rt0, 3), "x": float(r0.get("x", 0.0)), "y": float(r0.get("y", 0.0))})
+                    if rt0 <= rem_slice <= rt1:
+                        u = (rem_slice - rt0) / max(1e-6, rt1 - rt0)
+                        end_x = round(float(r0.get("x", 0.0)) + u * (float(r1.get("x", 0.0)) - float(r0.get("x", 0.0))), 2)
+                        end_y = round(float(r0.get("y", 0.0)) + u * (float(r1.get("y", 0.0)) - float(r0.get("y", 0.0))), 2)
+                        break
+                else:
+                    if rem_slice >= float(rts[-1].get("t", 0.0)):
+                        clamped_rts = [{"t": float(r.get("t", 0.0)), "x": float(r.get("x", 0.0)), "y": float(r.get("y", 0.0))} for r in rts]
+                        end_x, end_y = float(rts[-1].get("x", 0.0)), float(rts[-1].get("y", 0.0))
+                if not clamped_rts:
+                    clamped_rts.append({"t": 0.0, "x": float(rts[0].get("x", 0.0)), "y": float(rts[0].get("y", 0.0))})
+                if clamped_rts[-1]["t"] < rem_slice - 1e-4:
+                    clamped_rts.append({"t": rem_slice, "x": end_x, "y": end_y})
+                else:
+                    clamped_rts[-1] = {"t": rem_slice, "x": end_x, "y": end_y}
+                clamped["routes"] = clamped_rts
+            new_actions.append(clamped)
+            t_acc = round(t_acc + rem_slice, 3)
+        break
+
+    if t_acc < cut_t - 0.01:
+        gap = round(cut_t - t_acc, 3)
+        prev_v = new_actions[-1].get("view", victim_view) if new_actions else victim_view
+        new_actions.append({
+            "action_id": "idle",
+            "duration_sec": gap,
+            "view": prev_v,
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": gap, "x": 0.0, "y": 0.0}],
+        })
+        t_acc = cut_t
+
+    rem_total = round(max(0.0, float(total_duration) - t_acc), 3)
+    if rem_total > 0.02:
+        gt_full = round(49.0 / 30.0, 3)
+        gt_dur = round(min(gt_full, rem_total), 3)
+        new_actions.append({
+            "action_id": "get_tackled",
+            "duration_sec": gt_dur,
+            "view": victim_view,
+            "start_frame": 1,
+            "end_frame": 49,
+            "loop_allowed": False,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": gt_dur, "x": 0.0, "y": 0.0}],
+        })
+        freeze_rem = round(rem_total - gt_dur, 3)
+        if freeze_rem > 0.02:
+            new_actions.append({
+                "action_id": "get_tackled",
+                "duration_sec": freeze_rem,
+                "view": victim_view,
+                "freeze": True,
+                "freeze_frame": 49,
+                "start_frame": 49,
+                "loop_allowed": False,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": freeze_rem, "x": 0.0, "y": 0.0}],
+            })
+    target_ent["actions"] = new_actions
+
+
 def build_defender_matchup_entity(
     *,
     matchup: DefenderMatchup | Dict[str, Any],
@@ -301,6 +551,8 @@ def build_defender_matchup_entity(
     project_root: Optional[Path] = None,
     matchup_index: int = 0,
     default_defender_id: Optional[str] = None,
+    track_action_windows: Optional[Dict[Tuple[str, int], Dict[str, Any]]] = None,
+    track_actor_map: Optional[Dict[str, str]] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str]]:
     """Builds a single Layer-1/2 defender entity tracking the target attacker's trajectory.
 
@@ -340,7 +592,14 @@ def build_defender_matchup_entity(
         return None, None
 
     # 2. Resolve target attacker entity & sample world trajectory
-    target_ent = _resolve_target_entity(entities, m.target_role, defending_club, scorer_id=scorer_id)
+    target_ent = _resolve_target_entity(
+        entities,
+        m.target_role,
+        defending_club,
+        scorer_id=scorer_id,
+        target_actor=m.target_actor,
+        track_actor_map=track_actor_map,
+    )
     if target_ent is None:
         return None, None
 
@@ -526,8 +785,226 @@ def build_defender_matchup_entity(
 
     pre_view = _face_target(sx0, sy0, 0.0)
     actions: List[Dict[str, Any]] = []
+    anchor_meta: Optional[Dict[str, Any]] = None
 
-    if eff_mode == "aerial_challenge" and target_aerial_t_contact is not None:
+    if eff_mode in ("block", "slide_tackle_miss", "slide_tackle_foul"):
+        t_trig_base, anc_win = _resolve_anchor_trigger_time(
+            m, eff_mode, target_ent, track_action_windows, track_actor_map, t_active_end
+        )
+        t_trigger_eff = t_trig_base
+        ghost_deferred = False
+
+        if eff_mode == "block" and t_goal_clamped is not None:
+            # Late block attempt on goal outcomes so ball visibly clears the blocker without torso clipping
+            t_trigger_eff = round(min(max(0.25, t_active_end - 0.10), t_trig_base + 0.12), 3)
+        elif eff_mode == "slide_tackle_miss":
+            t_trigger_eff = round(min(max(0.35, dur - 0.70), t_trig_base + 0.12), 3)
+        elif eff_mode == "slide_tackle_foul":
+            rel_t = _find_ghost_ball_release_time(
+                target_ent, t_trig_base, track_action_windows, target_actor=m.target_actor
+            )
+            if rel_t is not None and rel_t >= t_trig_base - 0.05:
+                t_trigger_eff = round(min(max(0.35, dur - 0.50), max(t_trig_base, rel_t + 0.08)), 3)
+                ghost_deferred = True
+
+        att_sx, att_sy = _sample_entity_screen_pos(target_ent, t_trigger_eff)
+        att_lx, att_ly = pitch.screen_to_logical(att_sx, att_sy)
+        # Attacker motion vector near t_trigger_eff
+        att_prev_sx, att_prev_sy = _sample_entity_screen_pos(target_ent, max(0.0, t_trigger_eff - 0.25))
+        att_next_sx, att_next_sy = _sample_entity_screen_pos(target_ent, min(dur, t_trigger_eff + 0.25))
+        p_lx, p_ly = pitch.screen_to_logical(att_prev_sx, att_prev_sy)
+        n_lx, n_ly = pitch.screen_to_logical(att_next_sx, att_next_sy)
+        mv_lx, mv_ly = n_lx - p_lx, n_ly - p_ly
+        mv_norm = math.hypot(mv_lx, mv_ly)
+        if mv_norm < 0.25:
+            mv_lx, mv_ly = eff_goal_x - att_lx, 0.0 - att_ly
+            mv_norm = max(1e-4, math.hypot(mv_lx, mv_ly))
+        dir_x, dir_y = mv_lx / mv_norm, mv_ly / mv_norm
+        perp_x, perp_y = -dir_y, dir_x
+        side_s = 1.0 if att_ly <= 0.0 else -1.0
+
+        def _clamp_w(wlx: float, wly: float) -> Tuple[float, float]:
+            c_lx = float(wlx)
+            if abs(c_lx - eff_goal_x) < 4.5:
+                c_lx = eff_goal_x + outward_sign * 4.5
+            c_lx = max(-50.0, min(50.0, c_lx))
+            c_ly = max(-31.0, min(31.0, float(wly)))
+            return round(c_lx, 2), round(c_ly, 2)
+
+        def _append_approach(
+            t_action_start: float,
+            start_w: Tuple[float, float],
+            arrive_w: Tuple[float, float],
+            init_sx: float,
+            init_sy: float,
+        ) -> Tuple[float, float, str]:
+            arr_sx, arr_sy = _clamp_scr(*pitch.logical_to_screen(*arrive_w))
+            dist_w = math.hypot(arrive_w[0] - start_w[0], arrive_w[1] - start_w[1])
+            if t_action_start <= 0.05:
+                return init_sx, init_sy, pre_view
+            if dist_w < 0.35:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": round(t_action_start, 3),
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_action_start, 3), "x": 0.0, "y": 0.0}],
+                })
+                return init_sx, init_sy, pre_view
+            run_need = max(0.30, dist_w / 5.8)
+            run_dur = round(min(t_action_start, max(0.25, run_need)), 3)
+            wait_dur = round(max(0.0, t_action_start - run_dur), 3)
+            if wait_dur > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": wait_dur,
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": wait_dur, "x": 0.0, "y": 0.0}],
+                })
+            dx_a = round(arr_sx - init_sx, 2)
+            dy_a = round(arr_sy - init_sy, 2)
+            run_v = _pick_8way_view(dx_a, dy_a, pre_view)
+            actions.append({
+                "action_id": "fast_run",
+                "duration_sec": run_dur,
+                "view": run_v,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": run_dur, "x": dx_a, "y": dy_a}],
+            })
+            return arr_sx, arr_sy, run_v
+
+        if eff_mode == "block":
+            # Shot corridor from attacker -> goal; NEVER use jump_block/wall_jump (use receive_r/l F15)
+            gx_v, gy_v = eff_goal_x - att_lx, 0.0 - att_ly
+            gn = max(1e-4, math.hypot(gx_v, gy_v))
+            gx_u, gy_u = gx_v / gn, gy_v / gn
+            gperp_x, gperp_y = -gy_u, gx_u
+            lat_clear_m = 1.05 if t_goal_clamped is not None else 0.55
+            block_w = _clamp_w(
+                att_lx + gx_u * 1.85 + gperp_x * side_s * lat_clear_m,
+                att_ly + gy_u * 1.85 + gperp_y * side_s * lat_clear_m,
+            )
+            block_contact_sec = 15.0 / 30.0
+            t_block_start = round(max(0.0, t_trigger_eff - block_contact_sec), 3)
+            max_app_m = min(4.2, MAX_FAST_RUN_SPEED_MPS * max(0.30, t_block_start - 0.08))
+            app_dist = min(3.4, max_app_m)
+            start_w = _clamp_w(
+                block_w[0] + gperp_x * side_s * (app_dist * 0.85) + gx_u * (app_dist * 0.45),
+                block_w[1] + gperp_y * side_s * (app_dist * 0.85) + gy_u * (app_dist * 0.45),
+            )
+            sx0, sy0 = _clamp_scr(*pitch.logical_to_screen(*start_w))
+            pre_view = _face_target(sx0, sy0, 0.0)
+            arr_sx, arr_sy, arr_v = _append_approach(t_block_start, start_w, block_w, sx0, sy0)
+            block_dur = round(min(1.00, max(0.35, t_active_end - t_block_start)), 3)
+            block_act = "receive_r" if side_s >= 0.0 else "receive_l"
+            block_view = _face_target(arr_sx, arr_sy, t_trigger_eff, prev_v=arr_v, last_sw=t_block_start)
+            actions.append({
+                "action_id": block_act,
+                "duration_sec": block_dur,
+                "view": block_view,
+                "start_frame": 1,
+                "loop_allowed": False,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": block_dur, "x": 0.0, "y": 0.0}],
+            })
+            rem_pre = round(t_active_end - (t_block_start + block_dur), 3)
+            if rem_pre > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": rem_pre,
+                    "view": block_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_pre, "x": 0.0, "y": 0.0}],
+                })
+            end_view = block_view
+            anchor_meta = {
+                "target_actor": m.target_actor,
+                "target_action_index": m.target_action_index,
+                "trigger_phase": m.trigger_phase,
+                "t_trigger": t_trigger_eff,
+                "window_matched": anc_win is not None,
+            }
+        else:
+            # slide_tackle_miss or slide_tackle_foul (contact_frame=18 -> 0.60s)
+            is_foul = (eff_mode == "slide_tackle_foul")
+            slide_contact_sec = 18.0 / 30.0
+            lat_off = 0.45 if is_foul else 1.65
+            along_off = 0.0 if is_foul else -1.15
+            contact_w = _clamp_w(
+                att_lx + perp_x * side_s * lat_off + dir_x * along_off,
+                att_ly + perp_y * side_s * lat_off + dir_y * along_off,
+            )
+            if not is_foul:
+                # Guarantee clear visible miss separation on screen even under perspective foreshortening
+                min_scr_miss = 50.0 if is_front else 26.0
+                for _mult in (1.4, 1.8, 2.3):
+                    _chk_sx, _chk_sy = _clamp_scr(*pitch.logical_to_screen(*contact_w))
+                    if math.hypot(_chk_sx - att_sx, _chk_sy - att_sy) >= min_scr_miss:
+                        break
+                    contact_w = _clamp_w(
+                        att_lx + perp_x * side_s * (lat_off * _mult) + dir_x * (along_off * _mult),
+                        att_ly + perp_y * side_s * (lat_off * _mult) + dir_y * (along_off * _mult),
+                    )
+            # Slide vector crosses diagonally from defender's side toward/past attacker
+            svx = -perp_x * side_s * 0.72 + dir_x * 0.69
+            svy = -perp_y * side_s * 0.72 + dir_y * 0.69
+            svn = max(1e-4, math.hypot(svx, svy))
+            svx, svy = svx / svn, svy / svn
+            slide_start_w = _clamp_w(contact_w[0] - svx * 1.40, contact_w[1] - svy * 1.40)
+            slide_end_w = _clamp_w(contact_w[0] + svx * (1.20 if is_foul else 1.50), contact_w[1] + svy * (1.20 if is_foul else 1.50))
+
+            t_slide_start = round(max(0.0, t_trigger_eff - slide_contact_sec), 3)
+            eff_contact_rel = round(max(0.10, t_trigger_eff - t_slide_start), 3)
+            max_app_m = min(4.4, MAX_FAST_RUN_SPEED_MPS * max(0.30, t_slide_start - 0.08))
+            app_dist = min(3.4, max_app_m)
+            start_w = _clamp_w(slide_start_w[0] - svx * app_dist, slide_start_w[1] - svy * app_dist)
+            sx0, sy0 = _clamp_scr(*pitch.logical_to_screen(*start_w))
+            pre_view = _face_target(sx0, sy0, 0.0)
+
+            arr_sx, arr_sy, _ = _append_approach(t_slide_start, start_w, slide_start_w, sx0, sy0)
+            c_sx, c_sy = _clamp_scr(*pitch.logical_to_screen(*contact_w))
+            e_sx, e_sy = _clamp_scr(*pitch.logical_to_screen(*slide_end_w))
+            slide_dur = round(min(54.0 / 30.0, max(eff_contact_rel + 0.35, t_active_end - t_slide_start)), 3)
+            slide_view = _pick_8way_view(e_sx - arr_sx, e_sy - arr_sy, pre_view)
+            slide_routes = [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": min(eff_contact_rel, slide_dur), "x": round(c_sx - arr_sx, 2), "y": round(c_sy - arr_sy, 2)},
+                {"t": slide_dur, "x": round(e_sx - arr_sx, 2), "y": round(e_sy - arr_sy, 2)},
+            ]
+            actions.append({
+                "action_id": "slide_tackle",
+                "duration_sec": slide_dur,
+                "view": slide_view,
+                "start_frame": 1,
+                "end_frame": 54,
+                "loop_allowed": False,
+                "routes": slide_routes,
+            })
+            rem_pre = round(t_active_end - (t_slide_start + slide_dur), 3)
+            if rem_pre > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": rem_pre,
+                    "view": slide_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_pre, "x": 0.0, "y": 0.0}],
+                })
+            end_view = slide_view
+
+            if is_foul:
+                att_v = _pick_8way_view(att_next_sx - att_prev_sx, att_next_sy - att_prev_sy, target_ent.get("view", default_view))
+                _apply_foul_victim_get_tackled(target_ent, t_trigger_eff, dur, att_v)
+
+            anchor_meta = {
+                "target_actor": m.target_actor,
+                "target_action_index": m.target_action_index,
+                "trigger_phase": m.trigger_phase,
+                "t_trigger": t_trigger_eff,
+                "t_trigger_requested": t_trig_base,
+                "ghost_ball_deferred": ghost_deferred,
+                "window_matched": anc_win is not None,
+            }
+    elif eff_mode == "aerial_challenge" and target_aerial_t_contact is not None:
         # Synchronized aerial challenge: defender jumps +0.09s (2-3 frames) behind attacker's contact
         # so the striker reaches the ball slightly first while defender challenges shoulder-to-shoulder.
         from pipeline.playbook_helpers import get_action_timing
@@ -779,7 +1256,10 @@ def build_defender_matchup_entity(
                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _tail_idle, "x": 0.0, "y": 0.0}],
             })
 
-    assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
+    if eff_mode in EXPLICIT_TACKLE_MATCHUP_MODES:
+        assert all(a["action_id"] != "get_tackled" for a in actions)
+    else:
+        assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 
     # Smooth any >= 90 deg view jumps (e.g. fast_run approach -> header) into <= 45 deg steps
     if len(actions) >= 2:
@@ -797,6 +1277,7 @@ def build_defender_matchup_entity(
         "is_defender_matchup": True,
         "matchup_mode": eff_mode,
         "matchup_target_role": m.target_role,
+        **({"matchup_anchor": anchor_meta} if anchor_meta is not None else {}),
         "spawn_offset": {"x": sx0, "y": sy0},
         "actions": actions,
     }
