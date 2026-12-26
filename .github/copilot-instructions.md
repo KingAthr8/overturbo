@@ -20,9 +20,33 @@
 - Keep `_FORBIDDEN_AUTONOMOUS_ACTIONS` enforced for autonomous defense modes (`tackle`/`slide_tackle`/`get_tackled` only for explicit `slide_tackle_*` matchup modes).
 - Filter internal placeholder IDs (e.g. `ghost_player`) out of UI dropdowns and payloads.
 
-## 4. Testing, Verification & Git Discipline
+## 4. Dynamic Club & Roster Discovery (NO Guessing/Hardcoding)
+- Never invent or hardcode club slugs or player IDs in tests or matrix scripts.
+- Discover ready Bundesliga clubs dynamically by intersecting `leagues/bundesliga/*/configs/club.json` with `assets/actions_stylized/<club_id>/` (the local 18 Bundesliga clubs).
+- Always filter out internal placeholder IDs (`ghost_player`, `none`, `dummy*`) when picking players from rosters or lineups.
+
+## 5. Golden-Templates (Verified STABLE: `preflight errors == 0`, `missing_assets == []`, real GK dive/save)
+Always start matrix, E2E, or regression runs from a verified Golden-Template below and vary **only** targeted fields (`home_team`/`away_team`, kits, `outcome`/`target`, `defender_matchups`, `defense_behavior_model`) — never hand-author playbooks from scratch when a Golden-Template exists:
+- **`open_play`:**
+  - `tests/fixtures/scenarios/open_play_flank.json` → `flank_halfspace_pass_volley`, `flank_wing_sprint_chip_header`
+  - Read-only `matchday/borussia_dortmund_bayern_muenchen/docs/api_job_1798260644810554700_deadball_3act_act12_timeline.json` (`["playbook"]` with `steps = []`, `match_folder = ""` — full `deadball_3act` rebound + volley + `goal_review`)
+- **`free_kick_cross` / `freekick`:**
+  - `tests/fixtures/scenarios/freekick.json` → `freekick_direct_rebound_followup`, `freekick_indirect_cross_header`, `freekick_short_layoff_shot`
+- **`penalty`:**
+  - `tests/fixtures/scenarios/penalty.json` → `penalty_goal_low` (`target="goal_left_down"`), `penalty_goal_high`, `penalty_saved_catch`, `penalty_saved_rebound_goal`
+  - **Note:** `target="goal_middle"` intentionally triggers `[GK_MIDDLE]` idle-only GK (`gk_idle` only). Always use corner targets (`goal_left_down`, `goal_right_down`, `goal_left_corner`, `goal_right_corner`) when testing GK dive/save behavior.
+- **`corner`:**
+  - `tests/fixtures/scenarios/corner.json` → `corner_long_header_goal`, `corner_short_cut_inside`
+
+## 6. Hard Fail Gates (Automatic FAIL — never report PASS if any gate triggers)
+1. `[COMPOSITE_SUMMARY]` has `status != "OK"` or `missing_assets != []`.
+2. `preflight_audit` reports `errors > 0`, or any ball/entity segment contains negative local `t` values.
+3. On any shot/goal scenario with a non-central target: `player_gk` has only `gk_idle` (no dive, jump, catch, or block action).
+4. Any change in `api/index.html` or `api/static/*.js` without passing `.\.venv\Scripts\python.exe -m pytest -q tests/test_ui_playwright.py` (`0` console/page errors).
+
+## 7. Testing, Role Split & Git Discipline
+- **Role split:** Copilot runs fast `pytest`, Playwright UI, and JSON/preflight regressions against Golden-Templates; final visual video and contact-sheet sign-off stays with Antigravity / the user.
 - Never silently weaken, delete, or rewrite existing `pytest` assertions to make a test pass. If an existing contract conflicts with a deliberate behavior change, report it explicitly.
-- After UI changes in `api/index.html` or `api/static/*.js`, run `tests/test_ui_playwright.py` (0 console/page errors) and syntax checks.
 - Do **not** run `git push`, `git reset --hard`, or switch branches unless explicitly instructed.
 - Keep commits small, focused, and leave `git status -s` clean after finishing a task.
 - Report results concisely and candidly: exact `file:line` references, real `pytest` counts, measured metrics, and honest visual/edge-case flaws.
