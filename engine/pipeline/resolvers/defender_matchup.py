@@ -461,10 +461,12 @@ def build_defender_matchup_entity(
     max_req_speed = 0.0
 
     for (tq, att_lx, att_ly) in traj[1:]:
-        dt_seg = max(1e-3, tq - path_pts[-1][0])
         if tq <= reaction_delay:
             path_pts.append((tq, cur_lx, cur_ly))
             continue
+        if path_pts[-1][0] < reaction_delay:
+            path_pts.append((reaction_delay, cur_lx, cur_ly))
+        dt_seg = max(1e-3, tq - path_pts[-1][0])
         des_lx, des_ly = _desired_world_pt(att_lx, att_ly)
         step_d = math.hypot(des_lx - cur_lx, des_ly - cur_ly)
         req_v = step_d / dt_seg
@@ -709,13 +711,39 @@ def build_defender_matchup_entity(
         else:
             move_view = _pick_8way_view(routes[-1]["x"], routes[-1]["y"], pre_view)
 
-        actions.append({
-            "action_id": move_act,
-            "duration_sec": move_dur,
-            "view": move_view,
-            "loop_allowed": True,
-            "routes": routes,
-        })
+        # Split long trailing stationary phase (>0.25s with <2px displacement) off move_act into `idle`
+        stop_idx = len(routes) - 1
+        end_rx, end_ry = routes[-1]["x"], routes[-1]["y"]
+        while stop_idx > 0 and math.hypot(routes[stop_idx - 1]["x"] - end_rx, routes[stop_idx - 1]["y"] - end_ry) < 2.0:
+            stop_idx -= 1
+        t_stop = round(float(routes[stop_idx]["t"]), 3)
+        tail_idle_dur = round(move_dur - t_stop, 3)
+
+        if tail_idle_dur > 0.25 and t_stop >= 0.20:
+            active_routes = routes[: stop_idx + 1]
+            active_routes[-1] = {"t": t_stop, "x": end_rx, "y": end_ry}
+            actions.append({
+                "action_id": move_act,
+                "duration_sec": t_stop,
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": active_routes,
+            })
+            actions.append({
+                "action_id": "idle",
+                "duration_sec": tail_idle_dur,
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": tail_idle_dur, "x": 0.0, "y": 0.0}],
+            })
+        else:
+            actions.append({
+                "action_id": move_act,
+                "duration_sec": move_dur,
+                "view": move_view,
+                "loop_allowed": True,
+                "routes": routes,
+            })
         end_view = move_view
 
     post_dur = round(dur - t_active_end, 3)

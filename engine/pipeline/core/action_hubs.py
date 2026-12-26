@@ -323,12 +323,40 @@ def _apply_smooth_run_kinematics(actions: List[Dict[str, Any]]) -> None:
         # - bind_run_to_idle: v(u) = 0.15 + 0.85 * cos(u * pi / 2)   (avg = 0.15 + 0.85 * 2/pi ≈ 0.691)
         import math as _m
 
-        def _seg_integral(seg_aid: str, u: float) -> float:
+        def _seg_integral_base(seg_aid: str, u: float) -> float:
             if seg_aid == "bind_idle_to_run":
                 return 0.20 * u + (0.80 * 2.0 / _m.pi) * (1.0 - _m.cos(u * _m.pi * 0.5))
             if seg_aid == "bind_run_to_idle":
                 return 0.15 * u + (0.85 * 2.0 / _m.pi) * _m.sin(u * _m.pi * 0.5)
             return u
+
+        tot_dur = sum(seg_durs)
+        base_weights = [
+            _seg_integral_base(str(actions[k].get("action_id") or ""), 1.0) * d
+            for k, d in zip(chain_idxs, seg_durs)
+        ]
+        tot_weight_base = sum(base_weights)
+        if tot_weight_base <= 1e-6 or tot_dur <= 1e-6:
+            i = j
+            continue
+
+        # Bound cruise-peak inflation for short run cores (e.g. run_core < 0.25s between two 0.267s
+        # bind bridges) by lifting the ramp velocity floor linearly toward 1.0 rather than clipping
+        # speed, so total displacement and total duration remain 100% exact while peak <= 1.15x avg.
+        max_peak_ratio = 1.15
+        min_weight_needed = tot_dur / max_peak_ratio
+        if tot_weight_base < min_weight_needed and (tot_dur - tot_weight_base) > 1e-6:
+            ramp_floor_alpha = min(
+                1.0,
+                max(0.0, (min_weight_needed - tot_weight_base) / (tot_dur - tot_weight_base)),
+            )
+        else:
+            ramp_floor_alpha = 0.0
+
+        def _seg_integral(seg_aid: str, u: float) -> float:
+            if ramp_floor_alpha <= 0.0:
+                return _seg_integral_base(seg_aid, u)
+            return (1.0 - ramp_floor_alpha) * _seg_integral_base(seg_aid, u) + ramp_floor_alpha * u
 
         seg_weights = [
             _seg_integral(str(actions[k].get("action_id") or ""), 1.0) * d

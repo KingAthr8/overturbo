@@ -329,3 +329,127 @@ def test_smoothed_bridge_idles_not_duplicated_across_face_ball_and_resmooth():
     # Total duration strictly preserved
     tot_dur = round(sum(float(a["duration_sec"]) for a in smoothed_2), 3)
     assert abs(tot_dur - (2.387 + 1.505)) < 0.005
+
+
+def test_defender_matchup_aligns_t0_and_splits_stationary_tail():
+    """defender_matchup must not spike on first post-reaction segment and must split long stationary tail into idle."""
+    from pipeline.resolvers.defender_matchup import (
+        DefenderMatchup,
+        build_defender_matchup_entity,
+        MAX_FAST_RUN_SPEED_MPS,
+    )
+
+    pitch = _make_side_away_pitch()
+    # Target attacker sprints from t=0..3.0s, then stands still from t=3.0..6.5s
+    target_ent = {
+        "entity_id": "player_chukwuemeka",
+        "entity_type": "player",
+        "player_id": "chukwuemeka",
+        "role": "passer",
+        "spawn_offset": {"x": 1387.3, "y": 766.2},
+        "view": "CAM_side_right",
+        "actions": [
+            {
+                "action_id": "fast_run",
+                "duration_sec": 3.0,
+                "view": "CAM_side_right",
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 3.0, "x": 433.0, "y": -27.0}],
+            },
+            {
+                "action_id": "idle",
+                "duration_sec": 3.565,
+                "view": "CAM_side_right",
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 3.565, "x": 0.0, "y": 0.0}],
+            },
+        ],
+    }
+
+    m = DefenderMatchup(target_role="passer", mode="chase_trailing", defender_id="laimer")
+    ent, _ = build_defender_matchup_entity(
+        matchup=m,
+        entities=[target_ent],
+        pitch=pitch,
+        duration_sec=6.565,
+        defending_club="bayern_muenchen",
+        defending_kit="away",
+        used_player_ids={"chukwuemeka"},
+        goal_x=52.5,
+        is_front=False,
+        view_id="side_view",
+        t_goal=6.565,
+        matchup_index=1,
+    )
+    assert ent is not None
+    acts = ent["actions"]
+    run_acts = [a for a in acts if a["action_id"] == "fast_run"]
+    assert run_acts, f"Expected fast_run in matchup actions: {acts}"
+    run_a = run_acts[0]
+    rts = run_a["routes"]
+    assert len(rts) >= 2
+
+    # 1. Check first segment speed in world meters/sec (no 19.9 m/s spike!)
+    sx0, sy0 = float(ent["spawn_offset"]["x"]), float(ent["spawn_offset"]["y"])
+    lx0, ly0 = pitch.screen_to_logical(sx0 + rts[0]["x"], sy0 + rts[0]["y"])
+    lx1, ly1 = pitch.screen_to_logical(sx0 + rts[1]["x"], sy0 + rts[1]["y"])
+    dt0 = max(1e-4, float(rts[1]["t"]) - float(rts[0]["t"]))
+    v0_mps = math.hypot(lx1 - lx0, ly1 - ly0) / dt0
+    assert v0_mps <= MAX_FAST_RUN_SPEED_MPS + 1.2, f"First matchup segment spiked to {v0_mps:.2f} m/s"
+
+    # 2. Check stationary tail was split into a trailing idle (not 3s of standing inside fast_run)
+    run_idx = acts.index(run_a)
+    assert run_idx + 1 < len(acts) and acts[run_idx + 1]["action_id"] == "idle", (
+        f"Expected stationary tail split into idle after fast_run, got {[a['action_id'] for a in acts]}"
+    )
+    assert float(acts[run_idx + 1]["duration_sec"]) >= 1.5, (
+        f"Expected substantial trailing idle after attacker stops, got {acts[run_idx + 1]['duration_sec']}"
+    )
+
+
+def test_action_hubs_bounds_short_core_cruise_peak_while_preserving_exact_displacement():
+    """_apply_smooth_run_kinematics must bound peak/avg <= 1.18 on short run_core while preserving exact (dx, dy) and duration."""
+    from pipeline.core.action_hubs import _apply_smooth_run_kinematics
+
+    # Reproduces Schlotterbeck's tight rebound window: 0.267 + 0.155 + 0.267 = 0.689s, 167px total
+    actions = [
+        {
+            "action_id": "bind_idle_to_run",
+            "duration_sec": 0.267,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.267, "x": 64.5, "y": 6.0}],
+        },
+        {
+            "action_id": "fast_run",
+            "duration_sec": 0.155,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.155, "x": 37.5, "y": 3.4}],
+        },
+        {
+            "action_id": "bind_run_to_idle",
+            "duration_sec": 0.267,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 0.267, "x": 64.2, "y": 6.0}],
+        },
+    ]
+    orig_dx = sum(a["routes"][-1]["x"] for a in actions)
+    orig_dy = sum(a["routes"][-1]["y"] for a in actions)
+    orig_dur = sum(a["duration_sec"] for a in actions)
+    orig_dist = math.hypot(orig_dx, orig_dy)
+    avg_px_s = orig_dist / orig_dur
+
+    _apply_smooth_run_kinematics(actions)
+
+    new_dx = sum(a["routes"][-1]["x"] for a in actions)
+    new_dy = sum(a["routes"][-1]["y"] for a in actions)
+    new_dur = sum(a["duration_sec"] for a in actions)
+    assert abs(new_dx - orig_dx) < 0.05
+    assert abs(new_dy - orig_dy) < 0.05
+    assert abs(new_dur - orig_dur) < 1e-6
+
+    max_v = 0.0
+    for a in actions:
+        rts = a["routes"]
+        for r0, r1 in zip(rts, rts[1:]):
+            dt = r1["t"] - r0["t"]
+            if dt > 1e-6:
+                v = math.hypot(r1["x"] - r0["x"], r1["y"] - r0["y"]) / dt
+                max_v = max(max_v, v)
+
+    ratio = max_v / avg_px_s
+    assert ratio <= 1.18, f"Expected peak/avg <= 1.18, got {ratio:.3f} (max_v={max_v:.1f}, avg={avg_px_s:.1f})"
