@@ -111,3 +111,70 @@ def test_lower_third_v4_cache_key_mtime_separation_and_no_frame1_dark_flash(tmp_
     pat_missing = get_or_create_creator_lower_third_seq(**common_missing)
     assert (pat_missing.parent / "0105.png").is_file()
     assert pat_missing.parent.name.endswith("_p_none")
+
+
+def test_goal_review_night_stadium_plate_atmosphere_and_right_adboard():
+    """build_goal_review_stadium_plate replaces pitch-black sky with calm night floodlights and keeps right ad-board continuous."""
+    from pipeline.core.goal_review_assets import build_goal_review_stadium_plate
+
+    plate = build_goal_review_stadium_plate("bayern_muenchen", project_root=ROOT, force=True)
+    assert plate.is_file()
+    assert plate.name == "stadium_night_bayern_muenchen_v3.png"
+
+    im = Image.open(plate)
+    assert im.mode == "RGB"
+    assert im.size == (2560, 1440)
+    arr = np.asarray(im, dtype=np.uint8)
+
+    # Upper sky/stands region (y=0..400): calm dark evening atmosphere, NEVER pitch-black (0) and NEVER garish (>65)
+    upper_mean = float(arr[:400, :, :].mean())
+    assert 8.0 <= upper_mean <= 55.0, f"Unexpected upper backdrop mean brightness: {upper_mean:.1f}"
+
+    # Floodlight bokeh peaks high in sky (y=40..130): brighter than surrounding night sky
+    flood_peak = float(arr[40:130, :, :].max())
+    sky_corner = float(arr[0:20, 0:40, :].mean())
+    assert flood_peak >= sky_corner + 35.0, f"Floodlight bokeh too weak: peak={flood_peak}, corner={sky_corner}"
+
+    # Right white ad-board band (y=515..565) extends cleanly all the way to x=2559
+    right_board = arr[515:565, 2450:2560, :]
+    assert float(right_board.mean()) >= 165.0, f"Right ad-board edge too dark: {right_board.mean():.1f}"
+    assert float(arr[515:565, 2559, :].mean()) >= 165.0
+
+
+def test_goal_review_composite_job_uses_stadium_plate_below_net_and_post():
+    """generate_composite_job wires stadium_night_*_v3.png as bg.src while preserving bg_net (1750) & goal_post (1950)."""
+    import copy
+    import json
+    from config.path_resolver import load_paths_config
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    src = json.loads(
+        (
+            ROOT
+            / "matchday"
+            / "borussia_dortmund_bayern_muenchen"
+            / "docs"
+            / "api_job_1798260644810554700_deadball_3act_act12_timeline.json"
+        ).read_text(encoding="utf-8")
+    )
+    pb = copy.deepcopy(src["playbook"])
+    pb["steps"] = []
+    pb["match_folder"] = ""
+    _tl12, tl3, _meta = build_deadball_3act_timelines(pb, base_out_name="test_gr_night_plate", eff_face_mode="stylized")
+    assert tl3 is not None
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+    comp3 = generate_composite_job(tl3, paths_cfg)
+    bg_src = str((comp3.get("bg") or {}).get("src") or "")
+    assert "stadium_night_" in bg_src and bg_src.endswith("_v3.png"), f"Expected stadium_night plate, got {bg_src}"
+
+    z_by_name = {
+        str(L.get("name") or ""): float((L.get("placement") or {}).get("z_index", 0.0))
+        for L in (comp3.get("layers") or [])
+    }
+    net_zs = [z for n, z in z_by_name.items() if n.startswith("bg_net_")]
+    post_zs = [z for n, z in z_by_name.items() if n.startswith("bg_goal_frame_")]
+    assert net_zs and all(z == 1750.0 for z in net_zs), f"Unexpected bg_net z_index: {net_zs}"
+    assert post_zs and all(z == 1950.0 for z in post_zs), f"Unexpected bg_goal_frame z_index: {post_zs}"
+

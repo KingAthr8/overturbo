@@ -396,12 +396,31 @@ def _build_camera_track(
     return camera
 
 
-def _handle_dynamic_background(bg_ctx: dict[str, Any], assets_root: Path) -> tuple[dict[str, Any] | None, dict[str, Any]]:
+def _handle_dynamic_background(
+    bg_ctx: dict[str, Any],
+    assets_root: Path,
+    home_club: str = "",
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     """
-    Checks for a crowd video corresponding to the view. If found, it makes the
-    original pitch background an overlay and sets the crowd video as the new base background.
+    Checks for a crowd video corresponding to the view (side_view / front_view), or builds
+    the cached dark night-stadium floodlight backdrop plate for `goal_review` so the sky
+    above the crossbar is never pitch black and stays strictly below bg_net (z=1750) / goal_post (z=1950).
     """
     bg_view = normalize_view_id(str(bg_ctx.get("view_id", "")))
+    if bg_view == "goal_review":
+        try:
+            from pipeline.core.goal_review_assets import build_goal_review_stadium_plate
+            project_root = assets_root.parent if assets_root.name == "assets" else assets_root
+            plate_path = build_goal_review_stadium_plate(
+                club_id=str(home_club or "neutral").strip().lower() or "neutral",
+                project_root=project_root,
+            )
+            if plate_path and plate_path.is_file():
+                return None, {"bg_src": plate_path.as_posix()}
+        except Exception as exc:
+            print(f"[Composite] Warnung goal_review Nachtstadion-Plate Fallback auf pitch.png: {exc}", flush=True)
+        return None, {}
+
     crowd_video_path = None
     
     if bg_view == "side_view":
@@ -2069,7 +2088,15 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
     # -----------------------------------------
     # 3. Build Environment & FX Layers
     # -----------------------------------------
-    pitch_overlay_layer, bg_ctx_updates = _handle_dynamic_background(bg_ctx, assets_root)
+    _bg_home_club = str(
+        render.get("home_team")
+        or (render.get("match_context") or {}).get("home_team")
+        or (timeline.get("playbook") or {}).get("home_team")
+        or ""
+    ).strip()
+    pitch_overlay_layer, bg_ctx_updates = _handle_dynamic_background(
+        bg_ctx, assets_root, home_club=_bg_home_club
+    )
     bg_ctx.update(bg_ctx_updates)
 
     goal_and_net_layers = _build_goal_and_net_layers(
