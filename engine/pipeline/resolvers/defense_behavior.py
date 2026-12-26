@@ -12,6 +12,7 @@ and `defender_matchup.py`. This module generates the remaining defensive block
 from __future__ import annotations
 
 import math
+import zlib
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -35,8 +36,13 @@ _FORBIDDEN_AUTONOMOUS_ACTIONS = frozenset({
 
 DEFENSE_MICRO_MOVE_DEADZONE_M: float = 0.90
 DEFENSE_REACTION_MIN_SEC: float = 0.08
-DEFENSE_REACTION_MAX_SEC: float = 0.25
+DEFENSE_REACTION_MAX_SEC: float = 0.38
 DEFENSE_SAMPLE_DT_SEC: float = 0.30
+
+
+def _player_unit_seed(key: str) -> float:
+    """Deterministic [0.0, 1.0] pseudo-random float derived from `key` (player_id / entity_id)."""
+    return (zlib.crc32(str(key or "").encode("utf-8")) & 0xFFFF) / 65535.0
 
 _CORNER_AERIAL_PRIORITY_ROLES = frozenset({
     "six_yard_center",
@@ -348,6 +354,7 @@ def build_corner_defense_entities(
     t_goal: float | None = None,
     corner_side: str | None = None,
     attacker_positions: list[tuple[float, float]] | None = None,
+    matchup_positions: list[tuple[float, float]] | None = None,
     project_root: Optional[Path] = None,
     set_piece_type: str = "corner",
     max_defenders: Optional[int] = None,
@@ -925,6 +932,7 @@ def build_defense_behavior_entities(
     t_goal: float | None = None,
     corner_side: str | None = None,
     attacker_positions: list[tuple[float, float]] | None = None,
+    matchup_positions: list[tuple[float, float]] | None = None,
     project_root: Optional[Path] = None,
     set_piece_type: str = "corner",
     max_defenders: Optional[int] = None,
@@ -1088,7 +1096,8 @@ def build_defense_behavior_entities(
             elif abs(slot_idx - nearest_idx) == 1:
                 depth += neighbor_tuck_m
             else:
-                ly = base_y * far_av_inward + shift_y
+                # Far-side slots stay calmer (0.60x damped lateral shift instead of synchronized swaying)
+                ly = base_y * far_av_inward + shift_y * 0.60
 
         p_clamped = max(0.0, min(1.0, float(progress)))
         if norm_model == "compact_back4":
@@ -1116,12 +1125,17 @@ def build_defense_behavior_entities(
             # Preserve subtle side_view depth stagger between outer/central defenders even when
             # dropping deep to the 8.5 m box floor so adjacent slots (chain_0 & chain_1) never stack.
             if not is_front and slot_idx < 4:
-                depth = max(6.5, depth + (0.85, -0.75, 0.65, -0.85)[slot_idx])
+                depth = max(6.5, depth + (1.05, -0.95, 0.85, -0.95)[slot_idx])
         elif norm_model == "low_block" and p_clamped > 0.0:
             depth = max(4.5 if is_front else 9.0, depth - (1.8 if is_front else 2.0) * p_clamped)
         elif norm_model == "high_press_recovery" and recovery:
             target_depth = max(6.0 if is_front else 10.0, min(depth - 4.0, ball_dist_to_goal + 3.5))
             depth = depth + (target_depth - depth) * max(0.25, p_clamped)
+
+        # Deterministic per-player_id subtle depth variation (±0.6m side_view / ±0.35m front_view)
+        if slot_idx < len(chosen_players):
+            _pid_j = (_player_unit_seed(chosen_players[slot_idx] + "_depth") * 2.0 - 1.0) * (0.35 if is_front else 0.60)
+            depth = max(4.5 if is_front else 6.0, depth + _pid_j)
 
         lx = effective_goal_x + outward_sign * depth
         ly = max(-31.0, min(31.0, ly))
@@ -1179,8 +1193,30 @@ def build_defense_behavior_entities(
     max_d_ball = max(d_balls) if d_balls else 0.0
     span_d_ball = max_d_ball - min_d_ball
 
+    # ── Automatic single-defender `contain` ("Gefahrenweg stellen") ──
+    # Pick at most 1 free defender (< 8.5 m to ball/carrier) in compact_back4 / low_block,
+    # ONLY when no explicit defender_matchup already presses closer (< 4.5 m).
+    contain_slot_idx: Optional[int] = None
+    if norm_model in ("compact_back4", "low_block") and ball_keyframes:
+        _t_probe_c = min(dur * 0.45, max(0.35, (t_goal_clamped or dur) * 0.45))
+        _bp_lx, _bp_ly = _sample_ball_logical(ball_keyframes, pitch, _t_probe_c)
+        _matchup_blocks_contain = False
+        if matchup_positions:
+            for _mx, _my in matchup_positions:
+                if min(math.hypot(_mx - _bp_lx, _my - _bp_ly), math.hypot(_mx - b0_lx, _my - b0_ly)) < 4.5:
+                    _matchup_blocks_contain = True
+                    break
+        if not _matchup_blocks_contain:
+            _best_c_dist = 8.5
+            for _ci, (_clx0, _cly0, _, _, _cd0) in enumerate(slot_init_coords):
+                _d_probe = min(_cd0, math.hypot(_clx0 - _bp_lx, _cly0 - _bp_ly))
+                if _d_probe < _best_c_dist:
+                    _best_c_dist = _d_probe
+                    contain_slot_idx = _ci
+
     for idx, pid in enumerate(chosen_players):
         lx0, ly0, sx0, sy0, d_ball_m = slot_init_coords[idx]
+        is_contain = (contain_slot_idx is not None and idx == contain_slot_idx)
         if span_d_ball > 1e-4:
             dist_frac = (d_ball_m - min_d_ball) / span_d_ball
         elif len(chosen_players) > 1:
@@ -1241,13 +1277,31 @@ def build_defense_behavior_entities(
 
         active_span = max(0.15, t_active_end - t_move_start)
 
-        def _chain_target_at(tq: float, _idx=idx, _rec=is_recovery, _ts=t_move_start, _sp=active_span) -> tuple[float, float]:
+        def _chain_target_at(tq: float, _idx=idx, _rec=is_recovery, _ts=t_move_start, _sp=active_span, _is_c=is_contain) -> tuple[float, float]:
             blx, bly = _sample_ball_logical(ball_keyframes, pitch, tq)
+            if _is_c:
+                # Gefahrenweg: 2.15 m torseitig auf der Verbindungslinie Ball -> Tor-Mitte
+                gv_x = effective_goal_x - blx
+                gv_y = 0.0 - bly
+                gn = max(1e-4, math.hypot(gv_x, gv_y))
+                tx_c = blx + (gv_x / gn) * 2.15
+                ty_c = bly + (gv_y / gn) * 2.15
+                # Keep goal-side depth >= 4.8 m and never sprint outward past starting line when compact_back4 drops
+                _c_depth = abs(tx_c - effective_goal_x)
+                if _c_depth < 4.8:
+                    tx_c = effective_goal_x + outward_sign * 4.8
+                elif norm_model == "compact_back4" and _deepest_att_d is not None and _c_depth > abs(lx0 - effective_goal_x):
+                    tx_c = effective_goal_x + outward_sign * abs(lx0 - effective_goal_x)
+                ty_c = max(-29.0, min(29.0, ty_c))
+                return round(tx_c, 2), round(ty_c, 2)
             prog = max(0.0, min(1.0, (tq - _ts) / _sp))
             return _slot_world(_idx, blx, bly, recovery=_rec, progress=prog)
 
-        slot_spd_mul = (0.94, 1.05, 0.96, 1.06)[idx % 4] if (norm_model == "compact_back4" and not is_front) else 1.0
-        _chain_min_clear = 2.55 if (norm_model == "compact_back4" and not is_front) else 1.35
+        _pid_spd_mul = 0.92 + 0.16 * _player_unit_seed(pid + "_spd")
+        slot_spd_mul = _pid_spd_mul if is_contain else (
+            min(1.08, max(0.92, _pid_spd_mul))
+        )
+        _chain_min_clear = 1.85 if is_contain else (2.55 if (norm_model == "compact_back4" and not is_front) else 1.35)
         # Stagger post-goal stop per slot (+0.10..0.43 s) so defenders do not freeze in unison at t_goal
         _slot_post_stagger = (
             round(0.10 + 0.11 * idx, 3)
@@ -1256,19 +1310,85 @@ def build_defense_behavior_entities(
         )
         t_slot_active_end = round(min(dur - 0.15, t_active_end + _slot_post_stagger), 3)
 
-        world_pts, move_m = _build_multipoint_world_path(
-            t_start=t_move_start,
-            t_end=t_slot_active_end,
-            start_lx=lx0,
-            start_ly=ly0,
-            target_fn=_chain_target_at,
-            max_speed_mps=round(cap_speed * slot_spd_mul, 2),
-            attacker_positions=attacker_positions,
-            effective_goal_x=effective_goal_x,
-            outward_sign=outward_sign,
-            min_clear_m=_chain_min_clear,
-        )
-        if norm_model == "compact_back4" and not is_front and move_m > 3.5:
+        _raw_max_v = round(cap_speed * slot_spd_mul, 2)
+        _hard_cap_v = MAX_FAST_RUN_SPEED_MPS if (eff_move_act == "fast_run" or is_contain) else MAX_JOCKEY_SPEED_MPS
+        _eff_max_v = min(_hard_cap_v, _raw_max_v)
+
+        if is_contain:
+            # 2-Phase contain: Phase 1 fast_run (only if closing > 2.6 m and view != CAM_back),
+            # Phase 2 jockey_defend facing ball ground_y (capped <= MAX_JOCKEY_SPEED_MPS).
+            _c_span = max(0.20, t_slot_active_end - t_move_start)
+            _t_c_split = round(t_move_start + min(1.25, _c_span * 0.45), 3)
+            _p1_pts, _p1_m = _build_multipoint_world_path(
+                t_start=t_move_start,
+                t_end=_t_c_split,
+                start_lx=lx0,
+                start_ly=ly0,
+                target_fn=_chain_target_at,
+                max_speed_mps=min(6.5, MAX_FAST_RUN_SPEED_MPS),
+                attacker_positions=attacker_positions,
+                effective_goal_x=effective_goal_x,
+                outward_sign=outward_sign,
+                min_clear_m=_chain_min_clear,
+            )
+            _p1_end_lx, _p1_end_ly = _p1_pts[-1][1], _p1_pts[-1][2]
+            _p1_routes, _p1_sx, _p1_sy = _world_path_to_screen_routes(
+                _p1_pts, t_move_start, sx0, sy0, pitch, _clamp_front_grass
+            )
+            _p1_cand_v = (
+                _pick_8way_cam_view(_p1_sx - sx0, _p1_sy - sy0, default_view)
+                if not is_front
+                else _pick_cam_view(_p1_sx - sx0, _p1_sy - sy0, is_front, default_view)
+            )
+            _use_2phase_fast = (
+                _p1_m > 2.6
+                and (_t_c_split - t_move_start) >= 0.35
+                and (t_slot_active_end - _t_c_split) >= 0.35
+                and (is_front or _p1_cand_v != "CAM_back")
+            )
+            if _use_2phase_fast:
+                _p2_pts, _p2_m = _build_multipoint_world_path(
+                    t_start=_t_c_split,
+                    t_end=t_slot_active_end,
+                    start_lx=_p1_end_lx,
+                    start_ly=_p1_end_ly,
+                    target_fn=_chain_target_at,
+                    max_speed_mps=min(MAX_JOCKEY_SPEED_MPS, round(MAX_JOCKEY_SPEED_MPS * min(1.0, slot_spd_mul), 2)),
+                    attacker_positions=attacker_positions,
+                    effective_goal_x=effective_goal_x,
+                    outward_sign=outward_sign,
+                    min_clear_m=_chain_min_clear,
+                )
+                world_pts = _p1_pts + _p2_pts[1:]
+                move_m = round(_p1_m + _p2_m, 3)
+            else:
+                world_pts, move_m = _build_multipoint_world_path(
+                    t_start=t_move_start,
+                    t_end=t_slot_active_end,
+                    start_lx=lx0,
+                    start_ly=ly0,
+                    target_fn=_chain_target_at,
+                    max_speed_mps=min(MAX_JOCKEY_SPEED_MPS, round(MAX_JOCKEY_SPEED_MPS * min(1.0, slot_spd_mul), 2)),
+                    attacker_positions=attacker_positions,
+                    effective_goal_x=effective_goal_x,
+                    outward_sign=outward_sign,
+                    min_clear_m=_chain_min_clear,
+                )
+        else:
+            _use_2phase_fast = False
+            world_pts, move_m = _build_multipoint_world_path(
+                t_start=t_move_start,
+                t_end=t_slot_active_end,
+                start_lx=lx0,
+                start_ly=ly0,
+                target_fn=_chain_target_at,
+                max_speed_mps=_eff_max_v,
+                attacker_positions=attacker_positions,
+                effective_goal_x=effective_goal_x,
+                outward_sign=outward_sign,
+                min_clear_m=_chain_min_clear,
+            )
+        if not is_contain and norm_model == "compact_back4" and not is_front and move_m > 3.5:
             from pipeline.core.action_library import select_locomotion_action
             _avg_chain_spd = move_m / max(0.20, active_span)
             eff_move_act = select_locomotion_action(
@@ -1293,6 +1413,51 @@ def build_defense_behavior_entities(
             })
             last_view_for_post = pre_view
             last_sw_for_post = 0.0
+        elif is_contain and _use_2phase_fast:
+            if t_move_start > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": t_move_start,
+                    "view": pre_view,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": t_move_start, "x": 0.0, "y": 0.0}],
+                })
+            p1_dur = round(max(0.20, _t_c_split - t_move_start), 3)
+            if _p1_routes[-1]["t"] < p1_dur - 1e-3:
+                _p1_routes.append({"t": p1_dur, "x": _p1_routes[-1]["x"], "y": _p1_routes[-1]["y"]})
+            actions.append({
+                "action_id": "fast_run",
+                "duration_sec": p1_dur,
+                "view": _p1_cand_v,
+                "start_frame": (1, 5, 9, 13)[idx % 4],
+                "phase_offset": (idx * 4) % 16,
+                "loop_allowed": True,
+                "routes": _p1_routes,
+            })
+            p2_dur = round(max(0.20, t_slot_active_end - _t_c_split), 3)
+            p2_routes, sx1, sy1 = _world_path_to_screen_routes(
+                _p2_pts, _t_c_split, _p1_sx, _p1_sy, pitch, _clamp_front_grass
+            )
+            if p2_routes[-1]["t"] < p2_dur - 1e-3:
+                p2_routes.append({"t": p2_dur, "x": p2_routes[-1]["x"], "y": p2_routes[-1]["y"]})
+            p2_view = _ball_facing_view(
+                0.5 * (_p1_sx + sx1),
+                0.5 * (_p1_sy + sy1),
+                round(_t_c_split + 0.5 * p2_dur, 3),
+                prev_v=_p1_cand_v,
+                last_sw_t=_t_c_split,
+            )
+            actions.append({
+                "action_id": "jockey_defend" if _p2_m >= DEFENSE_MICRO_MOVE_DEADZONE_M else "idle",
+                "duration_sec": p2_dur,
+                "view": p2_view,
+                "start_frame": (4, 8, 12, 5)[idx % 4],
+                "phase_offset": (idx * 5) % 13,
+                "loop_allowed": True,
+                "routes": p2_routes if _p2_m >= DEFENSE_MICRO_MOVE_DEADZONE_M else [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": p2_dur, "x": 0.0, "y": 0.0}],
+            })
+            last_view_for_post = p2_view
+            last_sw_for_post = _t_c_split
         else:
             if t_move_start > 0.05:
                 actions.append({
@@ -1309,7 +1474,8 @@ def build_defense_behavior_entities(
             if active_routes[-1]["t"] < shift_dur - 1e-3:
                 active_routes.append({"t": shift_dur, "x": active_routes[-1]["x"], "y": active_routes[-1]["y"]})
 
-            if eff_move_act == "jockey_defend":
+            eff_single_act = "jockey_defend" if is_contain else eff_move_act
+            if eff_single_act == "jockey_defend":
                 # jockey_defend ALWAYS faces the ball via resolve_face_the_ball_view (hysteresis)
                 move_view = _ball_facing_view(
                     0.5 * (sx0 + sx1),
@@ -1319,16 +1485,25 @@ def build_defense_behavior_entities(
                     last_sw_t=0.0,
                 )
             else:
-                if not is_front and eff_move_act in ("jog", "fast_run"):
+                if not is_front and eff_single_act in ("jog", "fast_run"):
                     move_view = _pick_8way_cam_view(sx1 - sx0, sy1 - sy0, default_view)
+                    if move_view == "CAM_back":
+                        eff_single_act = "jockey_defend"
+                        move_view = _ball_facing_view(
+                            0.5 * (sx0 + sx1),
+                            0.5 * (sy0 + sy1),
+                            round(t_move_start + 0.5 * shift_dur, 3),
+                            prev_v=pre_view,
+                            last_sw_t=0.0,
+                        )
                 else:
                     move_view = _pick_cam_view(sx1 - sx0, sy1 - sy0, is_front, default_view)
 
             # Deterministic per-slot start_frame & phase_offset so compact_back4 never marches in lockstep
-            if eff_move_act == "jockey_defend":
+            if eff_single_act == "jockey_defend":
                 _slot_sf = (4, 8, 12, 5)[idx % 4]
                 _slot_po = (idx * 5) % 13
-            elif eff_move_act == "jog":
+            elif eff_single_act == "jog":
                 _slot_sf = (1, 7, 13, 19)[idx % 4]
                 _slot_po = (idx * 6) % 24
             else:
@@ -1336,7 +1511,7 @@ def build_defense_behavior_entities(
                 _slot_po = (idx * 4) % 16
 
             actions.append({
-                "action_id": eff_move_act,
+                "action_id": eff_single_act,
                 "duration_sec": shift_dur,
                 "view": move_view,
                 "start_frame": _slot_sf,
@@ -1368,6 +1543,7 @@ def build_defense_behavior_entities(
             "view": actions[0]["view"] if actions else default_view,
             "is_ambient": True,
             "is_defense_chain": True,
+            "is_contain_defender": is_contain,
             "defense_behavior_model": norm_model,
             "reaction_delay_sec": reaction_delay,
             "spawn_offset": {"x": round(sx0, 2), "y": round(sy0, 2)},

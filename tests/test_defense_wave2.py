@@ -105,3 +105,85 @@ def test_act3_goal_review_defense_chain_jockey_faces_ball_not_blind_side_right()
     assert len(non_side_right) >= max(1, len(jockey_views) // 2), (
         f"Expected goal_review jockey_defend to face ball/attacker, got {jockey_views}"
     )
+
+
+def test_single_contain_defender_engages_danger_corridor_and_suppresses_when_matchup_closer():
+    """Exactly 1 free defender (<8.5m) engages contain on the goal-side danger corridor, suppressed if matchup <4.5m."""
+    from pipeline.resolvers.defense_behavior import MAX_FAST_RUN_SPEED_MPS, MAX_JOCKEY_SPEED_MPS
+
+    pitch = _make_pitch("side_view", "away")
+    pts_w = [(0.0, 31.0, -3.5), (1.0, 36.0, -3.0), (2.0, 40.5, -2.5), (3.0, 43.0, -2.0)]
+    ball_kfs = []
+    for t, lx, ly in pts_w:
+        sx, gy = pitch.logical_to_screen(lx, ly)
+        ball_kfs.append({"t": t, "x": sx, "y": gy, "ground_y": gy})
+
+    # 1. No nearby matchup -> exactly 1 contain defender selected
+    ents = build_defense_behavior_entities(
+        model="low_block",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=ball_kfs,
+        duration_sec=3.0,
+        defending_club="bayern_muenchen",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["upamecano", "tah", "kim", "davies", "kimmich"],
+        goal_x=52.5,
+        is_front=False,
+        view_id="side_view",
+        matchup_positions=None,
+        project_root=ROOT,
+    )
+    contain_ents = [e for e in ents if e.get("is_contain_defender")]
+    assert len(contain_ents) == 1, f"Expected exactly 1 contain defender, got {len(contain_ents)}"
+
+    # Verify contain defender moves goal-side of ball on the danger corridor and never uses CAM_back on fast_run/jog
+    c_ent = contain_ents[0]
+    cx, cy = float(c_ent["spawn_offset"]["x"]), float(c_ent["spawn_offset"]["y"])
+    for act in c_ent["actions"]:
+        if act["action_id"] in ("fast_run", "jog"):
+            assert act["view"] != "CAM_back"
+        rts = act.get("routes") or []
+        for r0, r1 in zip(rts, rts[1:]):
+            dt = float(r1["t"]) - float(r0["t"])
+            if dt > 0.05:
+                w0 = pitch.screen_to_logical(cx + float(r0["x"]), cy + float(r0["y"]))
+                w1 = pitch.screen_to_logical(cx + float(r1["x"]), cy + float(r1["y"]))
+                spd = math.hypot(w1[0] - w0[0], w1[1] - w0[1]) / dt
+                cap = MAX_JOCKEY_SPEED_MPS if act["action_id"] == "jockey_defend" else MAX_FAST_RUN_SPEED_MPS
+                assert spd <= cap + 0.35
+        if rts:
+            cx += float(rts[-1]["x"])
+            cy += float(rts[-1]["y"])
+    end_lx, end_ly = pitch.screen_to_logical(cx, cy)
+    # Ball ends at (43.0, -2.0), goal at (52.5, 0.0) -> goal-side danger corridor target ~(45.1, -1.5)
+    assert end_lx > 42.0 and math.hypot(end_lx - 45.1, end_ly - (-1.5)) <= 3.2, (
+        f"Contain defender did not hold goal-side danger corridor: end=({end_lx:.1f}, {end_ly:.1f})"
+    )
+
+    # Verify monotonic reaction_delay_sec in [0.08, 0.38]
+    delays = [float(e["reaction_delay_sec"]) for e in ents]
+    assert all(0.08 <= d <= 0.38 for d in delays), f"Delays out of [0.08, 0.38]: {delays}"
+    assert max(delays) - min(delays) >= 0.15
+
+    # 2. Explicit defender_matchup already <4.5m from ball -> contain MUST be suppressed
+    ents_suppressed = build_defense_behavior_entities(
+        model="low_block",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=ball_kfs,
+        duration_sec=3.0,
+        defending_club="bayern_muenchen",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["upamecano", "tah", "kim", "davies", "kimmich"],
+        goal_x=52.5,
+        is_front=False,
+        view_id="side_view",
+        matchup_positions=[(37.0, -2.5)],
+        project_root=ROOT,
+    )
+    assert not any(e.get("is_contain_defender") for e in ents_suppressed), (
+        "Automatic contain must be suppressed when an explicit defender_matchup is already < 4.5 m from ball"
+    )

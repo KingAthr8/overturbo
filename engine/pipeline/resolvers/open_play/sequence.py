@@ -1896,12 +1896,13 @@ def _apply_defense_model(
 
         # ── Angreifer- & Matchup-Positionen fuer Schicht 3 (Restverteidigung) sammeln ──
         _attacker_world_pts: List[Tuple[float, float]] = []
+        _matchup_world_pts: List[Tuple[float, float]] = []
         _att_t_cutoff = float(_t_goal_def) if (_t_goal_def is not None and _t_goal_def > 0.2) else float(total_duration)
         for _e in tl.get("entities", []):
             _eid = str(_e.get("entity_id") or "")
             if _eid.startswith(("gk", "ref", "def_wall", "def_chain", "player_gk")):
                 continue
-            _is_matchup_ent = _eid.startswith(("def_matchup", "defender_matchup"))
+            _is_matchup_ent = _eid.startswith(("def_matchup", "defender_matchup")) or bool(_e.get("is_defender_matchup"))
             if not _is_matchup_ent and _db_club and str(_e.get("club_id") or "").strip().lower() == _db_club:
                 continue
             _sp = _e.get("spawn_offset") or {}
@@ -1911,6 +1912,8 @@ def _apply_defense_model(
             try:
                 _alx0, _aly0 = pitch.screen_to_logical(_cx, _cy)
                 _attacker_world_pts.append((float(_alx0), float(_aly0)))
+                if _is_matchup_ent:
+                    _matchup_world_pts.append((float(_alx0), float(_aly0)))
             except Exception:
                 pass
             _t_acc = float(_e.get("t_offset", 0.0) or 0.0)
@@ -1928,6 +1931,8 @@ def _apply_defense_model(
                         try:
                             _amx, _amy = pitch.screen_to_logical(_cx + 0.5 * _dx_r, _cy + 0.5 * _dy_r)
                             _attacker_world_pts.append((float(_amx), float(_amy)))
+                            if _is_matchup_ent:
+                                _matchup_world_pts.append((float(_amx), float(_amy)))
                         except Exception:
                             pass
                     _cx += _dx_r
@@ -1935,6 +1940,8 @@ def _apply_defense_model(
                     try:
                         _alx1, _aly1 = pitch.screen_to_logical(_cx, _cy)
                         _attacker_world_pts.append((float(_alx1), float(_aly1)))
+                        if _is_matchup_ent:
+                            _matchup_world_pts.append((float(_alx1), float(_aly1)))
                     except Exception:
                         pass
                 _t_acc += _ad
@@ -1958,6 +1965,7 @@ def _apply_defense_model(
                 t_goal=_t_goal_def,
                 corner_side=getattr(steps[0], "corner_side", None) if _starts_with_corner else None,
                 attacker_positions=_attacker_world_pts or None,
+                matchup_positions=_matchup_world_pts or None,
                 project_root=project_root,
             )
             tl["entities"].extend(_def_chain_entities)
