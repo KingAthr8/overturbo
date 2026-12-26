@@ -35,6 +35,25 @@ from pipeline.core.webp_compat import ensure_ffmpeg_safe_sprite_path
 
 _GOAL_AND_NET_LAYER_PREFIXES = ("bg_goal_frame_", "bg_goal_mask_", "bg_net_")
 
+
+def _configure_stdio_for_encoding() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if callable(reconfigure):
+            try:
+                reconfigure(errors="replace")
+            except (OSError, TypeError, ValueError):
+                pass
+
+
+def _emit_composite_summary(status: str, missing_assets: List[Dict[str, Any]]) -> None:
+    summary = json.dumps(
+        {"status": status, "missing_assets": missing_assets},
+        ensure_ascii=True,
+    )
+    print(f"[COMPOSITE_SUMMARY] {summary}", flush=True)
+
+
 def load_json(path: str) -> Dict[str, Any]:
     with open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
@@ -2886,10 +2905,11 @@ def mix_audio_into_video(
     if os.path.exists(out_path):
         os.remove(out_path)
     os.rename(tmp_path, out_path)
-    print(f"[AudioMix] OK → {out_path}", flush=True)
+    print(f"[AudioMix] OK -> {out_path}", flush=True)
 
 
 def main() -> None:
+    _configure_stdio_for_encoding()
     ap = argparse.ArgumentParser()
     ap.add_argument("--job", required=True)
     ap.add_argument("--paths", required=True)
@@ -2932,10 +2952,7 @@ def main() -> None:
             _cv2_enc = str(cv2_metrics.get("encoder_used") or "h264_qsv")
             _missing_assets = list(job.get("_render_missing_assets") or [])
             _comp_status = "DEGRADED" if _missing_assets else "OK"
-            print(
-                f"[COMPOSITE_SUMMARY] {json.dumps({'status': _comp_status, 'missing_assets': _missing_assets}, ensure_ascii=False)}",
-                flush=True,
-            )
+            _emit_composite_summary(_comp_status, _missing_assets)
             if _missing_assets:
                 print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
             else:
