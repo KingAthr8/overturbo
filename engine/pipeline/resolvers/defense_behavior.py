@@ -1193,6 +1193,26 @@ def build_defense_behavior_entities(
     max_d_ball = max(d_balls) if d_balls else 0.0
     span_d_ball = max_d_ball - min_d_ball
 
+    # Rank slots by distance to goal/ball at t_goal_clamped for staggered post-goal deceleration
+    # (closest stops sooner ~0.18s + disappointed reaction; farthest decelerates longer up to 0.65s).
+    post_goal_rank_by_slot: dict[int, int] = {i: i for i in range(n_slots)}
+    disappointed_slots: set[int] = set()
+    if t_goal_clamped is not None and norm_model in ("compact_back4", "low_block", "high_press_recovery"):
+        _tg_blx, _tg_bly = _sample_ball_logical(ball_keyframes, pitch, t_goal_clamped)
+        _tg_dists: list[tuple[float, int]] = []
+        for _ri in range(n_slots):
+            _rlx, _rly = _slot_world(_ri, _tg_blx, _tg_bly, recovery=(norm_model == "high_press_recovery"), progress=1.0)
+            _d_tg = min(
+                math.hypot(_rlx - effective_goal_x, _rly - 0.0),
+                math.hypot(_rlx - _tg_blx, _rly - _tg_bly),
+            )
+            _tg_dists.append((_d_tg, _ri))
+        _tg_dists.sort(key=lambda item: (item[0], item[1]))
+        for _rank, (_, _ri) in enumerate(_tg_dists):
+            post_goal_rank_by_slot[_ri] = _rank
+        _n_dis = min(2, max(1, n_slots // 2))
+        disappointed_slots = {_ri for _, _ri in _tg_dists[:_n_dis]}
+
     # ── Automatic single-defender `contain` ("Gefahrenweg stellen") ──
     # Pick at most 1 free defender (< 8.5 m to ball/carrier) in compact_back4 / low_block,
     # ONLY when no explicit defender_matchup already presses closer (< 4.5 m).
@@ -1302,13 +1322,21 @@ def build_defense_behavior_entities(
             min(1.08, max(0.92, _pid_spd_mul))
         )
         _chain_min_clear = 1.85 if is_contain else (2.55 if (norm_model == "compact_back4" and not is_front) else 1.35)
-        # Stagger post-goal stop per slot (+0.10..0.43 s) so defenders do not freeze in unison at t_goal
-        _slot_post_stagger = (
-            round(0.10 + 0.11 * idx, 3)
-            if (norm_model == "compact_back4" and t_goal_clamped is not None and (dur - t_active_end) > 0.55)
-            else 0.0
-        )
-        t_slot_active_end = round(min(dur - 0.15, t_active_end + _slot_post_stagger), 3)
+        # Stagger post-goal stop per slot (+0.18..0.65 s, ball-near sooner, ball-far longer) across
+        # ALL 3 open-play models on real goals (never on non-goal / foul where t_goal_clamped is None).
+        _rem_after_goal = dur - t_active_end
+        if (
+            norm_model in ("compact_back4", "low_block", "high_press_recovery")
+            and t_goal_clamped is not None
+            and _rem_after_goal > 0.20
+        ):
+            _max_stag = min(0.65, max(0.22, _rem_after_goal - 0.14))
+            _min_stag = min(0.18, _max_stag * 0.35)
+            _rank_frac = float(post_goal_rank_by_slot.get(idx, idx)) / float(max(1, n_slots - 1))
+            _slot_post_stagger = round(_min_stag + (_max_stag - _min_stag) * _rank_frac, 3)
+        else:
+            _slot_post_stagger = 0.0
+        t_slot_active_end = round(min(dur - 0.12, t_active_end + _slot_post_stagger), 3) if _slot_post_stagger > 0.0 else t_active_end
 
         _raw_max_v = round(cap_speed * slot_spd_mul, 2)
         _hard_cap_v = MAX_FAST_RUN_SPEED_MPS if (eff_move_act == "fast_run" or is_contain) else MAX_JOCKEY_SPEED_MPS
@@ -1404,12 +1432,13 @@ def build_defense_behavior_entities(
         if move_m < DEFENSE_MICRO_MOVE_DEADZONE_M:
             # Suppress perspective-independent micro-twitch (< 0.90 m)
             sx1, sy1 = sx0, sy0
+            _pre_stop_dur = round(t_slot_active_end, 3)
             actions.append({
                 "action_id": "idle",
-                "duration_sec": round(t_active_end, 3),
+                "duration_sec": _pre_stop_dur,
                 "view": pre_view,
                 "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_active_end, 3), "x": 0.0, "y": 0.0}],
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _pre_stop_dur, "x": 0.0, "y": 0.0}],
             })
             last_view_for_post = pre_view
             last_sw_for_post = 0.0
@@ -1524,13 +1553,81 @@ def build_defense_behavior_entities(
 
         post_dur = round(dur - t_slot_active_end, 3)
         if t_goal_clamped is not None and post_dur > 0.05:
-            actions.append({
-                "action_id": "idle",
-                "duration_sec": post_dur,
-                "view": _ball_facing_view(sx1, sy1, t_slot_active_end, prev_v=last_view_for_post, last_sw_t=last_sw_for_post),
-                "loop_allowed": True,
-                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
-            })
+            # 1. Position-continuous bind_run_to_idle (0.267s) when decelerating from fast_run / jog
+            _last_act_id = str(actions[-1].get("action_id") or "") if actions else ""
+            if _last_act_id in ("fast_run", "jog") and post_dur >= 0.30:
+                _last_rts = actions[-1].get("routes") or []
+                _decel_dx, _decel_dy = 0.0, 0.0
+                if len(_last_rts) >= 2:
+                    _dt_tail = max(0.05, float(_last_rts[-1]["t"]) - float(_last_rts[-2]["t"]))
+                    _vx_tail = (float(_last_rts[-1]["x"]) - float(_last_rts[-2]["x"])) / _dt_tail
+                    _vy_tail = (float(_last_rts[-1]["y"]) - float(_last_rts[-2]["y"])) / _dt_tail
+                    # Ease-out braking distance over 0.267s (average ~35% of tail speed, capped <= 26px)
+                    _raw_dx = _vx_tail * 0.267 * 0.35
+                    _raw_dy = _vy_tail * 0.267 * 0.35
+                    _mag = math.hypot(_raw_dx, _raw_dy)
+                    if _mag > 26.0:
+                        _raw_dx *= 26.0 / _mag
+                        _raw_dy *= 26.0 / _mag
+                    _nx1, _ny1 = _clamp_front_grass(sx1 + _raw_dx, sy1 + _raw_dy)
+                    _decel_dx = round(_nx1 - sx1, 2)
+                    _decel_dy = round(_ny1 - sy1, 2)
+                    sx1, sy1 = _nx1, _ny1
+                _bind_dur = 0.267
+                actions.append({
+                    "action_id": "bind_run_to_idle",
+                    "duration_sec": _bind_dur,
+                    "view": last_view_for_post,
+                    "start_frame": 1,
+                    "end_frame": 8,
+                    "loop_allowed": False,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": 0.133, "x": round(_decel_dx * 0.72, 2), "y": round(_decel_dy * 0.72, 2)},
+                        {"t": _bind_dur, "x": _decel_dx, "y": _decel_dy},
+                    ],
+                })
+                post_dur = round(post_dur - _bind_dur, 3)
+
+            # 2. Face the goal/ball (instead of locking sideways to CAM_side_right)
+            _goal_sx, _goal_sy = pitch.logical_to_screen(effective_goal_x, 0.0)
+            _post_goal_view = resolve_face_the_ball_view(
+                (sx1, sy1),
+                (_goal_sx, _goal_sy),
+                camera_view=view_id,
+                fallback_view=default_view,
+                use_eight_way=True,
+            )
+
+            # 3. 1-2 closest defenders take a brief `disappointed` reaction (start_frame=48)
+            if idx in disappointed_slots and post_dur >= 0.35:
+                _dis_dur = round(min(0.767, post_dur), 3)
+                actions.append({
+                    "action_id": "disappointed",
+                    "duration_sec": _dis_dur,
+                    "view": _post_goal_view,
+                    "start_frame": 48,
+                    "end_frame": 70,
+                    "loop_allowed": False,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": _dis_dur, "x": 0.0, "y": 0.0}],
+                })
+                post_dur = round(post_dur - _dis_dur, 3)
+
+            # 4. Remaining tail as goal-facing idle (preserve smoothed post-goal view against face-the-ball snap)
+            if post_dur > 0.05:
+                actions.append({
+                    "action_id": "idle",
+                    "duration_sec": post_dur,
+                    "view": _post_goal_view,
+                    "loop_allowed": True,
+                    "is_view_bridge": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": post_dur, "x": 0.0, "y": 0.0}],
+                })
+
+        # Smooth any >= 90 deg view turns across action boundaries for preflight cleanliness
+        if len(actions) >= 2:
+            from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+            actions = _smooth_ambient_action_views(actions, allow_split=True)
 
         assert all(a["action_id"] not in _FORBIDDEN_AUTONOMOUS_ACTIONS for a in actions)
 

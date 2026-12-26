@@ -187,3 +187,150 @@ def test_single_contain_defender_engages_danger_corridor_and_suppresses_when_mat
     assert not any(e.get("is_contain_defender") for e in ents_suppressed), (
         "Automatic contain must be suppressed when an explicit defender_matchup is already < 4.5 m from ball"
     )
+
+
+def _post_goal_switch_time(ent: dict, t_goal: float) -> float | None:
+    """Return the transition time where active locomotion ends (or post-goal reaction begins) near/after t_goal."""
+    t_cur = float(ent.get("t_offset", 0.0) or 0.0)
+    for act in ent.get("actions") or []:
+        aid = str(act.get("action_id") or "")
+        dur = float(act.get("duration_sec", 0.0) or 0.0)
+        if t_cur >= t_goal - 0.05 and aid in ("bind_run_to_idle", "disappointed", "idle"):
+            return round(t_cur, 3)
+        t_cur += dur
+    return None
+
+
+def _find_goal_event(tl: dict) -> dict | None:
+    evs = tl.get("events")
+    if isinstance(evs, dict):
+        return evs.get("goal")
+    if isinstance(evs, list):
+        for ev in evs:
+            if isinstance(ev, dict) and str(ev.get("type") or ev.get("event_type") or "").lower() == "goal":
+                return ev
+    return None
+
+
+def test_staggered_post_goal_deceleration_and_disappointed_all_3_models():
+    """All 3 open-play models must stagger post-goal stops (>=3 times), stay <=0.05px continuous,
+    give 1-2 closest defenders `disappointed`, and pass preflight with 0 errors in act12 and act3."""
+    from config.path_resolver import load_paths_config
+    from pipeline.core.preflight_audit import audit_scene_artifacts
+    from pipeline.timeline_to_composite import generate_composite_job
+
+    paths_cfg = load_paths_config(ROOT / "config" / "paths_config.json")
+
+    for model in ("compact_back4", "low_block", "high_press_recovery"):
+        pb = _load_act12_playbook()
+        pb["defense_behavior_model"] = model
+        pb["defender_matchups"] = []
+        tl12, tl3, _meta = build_deadball_3act_timelines(pb, base_out_name=f"test_wave2_c3_{model}", eff_face_mode="stylized")
+        assert tl3 is not None
+
+        for label, tl in (("act12", tl12), ("act3", tl3)):
+            g_ev = _find_goal_event(tl) or {}
+            t_goal = float((tl.get("goal_event") or {}).get("t_goal") or g_ev.get("t_event") or g_ev.get("t") or 0.0)
+            assert t_goal > 0.0
+            chains = [e for e in (tl.get("entities") or []) if e.get("is_defense_chain")]
+            assert len(chains) >= 4
+
+            switch_times = []
+            disappointed_eids = []
+            for ent in chains:
+                sw = _post_goal_switch_time(ent, t_goal)
+                if sw is not None:
+                    switch_times.append(sw)
+                if any(a.get("action_id") == "disappointed" for a in (ent.get("actions") or [])):
+                    disappointed_eids.append(ent["entity_id"])
+
+            assert len(set(switch_times)) >= 3, (
+                f"{model}/{label}: expected >=3 staggered post-goal switch times, got {switch_times}"
+            )
+            assert 1 <= len(disappointed_eids) <= 2, (
+                f"{model}/{label}: expected 1-2 closest defenders with disappointed, got {disappointed_eids}"
+            )
+
+            comp = generate_composite_job(tl, paths_cfg)
+            # Check position continuity <= 0.05 px across all defense_chain layer transitions
+            by_eid: dict[str, list[dict]] = {}
+            for layer in comp.get("layers") or []:
+                eid = str(layer.get("entity_id") or "")
+                if eid.startswith("defense_chain_"):
+                    by_eid.setdefault(eid, []).append(layer)
+            for eid, layers in by_eid.items():
+                layers.sort(key=lambda L: float(L.get("t_start", 0.0)))
+                for l0, l1 in zip(layers, layers[1:]):
+                    p0 = l0["anim"]["pos"][-1]
+                    p1 = l1["anim"]["pos"][0]
+                    assert abs(float(p1["x"]) - float(p0["x"])) <= 0.05, (
+                        f"{model}/{label}/{eid}: X jump {p0} -> {p1}"
+                    )
+                    assert abs(float(p1["y"]) - float(p0["y"])) <= 0.05, (
+                        f"{model}/{label}/{eid}: Y jump {p0} -> {p1}"
+                    )
+
+            # Preflight audit: 0 errors on defense_chain (no >=90 deg VIEW_SNAPs or missing assets)
+            report = audit_scene_artifacts(tl, comp, ROOT)
+            chain_errs = [
+                f for f in report.findings
+                if f.severity == "ERROR" and "defense_chain" in str(f.entity_id or "")
+            ]
+            assert not chain_errs, f"{model}/{label}: preflight errors on defense_chain: {chain_errs}"
+
+
+def test_non_goal_and_foul_no_disappointed_no_drift():
+    """On non-goal (t_goal=None) or mid-buildup slide_tackle_foul, no defender gets disappointed and duration stays exact."""
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pitch = _make_pitch("side_view", "away")
+    pts_w = [(0.0, 31.0, -3.5), (1.0, 36.0, -3.0), (2.0, 40.5, -2.5), (3.0, 43.0, -2.0)]
+    ball_kfs = [
+        {"t": t, "x": pitch.logical_to_screen(lx, ly)[0], "y": pitch.logical_to_screen(lx, ly)[1], "ground_y": pitch.logical_to_screen(lx, ly)[1]}
+        for t, lx, ly in pts_w
+    ]
+    ents = build_defense_behavior_entities(
+        model="compact_back4",
+        line_offset_m=0.0,
+        pitch=pitch,
+        ball_keyframes=ball_kfs,
+        duration_sec=3.0,
+        defending_club="bayern_muenchen",
+        defending_kit="away",
+        used_player_ids=set(),
+        candidate_pool=["upamecano", "tah", "kim", "davies"],
+        goal_x=52.5,
+        is_front=False,
+        view_id="side_view",
+        t_goal=None,
+        project_root=ROOT,
+    )
+    for ent in ents:
+        aids = [a["action_id"] for a in ent["actions"]]
+        assert "disappointed" not in aids
+        assert "bind_run_to_idle" not in aids
+        tot = sum(float(a["duration_sec"]) for a in ent["actions"])
+        assert abs(tot - 3.0) <= 0.05
+
+    # Foul mid-buildup on p1[2] (fakeshoot_l) -> outcome="foul", zero disappointed, no duration drift
+    pb = _load_act12_playbook()
+    pb["defense_behavior_model"] = "low_block"
+    pb["defender_matchups"] = [
+        {
+            "defender_id": "upamecano",
+            "target_role": "passer",
+            "mode": "slide_tackle_foul",
+            "target_actor": "p1",
+            "target_action_index": 2,
+            "trigger_phase": "start",
+        }
+    ]
+    tl_foul = generate_timeline_from_playbook(pb)
+    g_ev_f = _find_goal_event(tl_foul)
+    assert g_ev_f is None or not bool(g_ev_f.get("is_goal", False))
+    tl_dur = float(tl_foul.get("duration_sec", 0.0) or 0.0)
+    for ent in tl_foul.get("entities") or []:
+        if ent.get("is_defense_chain"):
+            assert all(a.get("action_id") != "disappointed" for a in (ent.get("actions") or []))
+            tot = sum(float(a.get("duration_sec", 0.0) or 0.0) for a in (ent.get("actions") or []))
+            assert tot <= tl_dur + 0.15, f"{ent['entity_id']} drifted past foul clip dur {tl_dur}: {tot}"

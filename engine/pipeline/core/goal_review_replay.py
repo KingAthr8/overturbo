@@ -561,11 +561,13 @@ def _sync_passive_entities_cross_view(
         from pipeline.resolvers.open_play_primitives import resolve_face_the_ball_view
 
         # Re-align pure locomotion sprite views (`jog`, `fast_run`, `run`) to the projected screen route vector,
-        # while keeping `jockey_defend` and `disappointed` facing the ball/attacker in `dst_view_id`!
+        # keep `bind_run_to_idle` aligned to its preceding locomotion view, and keep `jockey_defend` /
+        # `disappointed` facing the ball/attacker in `dst_view_id`!
         _vx = float(dst_ent["spawn_offset"]["x"])
         _vy = float(dst_ent["spawn_offset"]["y"])
         _t_vcur = float(dst_ent.get("t_offset", 0.0) or 0.0)
         _dst_acts = dst_ent.get("actions") or []
+        _prev_resolved_view = ""
         for _act in _dst_acts:
             _rts = _act.get("routes") or []
             _dx = float(_rts[-1].get("x", 0.0) or 0.0) if _rts else 0.0
@@ -583,6 +585,8 @@ def _sync_passive_entities_cross_view(
                     coord_system="screen",
                     use_eight_way=True,
                 )
+            elif _aid_a == "bind_run_to_idle" and _prev_resolved_view:
+                _act["view"] = _prev_resolved_view
             elif _aid_a in ("jockey_defend", "disappointed") and _dst_ball_kfs:
                 _b_mid = _sample_dst_ball(_t_vcur + 0.5 * _dur_a)
                 if _b_mid is not None:
@@ -593,25 +597,34 @@ def _sync_passive_entities_cross_view(
                         fallback_view=str(_act.get("view") or "CAM_front"),
                         use_eight_way=True,
                     )
+            _prev_resolved_view = str(_act.get("view") or _prev_resolved_view)
             _vx += _dx
             _vy += _dy
             _t_vcur += _dur_a
-        # Bridge idle actions adjacent to re-aligned locomotion so perspective projection
-        # does not introduce a >= 90 deg VIEW_SNAP on entry or exit idle.
-        for _idx, _act in enumerate(_dst_acts):
-            if str(_act.get("action_id") or "").strip().lower() != "idle":
-                continue
-            _cur_v = str(_act.get("view") or "").strip()
-            if not _cur_v:
-                continue
-            _prev_v = str(_dst_acts[_idx - 1].get("view") or "").strip() if _idx > 0 else ""
-            _next_v = str(_dst_acts[_idx + 1].get("view") or "").strip() if _idx + 1 < len(_dst_acts) else ""
-            if _prev_v and get_octant_distance(_prev_v, _cur_v) >= 2:
-                if not _next_v or get_octant_distance(_prev_v, _next_v) <= 1:
-                    _act["view"] = _prev_v
-            elif _next_v and get_octant_distance(_cur_v, _next_v) >= 2:
-                if not _prev_v or get_octant_distance(_prev_v, _next_v) <= 1:
-                    _act["view"] = _next_v
+        # Smooth any >= 90 deg view turns across projected defense_chain actions (and bridge idle views)
+        if dst_ent.get("is_defense_chain") and len(_dst_acts) >= 2:
+            from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+            dst_ent["actions"] = _smooth_ambient_action_views(_dst_acts, allow_split=True)
+            _dst_acts = dst_ent["actions"]
+            if _dst_acts and _dst_acts[0].get("view"):
+                dst_ent["view"] = _dst_acts[0]["view"]
+        else:
+            # Bridge idle actions adjacent to re-aligned locomotion so perspective projection
+            # does not introduce a >= 90 deg VIEW_SNAP on entry or exit idle.
+            for _idx, _act in enumerate(_dst_acts):
+                if str(_act.get("action_id") or "").strip().lower() != "idle":
+                    continue
+                _cur_v = str(_act.get("view") or "").strip()
+                if not _cur_v:
+                    continue
+                _prev_v = str(_dst_acts[_idx - 1].get("view") or "").strip() if _idx > 0 else ""
+                _next_v = str(_dst_acts[_idx + 1].get("view") or "").strip() if _idx + 1 < len(_dst_acts) else ""
+                if _prev_v and get_octant_distance(_prev_v, _cur_v) >= 2:
+                    if not _next_v or get_octant_distance(_prev_v, _next_v) <= 1:
+                        _act["view"] = _prev_v
+                elif _next_v and get_octant_distance(_cur_v, _next_v) >= 2:
+                    if not _prev_v or get_octant_distance(_prev_v, _next_v) <= 1:
+                        _act["view"] = _next_v
         kept_dst.append(dst_ent)
         synced_count += 1
 
