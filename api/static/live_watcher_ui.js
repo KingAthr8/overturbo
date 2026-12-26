@@ -33,6 +33,9 @@
         { id: 'tight_press', label: 'Eng dran' },
         { id: 'chase_trailing', label: 'Laufduell' },
         { id: 'lost_marker', label: 'Zuordnung verloren' },
+        { id: 'block', label: 'Schussblock' },
+        { id: 'slide_tackle_miss', label: 'Grätsche vorbei' },
+        { id: 'slide_tackle_foul', label: 'Grätsche Foul' },
     ];
 
     function defaultOverrideForItem(item) {

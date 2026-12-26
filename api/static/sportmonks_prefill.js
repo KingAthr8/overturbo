@@ -581,36 +581,48 @@
         const secId = (matchups[1] && matchups[1].defender_id) || ov.secondary_defender_id || '';
         const secMode = (matchups[1] && matchups[1].mode) || ov.secondary_defender_mode || 'auto';
 
-        const populateDefSelect = (elId, selectedVal, emptyLabel) => {
-            const el = document.getElementById(elId);
-            if (!el) return;
-            if (el.tagName === 'SELECT') {
-                const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
-                const seen = new Set();
-                defLineup.forEach(entry => {
-                    const pid = typeof entry === 'string' ? entry : String(entry?.player_id || entry?.id || '');
-                    const lbl = typeof entry === 'string' ? entry : String(entry?.label || entry?.name || pid);
-                    if (pid && !seen.has(pid)) {
-                        seen.add(pid);
-                        opts.push(`<option value="${escapeHtml(pid)}">${escapeHtml(lbl)}</option>`);
+        if (typeof window !== 'undefined' && typeof window.populateMatchupDefenderSelects === 'function') {
+            window.populateMatchupDefenderSelects(defLineup, {
+                primaryId,
+                secId,
+                emptyLabel1: rd.defender_label ? `${rd.defender_label} · Auto` : 'Auto (Kader)',
+                emptyLabel2: 'Keiner / Auto',
+            });
+        } else {
+            const populateDefSelect = (elId, selectedVal, emptyLabel) => {
+                const el = document.getElementById(elId);
+                if (!el) return;
+                if (el.tagName === 'SELECT') {
+                    const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
+                    const seen = new Set();
+                    defLineup.forEach(entry => {
+                        const pid = typeof entry === 'string' ? entry : String(entry?.player_id || entry?.id || '');
+                        const lbl = typeof entry === 'string' ? entry : String(entry?.label || entry?.name || pid);
+                        if (pid && !seen.has(pid)) {
+                            seen.add(pid);
+                            opts.push(`<option value="${escapeHtml(pid)}">${escapeHtml(lbl)}</option>`);
+                        }
+                    });
+                    if (selectedVal && !seen.has(selectedVal)) {
+                        opts.push(`<option value="${escapeHtml(selectedVal)}">${escapeHtml(selectedVal)}</option>`);
                     }
-                });
-                if (selectedVal && !seen.has(selectedVal)) {
-                    opts.push(`<option value="${escapeHtml(selectedVal)}">${escapeHtml(selectedVal)}</option>`);
+                    el.innerHTML = opts.join('');
                 }
-                el.innerHTML = opts.join('');
-            }
-            el.value = selectedVal || '';
-        };
+                el.value = selectedVal || '';
+            };
 
-        populateDefSelect(
-            'f_matchup_defender_id',
-            primaryId,
-            rd.defender_label ? `${rd.defender_label} · Auto` : 'Auto (Kader)'
-        );
+            populateDefSelect(
+                'f_matchup_defender_id',
+                primaryId,
+                rd.defender_label ? `${rd.defender_label} · Auto` : 'Auto (Kader)'
+            );
+            populateDefSelect('f_matchup_sec_defender_id', secId, 'Keiner / Auto');
+        }
         setSelectValue('f_matchup_defender_mode', primaryMode || 'auto');
-        populateDefSelect('f_matchup_sec_defender_id', secId, 'Keiner / Auto');
         setSelectValue('f_matchup_sec_defender_mode', secMode || 'auto');
+        if (typeof window !== 'undefined' && typeof window.refreshMatchupAnchorSelects === 'function') {
+            window.refreshMatchupAnchorSelects([matchups[0] || {}, matchups[1] || {}]);
+        }
 
         const summaryEl = document.getElementById('studio_defender_matchup_summary');
         if (summaryEl) {

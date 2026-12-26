@@ -1867,6 +1867,12 @@ window.onerror = function(msg, url, line, col, error) {
                 populatePlayerDropdown('p_defender', defId, 'defender', defDefender);
                 populatePlayerDropdown('p_gk', defId, 'gk', defGk);
             }
+            if (typeof window.populateMatchupDefenderSelects === 'function') {
+                window.populateMatchupDefenderSelects();
+            }
+            if (typeof window.refreshMatchupAnchorSelects === 'function') {
+                window.refreshMatchupAnchorSelects();
+            }
         }
 
         // â”€â”€â”€ Shared Controls â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
@@ -2029,38 +2035,92 @@ window.onerror = function(msg, url, line, col, error) {
                         <div class="form-row" style="margin-bottom:4px;gap:6px;">
                             <div class="form-group" style="margin-bottom:0;flex:1.2;">
                                 <label for="f_matchup_defender_id">Verteidiger (am Zielspieler)</label>
-                                <select id="f_matchup_defender_id" onchange="updateJsonPreview();">
+                                <select id="f_matchup_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} updateJsonPreview();">
                                     <option value="">Auto (Kader)</option>
                                 </select>
                             </div>
                             <div class="form-group" style="margin-bottom:0;flex:1;">
                                 <label for="f_matchup_defender_mode">Verhalten</label>
-                                <select id="f_matchup_defender_mode" onchange="updateJsonPreview();">
+                                <select id="f_matchup_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} updateJsonPreview();">
                                     <option value="auto" selected>Auto</option>
                                     <option value="aerial_challenge">Luftzweikampf</option>
                                     <option value="tight_press">Eng dran</option>
                                     <option value="chase_trailing">Laufduell</option>
                                     <option value="lost_marker">Zuordnung verloren</option>
+                                    <option value="block">Schussblock (block)</option>
+                                    <option value="slide_tackle_miss">Grätsche vorbei (slide_tackle_miss)</option>
+                                    <option value="slide_tackle_foul">Grätsche Foul (slide_tackle_foul)</option>
+                                </select>
+                            </div>
+                        </div>
+                        <div class="form-row" style="margin-bottom:4px;gap:5px;">
+                            <div class="form-group" style="margin-bottom:0;flex:1;">
+                                <label for="f_matchup_target_actor" style="font-size:9.5px;color:var(--text-dim);">Ziel-Track (optional)</label>
+                                <select id="f_matchup_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} updateJsonPreview();">
+                                    <option value="">Auto (Rolle)</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin-bottom:0;flex:1.25;">
+                                <label for="f_matchup_target_action_index" style="font-size:9.5px;color:var(--text-dim);">Action / Route</label>
+                                <select id="f_matchup_target_action_index" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                    <option value="">Auto</option>
+                                </select>
+                            </div>
+                            <div class="form-group" style="margin-bottom:0;flex:0.85;">
+                                <label for="f_matchup_trigger_phase" style="font-size:9.5px;color:var(--text-dim);">Zeitpunkt</label>
+                                <select id="f_matchup_trigger_phase" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                    <option value="">Auto</option>
+                                    <option value="start">Start</option>
+                                    <option value="mid">Mitte</option>
+                                    <option value="end">Ende</option>
+                                    <option value="impact">Kontakt/Abgabe</option>
                                 </select>
                             </div>
                         </div>
                         <details style="margin-top:4px;">
                             <summary style="cursor:pointer;font-size:10px;color:#cbd5e1;">+ 2. Verteidiger (optional, z. B. am Vorlagengeber)</summary>
-                            <div class="form-row" style="margin-top:5px;margin-bottom:0;gap:6px;">
+                            <div class="form-row" style="margin-top:5px;margin-bottom:4px;gap:6px;">
                                 <div class="form-group" style="margin-bottom:0;flex:1.2;">
                                     <label for="f_matchup_sec_defender_id">2. Verteidiger</label>
-                                    <select id="f_matchup_sec_defender_id" onchange="updateJsonPreview();">
+                                    <select id="f_matchup_sec_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} updateJsonPreview();">
                                         <option value="">Keiner / Auto</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin-bottom:0;flex:1;">
                                     <label for="f_matchup_sec_defender_mode">Verhalten</label>
-                                    <select id="f_matchup_sec_defender_mode" onchange="updateJsonPreview();">
+                                    <select id="f_matchup_sec_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} updateJsonPreview();">
                                         <option value="auto" selected>Auto</option>
                                         <option value="aerial_challenge">Luftzweikampf</option>
                                         <option value="tight_press">Eng dran</option>
                                         <option value="chase_trailing">Laufduell</option>
                                         <option value="lost_marker">Zuordnung verloren</option>
+                                        <option value="block">Schussblock (block)</option>
+                                        <option value="slide_tackle_miss">Grätsche vorbei (slide_tackle_miss)</option>
+                                        <option value="slide_tackle_foul">Grätsche Foul (slide_tackle_foul)</option>
+                                    </select>
+                                </div>
+                            </div>
+                            <div class="form-row" style="margin-bottom:0;gap:5px;">
+                                <div class="form-group" style="margin-bottom:0;flex:1;">
+                                    <label for="f_matchup_sec_target_actor" style="font-size:9.5px;color:var(--text-dim);">Ziel-Track (optional)</label>
+                                    <select id="f_matchup_sec_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} updateJsonPreview();">
+                                        <option value="">Auto (Rolle)</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin-bottom:0;flex:1.25;">
+                                    <label for="f_matchup_sec_target_action_index" style="font-size:9.5px;color:var(--text-dim);">Action / Route</label>
+                                    <select id="f_matchup_sec_target_action_index" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                        <option value="">Auto</option>
+                                    </select>
+                                </div>
+                                <div class="form-group" style="margin-bottom:0;flex:0.85;">
+                                    <label for="f_matchup_sec_trigger_phase" style="font-size:9.5px;color:var(--text-dim);">Zeitpunkt</label>
+                                    <select id="f_matchup_sec_trigger_phase" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                        <option value="">Auto</option>
+                                        <option value="start">Start</option>
+                                        <option value="mid">Mitte</option>
+                                        <option value="end">Ende</option>
+                                        <option value="impact">Kontakt/Abgabe</option>
                                     </select>
                                 </div>
                             </div>
@@ -3811,6 +3871,168 @@ window.onerror = function(msg, url, line, col, error) {
                 high_press_recovery: 'Hohe Linie (35–40 m) sprintet bei Balldurchbruch geschlossen zurück Richtung Tor.',
             };
             h.textContent = m[val] || '';
+        };
+
+        window.updateMatchupSummary = function() {
+            const summaryEl = document.getElementById('studio_defender_matchup_summary');
+            if (!summaryEl) return;
+            const d1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
+            const m1 = (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim();
+            const d2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
+            const m2 = (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim();
+            if (d1 || (m1 && m1 !== 'auto') || d2 || (m2 && m2 !== 'auto')) {
+                const parts = [];
+                if (d1 || (m1 && m1 !== 'auto')) parts.push(`${d1 || 'Auto'} (${m1 || 'auto'})`);
+                if (d2 || (m2 && m2 !== 'auto')) parts.push(`+ ${d2 || 'Auto'} (${m2 || 'auto'})`);
+                summaryEl.textContent = `Aktiv: ${parts.join(' · ')}`;
+            } else {
+                summaryEl.textContent = 'Keine manuelle 1v1-Zuordnung';
+            }
+        };
+
+        window.populateMatchupDefenderSelects = function(extraLineup, opts) {
+            const el1 = document.getElementById('f_matchup_defender_id');
+            const el2 = document.getElementById('f_matchup_sec_defender_id');
+            if (!el1 && !el2) return;
+            if (Array.isArray(extraLineup) && extraLineup.length > 0) {
+                window._lastDefendingLineup = extraLineup;
+            }
+            const roles = (typeof getAttackingAndDefendingClubIds === 'function') ? getAttackingAndDefendingClubIds() : { defId: '' };
+            const defId = roles.defId || '';
+            const defClub = (typeof CLUBS !== 'undefined' && CLUBS[defId]) ? CLUBS[defId] : {};
+            const roster = defClub.roster || {};
+            const gkSet = new Set(
+                []
+                    .concat(roster.goalkeepers || [])
+                    .concat(roster.gk ? [roster.gk] : [])
+                    .map(x => String(x || '').trim().toLowerCase())
+                    .filter(Boolean)
+            );
+            const curVal1 = (opts && opts.primaryId !== undefined) ? String(opts.primaryId || '').trim() : String(el1?.value || '').trim();
+            const curVal2 = (opts && opts.secId !== undefined) ? String(opts.secId || '').trim() : String(el2?.value || '').trim();
+
+            const trackPids = new Set();
+            if (typeof playerTracks !== 'undefined' && playerTracks) {
+                Object.values(playerTracks).forEach(tr => {
+                    const pid = String(tr?.player_id || '').trim().toLowerCase();
+                    if (pid) trackPids.add(pid);
+                });
+            }
+            const defenderPoolSet = new Set((roster.defenders || []).map(x => String(x || '').trim().toLowerCase()));
+            const entries = [];
+            const seen = new Set();
+            const pushEntry = (pidRaw, labelRaw, isLineup) => {
+                const pid = String(pidRaw || '').trim();
+                const pidLow = pid.toLowerCase();
+                if (!pid || gkSet.has(pidLow) || seen.has(pidLow)) return;
+                seen.add(pidLow);
+                let baseLbl = String(labelRaw || '').trim();
+                if (!baseLbl) {
+                    baseLbl = (typeof getPlayerLabel === 'function') ? getPlayerLabel(defId, pid) : pid;
+                }
+                entries.push({ pid, pidLow, baseLbl, isLineup: Boolean(isLineup) });
+            };
+
+            const lineupSrc = Array.isArray(extraLineup) ? extraLineup : (Array.isArray(window._lastDefendingLineup) ? window._lastDefendingLineup : []);
+            lineupSrc.forEach(item => {
+                if (typeof item === 'string') pushEntry(item, '', true);
+                else if (item) pushEntry(item.player_id || item.id || '', item.label || item.name || '', true);
+            });
+            ['defenders', 'midfielders', 'attackers', 'field_players', 'all'].forEach(grp => {
+                (roster[grp] || []).forEach(pid => pushEntry(pid, '', false));
+            });
+
+            const buildOptions = (selectedVal, otherSelectedVal, emptyLabel) => {
+                const optsHtml = [`<option value="">${emptyLabel}</option>`];
+                entries.forEach(e => {
+                    let statusTag = '';
+                    if (e.pidLow === selectedVal.toLowerCase() || e.pidLow === otherSelectedVal.toLowerCase()) {
+                        statusTag = ' (Matchup)';
+                    } else if (trackPids.has(e.pidLow)) {
+                        statusTag = ' (Track)';
+                    } else if (defenderPoolSet.has(e.pidLow) || e.isLineup) {
+                        statusTag = ' (Kette)';
+                    }
+                    optsHtml.push(`<option value="${e.pid}" ${e.pidLow === selectedVal.toLowerCase() ? 'selected' : ''}>${e.baseLbl}${statusTag}</option>`);
+                });
+                if (selectedVal && !seen.has(selectedVal.toLowerCase())) {
+                    optsHtml.push(`<option value="${selectedVal}" selected>${selectedVal} (Matchup)</option>`);
+                }
+                return optsHtml.join('');
+            };
+
+            const empty1 = (opts && opts.emptyLabel1) || (el1 && el1.options && el1.options[0] && el1.options[0].value === '' ? el1.options[0].textContent : 'Auto (Kader)');
+            const empty2 = (opts && opts.emptyLabel2) || 'Keiner / Auto';
+            if (el1) {
+                el1.innerHTML = buildOptions(curVal1, curVal2, empty1 || 'Auto (Kader)');
+                el1.value = curVal1;
+            }
+            if (el2) {
+                el2.innerHTML = buildOptions(curVal2, curVal1, empty2);
+                el2.value = curVal2;
+            }
+            window.updateMatchupSummary();
+        };
+
+        window.refreshMatchupAnchorSelects = function(presetAnchors) {
+            const slots = [
+                {
+                    actorId: 'f_matchup_target_actor',
+                    actIdxId: 'f_matchup_target_action_index',
+                    phaseId: 'f_matchup_trigger_phase',
+                    preset: presetAnchors && presetAnchors[0],
+                },
+                {
+                    actorId: 'f_matchup_sec_target_actor',
+                    actIdxId: 'f_matchup_sec_target_action_index',
+                    phaseId: 'f_matchup_sec_trigger_phase',
+                    preset: presetAnchors && presetAnchors[1],
+                },
+            ];
+            const tracksObj = (typeof playerTracks !== 'undefined' && playerTracks) ? playerTracks : {};
+            const trackKeys = Object.keys(tracksObj);
+            slots.forEach(slot => {
+                const aEl = document.getElementById(slot.actorId);
+                const iEl = document.getElementById(slot.actIdxId);
+                const pEl = document.getElementById(slot.phaseId);
+                if (!aEl || !iEl) return;
+
+                const curActor = (slot.preset && slot.preset.target_actor !== undefined)
+                    ? String(slot.preset.target_actor || '').trim()
+                    : String(aEl.value || '').trim();
+                const curIdx = (slot.preset && slot.preset.target_action_index !== undefined && slot.preset.target_action_index !== null)
+                    ? String(slot.preset.target_action_index)
+                    : String(iEl.value || '').trim();
+
+                const actorOpts = ['<option value="">Auto (Rolle)</option>'];
+                trackKeys.forEach(tk => {
+                    const tr = tracksObj[tk] || {};
+                    const lbl = tr.label || tr.player_id || tk;
+                    actorOpts.push(`<option value="${tk}" ${tk === curActor ? 'selected' : ''}>${tk}: ${lbl}</option>`);
+                });
+                if (curActor && !tracksObj[curActor]) {
+                    actorOpts.push(`<option value="${curActor}" selected>${curActor}</option>`);
+                }
+                aEl.innerHTML = actorOpts.join('');
+                aEl.value = curActor;
+
+                const idxOpts = ['<option value="">Auto</option>'];
+                const selTrack = curActor ? tracksObj[curActor] : null;
+                const acts = (selTrack && Array.isArray(selTrack.actions)) ? selTrack.actions : [];
+                acts.forEach((act, idx) => {
+                    const aType = act.action_type || 'action';
+                    const detail = act.skill_type && aType === 'skill'
+                        ? ` (${act.skill_type})`
+                        : (act.finish_type && aType === 'finish' ? ` (${act.finish_type})` : '');
+                    idxOpts.push(`<option value="${idx}" ${String(idx) === curIdx ? 'selected' : ''}>#${idx} ${aType}${detail}</option>`);
+                });
+                iEl.innerHTML = idxOpts.join('');
+                iEl.value = (curIdx !== '' && Number(curIdx) >= 0 && Number(curIdx) < acts.length) ? curIdx : '';
+
+                if (pEl && slot.preset && slot.preset.trigger_phase !== undefined) {
+                    pEl.value = String(slot.preset.trigger_phase || '');
+                }
+            });
         };
 
         function renderForm(options = {}) {
@@ -6597,16 +6819,21 @@ function drawMarker(rawX, rawY) {
                 defense_line_offset_m: parseFloat(document.getElementById('f_defense_line_offset_m')?.value || '0') || 0,
                 defender_matchups: (() => {
                     const out = [];
-                    const d1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
-                    const m1 = (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim();
-                    if (d1 || (m1 && m1 !== 'auto')) {
-                        out.push({ defender_id: d1 || null, target_role: 'shooter', mode: m1 || 'auto' });
-                    }
-                    const d2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
-                    const m2 = (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim();
-                    if (d2 || (m2 && m2 !== 'auto')) {
-                        out.push({ defender_id: d2 || null, target_role: 'passer', mode: m2 || 'auto' });
-                    }
+                    const buildSlot = (defElId, modeElId, actorElId, idxElId, phaseElId, defaultRole) => {
+                        const dId = (document.getElementById(defElId)?.value || '').trim();
+                        const mode = (document.getElementById(modeElId)?.value || 'auto').trim();
+                        const tActor = (document.getElementById(actorElId)?.value || '').trim();
+                        const rawIdx = (document.getElementById(idxElId)?.value || '').trim();
+                        const tPhase = (document.getElementById(phaseElId)?.value || '').trim();
+                        if (!dId && (!mode || mode === 'auto') && !tActor && rawIdx === '' && !tPhase) return;
+                        const entry = { defender_id: dId || null, target_role: defaultRole, mode: mode || 'auto' };
+                        if (tActor) entry.target_actor = tActor;
+                        if (rawIdx !== '' && Number.isInteger(Number(rawIdx))) entry.target_action_index = parseInt(rawIdx, 10);
+                        if (tPhase) entry.trigger_phase = tPhase;
+                        out.push(entry);
+                    };
+                    buildSlot('f_matchup_defender_id', 'f_matchup_defender_mode', 'f_matchup_target_actor', 'f_matchup_target_action_index', 'f_matchup_trigger_phase', 'shooter');
+                    buildSlot('f_matchup_sec_defender_id', 'f_matchup_sec_defender_mode', 'f_matchup_sec_target_actor', 'f_matchup_sec_target_action_index', 'f_matchup_sec_trigger_phase', 'passer');
                     return out;
                 })(),
                 defense_mode: (typeof proDefenseMode !== 'undefined' ? proDefenseMode : 'auto'),
@@ -9674,6 +9901,12 @@ function drawMarker(rawX, rawY) {
 
             renderBallSpawnControls();
             renderSequencerPreflightWarnings();
+            if (typeof window.refreshMatchupAnchorSelects === 'function') {
+                window.refreshMatchupAnchorSelects();
+            }
+            if (typeof window.populateMatchupDefenderSelects === 'function') {
+                window.populateMatchupDefenderSelects();
+            }
             const trackKeys = Object.keys(playerTracks || {});
 
             if (trackKeys.length === 0) {
@@ -15635,6 +15868,24 @@ async function refreshActionLibraryAudit() {
         }
         if (pb.defense_line_offset_m !== undefined && pb.defense_line_offset_m !== null) {
             setVal('f_defense_line_offset_m', pb.defense_line_offset_m);
+        }
+        if (Array.isArray(pb.defender_matchups)) {
+            const m0 = pb.defender_matchups[0] || {};
+            const m1 = pb.defender_matchups[1] || {};
+            if (typeof window.populateMatchupDefenderSelects === 'function') {
+                window.populateMatchupDefenderSelects(null, {
+                    primaryId: m0.defender_id || '',
+                    secId: m1.defender_id || '',
+                });
+            }
+            setVal('f_matchup_defender_mode', m0.mode || 'auto');
+            setVal('f_matchup_sec_defender_mode', m1.mode || 'auto');
+            if (typeof window.refreshMatchupAnchorSelects === 'function') {
+                window.refreshMatchupAnchorSelects([m0, m1]);
+            }
+            if (typeof window.updateMatchupSummary === 'function') {
+                window.updateMatchupSummary();
+            }
         }
         if (typeof window !== 'undefined' && pb.defense_mode === 'pro' && Array.isArray(pb.defense_directives)) {
             window.proDefenseMode = 'pro';
