@@ -247,3 +247,27 @@ def test_second_save_act12_vs_act3_3d_parity():
     assert abs(gy_12 - goal_y_m_to_norm(1.65)) <= 0.03
     assert abs(gy_3 - goal_y_m_to_norm(1.65)) <= 0.03
 
+
+def test_get_side_view_anchors_symmetry_and_zero_line_drift():
+    from engine.pipeline.core.camera_3d import get_side_view_anchors
+
+    ah = get_side_view_anchors("home")
+    aa = get_side_view_anchors("away")
+
+    assert abs((ah["goal_center"]["x"] + aa["goal_center"]["x"]) - 2560.0) < 0.05
+    assert abs(ah["goal_center"]["y"] - aa["goal_center"]["y"]) < 0.05
+    assert abs((ah["penalty_spot"]["x"] + aa["penalty_spot"]["x"]) - 2560.0) < 0.05
+    assert abs(ah["near_post_height_px"] - aa["near_post_height_px"]) < 0.05
+    assert ah["near_post_height_px"] > ah["far_post_height_px"] + 12.0
+
+    # Moving along goalline_slope_dx_dy keeps fwd_m constant (< 0.01 m drift)
+    for end, vid, anc in [("home", "side_view_home", ah), ("away", "side_view_away", aa)]:
+        u0, v0 = anc["goal_center"]["x"], anc["goal_center"]["y"]
+        u1, v1 = u0 + anc["goalline_slope_dx_dy"] * 20.0, v0 + 20.0
+        x0, _ = unproject_to_plane(vid, u0, v0)
+        x1, _ = unproject_to_plane(vid, u1, v1)
+        fwd0 = (52.5 - x0) if end == "away" else (x0 + 52.5)
+        fwd1 = (52.5 - x1) if end == "away" else (x1 + 52.5)
+        assert abs(fwd1 - fwd0) < 0.01, f"{end}: goalline slope drift {abs(fwd1 - fwd0):.4f}m >= 0.01m"
+
+

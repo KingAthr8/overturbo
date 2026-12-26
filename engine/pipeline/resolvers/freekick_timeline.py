@@ -2147,10 +2147,13 @@ def build_freekick_timeline(playbook: FreekickPlaybook, pitch: Pitch, view_id: s
 
     # 1. Goal Impact Framing
     if is_side_view:
-        goal_x_side = 2145.5 if is_away_goal else 413.5
+        from pipeline.core.camera_3d import get_side_view_anchors
+
+        _gc_side = get_side_view_anchors("away" if is_away_goal else "home")["goal_center"]
+        goal_x_side = float(_gc_side["x"])
         pan_x_side = -float(_fk_cam.get("side_view_pan_x", -120.0)) if is_away_goal else float(_fk_cam.get("side_view_pan_x", -120.0))
         impact_cam_x = round(goal_x_side + pan_x_side, 2)
-        impact_cam_y = round(863.5 - 60.0 + (float(_fk_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
+        impact_cam_y = round(float(_gc_side["y"]) - 60.0 + (float(_fk_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
         if is_cross:
             smart_x, smart_y = calculate_smart_camera_framing(
                 ball_x=ball_sx,

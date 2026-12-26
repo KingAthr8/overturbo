@@ -2327,8 +2327,11 @@ def _build_camera_track_9_16(
         goal_x_side = (float(lp["x"]) + float(rp["x"])) / 2.0
         goal_y_side = (float(lp["y"]) + float(rp["y"])) / 2.0
     else:
-        goal_x_side = 2145.5 if is_away_cam else 413.5
-        goal_y_side = 863.5
+        from pipeline.core.camera_3d import get_side_view_anchors
+
+        _gc_side = get_side_view_anchors("away" if is_away_cam else "home")["goal_center"]
+        goal_x_side = float(_gc_side["x"])
+        goal_y_side = float(_gc_side["y"])
 
     goal_center_x = (
         float(pitch.goal_targets.get("goal_middle", {}).get("x", 1258.4))

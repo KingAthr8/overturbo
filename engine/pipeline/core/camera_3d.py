@@ -271,3 +271,101 @@ def pixel_height_at(
     u0, v0, _ = project_pitch(view_id, x_m, y_m, 0.0, res=res, cfg_path=cfg_path)
     u1, v1, _ = project_pitch(view_id, x_m, y_m, height_m, res=res, cfg_path=cfg_path)
     return float(np.hypot(u1 - u0, v1 - v0))
+
+
+def get_side_view_anchors(
+    end: str,
+    *,
+    res: Optional[Tuple[int, int]] = None,
+    cfg_path: Path | str | None = None,
+) -> Dict[str, Any]:
+    """
+    Central 3D SSOT helper for `side_view_home` / `side_view_away` anchors.
+
+    Returns 3D-projected screen coordinates (default 2560x1440, or scaled to `res`) for:
+      - Goal frame on goal line (`fwd_m=0.0`): `left_post_goalline`, `right_post_goalline`,
+        `left_crossbar`, `right_crossbar`, `goal_center`
+      - Net-interior shot targets (`fwd_m=-1.2 m`): `left_corner`, `right_corner`,
+        `left_down`, `right_down`, `middle`, `middle_high`, `goal_middle`, `goal_middle_high`
+      - Key pitch spots: `penalty_spot` (11.0 m), `5m_mid` (5.5 m), `16m_mid` (16.5 m)
+      - Derived geometry scalars: `far_post_y`, `goalline_slope_dx_dy`, `goal_half_width_px`,
+        `near_post_height_px`, `far_post_height_px`.
+    """
+    if end not in ("home", "away"):
+        raise ValueError(f"end must be 'home' or 'away', got {end!r}")
+    view_id = "side_view_away" if end == "away" else "side_view_home"
+    sgn_left = 1.0 if end == "home" else -1.0
+    x_gl = -52.5 if end == "home" else 52.5
+    sgn_fwd = 1.0 if end == "home" else -1.0
+
+    def _pt_goal(gy: float, gz: float, fwd_m: float = 0.0) -> Dict[str, float]:
+        u, v, _ = project_goal(view_id, end, gy, gz, fwd_m=fwd_m, res=res, cfg_path=cfg_path)
+        return {"x": round(u, 2), "y": round(v, 2)}
+
+    def _pt_pitch(dist_m: float, y_m: float = 0.0) -> Dict[str, float]:
+        u, v, _ = project_pitch(view_id, x_gl + sgn_fwd * dist_m, y_m, 0.0, res=res, cfg_path=cfg_path)
+        return {"x": round(u, 2), "y": round(v, 2)}
+
+    lp = _pt_goal(sgn_left * 1.0, 0.0, 0.0)
+    rp = _pt_goal(-sgn_left * 1.0, 0.0, 0.0)
+    lb = _pt_goal(sgn_left * 1.0, 1.0, 0.0)
+    rb = _pt_goal(-sgn_left * 1.0, 1.0, 0.0)
+    gc = _pt_goal(0.0, 0.0, 0.0)
+
+    # Shot targets sit ~1.2m inside the net behind the goal line so shots visibly hit the net
+    net_depth_m = -1.2
+    lc = _pt_goal(sgn_left * 0.85, 0.85, net_depth_m)
+    rc = _pt_goal(-sgn_left * 0.85, 0.85, net_depth_m)
+    ld = _pt_goal(sgn_left * 0.85, 0.15, net_depth_m)
+    rd = _pt_goal(-sgn_left * 0.85, 0.15, net_depth_m)
+    mid = _pt_goal(0.0, 0.25, net_depth_m)
+    mid_hi = _pt_goal(0.0, 0.85, net_depth_m)
+
+    # Landing anchors on the 3D goalposts/center (`fwd_m=0.0`); `gk_resolver` adds the
+    # forward pitch penetration (`fwd_pitch_x`) symmetrically on top for both home & away.
+    land_l = lp
+    land_r = rp
+    land_m = gc
+
+    # Near post (+1.0 Blender X) vs far post (-1.0 Blender X)
+    near_foot = lp if end == "home" else rp
+    far_foot = rp if end == "home" else lp
+    near_bar = lb if end == "home" else rb
+    far_bar = rb if end == "home" else lb
+
+    dy_posts = near_foot["y"] - far_foot["y"]
+    dx_posts = near_foot["x"] - far_foot["x"]
+    slope_dx_dy = round(dx_posts / dy_posts, 6) if abs(dy_posts) > 1e-6 else 0.0
+    half_w_px = round(max(abs(dx_posts), abs(dy_posts)) * 0.5, 2)
+
+    return {
+        "view_id": view_id,
+        "end": end,
+        "left_post_goalline": lp,
+        "right_post_goalline": rp,
+        "left_crossbar": lb,
+        "right_crossbar": rb,
+        "goal_center": gc,
+        "left_corner": lc,
+        "right_corner": rc,
+        "left_down": ld,
+        "right_down": rd,
+        "middle": mid,
+        "middle_high": mid_hi,
+        "goal_middle": mid,
+        "goal_middle_high": mid_hi,
+        "landing_side_left_down": land_l,
+        "landing_side_left_corner": land_l,
+        "landing_side_right_down": land_r,
+        "landing_side_right_corner": land_r,
+        "landing_mid_up": land_m,
+        "penalty_spot": _pt_pitch(11.0, 0.0),
+        "5m_mid": _pt_pitch(5.5, 0.0),
+        "16m_mid": _pt_pitch(16.5, 0.0),
+        "far_post_y": far_foot["y"],
+        "goalline_slope_dx_dy": slope_dx_dy,
+        "goal_half_width_px": half_w_px,
+        "near_post_height_px": round(near_foot["y"] - near_bar["y"], 2),
+        "far_post_height_px": round(far_foot["y"] - far_bar["y"], 2),
+    }
+

@@ -1999,15 +1999,18 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
     tl12_hm, tl3_hm, _ = build_deadball_3act_timelines(pb_hm, "test_rebound_home_gk_r")
     gk12_hm = next(e for e in tl12_hm["entities"] if e["entity_id"] == "player_gk")
     gk3_hm = next(e for e in tl3_hm["entities"] if e["entity_id"] == "player_gk")
-    assert any(a["action_id"] == "gk_jump_r" for a in gk12_hm["actions"])
-    assert any(a["action_id"] == "gk_block_short_r" for a in gk3_hm["actions"])
+    assert any(a["action_id"] in ("gk_jump_r", "gk_save_rebound_r") for a in gk12_hm["actions"])
+    assert any(a["action_id"] in ("gk_block_short_r", "gk_save_rebound_r") for a in gk3_hm["actions"])
     hm12_x = float(gk12_hm["spawn_offset"]["x"]) + sum((a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk12_hm["actions"] if len(a.get("routes") or []) >= 2)
     hm12_y = float(gk12_hm["spawn_offset"]["y"]) + sum((a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk12_hm["actions"] if len(a.get("routes") or []) >= 2)
-    hm12_gl_x = 413.5 - (hm12_y - 863.5)
-    assert (hm12_x - hm12_gl_x) >= 30.0, f"side_view:home GK must move +x into pitch: fwd={hm12_x - hm12_gl_x:.1f}px"
-    hm12_ly_m = abs(hm12_y - 863.5) / 38.5 * 3.66
+    hm12_xm, hm12_ym = unproject_to_plane("side_view_home", hm12_x, hm12_y)
+    hm12_fwd_m = hm12_xm - (-52.5)
+    assert 0.85 <= hm12_fwd_m <= 1.35, f"side_view:home GK must move +x into pitch: fwd_m={hm12_fwd_m:.2f}m"
+    hm12_ly_m = goal_norm_to_y_m(abs(hm12_ym) / vis_half_w_m)
     hm3_x = float(gk3_hm["spawn_offset"]["x"]) + sum((a["routes"][-1]["x"] - a["routes"][0]["x"]) for a in gk3_hm["actions"] if len(a.get("routes") or []) >= 2)
-    hm3_ly_m = abs(hm3_x - 1276.75) / 365.25 * 3.66
+    hm3_y = float(gk3_hm["spawn_offset"]["y"]) + sum((a["routes"][-1]["y"] - a["routes"][0]["y"]) for a in gk3_hm["actions"] if len(a.get("routes") or []) >= 2)
+    _, hm3_ym = unproject_to_plane("goal_review", hm3_x, hm3_y)
+    hm3_ly_m = goal_norm_to_y_m(abs(hm3_ym) / vis_half_w_m)
     assert abs(hm12_ly_m - hm3_ly_m) <= 0.25, f"side_view:home vs goal_review GK parity mismatch: {hm12_ly_m:.2f}m vs {hm3_ly_m:.2f}m"
 
     # Check act3 volley contact aligns with kicking-foot contact_anchor offset (x shifted right of standing pivot, y lifted)

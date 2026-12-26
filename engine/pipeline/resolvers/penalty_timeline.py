@@ -270,8 +270,11 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
 
     # 1. Base Framing ermitteln
     if is_side_view:
-        goal_line_x = 2145.5 if is_away_goal else 413.5
-        goal_center_y = 855.0
+        from pipeline.core.camera_3d import get_side_view_anchors
+
+        _gc_side = get_side_view_anchors("away" if is_away_goal else "home")["goal_center"]
+        goal_line_x = float(_gc_side["x"])
+        goal_center_y = float(_gc_side["y"])
         smart_x, smart_y = calculate_smart_camera_framing(
             ball_x=float(ball_screen_x),
             ball_y=float(ball_screen_y),
@@ -289,7 +292,7 @@ def build_penalty_timeline(playbook: PenaltyPlaybook, pitch: Pitch, view_id: str
         base_cam_y = smart_y
         pan_x_side = -float(_pen_cam.get("side_view_pan_x", -120.0)) if is_away_goal else float(_pen_cam.get("side_view_pan_x", -120.0))
         impact_cam_x = round(goal_line_x + pan_x_side, 2)
-        impact_cam_y = round(863.5 - 60.0 + (float(_pen_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
+        impact_cam_y = round(goal_center_y - 60.0 + (float(_pen_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
     else:
         # Front View: Tor zentriert bei X ~ 1258.4, Y ~ 745.0
         goal_center_x = float(ball_screen_x)

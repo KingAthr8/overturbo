@@ -1981,18 +1981,22 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
     is_high = bt.get("is_high", ("corner" in target_str_lower or "high" in target_str_lower))
 
     if is_side_view:
-        goal_x_side = 2145.5 if is_away_goal else 413.5
+        from pipeline.core.camera_3d import get_side_view_anchors
+
+        _gc_side = get_side_view_anchors("away" if is_away_goal else "home")["goal_center"]
+        goal_x_side = float(_gc_side["x"])
+        goal_y_side = float(_gc_side["y"])
         pan_x_side = float(_open_play_cam.get("side_view_pan_x", 20.0))
         if is_away_goal:
             impact_cam_x = round(goal_x_side - abs(pan_x_side), 2)
         else:
             impact_cam_x = round(goal_x_side + abs(pan_x_side), 2)
-        impact_cam_y = round(863.5 - 60.0 + (float(_open_play_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
+        impact_cam_y = round(goal_y_side - 60.0 + (float(_open_play_cam.get("target_pan_y_px", -45.0)) if is_high else 0.0), 2)
         smart_bx, smart_by = calculate_smart_camera_framing(
             ball_x=striker_sx,
             ball_y=striker_sy,
             target_x=goal_x_side,
-            target_y=863.5,
+            target_y=goal_y_side,
             shooter_spawn_x=striker_sx,
             shooter_spawn_y=striker_sy,
             zoom=zoom_strength,
@@ -2046,7 +2050,7 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
                 ball_x=passer_start_sx,
                 ball_y=passer_start_sy,
                 target_x=goal_x_side,
-                target_y=863.5,
+                target_y=goal_y_side,
                 shooter_spawn_x=passer_start_sx,
                 shooter_spawn_y=passer_start_sy,
                 zoom=passer_start_zoom,
@@ -2062,7 +2066,7 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
                 ball_x=passer_cross_sx,
                 ball_y=passer_cross_sy,
                 target_x=goal_x_side,
-                target_y=863.5,
+                target_y=goal_y_side,
                 shooter_spawn_x=passer_cross_sx,
                 shooter_spawn_y=passer_cross_sy,
                 zoom=passer_cross_zoom,
@@ -2119,7 +2123,7 @@ def build_open_play_timeline(playbook: OpenPlayPlaybook, pitch: Pitch, view_id: 
                 ball_x=striker_start_sx,
                 ball_y=striker_start_sy,
                 target_x=goal_x_side,
-                target_y=863.5,
+                target_y=goal_y_side,
                 shooter_spawn_x=striker_start_sx,
                 shooter_spawn_y=striker_start_sy,
                 zoom=zoom_strength,

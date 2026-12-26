@@ -329,29 +329,30 @@ def apply_choreography_template(template_name: str, ctx: dict, fps: float) -> li
 
 def _get_drawn_goal_half_width_px(bg_ctx: dict | None, is_side_view: bool, is_away_goal: bool = False) -> float:
     """Returns exact half-width in screen pixels between the drawn goalposts (maps to 3.66 m SSOT)."""
+    if is_side_view:
+        from pipeline.core.camera_3d import get_side_view_anchors
+
+        _canvas = (bg_ctx or {}).get("canvas") if isinstance(bg_ctx, dict) else None
+        _res = (int(_canvas["w"]), int(_canvas["h"])) if isinstance(_canvas, dict) and "w" in _canvas and "h" in _canvas else None
+        return float(get_side_view_anchors("away" if is_away_goal else "home", res=_res)["goal_half_width_px"])
     anchors = (bg_ctx.get("anchors") or {}) if isinstance(bg_ctx, dict) else {}
-    prefix = ("away_" if is_away_goal else "home_") if is_side_view else ""
-    c_left = anchors.get(f"{prefix}left_post_goalline") or anchors.get("left_post_goalline")
-    c_right = anchors.get(f"{prefix}right_post_goalline") or anchors.get("right_post_goalline")
+    c_left = anchors.get("left_post_goalline")
+    c_right = anchors.get("right_post_goalline")
     if (not c_left or not c_right):
         try:
             cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
             if cfg_path.exists():
                 gt_all = json.loads(cfg_path.read_text(encoding="utf-8"))
-                vkey = "side_view" if is_side_view else "front_view"
-                gt_a = (gt_all.get(vkey) or {}).get("anchors") or {}
-                c_left = gt_a.get(f"{prefix}left_post_goalline") or gt_a.get("left_post_goalline")
-                c_right = gt_a.get(f"{prefix}right_post_goalline") or gt_a.get("right_post_goalline")
+                gt_a = (gt_all.get("front_view") or {}).get("anchors") or {}
+                c_left = gt_a.get("left_post_goalline")
+                c_right = gt_a.get("right_post_goalline")
         except Exception:
             pass
     if isinstance(c_left, dict) and isinstance(c_right, dict) and "x" in c_left and "x" in c_right:
-        if is_side_view:
-            span = max(abs(float(c_right["x"]) - float(c_left["x"])), abs(float(c_right.get("y", 0.0)) - float(c_left.get("y", 0.0))))
-        else:
-            span = abs(float(c_right["x"]) - float(c_left["x"]))
+        span = abs(float(c_right["x"]) - float(c_left["x"]))
         if span >= 20.0:
             return round(span * 0.5, 2)
-    return 38.5 if is_side_view else 188.75
+    return 188.75
 
 
 def get_goalline_slope_dx_dy(bg_ctx: dict, is_away_goal: bool = False) -> float:
@@ -367,49 +368,11 @@ def get_goalline_slope_dx_dy(bg_ctx: dict, is_away_goal: bool = False) -> float:
     if not is_side_view:
         return 0.0
 
-    anchors = bg_ctx.get("anchors", {})
-    prefix = "away_" if is_away_goal else "home_"
-    c_left = (
-        anchors.get(f"{prefix}left_post_goalline")
-        or anchors.get("left_post_goalline")
-        or anchors.get(f"{prefix}corner_left")
-        or anchors.get("corner_left")
-    )
-    c_right = (
-        anchors.get(f"{prefix}right_post_goalline")
-        or anchors.get("right_post_goalline")
-        or anchors.get(f"{prefix}corner_right")
-        or anchors.get("corner_right")
-    )
+    from pipeline.core.camera_3d import get_side_view_anchors
 
-    if not c_left or not c_right:
-        try:
-            cfg_path = Path(__file__).resolve().parents[3] / "config" / "goal_targets.json"
-            if cfg_path.exists():
-                with open(cfg_path, "r", encoding="utf-8") as f:
-                    gt_all = json.load(f)
-                gt_anchors = gt_all.get("side_view", {}).get("anchors", {})
-                c_left = gt_anchors.get(f"{prefix}left_post_goalline") or gt_anchors.get("left_post_goalline")
-                c_right = gt_anchors.get(f"{prefix}right_post_goalline") or gt_anchors.get("right_post_goalline")
-        except Exception:
-            pass
-
-    if not c_left or not c_right:
-        return 0.0
-
-    try:
-        x1, y1 = float(c_left["x"]), float(c_left["y"])
-        x2, y2 = float(c_right["x"]), float(c_right["y"])
-
-        dy = y2 - y1
-        if abs(dy) < 1e-5:
-            return 0.0
-
-        dx = x2 - x1
-        return dx / dy
-    except Exception as e:
-        print(f"[GK_RESOLVER] Error computing goalline slope: {e}", flush=True)
-        return 0.0
+    _canvas = bg_ctx.get("canvas") if isinstance(bg_ctx, dict) else None
+    _res = (int(_canvas["w"]), int(_canvas["h"])) if isinstance(_canvas, dict) and "w" in _canvas and "h" in _canvas else None
+    return float(get_side_view_anchors("away" if is_away_goal else "home", res=_res)["goalline_slope_dx_dy"])
 
 def _keeper_has_action_on_disk(
     club_id: str,
@@ -3156,24 +3119,33 @@ def resolve_goalkeeper(
             _target_end_frac = (1.0 if _screen_sign > 0 else -1.0) * (_target_end_ly_m / 3.66)
 
             if is_side_view:
-                # Side-View: Torlinien-Halbbreite = _goal_hw_px (~38.5px in X & Y, dy/dx = ±1.0).
-                # Bei block/save: wie in front_view/goal_review (~1.30m = 42px) VOR der Torlinie ins Feld
-                # hechten & abrollen (24px im Sprung + 18px beim Abrollen), sodass der GK frei im Fünfer
-                # sitzt statt am nahen Pfosten zu kleben!
-                _lat_px = round(_target_end_frac * _goal_hw_px, 2)
-                _fwd_sign = 1.0 if not is_away else -1.0
+                # Side-View via 3D Camera SSOT (`camera_3d.project_goal`):
+                # Gemeinsame Torlinien-Mitte (`gy_norm`), identische Tiefe VOR der Torlinie (`fwd_m_1`)
+                # wie in `append_gk_second_save_action` (`1.05 m` bei block/save) — kein 8px-Drift!
+                from pipeline.core.camera_3d import project_goal
+
+                _sv_vid = "side_view_away" if is_away else "side_view_home"
+                _sv_end = "away" if is_away else "home"
+                _canvas_sv = bg_ctx.get("canvas") if isinstance(bg_ctx, dict) else None
+                _res_sv = (
+                    (int(_canvas_sv["w"]), int(_canvas_sv["h"]))
+                    if isinstance(_canvas_sv, dict) and "w" in _canvas_sv and "h" in _canvas_sv
+                    else None
+                )
+                # _screen_sign > 0 = screen-right (+X) -> in side_view_away = near post (+gy), in side_view_home = far post (-gy)
+                _gy_sign_sv = (1.0 if _screen_sign > 0 else -1.0) if is_away else (-1.0 if _screen_sign > 0 else 1.0)
+                _gy_norm_1 = _gy_sign_sv * (_target_end_ly_m / 3.66)
                 if is_penalty:
-                    _fwd_dive_x = _fwd_sign * 14.0
-                    _fwd_total_x = _fwd_sign * 20.0
+                    _fwd_dive_m, _fwd_total_m = 0.45, 0.65
                 elif gk_behavior in ("block", "save"):
-                    _fwd_dive_x = _fwd_sign * 16.0
-                    _fwd_total_x = _fwd_sign * 42.0
+                    _fwd_dive_m, _fwd_total_m = 0.50, 1.05
                 else:
-                    _fwd_dive_x = _fwd_sign * 8.0
-                    _fwd_total_x = _fwd_sign * 8.0
-                gk_route_x_ov = round(_lat_px + _fwd_dive_x, 2)
-                landing_x_ov = round(_lat_px + _fwd_total_x, 2)
-                landing_y_ov = round(_lat_px * _goalline_slope_dy_dx, 2)
+                    _fwd_dive_m, _fwd_total_m = 0.25, 0.25
+                _dive_u, _, _ = project_goal(_sv_vid, _sv_end, _gy_norm_1, 0.0, fwd_m=_fwd_dive_m, res=_res_sv)
+                _land_u, _land_v, _ = project_goal(_sv_vid, _sv_end, _gy_norm_1, 0.0, fwd_m=_fwd_total_m, res=_res_sv)
+                gk_route_x_ov = round(_dive_u - effective_gk_base_x, 2)
+                landing_x_ov = round(_land_u - effective_gk_base_x, 2)
+                landing_y_ov = round(_land_v - gk_base_y, 2)
             else:
                 if delta_anchor_x != 0.0:
                     raw_target_x = (ball_tx - delta_anchor_x) - effective_gk_base_x

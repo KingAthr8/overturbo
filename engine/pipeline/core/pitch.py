@@ -172,36 +172,17 @@ class Pitch:
                     self.goal_targets[k] = v
                     self.goal_targets[k.replace(" ", "_")] = v
             else:
-                side_anchors = raw_gt.get("side_view", {}).get("anchors", {})
-                prefix = "away_" if self.is_away else "home_"
-                prefix_sp = "away " if self.is_away else "home "
-                self.goal_targets = {}
-                for k, v in side_anchors.items():
-                    lk = k.strip().lower()
-                    if lk.startswith(prefix):
-                        core = lk[len(prefix):].replace(" ", "_")
-                        self.goal_targets[core] = v
-                    elif lk.startswith(prefix_sp):
-                        core = lk[len(prefix_sp):].replace(" ", "_")
-                        self.goal_targets[core] = v
-                if "left_down" in self.goal_targets and "right_down" in self.goal_targets and "middle" not in self.goal_targets:
-                    ld = self.goal_targets["left_down"]
-                    rd = self.goal_targets["right_down"]
-                    self.goal_targets["middle"] = {
-                        "x": round((ld["x"] + rd["x"]) / 2.0, 1),
-                        "y": round((ld["y"] + rd["y"]) / 2.0, 1)
-                    }
-                if "left_corner" in self.goal_targets and "right_corner" in self.goal_targets and "middle_high" not in self.goal_targets:
-                    lc = self.goal_targets["left_corner"]
-                    rc = self.goal_targets["right_corner"]
-                    self.goal_targets["middle_high"] = {
-                        "x": round((lc["x"] + rc["x"]) / 2.0, 1),
-                        "y": round((lc["y"] + rc["y"]) / 2.0, 1)
-                    }
-                if "middle" in self.goal_targets:
-                    self.goal_targets["goal_middle"] = self.goal_targets["middle"]
-                if "middle_high" in self.goal_targets:
-                    self.goal_targets["goal_middle_high"] = self.goal_targets["middle_high"]
+                from .camera_3d import get_side_view_anchors
+
+                _sv_res = (
+                    (int(self.canvas["w"]), int(self.canvas["h"]))
+                    if isinstance(self.canvas, dict) and "w" in self.canvas and "h" in self.canvas
+                    else None
+                )
+                _sv_anc = get_side_view_anchors("away" if self.is_away else "home", res=_sv_res)
+                self.goal_targets = {
+                    k: v for k, v in _sv_anc.items() if isinstance(v, dict) and "x" in v and "y" in v
+                }
         else:
             self.goal_targets = {}
 
@@ -251,85 +232,38 @@ class Pitch:
             anchors_data = json.load(f)
 
         if not self.is_front:
-            # Side View Mapping (Dedicated Half-Pitch 3D Box View):
-            # Wir nutzen die ECHTEN, aktuellen 1440p-Anchors aus der pitch_anchors.json
-            view_cfg = anchors_data.get("side_view", {}).get("anchors", {})
+            # Side View Mapping via 3D Camera SSOT (`camera_3d.project_pitch`)
+            from .camera_3d import project_pitch
 
+            _sv_vid = "side_view_away" if self.is_away else "side_view_home"
+            _sv_res = (
+                (int(self.canvas["w"]), int(self.canvas["h"]))
+                if isinstance(self.canvas, dict) and "w" in self.canvas and "h" in self.canvas
+                else None
+            )
             if self.is_away:
-                # Away Half Mapping:
-                tr_x = float(view_cfg.get("away_left_corner", {}).get("x", 1955.0))
-                tr_y = float(view_cfg.get("away_left_corner", {}).get("y", 681.0))
-
-                mid_up_x = float(view_cfg.get("away_mid_side_up", view_cfg.get("mid_side_up", {})).get("x", 595.5))
-                mid_up_y = float(view_cfg.get("away_mid_side_up", view_cfg.get("mid_side_up", {})).get("y", 681.0))
-
-                mid_dn_x = float(view_cfg.get("away_mid_side_down", view_cfg.get("mid_side_down", {})).get("x", 69.0))
-                mid_dn_y = float(view_cfg.get("away_mid_side_down", view_cfg.get("mid_side_down", {})).get("y", 1210.0))
-
-                br_x = float(view_cfg.get("away_right_corner", {}).get("x", 2481.0))
-                br_y = float(view_cfg.get("away_right_corner", {}).get("y", 1210.0))
-
-                c_spot_x = float(view_cfg.get("away_center_spot", view_cfg.get("center_spot", {})).get("x", 406.0))
-                c_spot_y = float(view_cfg.get("away_center_spot", view_cfg.get("center_spot", {})).get("y", 871.0))
-
-                p_spot_x = float(view_cfg.get("away_penalty_spot", view_cfg.get("penalty_spot", {})).get("x", 1782.5))
-                p_spot_y = float(view_cfg.get("away_penalty_spot", view_cfg.get("penalty_spot", {})).get("y", 870.0))
-
                 src = np.array([
                     [self.max_x, self.min_y],  # 1. TR: Away Goal, Far Side (52.5, -34.0)
                     [0.0,        self.min_y],  # 2. MID_UP: Center Line, Far Side (0.0, -34.0)
                     [0.0,        self.max_y],  # 3. MID_DOWN: Center Line, Near Side (0.0, 34.0)
                     [self.max_x, self.max_y],  # 4. BR: Away Goal, Near Side (52.5, 34.0)
                     [0.0,        0.0],         # 5. Center Spot (0.0, 0.0)
-                    [41.5,       0.0]          # 6. Penalty Spot (41.5, 0.0)
-                ], dtype=np.float32)
-
-                dst = np.array([
-                    [tr_x, tr_y],
-                    [mid_up_x, mid_up_y],
-                    [mid_dn_x, mid_dn_y],
-                    [br_x, br_y],
-                    [c_spot_x, c_spot_y],
-                    [p_spot_x, p_spot_y]
+                    [41.5,       0.0],         # 6. Penalty Spot (41.5, 0.0)
                 ], dtype=np.float32)
             else:
-                # Home Half Mapping:
-                tl_x = float(view_cfg.get("home_right_corner", {}).get("x", 604.0))
-                tl_y = float(view_cfg.get("home_right_corner", {}).get("y", 681.0))
-
-                mid_up_x = float(view_cfg.get("mid_side_up", {}).get("x", 1963.5))
-                mid_up_y = float(view_cfg.get("mid_side_up", {}).get("y", 681.0))
-
-                mid_dn_x = float(view_cfg.get("mid_side_down", {}).get("x", 2490.0))
-                mid_dn_y = float(view_cfg.get("mid_side_down", {}).get("y", 1210.0))
-
-                bl_x = float(view_cfg.get("home_left_corner", {}).get("x", 78.0))
-                bl_y = float(view_cfg.get("home_left_corner", {}).get("y", 1210.0))
-
-                c_spot_x = float(view_cfg.get("center_spot", {}).get("x", 2153.0))
-                c_spot_y = float(view_cfg.get("center_spot", {}).get("y", 871.0))
-
-                p_spot_x = float(view_cfg.get("penalty_spot", {}).get("x", 776.5))
-                p_spot_y = float(view_cfg.get("penalty_spot", {}).get("y", 870.0))
-
                 src = np.array([
                     [self.min_x, self.min_y],  # 1. TL: Home Goal, Far Side (-52.5, -34.0)
                     [0.0,        self.min_y],  # 2. MID_UP: Center Line, Far Side (0.0, -34.0)
                     [0.0,        self.max_y],  # 3. MID_DOWN: Center Line, Near Side (0.0, 34.0)
                     [self.min_x, self.max_y],  # 4. BL: Home Goal, Near Side (-52.5, 34.0)
                     [0.0,        0.0],         # 5. Center Spot (0.0, 0.0)
-                    [-41.5,      0.0]          # 6. Penalty Spot (-41.5, 0.0)
+                    [-41.5,      0.0],         # 6. Penalty Spot (-41.5, 0.0)
                 ], dtype=np.float32)
 
-                dst = np.array([
-                    [tl_x, tl_y],
-                    [mid_up_x, mid_up_y],
-                    [mid_dn_x, mid_dn_y],
-                    [bl_x, bl_y],
-                    [c_spot_x, c_spot_y],
-                    [p_spot_x, p_spot_y]
-                ], dtype=np.float32)
-
+            dst = np.array(
+                [project_pitch(_sv_vid, float(pt[0]), float(pt[1]), 0.0, res=_sv_res)[:2] for pt in src],
+                dtype=np.float32,
+            )
             self.matrix, _ = cv2.findHomography(src, dst)
         else:
             # Front View / Goal Review Mapping (Dynamisch basierend auf Blickrichtung & 3D Pitch Anchors)

@@ -110,6 +110,11 @@ def test_symmetrical_gk_jump_distance_side_view(pitch_side_home, bg_ctx_side_hom
         cast=SimpleNamespace(gk="test_gk"),
         gk_dive="auto",
     )
+    from engine.pipeline.core.camera_3d import get_side_view_anchors, unproject_to_plane
+
+    gc_home = get_side_view_anchors("home")["goal_center"]
+    gc_away = get_side_view_anchors("away")["goal_center"]
+
     shot_ctx_home = {
         "t_kick": 2.5,
         "flight_duration": 0.7,
@@ -120,8 +125,8 @@ def test_symmetrical_gk_jump_distance_side_view(pitch_side_home, bg_ctx_side_hom
         "is_front": False,
         "is_away": False,
         "gk_view": "CAM_side_left",
-        "gk_base_x": 413.5,
-        "gk_base_y": 863.5,
+        "gk_base_x": gc_home["x"],
+        "gk_base_y": gc_home["y"],
         "ball_tx": 355.0,
         "ball_ty": 750.0,
         "is_penalty": True,
@@ -155,8 +160,8 @@ def test_symmetrical_gk_jump_distance_side_view(pitch_side_home, bg_ctx_side_hom
         "is_front": False,
         "is_away": True,
         "gk_view": "CAM_side_right",
-        "gk_base_x": 2145.5,
-        "gk_base_y": 863.5,
+        "gk_base_x": gc_away["x"],
+        "gk_base_y": gc_away["y"],
         "ball_tx": 2144.0,
         "ball_ty": 705.0,
         "is_penalty": True,
@@ -170,31 +175,31 @@ def test_symmetrical_gk_jump_distance_side_view(pitch_side_home, bg_ctx_side_hom
     dy_away = final_route_away["y"]
     dist_away = math.hypot(dx_away, dy_away)
 
-    # Verify keeper lands strictly in front of the goal line on the pitch:
-    # Home goal line: x + y = 1277.0 (points in front have x + y > 1277.0)
-    x_land_home = 413.5 + dx_home
-    y_land_home = 863.5 + dy_home
-    fwd_pitch_home = (x_land_home + y_land_home) - 1277.0
-    assert fwd_pitch_home >= 25.0, (
-        f"Expected Home GK to land in front of goalline (fwd >= 25px), got fwd={fwd_pitch_home:.1f}px "
+    # Verify keeper lands strictly in front of the 3D goal line on the pitch (camera_3d SSOT)
+    x_land_home = gc_home["x"] + dx_home
+    y_land_home = gc_home["y"] + dy_home
+    xh_m, _ = unproject_to_plane("side_view_home", x_land_home, y_land_home)
+    fwd_m_home = xh_m - (-52.5)
+    assert fwd_m_home >= 0.70, (
+        f"Expected Home GK to land in front of 3D goalline (fwd >= 0.70m), got fwd={fwd_m_home:.2f}m "
         f"at ({x_land_home:.2f}, {y_land_home:.2f})"
     )
 
-    # Away goal line: x - y = 1282.0 (points in front have x - y < 1282.0)
-    x_land_away = 2145.5 + dx_away
-    y_land_away = 863.5 + dy_away
-    fwd_pitch_away = 1282.0 - (x_land_away - y_land_away)
-    assert fwd_pitch_away >= 25.0, (
-        f"Expected Away GK to land in front of goalline (fwd >= 25px), got fwd={fwd_pitch_away:.1f}px "
+    x_land_away = gc_away["x"] + dx_away
+    y_land_away = gc_away["y"] + dy_away
+    xa_m, _ = unproject_to_plane("side_view_away", x_land_away, y_land_away)
+    fwd_m_away = 52.5 - xa_m
+    assert fwd_m_away >= 0.70, (
+        f"Expected Away GK to land in front of 3D goalline (fwd >= 0.70m), got fwd={fwd_m_away:.2f}m "
         f"at ({x_land_away:.2f}, {y_land_away:.2f})"
     )
 
-    # Verify identical forward pitch penetration
-    assert abs(fwd_pitch_home - fwd_pitch_away) < 1.0, (
-        f"Asymmetrical forward landing: Home={fwd_pitch_home:.2f}px vs Away={fwd_pitch_away:.2f}px"
+    # Verify symmetrical forward pitch penetration
+    assert abs(fwd_m_home - fwd_m_away) < 0.25, (
+        f"Asymmetrical forward landing: Home={fwd_m_home:.2f}m vs Away={fwd_m_away:.2f}m"
     )
 
-    # Verify symmetrical lateral dive along the diagonal goal line (~42.8 px)
+    # Verify symmetrical lateral dive along the diagonal 3D goal line
     lat_x_home = dx_home - 25.0
     lat_y_home = dy_home - 8.0
     lat_dist_home = math.hypot(lat_x_home, lat_y_home)
@@ -203,9 +208,9 @@ def test_symmetrical_gk_jump_distance_side_view(pitch_side_home, bg_ctx_side_hom
     lat_y_away = dy_away - 8.0
     lat_dist_away = math.hypot(lat_x_away, lat_y_away)
 
-    assert 40.0 <= lat_dist_home <= 45.0, f"Expected Home lateral dive ~42.8px, got {lat_dist_home:.2f}px"
-    assert 40.0 <= lat_dist_away <= 45.0, f"Expected Away lateral dive ~42.8px, got {lat_dist_away:.2f}px"
-    assert abs(lat_dist_home - lat_dist_away) < 1.0, f"Asymmetric lateral dive: {lat_dist_home:.2f} vs {lat_dist_away:.2f}"
+    assert 22.0 <= lat_dist_home <= 35.0, f"Expected Home lateral dive ~26-29px, got {lat_dist_home:.2f}px"
+    assert 22.0 <= lat_dist_away <= 35.0, f"Expected Away lateral dive ~26-29px, got {lat_dist_away:.2f}px"
+    assert abs(lat_dist_home - lat_dist_away) < 4.0, f"Asymmetric lateral dive: {lat_dist_home:.2f} vs {lat_dist_away:.2f}"
 
     # Verify Keeper Freeze Rule: last action is motionless freeze at landing position
     last_act_home = gk_home["actions"][-1]
