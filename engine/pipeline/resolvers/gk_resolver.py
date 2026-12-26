@@ -54,6 +54,10 @@ _GK_POV_SIGN: dict = {
     "gk_grab_down_r":        -1,
     "gk_sidestep_l":         +1,
     "gk_sidestep_r":         -1,
+    "gk_save_rebound_l":     +1,
+    "gk_save_rebound_r":     -1,
+    "gk_run_line_l":         +1,
+    "gk_run_line_r":         -1,
 }
 
 def gk_pov_screen_sign(action_name: str, is_away_goal: bool = False) -> int:
@@ -426,6 +430,25 @@ def _keeper_has_action_on_disk(
         return (cam_dir / "0001.webp").is_file() or (cam_dir / "0001.png").is_file()
     except Exception:
         return False
+
+
+def resolve_gk_line_move_action(
+    dist_m: float,
+    side_suffix: str,
+    club_id: str,
+    kit_id: str,
+    gk_id: str,
+    bg_ctx: Dict[str, Any] | None = None,
+    min_run_dist_m: float = 1.2,
+) -> Tuple[str, float]:
+    """Wählt für lange Linien-Wege (> 1.2 m) `gk_run_line_l/_r` (2.31 m/s), sofern der Keeper
+    die Assets auf Disk hat (Pilot: `urbig`), und fällt sonst sauber auf `gk_sidestep_l/_r` (1.23 m/s) zurück."""
+    sfx = "_l" if str(side_suffix).endswith("_l") or str(side_suffix).lower() in ("l", "left") else "_r"
+    if abs(float(dist_m)) > float(min_run_dist_m):
+        cand = f"gk_run_line{sfx}"
+        if _keeper_has_action_on_disk(club_id, kit_id, gk_id, cand, bg_ctx=bg_ctx):
+            return cand, 2.31
+    return f"gk_sidestep{sfx}", 1.23
 
 
 def build_gk_dive_actions(is_goal: bool,
@@ -1098,12 +1121,19 @@ def _resolve_cross_goalkeeper(
                 ]
             })
 
-        # 2. Sidesteps waehrend des Flankenflugs zur Tormitte
+        # 2. Linien-Lauf (gk_run_line_*, >1.2m bei 2.31m/s) oder Sidesteps waehrend des Flankenflugs zur Tormitte
         dist_to_mid = goal_mid_x - gk_base_x
-        _step_dur = 0.567  # 17 frames nominal
-        step_action = "gk_sidestep_r" if dist_to_mid < 0 else "gk_sidestep_l"
+        _gk_id_c, _gk_club_c, _gk_kit_c, _ = _resolve_gk_club_and_kit(playbook, bg_ctx=bg_ctx)
+        _hw_c = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=is_side_view, is_away_goal=is_away)
+        _dist_mid_m = abs(dist_to_mid) / max(10.0, _hw_c) * 3.66
+        _line_sfx = "_r" if dist_to_mid < 0 else "_l"
+        step_action, _line_ref_speed = resolve_gk_line_move_action(
+            _dist_mid_m, _line_sfx, _gk_club_c, _gk_kit_c, _gk_id_c, bg_ctx=bg_ctx
+        )
+        _is_fast_line_run = step_action.startswith("gk_run_line_")
+        _step_dur = round(max(0.45, min(cross_flight_dur - 0.06, _dist_mid_m / _line_ref_speed)), 3) if _is_fast_line_run else 0.567
 
-        total_step_time = 2 * _step_dur
+        total_step_time = _step_dur if _is_fast_line_run else (2 * _step_dur)
         t_pre_step_idle = max(0.04, round(cross_flight_dur - total_step_time, 3))
 
         if t_pre_step_idle > 0.02:
@@ -1117,29 +1147,42 @@ def _resolve_cross_goalkeeper(
                 ]
             })
 
-        step1_dx = round(dist_to_mid * 0.5, 2)
-        step1_dy = round(step1_dx * slope_dy_dx, 2) if is_side_view else 0.0
-        gk_actions.append({
-            "action_id": step_action,
-            "duration_sec": _step_dur,
-            "start_frame": 1,
-            "routes": [
-                {"t": 0.0, "x": 0.0, "y": 0.0},
-                {"t": _step_dur, "x": step1_dx, "y": step1_dy}
-            ]
-        })
+        if _is_fast_line_run:
+            _run_dy = round(dist_to_mid * slope_dy_dx, 2) if is_side_view else 0.0
+            gk_actions.append({
+                "action_id": step_action,
+                "duration_sec": _step_dur,
+                "loop_allowed": True,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": _step_dur, "x": round(dist_to_mid, 2), "y": _run_dy}
+                ]
+            })
+        else:
+            step1_dx = round(dist_to_mid * 0.5, 2)
+            step1_dy = round(step1_dx * slope_dy_dx, 2) if is_side_view else 0.0
+            gk_actions.append({
+                "action_id": step_action,
+                "duration_sec": _step_dur,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": _step_dur, "x": step1_dx, "y": step1_dy}
+                ]
+            })
 
-        step2_dx = round(dist_to_mid - step1_dx, 2)
-        step2_dy = round(step2_dx * slope_dy_dx, 2) if is_side_view else 0.0
-        gk_actions.append({
-            "action_id": step_action,
-            "duration_sec": _step_dur,
-            "start_frame": 1,
-            "routes": [
-                {"t": 0.0, "x": 0.0, "y": 0.0},
-                {"t": _step_dur, "x": step2_dx, "y": step2_dy}
-            ]
-        })
+            step2_dx = round(dist_to_mid - step1_dx, 2)
+            step2_dy = round(step2_dx * slope_dy_dx, 2) if is_side_view else 0.0
+            gk_actions.append({
+                "action_id": step_action,
+                "duration_sec": _step_dur,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": _step_dur, "x": step2_dx, "y": step2_dy}
+                ]
+            })
         gk_root_before_jump_x = goal_mid_x
 
     gk_id, gk_club, gk_kit_id, gk_cfg = _resolve_gk_club_and_kit(playbook, bg_ctx=bg_ctx)

@@ -100,6 +100,20 @@
       },
       "end_frame": 14,
       "_note": "Gespiegelt zu gk_sidestep_l (identische Timing-Struktur 1..17 @ 30fps): 3-phase pingpong vermeidet den forward-Loop-Sprung."
+    },
+    "gk_run_line_l": {
+      "start_frame": 1,
+      "end_frame": 22,
+      "loop": true,
+      "loop_mode": "forward",
+      "_note": "22-frame in-place forward loop (F22 wraps smoothly to F01, ~2.31 m/s). Optional initial entry offset from gk_idle: F05 (handled by resolver, not as loop bound)."
+    },
+    "gk_run_line_r": {
+      "start_frame": 1,
+      "end_frame": 22,
+      "loop": true,
+      "loop_mode": "forward",
+      "_note": "22-frame in-place forward loop (F22 wraps smoothly to F01, ~2.31 m/s). Optional initial entry offset from gk_idle: F05 (handled by resolver, not as loop bound)."
     }
   }
 }

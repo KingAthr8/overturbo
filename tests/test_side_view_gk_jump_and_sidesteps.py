@@ -444,3 +444,23 @@ def test_resolve_gk_action_catch_vs_non_catch_partitioning():
     assert act_dc_r == "gk_grab_down_r"
     assert act_db_r == "gk_block_short_r"
 
+
+def test_resolve_gk_line_move_action_disk_fallback(monkeypatch):
+    """Offline unit test (asset-independent via monkeypatch):
+    - dist > 1.2m with disk asset -> gk_run_line_l/_r at 2.31 m/s
+    - dist <= 1.2m with disk asset -> gk_sidestep_l/_r at 1.23 m/s
+    - dist > 1.2m without disk asset -> gk_sidestep_l/_r fallback at 1.23 m/s
+    """
+    import pipeline.resolvers.gk_resolver as gk_res
+
+    monkeypatch.setattr(gk_res, "_keeper_has_action_on_disk", lambda *a, **kw: True)
+    assert gk_res.resolve_gk_line_move_action(1.8, "_l", "bayern_muenchen", "gk_home", "urbig") == ("gk_run_line_l", 2.31)
+    assert gk_res.resolve_gk_line_move_action(1.8, "_r", "bayern_muenchen", "gk_home", "urbig") == ("gk_run_line_r", 2.31)
+    assert gk_res.resolve_gk_line_move_action(0.8, "_l", "bayern_muenchen", "gk_home", "urbig") == ("gk_sidestep_l", 1.23)
+    assert gk_res.resolve_gk_line_move_action(0.8, "_r", "bayern_muenchen", "gk_home", "urbig") == ("gk_sidestep_r", 1.23)
+
+    monkeypatch.setattr(gk_res, "_keeper_has_action_on_disk", lambda *a, **kw: False)
+    assert gk_res.resolve_gk_line_move_action(1.8, "_l", "borussia_dortmund", "gk_home", "kobel") == ("gk_sidestep_l", 1.23)
+    assert gk_res.resolve_gk_line_move_action(1.8, "_r", "borussia_dortmund", "gk_home", "kobel") == ("gk_sidestep_r", 1.23)
+
+
