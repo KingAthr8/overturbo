@@ -138,3 +138,112 @@ def test_goal_review_ball_does_not_drop_to_in_net_before_t_goal():
     assert active_at_295
     z_295 = float(active_at_295[-1]["placement"]["z_index"])
     assert z_295 > 2000.0, f"Ball dropped prematurely behind GK at t=2.95s (z={z_295}, t_goal=3.08)"
+
+
+def test_stale_body_part_head_does_not_override_volley_or_rebound_finish_label():
+    """Stale body_part='head' must never override explicit volley/powershot or rebound finish_label with KOPFBALL."""
+    from pipeline.resolvers.ui_resolver import _derive_finish_label, calculate_goal_distance_and_finish_label
+
+    assert _derive_finish_label({"body_part": "head", "finish_type": "volley"}) == "VOLLEY"
+    assert _derive_finish_label({"body_part": "head", "finish_type": "powershot"}) == "POWERSHOT"
+    assert _derive_finish_label({"body_part": "head", "finish_type": "header"}) == "KOPFBALL"
+    assert _derive_finish_label({"body_part": "head"}) == "KOPFBALL"
+
+    dist_m, lbl = calculate_goal_distance_and_finish_label(
+        {
+            "body_part": "head",
+            "finish_type": "volley",
+            "goal_event": {
+                "is_goal": True,
+                "is_rebound": True,
+                "distance_m": 7.0,
+                "finish_label": "DIREKTABNAHME",
+            },
+        }
+    )
+    assert dist_m == 7.0
+    assert lbl == "DIREKTABNAHME"
+
+
+def test_rebound_pass_populates_assist_id_and_assist_name_and_strips_stale_body_part():
+    """Post-rebound pass from p1 (chukwuemeka -> Daniel Svensson) to p2 populates assist_id/assist_name and ignores stale body_part='head'."""
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb_data = {
+        "playbook_type": "open_play",
+        "view": "side_view:away",
+        "view_id": "side_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "use_eight_way": True,
+        "ambient_crowd": "off",
+        "defense_mode": "auto",
+        "body_part": "head",
+        "player_display_overrides": {
+            "chukwuemeka": {"name": "Daniel Svensson", "number": 24},
+            "schlotterbeck": {"name": "Nico Schlotterbeck", "number": 4},
+        },
+        "player_tracks": {
+            "p1": {
+                "player_id": "chukwuemeka",
+                "role": "passer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1820.3, "y": 739.1},
+                "actions": [
+                    {
+                        "action_type": "flank",
+                        "target_pos": {"x": 1760.1, "y": 868.7},
+                        "target_actor": "p2",
+                        "pass_style": "cross",
+                    },
+                    {
+                        "action_type": "run",
+                        "target_pos": {"x": 1934.6, "y": 781.6},
+                        "speed": 5.5,
+                    },
+                    {
+                        "action_type": "pass",
+                        "target_pos": {"x": 1926.4, "y": 884.1},
+                        "target_actor": "p2",
+                        "pass_style": "through_ball",
+                    },
+                ],
+            },
+            "p2": {
+                "player_id": "schlotterbeck",
+                "role": "striker",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1482.8, "y": 849.0},
+                "actions": [
+                    {"action_type": "run", "target_pos": {"x": 1760.1, "y": 868.7}, "speed": 6.5},
+                    {
+                        "action_type": "finish",
+                        "target_pos": {"x": 1934.6, "y": 781.6},
+                        "finish_type": "header",
+                        "outcome": "gk_block",
+                    },
+                    {"action_type": "run", "target_pos": {"x": 1926.4, "y": 884.1}, "speed": 5.5},
+                    {"action_type": "finish", "finish_type": "volley", "outcome": "goal"},
+                ],
+            },
+        },
+    }
+
+    tl = generate_timeline_from_playbook(pb_data)
+    ge = tl["goal_event"]
+    assert ge["is_rebound"] is True
+    assert ge["finish_label"] == "DIREKTABNAHME"
+    assert ge.get("assist_id") == "chukwuemeka"
+    assert ge.get("assist_name") == "Daniel Svensson"
+    assert "body_part" not in tl["render"]
+
+    ev = tl["events"][0]
+    assert ev["type"] == "goal"
+    assert ev["assist_id"] == "chukwuemeka"
+    assert ev["assist_name"] == "Daniel Svensson"

@@ -424,7 +424,7 @@ def _derive_finish_label(render_cfg: dict[str, Any]) -> str:
         or ""
     ).strip().lower()
 
-    if body_part == "head":
+    if body_part == "head" and finish_type in ("", "header", "flying_header"):
         return "KOPFBALL"
     if body_part in ("right_foot", "left_foot", "foot") and finish_type == "header":
         return "TORSCHUSS"

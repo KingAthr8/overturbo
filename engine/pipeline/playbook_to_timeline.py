@@ -408,9 +408,12 @@ def generate_timeline_from_playbook(playbook_data: dict) -> dict:
         "gk_fake_side_step", "gk_speculate_side",
         "is_own_goal", "assist_name", "outcome",
     )
+    _is_rebound_goal = bool((tl.get("goal_event") or {}).get("is_rebound", False))
     for field in role_fields:
         if field in playbook_data and playbook_data[field] is not None:
             tl["playbook"][field] = playbook_data[field]
+            if field == "body_part" and _is_rebound_goal:
+                continue
             tl["render"][field] = playbook_data[field]
 
     raw_finish_type = playbook_data.get("raw_finish_type")

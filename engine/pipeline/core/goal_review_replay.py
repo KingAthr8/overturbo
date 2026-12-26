@@ -668,7 +668,11 @@ def build_deadball_3act_timelines(
 
     # ── Akt 3: goal_review Slow-Mo Replay ────────────────────────────────────
     pb_gr = copy.deepcopy(playbook_data)
+    _act12_is_rebound = bool((tl_act12.get("goal_event") or {}).get("is_rebound", False))
     for field in preserved_fields:
+        if field == "body_part" and _act12_is_rebound:
+            pb_gr.pop("body_part", None)
+            continue
         if field in playbook_data:
             pb_gr[field] = playbook_data[field]
     pb_gr["view"] = src_view

@@ -992,6 +992,50 @@ def _attach_finish_ball_props(
             t_post_val = getattr(state, "t_post", None) or finish_result.get("t_post")
             t_deflect_val = finish_result.get("t_deflect")
 
+            rebound_assist_id = ""
+            rebound_assist_name = ""
+            if is_rebound_seq and not bool(getattr(playbook, "is_own_goal", False)) and steps:
+                # Walk backward from the scoring finish up to the preceding blocked/rebounded finish:
+                # if a teammate played a pass/flank to the scorer after the GK parry, credit the assist.
+                last_fin_idx = next(
+                    (idx for idx in range(len(steps) - 1, -1, -1) if getattr(steps[idx], "step_type", "") in ("finish", "lob_finish")),
+                    -1,
+                )
+                if last_fin_idx > 0:
+                    for idx in range(last_fin_idx - 1, -1, -1):
+                        st_prev = steps[idx]
+                        st_t = str(getattr(st_prev, "step_type", "") or "").lower()
+                        if st_t in ("finish", "lob_finish"):
+                            break
+                        if st_t in ("pass", "flank", "aerial_duel"):
+                            cand_ast = str(getattr(st_prev, "actor", "") or "").strip()
+                            cand_norm = cand_ast.replace("player_", "")
+                            sc_norm = str(scoring_pid or "").replace("player_", "")
+                            if cand_norm and cand_norm.lower() not in ("gk", sc_norm.lower()):
+                                rebound_assist_id = cand_norm
+                                try:
+                                    from pipeline.core.live_ingest_helpers import resolve_player_display
+                                    from pipeline.resolvers.ui_resolver import resolve_player_full_name
+                                    _disp_ov = getattr(playbook, "player_display_overrides", None)
+                                    _ov_entry = (
+                                        (_disp_ov.get(cand_norm) or _disp_ov.get(cand_norm.lower()))
+                                        if isinstance(_disp_ov, dict)
+                                        else None
+                                    )
+                                    if isinstance(_ov_entry, dict) and str(_ov_entry.get("name") or "").strip():
+                                        rebound_assist_name = str(_ov_entry["name"]).strip()
+                                    else:
+                                        rebound_assist_name, _ = resolve_player_display(
+                                            player_id=cand_norm,
+                                            club_id=scoring_team,
+                                            base_dir=ctx.project_root,
+                                            display_overrides=_disp_ov,
+                                            fallback_name_fn=resolve_player_full_name,
+                                        )
+                                except Exception:
+                                    rebound_assist_name = cand_norm.replace("_", " ").title()
+                                break
+
             tl["goal_event"] = {
                 "is_goal": True,
                 "t_shot": round(float(t_kick), 3),
@@ -1009,6 +1053,9 @@ def _attach_finish_ball_props(
                 "distance_m": dist_m,
                 "finish_label": finish_lbl,
             }
+            if rebound_assist_id:
+                tl["goal_event"]["assist_id"] = rebound_assist_id
+                tl["goal_event"]["assist_name"] = rebound_assist_name
             if "metadata" not in tl:
                 tl["metadata"] = {}
 
