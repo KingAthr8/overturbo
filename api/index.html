@@ -2047,9 +2047,9 @@ window.onerror = function(msg, url, line, col, error) {
                                     <option value="tight_press">Eng dran</option>
                                     <option value="chase_trailing">Laufduell</option>
                                     <option value="lost_marker">Zuordnung verloren</option>
-                                    <option value="block">Schussblock (block)</option>
-                                    <option value="slide_tackle_miss">Grätsche vorbei (slide_tackle_miss)</option>
-                                    <option value="slide_tackle_foul">Grätsche Foul (slide_tackle_foul)</option>
+                                    <option value="block">Schussblock</option>
+                                    <option value="slide_tackle_miss">Grätsche (vorbei)</option>
+                                    <option value="slide_tackle_foul">Grätsche (Foul)</option>
                                 </select>
                             </div>
                         </div>
@@ -2095,9 +2095,9 @@ window.onerror = function(msg, url, line, col, error) {
                                         <option value="tight_press">Eng dran</option>
                                         <option value="chase_trailing">Laufduell</option>
                                         <option value="lost_marker">Zuordnung verloren</option>
-                                        <option value="block">Schussblock (block)</option>
-                                        <option value="slide_tackle_miss">Grätsche vorbei (slide_tackle_miss)</option>
-                                        <option value="slide_tackle_foul">Grätsche Foul (slide_tackle_foul)</option>
+                                        <option value="block">Schussblock</option>
+                                        <option value="slide_tackle_miss">Grätsche (vorbei)</option>
+                                        <option value="slide_tackle_foul">Grätsche (Foul)</option>
                                     </select>
                                 </div>
                             </div>
@@ -3874,18 +3874,42 @@ window.onerror = function(msg, url, line, col, error) {
             h.textContent = m[val] || '';
         };
 
+        window.isInternalPlaceholderPlayerId = function(pid) {
+            const low = String(pid || '').trim().toLowerCase();
+            if (!low) return true;
+            if (low === 'ghost_player' || low === 'none' || low === 'null' || low === 'undefined') return true;
+            if (low.startsWith('ghost') || low.startsWith('dummy')) return true;
+            return false;
+        };
+
+        window._matchupModeShortLabel = function(mode) {
+            const map = {
+                auto: 'Auto',
+                aerial_challenge: 'Luftduell',
+                tight_press: 'Eng dran',
+                chase_trailing: 'Laufduell',
+                lost_marker: 'Verloren',
+                block: 'Schussblock',
+                slide_tackle_miss: 'Grätsche (vorbei)',
+                slide_tackle_foul: 'Grätsche (Foul)',
+            };
+            return map[String(mode || 'auto').trim()] || String(mode || 'Auto');
+        };
+
         window.updateMatchupSummary = function() {
             const summaryEl = document.getElementById('studio_defender_matchup_summary');
-            const d1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
+            const rawD1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
+            const d1 = window.isInternalPlaceholderPlayerId(rawD1) ? '' : rawD1;
             const m1 = (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim();
-            const d2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
+            const rawD2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
+            const d2 = window.isInternalPlaceholderPlayerId(rawD2) ? '' : rawD2;
             const m2 = (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim();
             if (summaryEl) {
                 if (d1 || (m1 && m1 !== 'auto') || d2 || (m2 && m2 !== 'auto')) {
                     const parts = [];
-                    if (d1 || (m1 && m1 !== 'auto')) parts.push(`${d1 || 'Auto'} (${m1 || 'auto'})`);
-                    if (d2 || (m2 && m2 !== 'auto')) parts.push(`+ ${d2 || 'Auto'} (${m2 || 'auto'})`);
-                    summaryEl.textContent = `Aktiv: ${parts.join(' · ')}`;
+                    if (d1 || (m1 && m1 !== 'auto')) parts.push(`${d1 || 'Auto'} · ${window._matchupModeShortLabel(m1)}`);
+                    if (d2 || (m2 && m2 !== 'auto')) parts.push(`+ ${d2 || 'Auto'} · ${window._matchupModeShortLabel(m2)}`);
+                    summaryEl.textContent = `Aktiv: ${parts.join(' | ')}`;
                 } else {
                     summaryEl.textContent = 'Keine manuelle 1v1-Zuordnung';
                 }
@@ -3914,14 +3938,16 @@ window.onerror = function(msg, url, line, col, error) {
                     .map(x => String(x || '').trim().toLowerCase())
                     .filter(Boolean)
             );
-            const curVal1 = (opts && opts.primaryId !== undefined) ? String(opts.primaryId || '').trim() : String(el1?.value || '').trim();
-            const curVal2 = (opts && opts.secId !== undefined) ? String(opts.secId || '').trim() : String(el2?.value || '').trim();
+            const rawCur1 = (opts && opts.primaryId !== undefined) ? String(opts.primaryId || '').trim() : String(el1?.value || '').trim();
+            const rawCur2 = (opts && opts.secId !== undefined) ? String(opts.secId || '').trim() : String(el2?.value || '').trim();
+            const curVal1 = window.isInternalPlaceholderPlayerId(rawCur1) ? '' : rawCur1;
+            const curVal2 = window.isInternalPlaceholderPlayerId(rawCur2) ? '' : rawCur2;
 
             const trackPids = new Set();
             if (typeof playerTracks !== 'undefined' && playerTracks) {
                 Object.values(playerTracks).forEach(tr => {
                     const pid = String(tr?.player_id || '').trim().toLowerCase();
-                    if (pid) trackPids.add(pid);
+                    if (pid && !window.isInternalPlaceholderPlayerId(pid)) trackPids.add(pid);
                 });
             }
             const defenderPoolSet = new Set((roster.defenders || []).map(x => String(x || '').trim().toLowerCase()));
@@ -3930,7 +3956,7 @@ window.onerror = function(msg, url, line, col, error) {
             const pushEntry = (pidRaw, labelRaw, isLineup) => {
                 const pid = String(pidRaw || '').trim();
                 const pidLow = pid.toLowerCase();
-                if (!pid || gkSet.has(pidLow) || seen.has(pidLow)) return;
+                if (!pid || window.isInternalPlaceholderPlayerId(pidLow) || gkSet.has(pidLow) || seen.has(pidLow)) return;
                 seen.add(pidLow);
                 let baseLbl = String(labelRaw || '').trim();
                 if (!baseLbl) {
@@ -3948,21 +3974,34 @@ window.onerror = function(msg, url, line, col, error) {
                 (roster[grp] || []).forEach(pid => pushEntry(pid, '', false));
             });
 
+            const escAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const compactName = (lbl, pid) => {
+                const cleaned = String(lbl || pid || '').replace(/\s*\(#\d+\)\s*/g, '').trim();
+                const parts = cleaned.split(/\s+/).filter(Boolean);
+                return (parts.length >= 2 && cleaned.length > 16) ? parts[parts.length - 1] : (cleaned || pid);
+            };
+
             const buildOptions = (selectedVal, otherSelectedVal, emptyLabel) => {
-                const optsHtml = [`<option value="">${emptyLabel}</option>`];
+                const optsHtml = [`<option value="" title="${escAttr(emptyLabel)}">${escAttr(emptyLabel)}</option>`];
                 entries.forEach(e => {
-                    let statusTag = '';
+                    let shortTag = '';
+                    let fullTag = '';
                     if (e.pidLow === selectedVal.toLowerCase() || e.pidLow === otherSelectedVal.toLowerCase()) {
-                        statusTag = ' (Matchup)';
+                        shortTag = ' · M';
+                        fullTag = ' (Matchup)';
                     } else if (trackPids.has(e.pidLow)) {
-                        statusTag = ' (Track)';
+                        shortTag = ' · T';
+                        fullTag = ' (Track)';
                     } else if (defenderPoolSet.has(e.pidLow) || e.isLineup) {
-                        statusTag = ' (Kette)';
+                        shortTag = ' · K';
+                        fullTag = ' (Kette)';
                     }
-                    optsHtml.push(`<option value="${e.pid}" ${e.pidLow === selectedVal.toLowerCase() ? 'selected' : ''}>${e.baseLbl}${statusTag}</option>`);
+                    const shortLbl = `${compactName(e.baseLbl, e.pid)}${shortTag}`;
+                    const fullTip = `${e.baseLbl}${fullTag}`;
+                    optsHtml.push(`<option value="${escAttr(e.pid)}" title="${escAttr(fullTip)}" ${e.pidLow === selectedVal.toLowerCase() ? 'selected' : ''}>${escAttr(shortLbl)}</option>`);
                 });
                 if (selectedVal && !seen.has(selectedVal.toLowerCase())) {
-                    optsHtml.push(`<option value="${selectedVal}" selected>${selectedVal} (Matchup)</option>`);
+                    optsHtml.push(`<option value="${escAttr(selectedVal)}" title="${escAttr(selectedVal)} (Matchup)" selected>${escAttr(selectedVal)} · M</option>`);
                 }
                 return optsHtml.join('');
             };
@@ -3997,6 +4036,12 @@ window.onerror = function(msg, url, line, col, error) {
             ];
             const tracksObj = (typeof playerTracks !== 'undefined' && playerTracks) ? playerTracks : {};
             const trackKeys = Object.keys(tracksObj);
+            const escAttr = (s) => String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+            const shortTrackName = (lbl, tk) => {
+                const cleaned = String(lbl || tk || '').replace(/\s*\(#\d+\)\s*/g, '').replace(/^[^\wÄÖÜäöüß]+/, '').trim();
+                const parts = cleaned.split(/\s+/).filter(Boolean);
+                return (parts.length >= 2) ? parts[parts.length - 1] : (cleaned || tk);
+            };
             slots.forEach(slot => {
                 const aEl = document.getElementById(slot.actorId);
                 const iEl = document.getElementById(slot.actIdxId);
@@ -4010,14 +4055,15 @@ window.onerror = function(msg, url, line, col, error) {
                     ? String(slot.preset.target_action_index)
                     : String(iEl.value || '').trim();
 
-                const actorOpts = ['<option value="">Auto (Rolle)</option>'];
+                const actorOpts = ['<option value="" title="Auto (Rolle)">Auto (Rolle)</option>'];
                 trackKeys.forEach(tk => {
                     const tr = tracksObj[tk] || {};
-                    const lbl = tr.label || tr.player_id || tk;
-                    actorOpts.push(`<option value="${tk}" ${tk === curActor ? 'selected' : ''}>${tk}: ${lbl}</option>`);
+                    const fullLbl = tr.label || tr.player_id || tk;
+                    const shortLbl = `${tk} · ${shortTrackName(fullLbl, tk)}`;
+                    actorOpts.push(`<option value="${escAttr(tk)}" title="${escAttr(tk + ': ' + fullLbl)}" ${tk === curActor ? 'selected' : ''}>${escAttr(shortLbl)}</option>`);
                 });
                 if (curActor && !tracksObj[curActor]) {
-                    actorOpts.push(`<option value="${curActor}" selected>${curActor}</option>`);
+                    actorOpts.push(`<option value="${escAttr(curActor)}" title="${escAttr(curActor)}" selected>${escAttr(curActor)}</option>`);
                 }
                 aEl.innerHTML = actorOpts.join('');
                 aEl.value = curActor;
@@ -4030,7 +4076,8 @@ window.onerror = function(msg, url, line, col, error) {
                     const detail = act.skill_type && aType === 'skill'
                         ? ` (${act.skill_type})`
                         : (act.finish_type && aType === 'finish' ? ` (${act.finish_type})` : '');
-                    idxOpts.push(`<option value="${idx}" ${String(idx) === curIdx ? 'selected' : ''}>#${idx} ${aType}${detail}</option>`);
+                    const optTxt = `#${idx} ${aType}${detail}`;
+                    idxOpts.push(`<option value="${idx}" title="${escAttr(optTxt)}" ${String(idx) === curIdx ? 'selected' : ''}>${escAttr(optTxt)}</option>`);
                 });
                 iEl.innerHTML = idxOpts.join('');
                 iEl.value = (curIdx !== '' && Number(curIdx) >= 0 && Number(curIdx) < acts.length) ? curIdx : '';
@@ -6825,8 +6872,12 @@ function drawMarker(rawX, rawY) {
                 defense_line_offset_m: parseFloat(document.getElementById('f_defense_line_offset_m')?.value || '0') || 0,
                 defender_matchups: (() => {
                     const out = [];
+                    const isPh = (typeof window.isInternalPlaceholderPlayerId === 'function')
+                        ? window.isInternalPlaceholderPlayerId
+                        : (v => !String(v || '').trim() || String(v).trim().toLowerCase().startsWith('ghost'));
                     const buildSlot = (defElId, modeElId, actorElId, idxElId, phaseElId, defaultRole) => {
-                        const dId = (document.getElementById(defElId)?.value || '').trim();
+                        const rawDId = (document.getElementById(defElId)?.value || '').trim();
+                        const dId = isPh(rawDId) ? '' : rawDId;
                         const mode = (document.getElementById(modeElId)?.value || 'auto').trim();
                         const tActor = (document.getElementById(actorElId)?.value || '').trim();
                         const rawIdx = (document.getElementById(idxElId)?.value || '').trim();
@@ -16028,12 +16079,17 @@ async function refreshActionLibraryAudit() {
             setVal('f_defense_line_offset_m', pb.defense_line_offset_m);
         }
         if (Array.isArray(pb.defender_matchups)) {
+            const isPh = (typeof window.isInternalPlaceholderPlayerId === 'function')
+                ? window.isInternalPlaceholderPlayerId
+                : (v => !String(v || '').trim() || String(v).trim().toLowerCase().startsWith('ghost'));
             const m0 = pb.defender_matchups[0] || {};
             const m1 = pb.defender_matchups[1] || {};
+            const cleanD0 = isPh(m0.defender_id) ? '' : String(m0.defender_id || '').trim();
+            const cleanD1 = isPh(m1.defender_id) ? '' : String(m1.defender_id || '').trim();
             if (typeof window.populateMatchupDefenderSelects === 'function') {
                 window.populateMatchupDefenderSelects(null, {
-                    primaryId: m0.defender_id || '',
-                    secId: m1.defender_id || '',
+                    primaryId: cleanD0,
+                    secId: cleanD1,
                 });
             }
             setVal('f_matchup_defender_mode', m0.mode || 'auto');

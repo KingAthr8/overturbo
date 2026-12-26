@@ -576,13 +576,26 @@
         const rd = goal.resolved_defaults || {};
         const defLineup = Array.isArray(goal.defending_lineup) ? goal.defending_lineup : [];
 
-        const primaryId = (matchups[0] && matchups[0].defender_id) || ov.defender_id || '';
+        const isPlaceholderDef = (val) => {
+            if (typeof window !== 'undefined' && typeof window.isInternalPlaceholderPlayerId === 'function') {
+                return window.isInternalPlaceholderPlayerId(val);
+            }
+            const low = String(val || '').trim().toLowerCase();
+            return !low || low === 'ghost_player' || low === 'none' || low === 'null' || low.startsWith('ghost') || low.startsWith('dummy');
+        };
+        const rawPrimaryId = (matchups[0] && matchups[0].defender_id) || ov.defender_id || '';
+        const primaryId = isPlaceholderDef(rawPrimaryId) ? '' : String(rawPrimaryId).trim();
         const primaryMode = (matchups[0] && matchups[0].mode) || ov.defender_mode || 'auto';
-        const secId = (matchups[1] && matchups[1].defender_id) || ov.secondary_defender_id || '';
+        const rawSecId = (matchups[1] && matchups[1].defender_id) || ov.secondary_defender_id || '';
+        const secId = isPlaceholderDef(rawSecId) ? '' : String(rawSecId).trim();
         const secMode = (matchups[1] && matchups[1].mode) || ov.secondary_defender_mode || 'auto';
+        const cleanDefLineup = defLineup.filter(entry => {
+            const pid = typeof entry === 'string' ? entry : String(entry?.player_id || entry?.id || '');
+            return !isPlaceholderDef(pid);
+        });
 
         if (typeof window !== 'undefined' && typeof window.populateMatchupDefenderSelects === 'function') {
-            window.populateMatchupDefenderSelects(defLineup, {
+            window.populateMatchupDefenderSelects(cleanDefLineup, {
                 primaryId,
                 secId,
                 emptyLabel1: rd.defender_label ? `${rd.defender_label} · Auto` : 'Auto (Kader)',
@@ -595,15 +608,15 @@
                 if (el.tagName === 'SELECT') {
                     const opts = [`<option value="">${escapeHtml(emptyLabel)}</option>`];
                     const seen = new Set();
-                    defLineup.forEach(entry => {
+                    cleanDefLineup.forEach(entry => {
                         const pid = typeof entry === 'string' ? entry : String(entry?.player_id || entry?.id || '');
                         const lbl = typeof entry === 'string' ? entry : String(entry?.label || entry?.name || pid);
-                        if (pid && !seen.has(pid)) {
+                        if (pid && !isPlaceholderDef(pid) && !seen.has(pid)) {
                             seen.add(pid);
                             opts.push(`<option value="${escapeHtml(pid)}">${escapeHtml(lbl)}</option>`);
                         }
                     });
-                    if (selectedVal && !seen.has(selectedVal)) {
+                    if (selectedVal && !isPlaceholderDef(selectedVal) && !seen.has(selectedVal)) {
                         opts.push(`<option value="${escapeHtml(selectedVal)}">${escapeHtml(selectedVal)}</option>`);
                     }
                     el.innerHTML = opts.join('');
@@ -624,12 +637,20 @@
             window.refreshMatchupAnchorSelects([matchups[0] || {}, matchups[1] || {}]);
         }
 
-        const summaryEl = document.getElementById('studio_defender_matchup_summary');
-        if (summaryEl) {
-            if (primaryId || (primaryMode && primaryMode !== 'auto')) {
-                summaryEl.textContent = `Aktiv: ${primaryId || rd.defender_label || 'Auto'} (${primaryMode || 'auto'})` + (secId ? ` · + ${secId} (${secMode || 'auto'})` : '');
-            } else {
-                summaryEl.textContent = rd.defender_label ? `Vorschlag: ${rd.defender_label} · Auto` : 'Keine manuelle 1v1-Zuordnung';
+        if (typeof window !== 'undefined' && typeof window.updateMatchupSummary === 'function') {
+            window.updateMatchupSummary();
+            const summaryEl = document.getElementById('studio_defender_matchup_summary');
+            if (summaryEl && !primaryId && (!primaryMode || primaryMode === 'auto') && !secId && (!secMode || secMode === 'auto') && rd.defender_label) {
+                summaryEl.textContent = `Vorschlag: ${rd.defender_label} · Auto`;
+            }
+        } else {
+            const summaryEl = document.getElementById('studio_defender_matchup_summary');
+            if (summaryEl) {
+                if (primaryId || (primaryMode && primaryMode !== 'auto')) {
+                    summaryEl.textContent = `Aktiv: ${primaryId || rd.defender_label || 'Auto'} (${primaryMode || 'auto'})` + (secId ? ` · + ${secId} (${secMode || 'auto'})` : '');
+                } else {
+                    summaryEl.textContent = rd.defender_label ? `Vorschlag: ${rd.defender_label} · Auto` : 'Keine manuelle 1v1-Zuordnung';
+                }
             }
         }
     }
