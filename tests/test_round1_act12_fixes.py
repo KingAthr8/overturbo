@@ -163,3 +163,59 @@ def test_rebound_handoff_preserves_genuine_self_rebound():
         ("run", "schlotterbeck"),
         ("finish", "schlotterbeck"),
     ], f"Self-rebound should stay on schlotterbeck, got: {sig}"
+
+
+def test_carry_after_fakeshoot_anchors_to_actual_carrier_pos_no_teleport_and_side_view():
+    """Carry following an in-place fakeshoot_l uses actual carrier pos (no +208px ball teleport, realistic dur, CAM_side_right)."""
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb_data = {
+        "playbook_type": "open_play",
+        "view": "side_view:away",
+        "view_id": "side_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "use_eight_way": True,
+        "ambient_crowd": "off",
+        "defense_mode": "auto",
+        "player_tracks": {
+            "p1": {
+                "player_id": "chukwuemeka",
+                "role": "passer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1387.3, "y": 766.2},
+                "actions": [
+                    {"action_type": "carry", "target_pos": {"x": 1604.8, "y": 742.7}, "speed": 6.5, "turn_transition": "none"},
+                    {"action_type": "skill", "skill_type": "fakeshoot_l", "target_pos": {"x": 1820.3, "y": 739.1}},
+                    {"action_type": "carry", "target_pos": {"x": 1820.3, "y": 739.1}, "speed": 6.5, "turn_transition": "none"},
+                    {"action_type": "finish", "finish_type": "powershot", "outcome": "goal"},
+                ],
+            }
+        },
+    }
+
+    tl = generate_timeline_from_playbook(pb_data)
+    p1 = next(e for e in tl["entities"] if e["entity_id"] == "player_chukwuemeka")
+    # Find the fast_run immediately after fakeshoot_l
+    acts = p1["actions"]
+    fs_idx = next(i for i, a in enumerate(acts) if a["action_id"] == "fakeshoot_l")
+    post_run = next(a for a in acts[fs_idx + 1:] if a["action_id"] in ("fast_run", "jog", "run"))
+
+    assert float(post_run["duration_sec"]) > 0.8, f"Expected realistic carry duration (>0.8s), got {post_run['duration_sec']}"
+    assert post_run["view"] == "CAM_side_right", f"Expected CAM_side_right on horizontal carry, got {post_run['view']}"
+
+    # Check ball continuity right after fakeshoot_l (no +208px teleport!)
+    ball_segs = tl["props"][0]["mode_timeline"]
+    t_fs_end = sum(float(a["duration_sec"]) for a in acts[: fs_idx + 1])
+    seg_before = min(ball_segs, key=lambda m: abs(float(m["t_end"]) - t_fs_end))
+    seg_after = min(ball_segs, key=lambda m: abs(float(m["t_start"]) - t_fs_end))
+    p_before = seg_before["anim"]["pos"][-1]
+    p_after = seg_after["anim"]["pos"][0]
+    jump_px = math.hypot(float(p_after["x"]) - float(p_before["x"]), float(p_after["y"]) - float(p_before["y"]))
+    assert jump_px < 35.0, f"Ball teleported by {jump_px:.1f} px after fakeshoot_l!"

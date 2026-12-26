@@ -380,7 +380,13 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
     actor_cur_pos = state.entity_positions.get(actor)
     default_start = actor_cur_pos if actor_cur_pos is not None else state.ball_pos
     user_start = resolve_pos_to_screen(step.start_pos, ctx.pitch, default_start)
-    if not step.start_pos or (actor_cur_pos is not None and math.hypot(user_start[0] - actor_cur_pos[0], user_start[1] - actor_cur_pos[1]) < 60.0):
+    if not step.start_pos or (
+        actor_cur_pos is not None
+        and (
+            actor == state.ball_carrier
+            or math.hypot(user_start[0] - actor_cur_pos[0], user_start[1] - actor_cur_pos[1]) < 60.0
+        )
+    ):
         start_pos = default_start
     elif state.mode_timeline and state.ball_pos and actor_cur_pos is None and (step.actor == state.ball_carrier or math.hypot(user_start[0] - state.ball_pos[0], user_start[1] - state.ball_pos[1]) < 60.0):
         start_pos = state.ball_pos
@@ -486,7 +492,10 @@ def resolve_carry_step(step: PlayStep, state: PlayState, ctx: StepContext, next_
     else:
         if turn_setting in (False, "none", "False", "false") and (not step.view_override or step.view_override in ("auto", "")):
             oct_d = get_octant_distance(prev_carrier_view, target_move_view)
-            run_view = target_move_view if oct_d <= 1 else prev_carrier_view
+            # For substantial directional carries (>= 60 px, e.g. after an in-place skill whose
+            # exit_view differs by 90 deg), always align run_view with the true travel vector
+            # rather than crab-running sideways in prev_carrier_view.
+            run_view = target_move_view if (oct_d <= 1 or dist_px >= 60.0) else prev_carrier_view
         else:
             run_view = target_move_view
 
