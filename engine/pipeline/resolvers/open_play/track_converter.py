@@ -529,7 +529,63 @@ def convert_player_tracks_to_steps(tracks: Dict[str, Any], pitch: Pitch) -> List
             elif is_rebound_out or f_reb_pos is not None:
                 # Keep player's true cur_pos[cur_k] (do NOT teleport to rebound_pos!) and continue
                 # to subsequent run/turn/skill/finish steps on the same or another track.
-                if cursors[cur_k] < len(actions_map[cur_k]):
+                reb_screen = (
+                    resolve_pos_to_screen(f_reb_pos, pitch, cur_pos[cur_k])
+                    if f_reb_pos is not None
+                    else None
+                )
+                d_cur = float("inf")
+                if reb_screen is not None and cursors[cur_k] < len(actions_map[cur_k]):
+                    cur_next_tp = get_val(actions_map[cur_k][cursors[cur_k]], "target_pos")
+                    if cur_next_tp is not None:
+                        cur_next_scr = resolve_pos_to_screen(cur_next_tp, pitch, cur_pos[cur_k])
+                        d_cur = math.hypot(cur_next_scr[0] - reb_screen[0], cur_next_scr[1] - reb_screen[1])
+
+                handoff_k = None
+                handoff_score = (2, float("inf"))
+                for ok in track_keys:
+                    if ok == cur_k or cursors[ok] >= len(actions_map[ok]):
+                        continue
+                    ok_idx = cursors[ok]
+                    ok_acts = actions_map[ok]
+                    ok_next = ok_acts[ok_idx]
+
+                    # 1. Check whether `ok` explicitly passes back to `cur_k` (either now or after one run/carry)
+                    passes_back = False
+                    for look_off in (0, 1):
+                        li = ok_idx + look_off
+                        if li >= len(ok_acts):
+                            break
+                        la = ok_acts[li]
+                        la_type = str(get_val(la, "action_type", "") or "").lower()
+                        if look_off == 1 and str(get_val(ok_next, "action_type", "") or "").lower() not in ("run", "carry", "turn", "idle"):
+                            break
+                        if la_type in ("pass", "flank", "aerial_duel"):
+                            raw_ta = get_val(la, "target_actor")
+                            ta_k = (actor_lookup.get(str(raw_ta).lower()) or actor_lookup.get(raw_ta)) if raw_ta else None
+                            ta_idx = get_val(la, "target_action_index", None)
+                            if ta_k == cur_k or (ta_idx is not None and int(ta_idx) == cursors[cur_k]):
+                                passes_back = True
+                                break
+
+                    # 2. Check proximity of `ok`'s next action target_pos to `f_reb_pos`
+                    d_ok = float("inf")
+                    if reb_screen is not None:
+                        ok_tp = get_val(ok_next, "target_pos")
+                        if ok_tp is not None:
+                            ok_scr = resolve_pos_to_screen(ok_tp, pitch, cur_pos[ok])
+                            d_ok = math.hypot(ok_scr[0] - reb_screen[0], ok_scr[1] - reb_screen[1])
+
+                    closer_to_rebound = (d_ok < 80.0 and (d_ok + 1.0) < d_cur)
+                    if passes_back or closer_to_rebound:
+                        cand_score = (0 if passes_back else 1, d_ok)
+                        if cand_score < handoff_score:
+                            handoff_score = cand_score
+                            handoff_k = ok
+
+                if handoff_k is not None:
+                    current_carrier_key = handoff_k
+                elif cursors[cur_k] < len(actions_map[cur_k]):
                     pass
                 else:
                     rem_reb = [ok for ok in track_keys if cursors[ok] < len(actions_map[ok])]
