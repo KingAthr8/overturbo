@@ -1598,7 +1598,7 @@ def _apply_mid_buildup_foul_abort(
         new_mt.append({
             "t_start": round(t_foul, 3),
             "t_end": t_roll_end,
-            "prop_mode_id": "ball_roll",
+            "prop_mode_id": "ball_flight",
             "anim": {
                 "pos": [
                     {"t": 0.0, "x": round(bx, 2), "y": round(by, 2), "ground_y": round(bgy, 2)},

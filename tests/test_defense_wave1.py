@@ -190,7 +190,16 @@ def test_slide_tackle_foul_mid_buildup_aborts_play_at_exact_anchor():
     assert ge.get("outcome") == "foul"
     assert float(tl["duration_sec"]) <= t_foul + 2.35
     ball_mt = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")["mode_timeline"]
-    assert all(seg.get("prop_mode_id") != "ball_flight" for seg in ball_mt if float(seg["t_start"]) >= t_foul - 0.01)
+    valid_prop_modes = {p.stem for p in (ROOT / "config" / "prop_modes").glob("*.json")}
+    for seg in ball_mt:
+        assert seg.get("prop_mode_id") in valid_prop_modes, f"Invalid prop_mode_id: {seg.get('prop_mode_id')}"
+    post_foul_segs = [seg for seg in ball_mt if float(seg["t_start"]) >= t_foul - 0.01]
+    assert post_foul_segs, "Expected loose-ball roll-out + ball_still after foul"
+    assert post_foul_segs[-1].get("prop_mode_id") == "ball_still"
+    for seg in post_foul_segs:
+        pts = (seg.get("anim") or {}).get("pos") or []
+        if len(pts) >= 2:
+            assert math.hypot(float(pts[-1]["x"]) - float(pts[0]["x"]), float(pts[-1]["y"]) - float(pts[0]["y"])) < 100.0
 
     # 3-act replay must cleanly skip act3 without crash
     tl12, tl3, meta = build_deadball_3act_timelines(pb, base_out_name="test_foul_abort", eff_face_mode="stylized")
