@@ -541,6 +541,53 @@ def resolve_layer_frame_schedule(
     }
 
 
+def _prepare_layer_specs(
+    raw_layers: List[Dict[str, Any]],
+    face_mode: str,
+    pb_cfg: Dict[str, Any],
+    fps: int,
+    duration: float,
+    n_frames: int,
+) -> Tuple[Dict[Tuple[str, bool, int, Optional[Tuple[int, int]]], Set[int]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    needed_frames: Dict[Tuple[str, bool, int, Optional[Tuple[int, int]]], Set[int]] = collections.defaultdict(set)
+    layer_specs: List[Dict[str, Any]] = []
+    missing_assets: List[Dict[str, Any]] = []
+
+    for idx_l, layer in enumerate(raw_layers):
+        spec = resolve_layer_frame_schedule(layer, face_mode, pb_cfg, fps, duration, n_frames)
+        if spec is None:
+            src_d = layer.get("src") if isinstance(layer.get("src"), dict) else {}
+            src_hint = str(src_d.get("pattern") or src_d.get("png") or layer.get("png") or "").strip()
+            ts_l = float(layer.get("t_start", 0.0))
+            te_l = float(layer.get("t_end", duration))
+            if src_hint and te_l > ts_l and ts_l < duration - 1e-4:
+                missing_assets.append({
+                    "layer": str(layer.get("name") or layer.get("id") or layer.get("entity_id") or f"layer_{idx_l}"),
+                    "entity_id": str(layer.get("entity_id") or ""),
+                    "action_id": str(layer.get("action_id") or ""),
+                    "src": src_hint,
+                })
+            continue
+        if not spec["used_nums"]:
+            continue
+        spec["idx"] = idx_l
+        pad = 0 if spec["kind"] == "fullscreen" else 2
+        key = (spec["pattern"], spec["is_seq"], pad, None)
+        spec["key"] = key
+        needed_frames[key].update(spec["used_nums"])
+        layer_specs.append(spec)
+
+    layer_specs.sort(key=lambda spec: (spec["z_index"], spec["idx"]))
+    return needed_frames, layer_specs, missing_assets
+
+
+def build_render_asset_summary(missing_assets: List[Dict[str, Any]]) -> Dict[str, Any]:
+    return {
+        "status": "DEGRADED" if missing_assets else "OK",
+        "missing_assets": list(missing_assets),
+    }
+
+
 def _eval_ui_coord(
     val: Any,
     out_w: int,
@@ -885,36 +932,15 @@ def render_job_cv2(
 
     # Layer ordering invariant matching worker_composite_layers.py (contact_shadow before players)
     raw_layers = list(job.get("layers") or [])
-    needed_frames: Dict[Tuple[str, bool, int, Optional[Tuple[int, int]]], Set[int]] = collections.defaultdict(set)
-    layer_specs: List[Dict[str, Any]] = []
-    missing_assets: List[Dict[str, Any]] = []
+    needed_frames, layer_specs, missing_assets = _prepare_layer_specs(
+        raw_layers,
+        face_mode,
+        pb_cfg,
+        fps,
+        duration,
+        n_frames,
+    )
     job["_render_missing_assets"] = missing_assets
-
-    for idx_l, L in enumerate(raw_layers):
-        sp = resolve_layer_frame_schedule(L, face_mode, pb_cfg, fps, duration, n_frames)
-        if sp is None:
-            src_d = L.get("src") if isinstance(L.get("src"), dict) else {}
-            src_hint = str(src_d.get("pattern") or src_d.get("png") or L.get("png") or "").strip()
-            ts_l = float(L.get("t_start", 0.0))
-            te_l = float(L.get("t_end", duration))
-            if src_hint and te_l > ts_l and ts_l < duration - 1e-4:
-                missing_assets.append({
-                    "layer": str(L.get("name") or L.get("id") or L.get("entity_id") or f"layer_{idx_l}"),
-                    "entity_id": str(L.get("entity_id") or ""),
-                    "action_id": str(L.get("action_id") or ""),
-                    "src": src_hint,
-                })
-            continue
-        if not sp["used_nums"]:
-            continue
-        sp["idx"] = idx_l
-        pad = 0 if sp["kind"] == "fullscreen" else 2
-        key = (sp["pattern"], sp["is_seq"], pad, None)
-        sp["key"] = key
-        needed_frames[key].update(sp["used_nums"])
-        layer_specs.append(sp)
-
-    layer_specs.sort(key=lambda s: (s["z_index"], s["idx"]))
 
     # Scene-derived goal post & net z thresholds (no rigid single-view magic numbers)
     _post_zs = [

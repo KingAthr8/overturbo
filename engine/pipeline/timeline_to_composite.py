@@ -2210,6 +2210,7 @@ def generate_composite_job(timeline: dict[str, Any], paths_cfg: dict[str, Any]) 
         layers=all_layers,
         template_cfg=template_cfg,
     )
+    job["face_mode"] = timeline.get("face_mode") or paths_cfg.get("face_mode") or "photo"
     
     job["global_anchor"] = {"x": global_anchor_x, "y": global_anchor_y}
     job["shadow_defaults"] = {
@@ -2458,10 +2459,13 @@ def main() -> int:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
     from config.path_resolver import load_paths_config
-    paths_cfg = load_paths_config(paths_path, face_mode=args.face_mode)
+    paths_cfg = load_paths_config(
+        paths_path,
+        face_mode=args.face_mode or timeline.get("face_mode"),
+    )
 
     job = generate_composite_job(timeline, paths_cfg)
-    job["face_mode"] = paths_cfg.get("face_mode", "photo")
+    job["face_mode"] = args.face_mode or timeline.get("face_mode") or paths_cfg.get("face_mode", "photo")
 
     comp_out_path.parent.mkdir(parents=True, exist_ok=True)
     save_json(comp_out_path, job)

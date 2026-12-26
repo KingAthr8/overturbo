@@ -191,6 +191,7 @@ def test_group_action_jobs_and_leverkusen_demo_dry_run():
     # Verify composite job uses actions_stylized & stylized badge
     paths_cfg = load_paths_config(PROJECT_ROOT / "config" / "paths_config.json", face_mode="stylized")
     comp_job = generate_composite_job(timeline, paths_cfg)
+    assert comp_job["face_mode"] == "stylized"
     player_pngs = [
         str(layer.get("png") or "")
         for layer in comp_job.get("layers", [])

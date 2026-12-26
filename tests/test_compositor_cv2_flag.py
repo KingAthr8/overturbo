@@ -7,9 +7,11 @@ import numpy as np
 import pytest
 
 from engine.pipeline.compositor_cv2 import (
+    build_render_asset_summary,
     can_render_with_cv2,
     crop_to_tight_premul,
     match_scorebug_overlay_index,
+    _prepare_layer_specs,
     render_scorebug_text_variants,
     resolve_layer_frame_schedule,
     should_use_cv2_compositor,
@@ -89,6 +91,59 @@ def test_action_playback_frame_mapping_start_number_and_3phase():
     seq = [sp_jockey["schedule"][f] for f in range(30)]
     # 3-phase pingpong reverses direction rather than wrapping straight back to 1
     assert any(seq[i + 1] < seq[i] for i in range(len(seq) - 1))
+
+
+def test_cv2_render_summary_ignores_trimmed_layers_but_reports_missing_assets(tmp_path: Path):
+    action_dir = tmp_path / "assets" / "actions_stylized" / "demo_fc" / "home" / "player" / "idle" / "CAM_front"
+    action_dir.mkdir(parents=True)
+    (action_dir / "0001.webp").touch()
+    valid_pattern = str(action_dir / "%04d.webp").replace("\\", "/")
+    layers = [
+        {
+            "name": "valid_idle",
+            "entity_id": "player",
+            "action_id": "idle",
+            "png": valid_pattern,
+            "t_start": 0.0,
+            "t_end": 0.8,
+            "placement": {"kind": "player_bg", "z_index": 100.0},
+        },
+        {
+            "name": "trimmed_outside_clip",
+            "entity_id": "player",
+            "action_id": "jog",
+            "png": str(action_dir / "not_present" / "%04d.webp").replace("\\", "/"),
+            "t_start": 1.1,
+            "t_end": 1.5,
+        },
+    ]
+
+    needed_frames, layer_specs, missing = _prepare_layer_specs(
+        layers, "stylized", {}, fps=10, duration=1.0, n_frames=10
+    )
+    assert needed_frames
+    assert [spec["name"] for spec in layer_specs] == ["valid_idle"]
+    assert build_render_asset_summary(missing) == {"status": "OK", "missing_assets": []}
+
+    missing_layer = {
+        "name": "missing_jog",
+        "entity_id": "player",
+        "action_id": "jog",
+        "png": str(action_dir / "missing" / "%04d.webp").replace("\\", "/"),
+        "t_start": 0.2,
+        "t_end": 0.7,
+    }
+    _needed, _specs, missing = _prepare_layer_specs(
+        [missing_layer], "stylized", {}, fps=10, duration=1.0, n_frames=10
+    )
+    summary = build_render_asset_summary(missing)
+    assert summary["status"] == "DEGRADED"
+    assert summary["missing_assets"] == [{
+        "layer": "missing_jog",
+        "entity_id": "player",
+        "action_id": "jog",
+        "src": missing_layer["png"],
+    }]
 
 
 def test_scorebug_drawtext_metadata_match_and_rendering():

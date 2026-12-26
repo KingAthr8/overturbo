@@ -2942,7 +2942,11 @@ def main() -> None:
 
     # Opt-in In-Process OpenCV+NumPy Compositor (Default bleibt unveraendert FFmpeg!)
     if os.environ.get("OVERTURBO_COMPOSITOR", "ffmpeg").strip().lower() == "cv2":
-        from engine.pipeline.compositor_cv2 import can_render_with_cv2, render_job_cv2
+        from engine.pipeline.compositor_cv2 import (
+            build_render_asset_summary,
+            can_render_with_cv2,
+            render_job_cv2,
+        )
         _cv2_ok, _cv2_reason = can_render_with_cv2(job, preview_png=bool(a.preview_png))
         if _cv2_ok:
             print("[Compositor-CV2] Aktiv via OVERTURBO_COMPOSITOR=cv2", flush=True)
@@ -2951,8 +2955,8 @@ def main() -> None:
                 timer.add(str(_sk), float(_sv))
             _cv2_enc = str(cv2_metrics.get("encoder_used") or "h264_qsv")
             _missing_assets = list(job.get("_render_missing_assets") or [])
-            _comp_status = "DEGRADED" if _missing_assets else "OK"
-            _emit_composite_summary(_comp_status, _missing_assets)
+            _summary = build_render_asset_summary(_missing_assets)
+            _emit_composite_summary(_summary["status"], _summary["missing_assets"])
             if _missing_assets:
                 print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
             else:
