@@ -708,7 +708,7 @@ def build_deadball_3act_timelines(
                 if _aid.startswith(("gk_jump_short_goal_",)):
                     _act1_gk_jump_action = _aid.replace("gk_jump_short_goal_", "gk_jump_short_")
                     break
-                if _aid.startswith(("gk_jump_short", "gk_jump", "gk_block_short", "gk_grab_down", "gk_catch_middle")):
+                if _aid.startswith(("gk_jump_short", "gk_jump", "gk_block_short", "gk_grab_down", "gk_catch_middle", "gk_save_rebound")):
                     _act1_gk_jump_action = _aid
                     break
             break
@@ -848,7 +848,7 @@ def build_deadball_3act_timelines(
                         for _act in _ent.get("actions") or []:
                             _aid = str(_act.get("action_id", "")).lower()
                             _dur = float(_act.get("duration_sec", 0.0) or 0.0)
-                            if ("gk_jump" in _aid or "gk_block" in _aid) and _t_cur < float(t_kick_full):
+                            if ("gk_jump" in _aid or "gk_block" in _aid or "gk_save_rebound" in _aid) and _t_cur < float(t_kick_full):
                                 _reb_anchors.append(_t_cur)
                                 break
                             _t_cur += _dur
@@ -867,6 +867,18 @@ def build_deadball_3act_timelines(
                     _reb_anchors.append(sorted(_pre_flights)[-2])
                 elif _pre_flights:
                     _reb_anchors.append(min(_pre_flights))
+                # 3) Beginn der 1. Abschluss-Action (header/shoot/volley/scissor) vor dem Nachschuss
+                for _ent in tl_gr_full.get("entities") or []:
+                    if str(_ent.get("entity_id", "")) == "player_gk":
+                        continue
+                    _t_cur = 0.0
+                    for _act in _ent.get("actions") or []:
+                        _aid = str(_act.get("action_id", "")).lower()
+                        _dur = float(_act.get("duration_sec", 0.0) or 0.0)
+                        if any(k in _aid for k in ("header", "shoot", "volley", "scissor")) and float(t_kick_full) - 3.5 <= _t_cur < float(t_kick_full) - 0.4:
+                            _reb_anchors.append(_t_cur)
+                            break
+                        _t_cur += _dur
                 if _reb_anchors:
                     _earliest_reb = max(0.0, min(_reb_anchors) - 0.25)
                     # Sinnvolle Maximaldauer vor t_goal (3.8s), damit Slow-Mo flüssig bleibt

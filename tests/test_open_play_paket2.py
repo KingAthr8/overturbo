@@ -1845,8 +1845,13 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
     hdr3 = next(a for a in sch3["actions"] if a["action_id"] == "header")
     assert int(hdr3.get("start_frame") or 1) == 1, f"act3 header cut mid-action: sf={hdr3.get('start_frame')}"
     gk3 = next(e for e in tl3["entities"] if e["entity_id"] == "player_gk")
-    gkj3 = next(a for a in gk3["actions"] if "gk_block" in str(a["action_id"]).lower() or "gk_jump" in str(a["action_id"]).lower())
-    assert gkj3["action_id"] == "gk_block_short_l", f"Expected flat gk_block_short_l for goal_right_down in goal_review, got {gkj3['action_id']}"
+    gkj3 = next(
+        a for a in gk3["actions"]
+        if any(p in str(a["action_id"]).lower() for p in ("gk_save_rebound", "gk_block", "gk_jump"))
+    )
+    assert gkj3["action_id"] in ("gk_save_rebound_l", "gk_block_short_l"), (
+        f"Expected gk_save_rebound_l (urbig pilot) or gk_block_short_l in goal_review, got {gkj3['action_id']}"
+    )
     assert float(gkj3["duration_sec"]) >= 0.9, f"act3 gk dive cut too short: dur={gkj3['duration_sec']}"
 
     # 6. Preflight clean on both act12 and act3
@@ -1943,7 +1948,14 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
     t_shot3 = float(tl3["goal_event"]["t_shot"])
     reb_seg3 = next(s for s in ball3["mode_timeline"] if abs(float(s["t_end"]) - t_shot3) <= 0.02)
     parry_pt3 = (reb_seg3.get("anim") or {}).get("pos", [{}])[0]
-    assert 610.0 <= float(parry_pt3["y"]) <= 645.0, f"act3 flat block parry ball outside low glove window: y={parry_pt3['y']}"
+    if gkj3["action_id"] == "gk_save_rebound_l":
+        assert 545.0 <= float(parry_pt3["y"]) <= 595.0, (
+            f"act3 gk_save_rebound_l parry ball outside F20 glove window: y={parry_pt3['y']}"
+        )
+    else:
+        assert 610.0 <= float(parry_pt3["y"]) <= 645.0, (
+            f"act3 flat block parry ball outside low glove window: y={parry_pt3['y']}"
+        )
     cam3_kfs = tl3.get("camera_track") or []
     assert cam3_kfs and abs(float(cam3_kfs[0]["x"]) - 1276.8) <= 30.0, f"act3 rebound camera not centered on full goal: {cam3_kfs[:2]}"
 

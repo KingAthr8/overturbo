@@ -407,6 +407,27 @@ def get_goalline_slope_dx_dy(bg_ctx: dict, is_away_goal: bool = False) -> float:
         print(f"[GK_RESOLVER] Error computing goalline slope: {e}", flush=True)
         return 0.0
 
+def _keeper_has_action_on_disk(
+    club_id: str,
+    kit_id: str,
+    gk_id: str,
+    action_id: str,
+    bg_ctx: Dict[str, Any] | None = None,
+) -> bool:
+    """Prüft, ob ein Keeper die gerenderten Sprite-Assets für `action_id` tatsächlich auf Disk hat.
+    Sichert den sauberen Fallback für alle Keeper ohne Pilot-Assets (z. B. die übrigen 17 Keeper)."""
+    try:
+        from config.path_resolver import resolve_actions_output_dir
+        paths_cfg = (bg_ctx or {}).get("paths_cfg") or {}
+        project_root = Path(paths_cfg.get("project_root") or Path(__file__).resolve().parents[3])
+        face_mode = str((bg_ctx or {}).get("face_mode") or "stylized")
+        act_root = Path(resolve_actions_output_dir(project_root, face_mode=face_mode))
+        cam_dir = act_root / str(club_id) / str(kit_id) / str(gk_id) / str(action_id) / "CAM_front"
+        return (cam_dir / "0001.webp").is_file() or (cam_dir / "0001.png").is_file()
+    except Exception:
+        return False
+
+
 def build_gk_dive_actions(is_goal: bool,
                           gk_jump_action: str,
                           is_front: bool,
@@ -845,6 +866,62 @@ def build_gk_dive_actions(is_goal: bool,
         "fall_x_end": fall_x_end_val,
         "freeze_dur": freeze_dur
     }
+
+    # ── Self-contained HUB_GK -> HUB_GK Rebound Save (gk_save_rebound_l / _r) ──
+    # Enthält Absprung (F12), Parade (F20), Landung (F37) und geerdetes Aufstehen bis gk_idle (F80)
+    # in einer einzigen nahtlosen Action — kein roll_to_sit_* nötig!
+    if gk_jump_action.startswith("gk_save_rebound_"):
+        sf_reb = max(1, int(gk_start_f or 1))
+        reb_full_dur = round(max(0.5, (80 - sf_reb) / fps), 3)
+        t_move_s = round(max(0.0, (gk_jump_f - sf_reb) / fps), 3)
+        t_c_reb = round(max(t_move_s + 0.05, (gk_contact_f - sf_reb) / fps), 3)
+        t_l_reb = round(max(t_c_reb + 0.05, (gk_land_f - sf_reb) / fps), 3)
+        reb_routes = [{"t": 0.0, "x": 0.0, "y": 0.0}]
+        if t_move_s > 0.01:
+            reb_routes.append({"t": t_move_s, "x": 0.0, "y": 0.0})
+        reb_routes.append({"t": t_c_reb, "x": round(jump_x_contact_val, 2), "y": round(jump_y_contact_val, 2)})
+        reb_routes.append({"t": t_l_reb, "x": round(target_final_x, 2), "y": round(target_final_y, 2)})
+        reb_routes.append({"t": reb_full_dur, "x": round(target_final_x, 2), "y": round(target_final_y, 2)})
+
+        gk_actions = []
+        if t_gk_start > 0.001:
+            gk_actions.append({
+                "action_id": "gk_idle",
+                "duration_sec": round(t_gk_start, 3),
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(t_gk_start, 3), "x": 0.0, "y": 0.0}],
+            })
+        if use_step_dive and effective_step_dur > 0.001:
+            gk_actions.append({
+                "action_id": step_action,
+                "duration_sec": round(effective_step_dur, 3),
+                "loop_allowed": False,
+                "start_frame": 1,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": round(effective_step_dur, 3), "x": round(step_x, 2), "y": round(step_y, 2)}],
+            })
+        gk_actions.append({
+            "action_id": gk_jump_action,
+            "duration_sec": reb_full_dur,
+            "loop_allowed": False,
+            "start_frame": sf_reb,
+            "end_frame": 80,
+            "routes": reb_routes,
+        })
+        rem_after = round(max(0.0, total_duration - (t_gk_start + effective_step_dur + reb_full_dur)), 3)
+        if rem_after > 0.01:
+            gk_actions.append({
+                "action_id": "gk_idle",
+                "duration_sec": rem_after,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": rem_after, "x": 0.0, "y": 0.0}],
+            })
+        return {
+            "gk_actions": gk_actions,
+            "flight_dur": flight_dur,
+            "t_goal": t_goal,
+            "t_gk_start": t_gk_start,
+            "step_dur": effective_step_dur,
+        }
 
     # Decide template
     if is_grab_down and use_step_dive and gk_behavior == "catch" and not is_goal:
@@ -2703,7 +2780,7 @@ def resolve_goalkeeper(
         is_in_gk_corner=is_in_gk_corner,
     )
     if shared_gk_jump_action and str(shared_gk_jump_action).strip().startswith(
-        ("gk_jump", "gk_block", "gk_grab", "gk_catch_middle")
+        ("gk_jump", "gk_block", "gk_grab", "gk_catch_middle", "gk_save_rebound")
     ):
         _sh_act = str(shared_gk_jump_action).strip()
         # In front_view/goal_review bei flacher Block-Parade (goal_*_down): gleiche Sprungseite (_l/_r)
@@ -2720,6 +2797,30 @@ def resolve_goalkeeper(
             gk_jump_action = "gk_block_short_l" if _sh_act.endswith("_l") else "gk_block_short_r"
         else:
             gk_jump_action = _sh_act
+
+    # Scramble / Doppelparaden-Pilot (HUB_GK -> HUB_GK):
+    # Wenn ein Block mit Folge-Schuss ansteht (recovery_mode="scramble") und der Keeper
+    # gk_save_rebound_l/_r auf Disk besitzt (aktuell Pilot: urbig), nutze diese statt roll_to_sit_*.
+    # Alle anderen Keeper fallen automatisch und verlustfrei auf das bisherige Verhalten zurück.
+    _rec_mode = str(shot_context.get("recovery_mode") or "").strip().lower()
+    if (
+        _rec_mode == "scramble"
+        and (not is_goal_scored)
+        and gk_behavior == "block"
+        and (not gk_jump_action.startswith("gk_save_rebound_"))
+    ):
+        _reb_side = "_l" if "_l" in gk_jump_action else "_r"
+        _reb_cand = f"gk_save_rebound{_reb_side}"
+        _chk_gk_id, _chk_gk_club, _chk_gk_kit, _ = _resolve_gk_club_and_kit(playbook, bg_ctx=bg_ctx)
+        if _keeper_has_action_on_disk(_chk_gk_club, _chk_gk_kit, _chk_gk_id, _reb_cand, bg_ctx=bg_ctx):
+            print(
+                f"[GK_SCRAMBLE] {_chk_gk_club}/{_chk_gk_kit}/{_chk_gk_id}: "
+                f"{gk_jump_action} -> {_reb_cand} (HUB_GK->HUB_GK auf Disk verfuegbar)",
+                flush=True,
+            )
+            gk_jump_action = _reb_cand
+            use_short_jump_dynamic = False
+            is_in_gk_corner = False
 
     # 2b. Anchors laden — GK Route Targets als SSOT
     anchors = pitch.anchors
@@ -3477,7 +3578,7 @@ def sanitize_gk_entity_timeline(
             and t_next_shot is not None
             and (float(t_next_shot) - float(t_parry)) > 1.6
         )
-        if can_scramble and "roll_to_sit" in last_aid:
+        if (can_scramble and "roll_to_sit" in last_aid) or last_aid.startswith("gk_save_rebound_"):
             cleaned.append({
                 "action_id": "gk_idle",
                 "view": last_view,
@@ -3543,4 +3644,240 @@ def sanitize_gk_entity_timeline(
                 routes[-1]["t"] = new_d
 
     gk_entity["actions"] = cleaned
+    return gk_entity
+
+
+def append_gk_second_save_action(
+    gk_entity: Dict[str, Any],
+    *,
+    t_kick_2: float,
+    t_goal_2: float,
+    ball_tx_2: float,
+    ball_ty_2: float,
+    is_goal_2: bool,
+    gk_behavior_2: str,
+    is_front: bool,
+    is_away: bool,
+    total_duration: float,
+    bg_ctx: Dict[str, Any] | None = None,
+    target_side_2: str = "",
+) -> Dict[str, Any]:
+    """
+    Hängt nach einer `gk_save_rebound_l/_r`-Erstparade (`HUB_GK -> HUB_GK`) eine echte
+    2. Torwart-Aktion für den Nachschuss an (Doppelparade oder 2. Hechtsprung beim Tor).
+    Für alle Keeper ohne `gk_save_rebound_*` (bisherige `roll_to_sit_*`-Kette) bleibt
+    `gk_entity` vollständig unverändert.
+    """
+    if not isinstance(gk_entity, dict):
+        return gk_entity
+    actions = gk_entity.get("actions") or []
+    reb_idx = None
+    t_reb_start = 0.0
+    t_acc = 0.0
+    for i, a in enumerate(actions):
+        aid = str(a.get("action_id") or "")
+        if aid.startswith("gk_save_rebound_"):
+            reb_idx = i
+            t_reb_start = t_acc
+            break
+        t_acc += float(a.get("duration_sec", 0.0))
+    if reb_idx is None:
+        return gk_entity
+
+    fps = 30.0
+    reb_act = dict(actions[reb_idx])
+    sf_reb = max(1, int(reb_act.get("start_frame") or 1))
+    dur_reb = float(reb_act.get("duration_sec", round((80 - sf_reb) / fps, 3)))
+    t_reb_end = round(t_reb_start + dur_reb, 3)
+
+    # Kumulierte GK-Position nach der 1. Parade (0 px Teleport!)
+    sp = gk_entity.get("spawn_offset") or {}
+    gk_cur_x = float(sp.get("x", 1280.0))
+    gk_cur_y = float(sp.get("y", 720.0))
+    for a in actions[: reb_idx + 1]:
+        rts = a.get("routes") or []
+        if len(rts) >= 2:
+            gk_cur_x += float(rts[-1].get("x", 0.0)) - float(rts[0].get("x", 0.0))
+            gk_cur_y += float(rts[-1].get("y", 0.0)) - float(rts[0].get("y", 0.0))
+
+    gk_view = str(reb_act.get("view") or gk_entity.get("view") or ("CAM_front" if is_front else ("CAM_side_left" if is_away else "CAM_side_right")))
+    is_side_view = not is_front
+    gk_club = str(gk_entity.get("club_id") or "")
+    gk_kit = str(gk_entity.get("kit_id") or "gk_home")
+    gk_id = str(gk_entity.get("player_id") or "")
+
+    # 2. Sprungrichtung: View-invariant über target_side_2 (wie resolve_gk_action), Fallback auf ball_tx_2 vs gk_cur_x
+    _ts2 = str(target_side_2 or "").strip().lower()
+    if "left" in _ts2:
+        side_2 = "_r"
+    elif "right" in _ts2:
+        side_2 = "_l"
+    else:
+        side_2 = "_l" if float(ball_tx_2) >= gk_cur_x else "_r"
+    beh_2 = str(gk_behavior_2 or "block").lower()
+    if (not is_goal_2) and beh_2 == "block" and _keeper_has_action_on_disk(gk_club, gk_kit, gk_id, f"gk_save_rebound{side_2}", bg_ctx=bg_ctx):
+        act2_id = f"gk_save_rebound{side_2}"
+        contact_f2 = 20
+        land_f2 = 37
+        end_f2 = 80
+        needs_roll2 = False
+    elif (not is_goal_2) and beh_2 == "catch":
+        act2_id = f"gk_jump_catch{side_2}"
+        contact_f2 = 34
+        land_f2 = 45
+        end_f2 = 98
+        needs_roll2 = False
+    elif (not is_goal_2) and beh_2 == "block" and is_front:
+        act2_id = f"gk_block_short{side_2}"
+        contact_f2 = 44
+        land_f2 = 52
+        end_f2 = 60
+        needs_roll2 = True
+    else:
+        act2_id = f"gk_jump{side_2}"
+        contact_f2 = 34
+        land_f2 = 45
+        end_f2 = 98
+        needs_roll2 = True
+
+    # Timing-Brücke: Falls t_goal_2 enger als volle 2.00s Recovery kommt, sauber ab Aufsteh-Phase
+    # (F56..F79) in die 2. Parade überblenden + ggf. Vorlauf von act2 moderat trimmen.
+    sf_2 = 1
+    lead_2_sec = (contact_f2 - sf_2) / fps
+    t_dive2_start = round(float(t_goal_2) - lead_2_sec, 3)
+    t_min_standup = round(t_reb_start + max(0.85, (56 - sf_reb) / fps), 3)
+    if t_dive2_start < t_min_standup:
+        shortfall = t_min_standup - t_dive2_start
+        max_trim_f = max(0, contact_f2 - 12)
+        trim_f = min(max_trim_f, int(round(shortfall * fps)))
+        sf_2 = 1 + trim_f
+        lead_2_sec = (contact_f2 - sf_2) / fps
+        t_dive2_start = round(max(t_reb_start + 0.90, float(t_goal_2) - lead_2_sec), 3)
+
+    # 1. Parade sauber bis t_dive2_start abschließen oder ggf. gk_idle-Brücke einfügen
+    new_actions = [dict(a) for a in actions[:reb_idx]]
+    if t_dive2_start < t_reb_end - 0.01:
+        cut_dur = round(max(0.85, t_dive2_start - t_reb_start), 3)
+        reb_act["duration_sec"] = cut_dur
+        reb_act["end_frame"] = min(80, sf_reb + int(round(cut_dur * fps)))
+        old_rts = reb_act.get("routes") or [{"t": 0.0, "x": 0.0, "y": 0.0}]
+        trimmed_rts = [dict(r) for r in old_rts if float(r.get("t", 0.0)) < cut_dur - 1e-4]
+        end_x = float(old_rts[-1].get("x", 0.0))
+        end_y = float(old_rts[-1].get("y", 0.0))
+        trimmed_rts.append({"t": cut_dur, "x": end_x, "y": end_y})
+        reb_act["routes"] = trimmed_rts
+        new_actions.append(reb_act)
+        t_cursor = round(t_reb_start + cut_dur, 3)
+    else:
+        new_actions.append(reb_act)
+        t_cursor = t_reb_end
+        idle_gap = round(t_dive2_start - t_cursor, 3)
+        if idle_gap > 0.01:
+            new_actions.append({
+                "action_id": "gk_idle",
+                "view": gk_view,
+                "duration_sec": idle_gap,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": idle_gap, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + idle_gap, 3)
+
+    # Gemeinsame 2D-World-Space-SSOT für die 2. Parade/Hechtsprung-Endposition:
+    # Identische laterale Welt-Meter-Position (1.65m auf Torhalbbreite 3.66m) UND identische
+    # Tiefe VOR der Torlinie (~42px ins Feld in side_view) in act12 (side_view) & act3 (goal_review)!
+    gk_base_x_sp = float(sp.get("x", gk_cur_x))
+    gk_base_y_sp = float(sp.get("y", gk_cur_y))
+    sign_2 = 1.0 if side_2 == "_l" else -1.0
+    target_ly_m_2 = 1.65
+    if is_side_view:
+        _hw_sv = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=True, is_away_goal=is_away)
+        _slope_sv = get_goalline_slope_dx_dy(bg_ctx or {}, is_away_goal=is_away)
+        _dy_slope = 1.0 if not is_away else 1.0
+        _target_lat_px = sign_2 * (target_ly_m_2 / 3.66) * _hw_sv
+        _target_y_2 = gk_base_y_sp + _target_lat_px * _dy_slope
+        _fwd_px_2 = -42.0 if is_away else 42.0
+        _target_x_2 = gk_base_x_sp + (_target_y_2 - gk_base_y_sp) * _slope_sv + _fwd_px_2
+        dx2 = round(_target_x_2 - gk_cur_x, 2)
+        dy2 = round(_target_y_2 - gk_cur_y, 2)
+    else:
+        _hw_fr = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=False, is_away_goal=is_away)
+        _target_x_2 = gk_base_x_sp + sign_2 * (target_ly_m_2 / 3.66) * _hw_fr
+        dx2 = round(_target_x_2 - gk_cur_x, 2)
+        raw_dy2 = float(ball_ty_2) - gk_cur_y
+        dy2 = round(max(-20.0, min(20.0, raw_dy2 * 0.20)), 2)
+
+    t_c2 = round(max(0.15, (contact_f2 - sf_2) / fps), 3)
+    if act2_id.startswith("gk_save_rebound_"):
+        dur2 = round(max(0.5, (end_f2 - sf_2) / fps), 3)
+        t_l2 = round(min(dur2, max(t_c2 + 0.05, (land_f2 - sf_2) / fps)), 3)
+        new_actions.append({
+            "action_id": act2_id,
+            "view": gk_view,
+            "duration_sec": dur2,
+            "loop_allowed": False,
+            "start_frame": sf_2,
+            "end_frame": end_f2,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": t_c2, "x": round(dx2 * 0.85, 2), "y": round(dy2 * 0.85, 2)},
+                {"t": t_l2, "x": dx2, "y": dy2},
+                {"t": dur2, "x": dx2, "y": dy2},
+            ],
+        })
+        t_cursor = round(t_cursor + dur2, 3)
+    else:
+        cut_f2 = contact_f2 - 1 if is_goal_2 else contact_f2
+        dur2 = round(max(0.25, (cut_f2 - sf_2) / fps), 3)
+        new_actions.append({
+            "action_id": act2_id,
+            "view": gk_view,
+            "duration_sec": dur2,
+            "loop_allowed": False,
+            "start_frame": sf_2,
+            "routes": [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": round(dur2 * 0.5, 3), "x": round(dx2 * 0.5, 2), "y": round(dy2 * 0.5, 2)},
+                {"t": dur2, "x": dx2, "y": dy2},
+            ],
+        })
+        t_cursor = round(t_cursor + dur2, 3)
+        if needs_roll2:
+            roll2_id = "roll_to_sit_left" if side_2 == "_l" else "roll_to_sit_right"
+            roll2_dur = round(50.0 / fps, 3)
+            new_actions.append({
+                "action_id": roll2_id,
+                "view": gk_view,
+                "duration_sec": roll2_dur,
+                "loop_allowed": False,
+                "start_frame": 35,
+                "end_frame": 84,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": roll2_dur, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + roll2_dur, 3)
+            # Keeper Freeze Rule: separater Freeze-Block auf exakt F84 (0.0 px Drift),
+            # damit sanitize_gk_entity_timeline nicht roll_to_sit (sf=35) verlängert.
+            freeze2_dur = round(max(0.10, float(total_duration) - t_cursor), 3)
+            new_actions.append({
+                "action_id": roll2_id,
+                "view": gk_view,
+                "duration_sec": freeze2_dur,
+                "loop_allowed": False,
+                "freeze": True,
+                "start_frame": 84,
+                "freeze_frame": 84,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": freeze2_dur, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + freeze2_dur, 3)
+
+    gk_entity["actions"] = new_actions
+    gk_entity = sanitize_gk_entity_timeline(
+        gk_entity,
+        total_duration=max(float(total_duration), t_cursor),
+        recovery_mode="scramble",
+    )
+    print(
+        f"[GK_DOUBLE_SAVE] {gk_id}: {reb_act.get('action_id')} (cut_end={t_dive2_start:.3f}s) -> "
+        f"{act2_id} (sf={sf_2}, t_goal_2={t_goal_2:.3f}s, dx2={dx2:+.1f}, dy2={dy2:+.1f})",
+        flush=True,
+    )
     return gk_entity

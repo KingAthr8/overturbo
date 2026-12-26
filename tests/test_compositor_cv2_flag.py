@@ -296,7 +296,7 @@ def test_live_watcher_defaults_cv2_and_catalog_sha_with_ffmpeg_rollback(monkeypa
 
     cfg = LiveWatcherConfig().normalized()
     assert cfg.compositor == DEFAULT_LIVE_COMPOSITOR == "cv2"
-    assert cfg.expect_catalog_sha == DEFAULT_EXPECT_CATALOG_SHA == "e368e4123e22"
+    assert cfg.expect_catalog_sha == DEFAULT_EXPECT_CATALOG_SHA == "0cf1670c1f21"
 
     # Explicit config rollback to ffmpeg works when env is unset
     monkeypatch.delenv("OVERTURBO_COMPOSITOR", raising=False)
@@ -455,7 +455,7 @@ def test_live_watcher_preflight_build_reuse_and_degraded_gate(monkeypatch, tmp_p
     monkeypatch.setattr("pipeline.timeline_to_composite.generate_composite_job", _fake_comp)
     monkeypatch.setattr(
         "engine.pipeline.core.preflight_audit.audit_scene_artifacts",
-        lambda **kw: PreflightReport(catalog_sha="e368e4123e22"),
+        lambda **kw: PreflightReport(catalog_sha="0cf1670c1f21"),
     )
 
     class _ProcDegraded:

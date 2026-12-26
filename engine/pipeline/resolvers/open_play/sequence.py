@@ -715,7 +715,13 @@ def _pad_actor_tail_actions(
 
             celeb_run_vec = (eff_run_dx, eff_run_dy)
             if ctx.is_front and eff_run_dy > 15.0:
-                celeb_run_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
+                _cand_celeb_view = "CAM_front_right" if eff_run_dx >= 0.0 else "CAM_front_left"
+                # Nach turn_to_run_l/r (90°-Drehung) nicht auf >=135° von turn_view springen (vermeidet 90°-Snap am Exit!)
+                if not (
+                    turn_action_id in ("turn_to_run_l", "turn_to_run_r")
+                    and get_octant_distance(turn_view, _cand_celeb_view) >= 3
+                ):
+                    celeb_run_view = _cand_celeb_view
             from pipeline.core.action_library import select_locomotion_action
             _celeb_spd = celeb_dist_m / max(0.20, run_dur)
             _celeb_run_act = select_locomotion_action(

@@ -336,6 +336,7 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
             "gk_view": gk_view,
             "total_duration": t_contact + 4.5,
             "gk_behavior": "dive" if is_post_hit else "block",
+            "recovery_mode": "scramble",
             "block_direction": str(getattr(step, "block_direction", None) or "ins_feld"),
             "target": target_str,
         }
@@ -364,7 +365,7 @@ def resolve_initial_rebound_shot(step: PlayStep, state: PlayState, ctx: StepCont
                 _gk_x_at_c += float(_gr[-1].get("x", 0.0)) - float(_gr[0].get("x", 0.0))
                 _gk_y_at_c += float(_gr[-1].get("y", 0.0)) - float(_gr[0].get("y", 0.0))
             _gaid = str(_ga.get("action_id") or "")
-            if "gk_jump" in _gaid or "gk_block" in _gaid:
+            if "gk_jump" in _gaid or "gk_block" in _gaid or "gk_save_rebound" in _gaid:
                 _gk_jump_aid = _gaid
                 _gk_jump_view = str(_ga.get("view") or _gk_jump_view)
                 break
@@ -1671,7 +1672,21 @@ def resolve_finish_step(step: PlayStep, state: PlayState, ctx: StepContext) -> D
             gk_pb.cast["gk"] = gk_actor
 
     if not is_deflected and getattr(state, "first_gk_entity", None):
-        gk_entity = state.first_gk_entity
+        from pipeline.resolvers.gk_resolver import append_gk_second_save_action
+        gk_entity = append_gk_second_save_action(
+            state.first_gk_entity,
+            t_kick_2=t_kick,
+            t_goal_2=t_goal,
+            ball_tx_2=float(bt["ball_tx"]),
+            ball_ty_2=float(bt["ball_ty"]),
+            is_goal_2=bool(is_goal),
+            gk_behavior_2=eff_gk_behavior,
+            is_front=ctx.is_front,
+            is_away=ctx.is_away_goal,
+            total_duration=max(t_goal + 2.5, float(shot_context.get("total_duration", t_goal + 2.5))),
+            bg_ctx=ctx.bg_ctx,
+            target_side_2=str(bt.get("target_side") or target_str or ""),
+        )
         ball_impact = {
             "ball_tx": bt["ball_tx"],
             "ball_ty": bt["ball_ty"],
