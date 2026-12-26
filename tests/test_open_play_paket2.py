@@ -1831,12 +1831,18 @@ def test_rebound_3act_physics_gk_bounds_ball_bridge_and_finish_label():
 
     # 4. side_view GK dive stays within goal bounds (not +70px behind goal line / +80px past near post)
     gk12 = next(e for e in tl12["entities"] if e["entity_id"] == "player_gk")
-    gk_jump12 = next(a for a in gk12["actions"] if "gk_jump" in str(a["action_id"]).lower())
+    gk_jump12 = next(
+        a for a in gk12["actions"]
+        if any(p in str(a["action_id"]).lower() for p in ("gk_save_rebound", "gk_jump", "gk_block"))
+    )
     jr0, jr1 = gk_jump12["routes"][0], gk_jump12["routes"][-1]
     assert abs(jr1["x"] - jr0["x"]) <= 45.0, f"side_view GK dive dx too large: {jr1['x'] - jr0['x']:.1f}px"
     assert abs(jr1["y"] - jr0["y"]) <= 45.0, f"side_view GK dive dy too large: {jr1['y'] - jr0['y']:.1f}px"
     gk_freeze12 = gk12["actions"][-1]
-    assert int(gk_freeze12.get("start_frame", 0)) == 84
+    if "roll_to_sit" in str(gk_freeze12.get("action_id", "")).lower():
+        assert int(gk_freeze12.get("start_frame", 0)) == 84
+    else:
+        assert gk_freeze12["action_id"] == "gk_idle"
     assert gk_freeze12["routes"][0]["x"] == gk_freeze12["routes"][-1]["x"]
     assert gk_freeze12["routes"][0]["y"] == gk_freeze12["routes"][-1]["y"]
 

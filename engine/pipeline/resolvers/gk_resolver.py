@@ -1266,7 +1266,16 @@ def _resolve_cross_goalkeeper(
             target_root_x = ball_tx - dx_contact
             target_root_y = ball_ty - dy_contact
         else:
-            goal_miss_x = 8.0 if is_side_view else 35.0
+            _is_deflected_or_tip = bool(
+                shot_context.get("is_deflected", False)
+                or "fingertip" in str(shot_context.get("shot_modifier") or "").lower()
+            )
+            if is_side_view:
+                goal_miss_x = 14.0 if not _is_deflected_or_tip else 8.0
+            else:
+                _hw_px_c = _get_drawn_goal_half_width_px(bg_ctx, is_side_view=False, is_away_goal=is_away)
+                _min_miss_c = round((_hw_px_c / 3.66) * 0.60, 1) if not _is_deflected_or_tip else 35.0
+                goal_miss_x = max(35.0, _min_miss_c)
             sign_dir = -1.0 if dive_to_screen_left else 1.0
             target_root_x = (ball_tx - sign_dir * goal_miss_x) - dx_contact
             target_root_y = ball_ty - dy_contact
@@ -3060,16 +3069,32 @@ def resolve_goalkeeper(
             print(f"[GK_{gk_behavior.upper()}_CONTACT] ball_tx={ball_tx:.1f} ball_ty={ball_ty:.1f} (anc_dx={delta_anchor_x:+.1f}, anc_dy={delta_anchor_y:+.1f}) -> route_x={gk_route_x_ov:+.1f} route_y={gk_route_y_ov:+.1f}", flush=True)
         else:
             # GOAL:
-            # Torwart hechtet zum Ball in die Ecke, wird aber in X leicht daneben gezogen:
+            # Torwart hechtet zum Ball in die Ecke, aber mit garantierter Handschuh-Clearance
+            # (>= 0.60 m in front_view/goal_review, außer explizit deflected/fingertip):
+            _is_deflected_or_tip = bool(
+                shot_context.get("is_deflected", False)
+                or "fingertip" in str(shot_context.get("shot_modifier") or "").lower()
+            )
+            _beat_mode_s = str(
+                shot_context.get("beat_mode") or getattr(playbook, "gk_beat_mode", None) or "auto"
+            ).strip().lower()
             goal_miss_x = float(_GK_PHYSICS.get("jump", {}).get("goal_miss_x_short", 35.0))
             if is_side_view:
-                goal_miss_x = goal_miss_x * _span_x_scale
+                goal_miss_x = max(goal_miss_x * _span_x_scale, 14.0 if not _is_deflected_or_tip else 8.0)
                 dive_dir = 1.0 if ball_tx > effective_gk_base_x else -1.0
                 target_contact_x = ball_tx - (dive_dir * goal_miss_x)
                 gk_route_x_ov = round(target_contact_x - effective_gk_base_x, 2)
             else:
-                target_contact_x = ball_tx - (_screen_sign * goal_miss_x)
-                gk_route_x_ov = round((target_contact_x - delta_anchor_x) - effective_gk_base_x, 2)
+                if not _is_deflected_or_tip:
+                    _goal_hw_px_m = _get_drawn_goal_half_width_px(bg_ctx, is_side_view=False, is_away_goal=is_away)
+                    _min_clear_px = round((_goal_hw_px_m / 3.66) * 0.60, 1)
+                    goal_miss_x = max(goal_miss_x, _min_clear_px)
+                if _beat_mode_s == "rooted":
+                    gk_route_x_ov = 0.0
+                    target_contact_x = effective_gk_base_x
+                else:
+                    target_contact_x = ball_tx - (_screen_sign * goal_miss_x)
+                    gk_route_x_ov = round((target_contact_x - delta_anchor_x) - effective_gk_base_x, 2)
             if is_side_view:
                 if is_penalty:
                     fwd_pitch_x = 25.0 if not is_away else -25.0
@@ -3145,7 +3170,7 @@ def resolve_goalkeeper(
                 _land_u, _land_v, _ = project_goal(_sv_vid, _sv_end, _gy_norm_1, 0.0, fwd_m=_fwd_total_m, res=_res_sv)
                 gk_route_x_ov = round(_dive_u - effective_gk_base_x, 2)
                 landing_x_ov = round(_land_u - effective_gk_base_x, 2)
-                landing_y_ov = round(_land_v - gk_base_y, 2)
+                landing_y_ov = round(_land_v - effective_gk_base_y, 2)
             else:
                 if delta_anchor_x != 0.0:
                     raw_target_x = (ball_tx - delta_anchor_x) - effective_gk_base_x
@@ -3676,10 +3701,16 @@ def append_gk_second_save_action(
     total_duration: float,
     bg_ctx: Dict[str, Any] | None = None,
     target_side_2: str = "",
+    beat_mode: str = "auto",
 ) -> Dict[str, Any]:
     """
     Hängt nach einer `gk_save_rebound_l/_r`-Erstparade (`HUB_GK -> HUB_GK`) eine echte
-    2. Torwart-Aktion für den Nachschuss an (Doppelparade oder 2. Hechtsprung beim Tor).
+    2. Torwart-Aktion für den Nachschuss an:
+      - `is_goal_2=False`: echte 2. Parade (Doppelparade).
+      - `is_goal_2=True`: natürliches 3-Stufen-Zeitbudget ab `F78` (`HUB_GK`-Standup):
+          * `dt_after_f78 < 0.35s` (oder `beat_mode="rooted"`): sauber aufstehen & stehenbleiben (kein Hard-Cut / kein erzwungener Dive).
+          * `0.35s <= dt_after_f78 < 0.95s`: `F78` -> `gk_run_line_{l,r}` Richtung Tor-Mitte (kein erzwungener Eck-Dive).
+          * `dt_after_f78 >= 0.95s`: `F78` -> optional `gk_run_line_{l,r}` -> verzögerter `late_short`-Beat-Dive (`goal_dive_ratio=0.50`, F23–F25 bei `t_goal_2`).
     Für alle Keeper ohne `gk_save_rebound_*` (bisherige `roll_to_sit_*`-Kette) bleibt
     `gk_entity` vollständig unverändert.
     """
@@ -3721,6 +3752,31 @@ def append_gk_second_save_action(
     gk_kit = str(gk_entity.get("kit_id") or "gk_home")
     gk_id = str(gk_entity.get("player_id") or "")
 
+    # 3D-Kamera-SSOT auflösen (geteilt für alle Zweige)
+    from pipeline.core.camera_3d import goal_y_m_to_norm, project_goal, unproject_to_plane
+
+    fwd_m_2 = 1.05
+    _raw_vid = str((bg_ctx or {}).get("view_id") or "").strip().lower()
+    if is_side_view:
+        _cam3d_view = "side_view_away" if is_away else "side_view_home"
+        _cam3d_end = "away" if is_away else "home"
+    else:
+        if _raw_vid == "goal_review":
+            _cam3d_view = "goal_review"
+        elif _raw_vid == "front_view":
+            _cam3d_view = "front_view"
+        else:
+            _hw_probe = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=False, is_away_goal=is_away)
+            _cam3d_view = "goal_review" if _hw_probe > 260.0 else "front_view"
+        _cam3d_end = "home"
+
+    _canvas = (bg_ctx or {}).get("canvas") if isinstance(bg_ctx, dict) else None
+    _res_3d = (
+        (int(_canvas["w"]), int(_canvas["h"]))
+        if isinstance(_canvas, dict) and "w" in _canvas and "h" in _canvas
+        else None
+    )
+
     # 2. Sprungrichtung: View-invariant über target_side_2 (wie resolve_gk_action), Fallback auf ball_tx_2 vs gk_cur_x
     _ts2 = str(target_side_2 or "").strip().lower()
     if "left" in _ts2:
@@ -3729,20 +3785,241 @@ def append_gk_second_save_action(
         side_2 = "_l"
     else:
         side_2 = "_l" if float(ball_tx_2) >= gk_cur_x else "_r"
+
+    def _trim_reb_to_frame(end_f: int) -> Tuple[Dict[str, Any], float]:
+        eff_ef = max(sf_reb + 1, min(80, int(end_f)))
+        c_dur = round(max(0.50, (eff_ef - sf_reb) / fps), 3)
+        out_r = dict(reb_act)
+        out_r["duration_sec"] = c_dur
+        out_r["end_frame"] = eff_ef
+        old_rts = out_r.get("routes") or [{"t": 0.0, "x": 0.0, "y": 0.0}]
+        tr_rts = [dict(r) for r in old_rts if float(r.get("t", 0.0)) < c_dur - 1e-4]
+        end_x = float(old_rts[-1].get("x", 0.0))
+        end_y = float(old_rts[-1].get("y", 0.0))
+        tr_rts.append({"t": c_dur, "x": end_x, "y": end_y})
+        out_r["routes"] = tr_rts
+        return out_r, c_dur
+
+    # ── BRANCH A: `is_goal_2 == True` (3-Stufen-Recovery ab F78 + beat_mode Handschuh-Freigang) ──
+    if is_goal_2:
+        standup_f = 78
+        t_reb_f78 = round(t_reb_start + max(0.0, (standup_f - sf_reb) / fps), 3)
+        dt_after_f78 = round(float(t_goal_2) - t_reb_f78, 3)
+        eff_beat = str(beat_mode or "auto").strip().lower()
+        new_actions = [dict(a) for a in actions[:reb_idx]]
+
+        # Tor-Mitte auf identischer Tiefe fwd_m_2 = 1.05 m vor der Torlinie
+        cx_goal, cy_goal, _ = project_goal(_cam3d_view, _cam3d_end, 0.0, 0.0, fwd_m=fwd_m_2, res=_res_3d)
+        try:
+            _, cur_ym_3d = unproject_to_plane(_cam3d_view, gk_cur_x, gk_cur_y, res=_res_3d)
+            vis_half_w_m = 0.5774 / 0.104765
+            cur_dist_center_m = min(3.5, abs(float(cur_ym_3d)) / vis_half_w_m * 3.66)
+        except Exception:
+            cur_dist_center_m = 1.55
+
+        # Laufrichtung aus Save-1-Seite zur Tor-Mitte (gk_save_rebound_r -> gk_run_line_l; _l -> _r)
+        reb_aid_str = str(reb_act.get("action_id") or "")
+        side_run = "_l" if reb_aid_str.endswith("_r") else "_r"
+
+        if dt_after_f78 < 0.35 or eff_beat == "rooted":
+            # Stufe 1: Zu wenig Zeit nach F78 -> sauber aufstehen (bis F78/F80) & stehenbleiben (kein Hard-Cut, kein Dive!)
+            full_reb, full_dur = _trim_reb_to_frame(80)
+            new_actions.append(full_reb)
+            t_cursor = round(t_reb_start + full_dur, 3)
+            idle_tail = round(max(0.10, float(total_duration) - t_cursor), 3)
+            new_actions.append({
+                "action_id": "gk_idle",
+                "view": gk_view,
+                "duration_sec": idle_tail,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": idle_tail, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + idle_tail, 3)
+            mode_tag = "stay_on_feet"
+            dx2_log, dy2_log = 0.0, 0.0
+            act2_log = "gk_idle"
+            sf2_log = 1
+        elif dt_after_f78 < 0.95 and eff_beat != "wrong_way":
+            # Stufe 2: 0.35s <= dt_after_f78 < 0.95s -> sauber bis F78 ausspielen, dann gk_run_line_{l,r}
+            # Richtung Tor-Mitte (kein erzwungener Eck-Dive, kein Überschießen über die Mitte!)
+            f78_reb, f78_dur = _trim_reb_to_frame(standup_f)
+            new_actions.append(f78_reb)
+            t_cursor = round(t_reb_start + f78_dur, 3)
+
+            line_act, line_speed_mps = resolve_gk_line_move_action(
+                dist_m=max(1.25, cur_dist_center_m),
+                side_suffix=side_run,
+                club_id=gk_club,
+                kit_id=gk_kit,
+                gk_id=gk_id,
+                bg_ctx=bg_ctx,
+                min_run_dist_m=0.5,
+            )
+            eff_run_mps = min(2.80, max(1.23, float(line_speed_mps)))
+            run_dur = round(min(max(0.35, dt_after_f78), 0.90), 3)
+            move_frac = min(1.0, (eff_run_mps * run_dur) / max(0.5, cur_dist_center_m))
+            run_dx = round((cx_goal - gk_cur_x) * move_frac, 2)
+            run_dy = round((cy_goal - gk_cur_y) * move_frac, 2)
+
+            new_actions.append({
+                "action_id": line_act,
+                "view": gk_view,
+                "duration_sec": run_dur,
+                "loop_allowed": True,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": run_dur, "x": run_dx, "y": run_dy},
+                ],
+            })
+            t_cursor = round(t_cursor + run_dur, 3)
+
+            idle_tail = round(max(0.10, float(total_duration) - t_cursor), 3)
+            new_actions.append({
+                "action_id": "gk_idle",
+                "view": gk_view,
+                "duration_sec": idle_tail,
+                "loop_allowed": True,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": idle_tail, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + idle_tail, 3)
+            mode_tag = "run_line_beaten"
+            dx2_log, dy2_log = run_dx, run_dy
+            act2_log = line_act
+            sf2_log = 1
+        else:
+            # Stufe 3: dt_after_f78 >= 0.95s (oder wrong_way) -> F78 -> optional gk_run_line ->
+            # beat_mode="late_short" (goal_dive_ratio=0.50 ab aktueller Position, +0.25s verzögert -> F23-F25 bei t_goal_2)
+            f78_reb, f78_dur = _trim_reb_to_frame(standup_f)
+            new_actions.append(f78_reb)
+            t_cursor = round(t_reb_start + f78_dur, 3)
+
+            contact_f2 = 34
+            # +0.25s Verspätung -> bei t_goal_2 ist gk_jump erst bei ~F25 (kein Handschuh-Treffer!)
+            beat_delay_frames = 8
+            lead_2_beat = round(max(0.35, (contact_f2 - 1 - beat_delay_frames) / fps), 3)
+            t_dive2_start = round(max(t_cursor, float(t_goal_2) - lead_2_beat), 3)
+
+            gap_before_dive = round(t_dive2_start - t_cursor, 3)
+            if gap_before_dive >= 0.35 and cur_dist_center_m > 0.8:
+                line_act, line_speed_mps = resolve_gk_line_move_action(
+                    dist_m=max(1.25, cur_dist_center_m),
+                    side_suffix=side_run,
+                    club_id=gk_club,
+                    kit_id=gk_kit,
+                    gk_id=gk_id,
+                    bg_ctx=bg_ctx,
+                    min_run_dist_m=0.5,
+                )
+                eff_run_mps = min(2.80, max(1.23, float(line_speed_mps)))
+                move_frac = min(0.85, (eff_run_mps * gap_before_dive) / max(0.5, cur_dist_center_m))
+                run_dx = round((cx_goal - gk_cur_x) * move_frac, 2)
+                run_dy = round((cy_goal - gk_cur_y) * move_frac, 2)
+                new_actions.append({
+                    "action_id": line_act,
+                    "view": gk_view,
+                    "duration_sec": gap_before_dive,
+                    "loop_allowed": True,
+                    "start_frame": 1,
+                    "routes": [
+                        {"t": 0.0, "x": 0.0, "y": 0.0},
+                        {"t": gap_before_dive, "x": run_dx, "y": run_dy},
+                    ],
+                })
+                gk_cur_x = round(gk_cur_x + run_dx, 2)
+                gk_cur_y = round(gk_cur_y + run_dy, 2)
+                t_cursor = round(t_cursor + gap_before_dive, 3)
+            elif gap_before_dive > 0.01:
+                new_actions.append({
+                    "action_id": "gk_idle",
+                    "view": gk_view,
+                    "duration_sec": gap_before_dive,
+                    "loop_allowed": True,
+                    "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": gap_before_dive, "x": 0.0, "y": 0.0}],
+                })
+                t_cursor = round(t_cursor + gap_before_dive, 3)
+
+            dive_side = ("_r" if side_2 == "_l" else "_l") if eff_beat == "wrong_way" else side_2
+            act2_id = f"gk_jump{dive_side}"
+            target_ly_m_2 = 1.65
+            sign_attacker_left = 1.0 if dive_side == "_r" else -1.0
+            gy_norm_2 = (-sign_attacker_left if (is_side_view and is_away) else sign_attacker_left) * goal_y_m_to_norm(target_ly_m_2)
+            _target_x_2, _target_y_2, _ = project_goal(_cam3d_view, _cam3d_end, gy_norm_2, 0.0, fwd_m=fwd_m_2, res=_res_3d)
+            beat_ratio = float(_GK_PHYSICS.get("jump", {}).get("goal_dive_ratio", 0.50))
+            dx2 = round((_target_x_2 - gk_cur_x) * beat_ratio, 2)
+            dy2 = round((_target_y_2 - gk_cur_y) * beat_ratio, 2)
+
+            dur2 = round((contact_f2 - 1) / fps, 3)
+            new_actions.append({
+                "action_id": act2_id,
+                "view": gk_view,
+                "duration_sec": dur2,
+                "loop_allowed": False,
+                "start_frame": 1,
+                "routes": [
+                    {"t": 0.0, "x": 0.0, "y": 0.0},
+                    {"t": round(dur2 * 0.5, 3), "x": round(dx2 * 0.5, 2), "y": round(dy2 * 0.5, 2)},
+                    {"t": dur2, "x": dx2, "y": dy2},
+                ],
+            })
+            t_cursor = round(t_cursor + dur2, 3)
+            roll2_id = "roll_to_sit_left" if dive_side == "_l" else "roll_to_sit_right"
+            roll2_dur = round(50.0 / fps, 3)
+            new_actions.append({
+                "action_id": roll2_id,
+                "view": gk_view,
+                "duration_sec": roll2_dur,
+                "loop_allowed": False,
+                "start_frame": 35,
+                "end_frame": 84,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": roll2_dur, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + roll2_dur, 3)
+            freeze2_dur = round(max(0.10, float(total_duration) - t_cursor), 3)
+            new_actions.append({
+                "action_id": roll2_id,
+                "view": gk_view,
+                "duration_sec": freeze2_dur,
+                "loop_allowed": False,
+                "freeze": True,
+                "start_frame": 84,
+                "freeze_frame": 84,
+                "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": freeze2_dur, "x": 0.0, "y": 0.0}],
+            })
+            t_cursor = round(t_cursor + freeze2_dur, 3)
+            mode_tag = "wrong_way" if eff_beat == "wrong_way" else "late_short"
+            dx2_log, dy2_log = dx2, dy2
+            act2_log = act2_id
+            sf2_log = 1
+
+        gk_entity["actions"] = new_actions
+        gk_entity = sanitize_gk_entity_timeline(
+            gk_entity,
+            total_duration=max(float(total_duration), t_cursor),
+            recovery_mode="scramble",
+        )
+        print(
+            f"[GK_DOUBLE_SAVE] {gk_id}: {reb_act.get('action_id')} (dt_after_f78={dt_after_f78:+.3f}s, mode={mode_tag}) -> "
+            f"{act2_log} (sf={sf2_log}, t_goal_2={t_goal_2:.3f}s, dx2={dx2_log:+.1f}, dy2={dy2_log:+.1f})",
+            flush=True,
+        )
+        return gk_entity
+
+    # ── BRANCH B: `is_goal_2 == False` (echte 2. Parade / Doppelparade, unverändert) ──
     beh_2 = str(gk_behavior_2 or "block").lower()
-    if (not is_goal_2) and beh_2 == "block" and _keeper_has_action_on_disk(gk_club, gk_kit, gk_id, f"gk_save_rebound{side_2}", bg_ctx=bg_ctx):
+    if beh_2 == "block" and _keeper_has_action_on_disk(gk_club, gk_kit, gk_id, f"gk_save_rebound{side_2}", bg_ctx=bg_ctx):
         act2_id = f"gk_save_rebound{side_2}"
         contact_f2 = 20
         land_f2 = 37
         end_f2 = 80
         needs_roll2 = False
-    elif (not is_goal_2) and beh_2 == "catch":
+    elif beh_2 == "catch":
         act2_id = f"gk_jump_catch{side_2}"
         contact_f2 = 34
         land_f2 = 45
         end_f2 = 98
         needs_roll2 = False
-    elif (not is_goal_2) and beh_2 == "block" and is_front:
+    elif beh_2 == "block" and is_front:
         act2_id = f"gk_block_short{side_2}"
         contact_f2 = 44
         land_f2 = 52
@@ -3797,37 +4074,7 @@ def append_gk_second_save_action(
             })
             t_cursor = round(t_cursor + idle_gap, 3)
 
-    # Gemeinsame 3D-Kamera-SSOT (`camera_3d.project_goal`) für die 2. Parade/Hechtsprung-Endposition:
-    # Identische laterale Tor-Position (`gy_norm` aus FIFA `target_ly_m_2 = 1.65 m`) UND identische
-    # Tiefe VOR der Torlinie (`fwd_m_2 = 1.05 m`, konsistent zu Save 1) in act12 (side_view) & act3 (goal_review).
-    from pipeline.core.camera_3d import goal_y_m_to_norm, project_goal
-
     target_ly_m_2 = 1.65
-    fwd_m_2 = 1.05
-    _raw_vid = str((bg_ctx or {}).get("view_id") or "").strip().lower()
-    if is_side_view:
-        _cam3d_view = "side_view_away" if is_away else "side_view_home"
-        _cam3d_end = "away" if is_away else "home"
-    else:
-        if _raw_vid == "goal_review":
-            _cam3d_view = "goal_review"
-        elif _raw_vid == "front_view":
-            _cam3d_view = "front_view"
-        else:
-            _hw_probe = _get_drawn_goal_half_width_px(bg_ctx or {}, is_side_view=False, is_away_goal=is_away)
-            _cam3d_view = "goal_review" if _hw_probe > 260.0 else "front_view"
-        _cam3d_end = "home"
-
-    _canvas = (bg_ctx or {}).get("canvas") if isinstance(bg_ctx, dict) else None
-    _res_3d = (
-        (int(_canvas["w"]), int(_canvas["h"]))
-        if isinstance(_canvas, dict) and "w" in _canvas and "h" in _canvas
-        else None
-    )
-    # side_2 == "_r" -> Angreifer-links (goal_left_*); side_2 == "_l" -> Angreifer-rechts (goal_right_*).
-    # In Blender-Weltkoordinaten liegt +X (gy_norm > 0) an der nahen Seitenlinie:
-    # - home-Tor (front/goal_review/side_view_home): +X = Angreifer-links
-    # - away-Tor (side_view_away):                   +X = Angreifer-rechts -> Vorzeichen spiegeln
     sign_attacker_left = 1.0 if side_2 == "_r" else -1.0
     gy_norm_2 = (-sign_attacker_left if (is_side_view and is_away) else sign_attacker_left) * goal_y_m_to_norm(target_ly_m_2)
     _target_x_2, _target_y_2, _ = project_goal(_cam3d_view, _cam3d_end, gy_norm_2, 0.0, fwd_m=fwd_m_2, res=_res_3d)
