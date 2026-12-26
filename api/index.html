@@ -2035,13 +2035,13 @@ window.onerror = function(msg, url, line, col, error) {
                         <div class="form-row" style="margin-bottom:4px;gap:6px;">
                             <div class="form-group" style="margin-bottom:0;flex:1.2;">
                                 <label for="f_matchup_defender_id">Verteidiger (am Zielspieler)</label>
-                                <select id="f_matchup_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} updateJsonPreview();">
+                                <select id="f_matchup_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                     <option value="">Auto (Kader)</option>
                                 </select>
                             </div>
                             <div class="form-group" style="margin-bottom:0;flex:1;">
                                 <label for="f_matchup_defender_mode">Verhalten</label>
-                                <select id="f_matchup_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} updateJsonPreview();">
+                                <select id="f_matchup_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                     <option value="auto" selected>Auto</option>
                                     <option value="aerial_challenge">Luftzweikampf</option>
                                     <option value="tight_press">Eng dran</option>
@@ -2056,19 +2056,19 @@ window.onerror = function(msg, url, line, col, error) {
                         <div class="form-row" style="margin-bottom:4px;gap:5px;">
                             <div class="form-group" style="margin-bottom:0;flex:1;">
                                 <label for="f_matchup_target_actor" style="font-size:9.5px;color:var(--text-dim);">Ziel-Track (optional)</label>
-                                <select id="f_matchup_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} updateJsonPreview();">
+                                <select id="f_matchup_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                     <option value="">Auto (Rolle)</option>
                                 </select>
                             </div>
                             <div class="form-group" style="margin-bottom:0;flex:1.25;">
                                 <label for="f_matchup_target_action_index" style="font-size:9.5px;color:var(--text-dim);">Action / Route</label>
-                                <select id="f_matchup_target_action_index" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                <select id="f_matchup_target_action_index" style="font-size:10.5px;" onchange="if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                     <option value="">Auto</option>
                                 </select>
                             </div>
                             <div class="form-group" style="margin-bottom:0;flex:0.85;">
                                 <label for="f_matchup_trigger_phase" style="font-size:9.5px;color:var(--text-dim);">Zeitpunkt</label>
-                                <select id="f_matchup_trigger_phase" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                <select id="f_matchup_trigger_phase" style="font-size:10.5px;" onchange="if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                     <option value="">Auto</option>
                                     <option value="start">Start</option>
                                     <option value="mid">Mitte</option>
@@ -2077,18 +2077,19 @@ window.onerror = function(msg, url, line, col, error) {
                                 </select>
                             </div>
                         </div>
+                        <div id="f_matchup_mode_hint" style="display:none;font-size:9.5px;color:#fda4af;margin-bottom:4px;padding:3px 6px;border-radius:4px;background:rgba(244,63,94,0.10);border:1px solid rgba(244,63,94,0.28);">Mitten im Spielzug = Foul-Abbruch; am letzten Pass/Schuss = Vorteil.</div>
                         <details style="margin-top:4px;">
                             <summary style="cursor:pointer;font-size:10px;color:#cbd5e1;">+ 2. Verteidiger (optional, z. B. am Vorlagengeber)</summary>
                             <div class="form-row" style="margin-top:5px;margin-bottom:4px;gap:6px;">
                                 <div class="form-group" style="margin-bottom:0;flex:1.2;">
                                     <label for="f_matchup_sec_defender_id">2. Verteidiger</label>
-                                    <select id="f_matchup_sec_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} updateJsonPreview();">
+                                    <select id="f_matchup_sec_defender_id" onchange="if(window.populateMatchupDefenderSelects){window.populateMatchupDefenderSelects();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                         <option value="">Keiner / Auto</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin-bottom:0;flex:1;">
                                     <label for="f_matchup_sec_defender_mode">Verhalten</label>
-                                    <select id="f_matchup_sec_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} updateJsonPreview();">
+                                    <select id="f_matchup_sec_defender_mode" onchange="if(window.updateMatchupSummary){window.updateMatchupSummary();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                         <option value="auto" selected>Auto</option>
                                         <option value="aerial_challenge">Luftzweikampf</option>
                                         <option value="tight_press">Eng dran</option>
@@ -2103,19 +2104,19 @@ window.onerror = function(msg, url, line, col, error) {
                             <div class="form-row" style="margin-bottom:0;gap:5px;">
                                 <div class="form-group" style="margin-bottom:0;flex:1;">
                                     <label for="f_matchup_sec_target_actor" style="font-size:9.5px;color:var(--text-dim);">Ziel-Track (optional)</label>
-                                    <select id="f_matchup_sec_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} updateJsonPreview();">
+                                    <select id="f_matchup_sec_target_actor" style="font-size:10.5px;" onchange="if(window.refreshMatchupAnchorSelects){window.refreshMatchupAnchorSelects();} if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                         <option value="">Auto (Rolle)</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin-bottom:0;flex:1.25;">
                                     <label for="f_matchup_sec_target_action_index" style="font-size:9.5px;color:var(--text-dim);">Action / Route</label>
-                                    <select id="f_matchup_sec_target_action_index" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                    <select id="f_matchup_sec_target_action_index" style="font-size:10.5px;" onchange="if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                         <option value="">Auto</option>
                                     </select>
                                 </div>
                                 <div class="form-group" style="margin-bottom:0;flex:0.85;">
                                     <label for="f_matchup_sec_trigger_phase" style="font-size:9.5px;color:var(--text-dim);">Zeitpunkt</label>
-                                    <select id="f_matchup_sec_trigger_phase" style="font-size:10.5px;" onchange="updateJsonPreview();">
+                                    <select id="f_matchup_sec_trigger_phase" style="font-size:10.5px;" onchange="if(typeof drawOpenPlayRoute==='function'){drawOpenPlayRoute();} updateJsonPreview();">
                                         <option value="">Auto</option>
                                         <option value="start">Start</option>
                                         <option value="mid">Mitte</option>
@@ -3875,18 +3876,23 @@ window.onerror = function(msg, url, line, col, error) {
 
         window.updateMatchupSummary = function() {
             const summaryEl = document.getElementById('studio_defender_matchup_summary');
-            if (!summaryEl) return;
             const d1 = (document.getElementById('f_matchup_defender_id')?.value || '').trim();
             const m1 = (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim();
             const d2 = (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim();
             const m2 = (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim();
-            if (d1 || (m1 && m1 !== 'auto') || d2 || (m2 && m2 !== 'auto')) {
-                const parts = [];
-                if (d1 || (m1 && m1 !== 'auto')) parts.push(`${d1 || 'Auto'} (${m1 || 'auto'})`);
-                if (d2 || (m2 && m2 !== 'auto')) parts.push(`+ ${d2 || 'Auto'} (${m2 || 'auto'})`);
-                summaryEl.textContent = `Aktiv: ${parts.join(' · ')}`;
-            } else {
-                summaryEl.textContent = 'Keine manuelle 1v1-Zuordnung';
+            if (summaryEl) {
+                if (d1 || (m1 && m1 !== 'auto') || d2 || (m2 && m2 !== 'auto')) {
+                    const parts = [];
+                    if (d1 || (m1 && m1 !== 'auto')) parts.push(`${d1 || 'Auto'} (${m1 || 'auto'})`);
+                    if (d2 || (m2 && m2 !== 'auto')) parts.push(`+ ${d2 || 'Auto'} (${m2 || 'auto'})`);
+                    summaryEl.textContent = `Aktiv: ${parts.join(' · ')}`;
+                } else {
+                    summaryEl.textContent = 'Keine manuelle 1v1-Zuordnung';
+                }
+            }
+            const hintEl = document.getElementById('f_matchup_mode_hint');
+            if (hintEl) {
+                hintEl.style.display = (m1 === 'slide_tackle_foul' || m2 === 'slide_tackle_foul') ? 'block' : 'none';
             }
         };
 
@@ -11407,6 +11413,8 @@ function drawMarker(rawX, rawY) {
                 ctx.restore();
             });
 
+            drawDefenderMatchupAnchors(ctx, mapping);
+
             // 4. Active Anchor Prompt Banner
             if (activeSequencerAnchor) {
                 const { trackId, actionIndex, pointType } = activeSequencerAnchor;
@@ -11816,6 +11824,103 @@ function drawMarker(rawX, rawY) {
                 statusEl.style.color = '#ffcc00';
                 if (btnEl) btnEl.textContent = '📍 Open Play Route setzen (Pass- & Laufwege)';
             }
+        }
+
+        function drawDefenderMatchupAnchors(ctx, mapping) {
+            if (!ctx || !mapping || typeof playerTracks === 'undefined' || !playerTracks) return;
+            const slots = [
+                {
+                    defId: (document.getElementById('f_matchup_defender_id')?.value || '').trim(),
+                    mode: (document.getElementById('f_matchup_defender_mode')?.value || 'auto').trim(),
+                    actor: (document.getElementById('f_matchup_target_actor')?.value || '').trim(),
+                    idxRaw: (document.getElementById('f_matchup_target_action_index')?.value || '').trim(),
+                    phase: (document.getElementById('f_matchup_trigger_phase')?.value || '').trim(),
+                    color: '#e879f9',
+                },
+                {
+                    defId: (document.getElementById('f_matchup_sec_defender_id')?.value || '').trim(),
+                    mode: (document.getElementById('f_matchup_sec_defender_mode')?.value || 'auto').trim(),
+                    actor: (document.getElementById('f_matchup_sec_target_actor')?.value || '').trim(),
+                    idxRaw: (document.getElementById('f_matchup_sec_target_action_index')?.value || '').trim(),
+                    phase: (document.getElementById('f_matchup_sec_trigger_phase')?.value || '').trim(),
+                    color: '#f472b6',
+                },
+            ];
+            const phaseProgress = (ph, mode) => {
+                if (ph === 'start') return 0.0;
+                if (ph === 'mid') return 0.5;
+                if (ph === 'end') return 1.0;
+                if (ph === 'impact') return 0.85;
+                return (mode === 'block' || mode === 'slide_tackle_foul') ? 0.85 : 0.5;
+            };
+            slots.forEach((slot, sIdx) => {
+                if (!slot.actor && (!slot.mode || slot.mode === 'auto')) return;
+                const trackKeys = Object.keys(playerTracks);
+                const tKey = (slot.actor && playerTracks[slot.actor])
+                    ? slot.actor
+                    : (trackKeys.length > 0 ? trackKeys[trackKeys.length - 1] : null);
+                if (!tKey || !playerTracks[tKey]) return;
+                const tr = playerTracks[tKey];
+                const acts = Array.isArray(tr.actions) ? tr.actions : [];
+                let curPos = tr.spawn_pos ? { x: Number(tr.spawn_pos.x), y: Number(tr.spawn_pos.y) } : null;
+                if (!curPos || !Number.isFinite(curPos.x)) return;
+
+                const parsedIdx = (slot.idxRaw !== '' && Number.isInteger(Number(slot.idxRaw))) ? parseInt(slot.idxRaw, 10) : Math.max(0, acts.length - 1);
+                const targetIdx = Math.max(0, Math.min(acts.length - 1, parsedIdx));
+                let segStart = { ...curPos };
+                let segEnd = { ...curPos };
+                for (let i = 0; i <= targetIdx && i < acts.length; i++) {
+                    const a = acts[i] || {};
+                    segStart = { ...curPos };
+                    if ((a.action_type === 'carry' || a.action_type === 'run') && a.target_pos && Number.isFinite(Number(a.target_pos.x))) {
+                        segEnd = { x: Number(a.target_pos.x), y: Number(a.target_pos.y) };
+                        curPos = { ...segEnd };
+                    } else {
+                        segEnd = { ...segStart };
+                    }
+                }
+                const prog = phaseProgress(slot.phase, slot.mode);
+                const anchorImg = {
+                    x: segStart.x + (segEnd.x - segStart.x) * prog,
+                    y: segStart.y + (segEnd.y - segStart.y) * prog,
+                };
+                const aCanvas = imgToCanvas(anchorImg.x, anchorImg.y, mapping);
+                const isFoul = slot.mode === 'slide_tackle_foul';
+                const accent = isFoul ? '#fb7185' : slot.color;
+                const defOriginImg = {
+                    x: anchorImg.x + (slot.mode === 'block' ? 95 : -85),
+                    y: anchorImg.y + (sIdx === 0 ? -70 : 70),
+                };
+                const dCanvas = imgToCanvas(defOriginImg.x, defOriginImg.y, mapping);
+
+                ctx.save();
+                ctx.setLineDash([6, 4]);
+                ctx.strokeStyle = accent;
+                ctx.lineWidth = 2.4;
+                ctx.beginPath();
+                ctx.moveTo(dCanvas.x, dCanvas.y);
+                ctx.lineTo(aCanvas.x, aCanvas.y);
+                ctx.stroke();
+                ctx.setLineDash([]);
+                drawArrowHead(ctx, dCanvas.x, dCanvas.y, aCanvas.x, aCanvas.y, accent, 10);
+
+                ctx.beginPath();
+                ctx.arc(aCanvas.x, aCanvas.y, 13, 0, 2 * Math.PI);
+                ctx.fillStyle = isFoul ? 'rgba(244,63,94,0.22)' : 'rgba(232,121,249,0.20)';
+                ctx.fill();
+                ctx.lineWidth = 2.2;
+                ctx.strokeStyle = accent;
+                ctx.stroke();
+
+                const lbl = `🛡️ ${slot.defId || 'Auto'} · ${slot.mode} @ ${tKey}#${targetIdx}${slot.phase ? ' (' + slot.phase + ')' : ''}`;
+                ctx.font = 'bold 10px sans-serif';
+                ctx.fillStyle = '#fff';
+                ctx.textAlign = 'center';
+                ctx.shadowColor = '#000';
+                ctx.shadowBlur = 4;
+                ctx.fillText(lbl, aCanvas.x, aCanvas.y - 17);
+                ctx.restore();
+            });
         }
 
         function drawOpenPlayRoute() {
