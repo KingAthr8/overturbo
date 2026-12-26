@@ -2716,10 +2716,11 @@ def execute_play_sequence(
             for _seg in (_pr.get("mode_timeline") or []):
                 _t0 = float(_seg.get("t_start", 0.0))
                 for _kp in ((_seg.get("anim") or {}).get("pos") or []):
+                    _ball_gy = _kp.get("ground_y")
                     _global_ball_kfs.append({
                         "t": round(_t0 + float(_kp.get("t", 0.0)), 4),
                         "x": float(_kp["x"]),
-                        "y": float(_kp["y"]),
+                        "y": float(_ball_gy if _ball_gy is not None else _kp["y"]),
                     })
             break
     if _global_ball_kfs:

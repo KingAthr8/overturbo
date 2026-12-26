@@ -364,11 +364,16 @@ def apply_face_the_ball_to_idle_actions(
 
             explicit_override = act.get("facing_override") or act.get("view_override")
             has_explicit = bool(explicit_override and str(explicit_override).strip().lower() not in ("auto", ""))
+            is_short_bridge_idle = (
+                bool(act.get("is_view_bridge"))
+                or (dur <= 0.25 and idx > 0 and idx + 1 < len(actions))
+            )
             is_stationary_idle = (
                 aid == "idle"
                 and math.hypot(dx_r, dy_r) < 8.0
                 and not act.get("freeze")
                 and not has_explicit
+                and not is_short_bridge_idle
             )
 
             if is_stationary_idle:

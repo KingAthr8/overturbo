@@ -219,3 +219,113 @@ def test_carry_after_fakeshoot_anchors_to_actual_carrier_pos_no_teleport_and_sid
     p_after = seg_after["anim"]["pos"][0]
     jump_px = math.hypot(float(p_after["x"]) - float(p_before["x"]), float(p_after["y"]) - float(p_before["y"]))
     assert jump_px < 35.0, f"Ball teleported by {jump_px:.1f} px after fakeshoot_l!"
+
+
+def test_face_the_ball_uses_ground_y_not_airborne_screen_y():
+    """High airborne cross (screen y < player_y, ground_y > player_y) must not flip trailing idle to CAM_back."""
+    from pipeline.playbook_to_timeline import generate_timeline_from_playbook
+
+    pb_data = {
+        "playbook_type": "open_play",
+        "view": "side_view:away",
+        "view_id": "side_view",
+        "goal_side": "away",
+        "is_away_goal": True,
+        "home_team": "borussia_dortmund",
+        "away_team": "bayern_muenchen",
+        "attacking_team": "borussia_dortmund",
+        "defending_team": "bayern_muenchen",
+        "home_kit": "home",
+        "away_kit": "away",
+        "use_eight_way": True,
+        "ambient_crowd": "off",
+        "defense_mode": "auto",
+        "player_tracks": {
+            "p1": {
+                "player_id": "chukwuemeka",
+                "role": "passer",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1820.3, "y": 739.1},
+                "actions": [
+                    {
+                        "action_type": "flank",
+                        "target_pos": {"x": 1760.1, "y": 868.7},
+                        "target_actor": "p2",
+                        "pass_style": "cross",
+                        "flank_type": "high_cross",
+                    }
+                ],
+            },
+            "p2": {
+                "player_id": "schlotterbeck",
+                "role": "striker",
+                "team_role": "attack",
+                "spawn_pos": {"x": 1760.1, "y": 868.7},
+                "actions": [
+                    {
+                        "action_type": "finish",
+                        "finish_type": "header",
+                        "outcome": "goal",
+                    }
+                ],
+            },
+        },
+    }
+
+    tl = generate_timeline_from_playbook(pb_data)
+    p1 = next(e for e in tl["entities"] if e["entity_id"] == "player_chukwuemeka")
+    tail_idles = [a for a in p1["actions"] if a["action_id"] == "idle"]
+    assert tail_idles, "Expected trailing idle on passer after cross"
+    assert tail_idles[-1]["view"] != "CAM_back", (
+        f"High cross airborne y should not flip passer trailing idle to CAM_back, got {tail_idles[-1]['view']}"
+    )
+
+
+def test_smoothed_bridge_idles_not_duplicated_across_face_ball_and_resmooth():
+    """_smooth_ambient_action_views -> apply_face_the_ball_to_idle_actions -> _smooth_ambient_action_views produces zero consecutive identical idle blocks."""
+    from pipeline.resolvers.ambient_actors import _smooth_ambient_action_views
+    from pipeline.resolvers.open_play.primitives import apply_face_the_ball_to_idle_actions
+
+    actions = [
+        {
+            "action_id": "idle",
+            "duration_sec": 2.387,
+            "view": "CAM_back_left",
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 2.387, "x": 0.0, "y": 0.0}],
+        },
+        {
+            "action_id": "fast_run",
+            "duration_sec": 1.505,
+            "view": "CAM_side_right",
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": 1.505, "x": 279.7, "y": 20.0}],
+        },
+    ]
+
+    smoothed_1 = _smooth_ambient_action_views(actions, allow_split=True)
+    ent = {
+        "entity_id": "defender_matchup_0",
+        "entity_type": "player",
+        "player_id": "tah",
+        "is_defender_matchup": True,
+        "spawn_offset": {"x": 1509.08, "y": 854.55},
+        "view": smoothed_1[0]["view"],
+        "actions": smoothed_1,
+    }
+    ball_kfs = [
+        {"t": 0.0, "x": 1420.0, "y": 765.0},
+        {"t": 1.5, "x": 1610.0, "y": 760.0},
+        {"t": 2.5, "x": 1800.0, "y": 745.0},
+    ]
+    apply_face_the_ball_to_idle_actions([ent], ball_kfs, camera_view="side_view", use_eight_way=True)
+    smoothed_2 = _smooth_ambient_action_views(ent["actions"], allow_split=True)
+
+    # No consecutive identical (idle, view) blocks
+    for a, b in zip(smoothed_2, smoothed_2[1:]):
+        assert not (a["action_id"] == "idle" and b["action_id"] == "idle" and a["view"] == b["view"]), (
+            f"Found duplicate consecutive idle block: {smoothed_2}"
+        )
+    # Total duration strictly preserved
+    tot_dur = round(sum(float(a["duration_sec"]) for a in smoothed_2), 3)
+    assert abs(tot_dur - (2.387 + 1.505)) < 0.005

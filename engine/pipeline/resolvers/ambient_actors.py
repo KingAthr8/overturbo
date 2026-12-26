@@ -695,6 +695,7 @@ def _smooth_ambient_action_views(
                                 "view": v_mid,
                                 "t_start": t_cur,
                                 "loop_allowed": True,
+                                "is_view_bridge": True,
                                 "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": seg_d, "x": 0.0, "y": 0.0}],
                             })
                             t_cur = round(t_cur + seg_d, 3)
@@ -703,7 +704,32 @@ def _smooth_ambient_action_views(
                 nxt["view"] = _step_one_octant(v_prev, v_nxt)
         out.append(nxt)
 
-    return out
+    # Pass 3: coalesce adjacent stationary `idle` blocks that share the exact same view
+    merged: List[Dict[str, Any]] = []
+    for act in out:
+        if (
+            merged
+            and _is_stationary_idle_action(merged[-1])
+            and _is_stationary_idle_action(act)
+            and str(merged[-1].get("view") or "") == str(act.get("view") or "")
+            and not merged[-1].get("freeze")
+            and not act.get("freeze")
+            and merged[-1].get("start_frame") == act.get("start_frame")
+        ):
+            new_dur = round(
+                float(merged[-1].get("duration_sec", 0.0) or 0.0)
+                + float(act.get("duration_sec", 0.0) or 0.0),
+                3,
+            )
+            merged[-1]["duration_sec"] = new_dur
+            merged[-1]["routes"] = [
+                {"t": 0.0, "x": 0.0, "y": 0.0},
+                {"t": new_dur, "x": 0.0, "y": 0.0},
+            ]
+        else:
+            merged.append(act)
+
+    return merged
 
 
 def _lateral_safe_spot(
