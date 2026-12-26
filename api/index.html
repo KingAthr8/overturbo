@@ -8982,9 +8982,61 @@ function drawMarker(rawX, rawY) {
             showSequencerToast(`🧲 Laufweg an Pass von [${passerTr.label || passerTrackId}] gekoppelt (${passAct.target_pos.x}, ${passAct.target_pos.y})`);
         }
 
+        window.remapTrackActionReferences = function(trackId, op, idxA, idxB = null) {
+            const remapIdx = (cur) => {
+                if (cur === null || cur === undefined || cur === '') return null;
+                const n = parseInt(cur, 10);
+                if (!Number.isInteger(n)) return null;
+                if (op === 'remove') {
+                    if (n === idxA) return null;
+                    return n > idxA ? (n - 1) : n;
+                }
+                if (op === 'swap' && idxB !== null) {
+                    if (n === idxA) return idxB;
+                    if (n === idxB) return idxA;
+                    return n;
+                }
+                if (op === 'insert') {
+                    return n >= idxA ? (n + 1) : n;
+                }
+                return n;
+            };
+
+            // 1. Remap pass/flank target_action_index across all playerTracks
+            Object.values(playerTracks || {}).forEach(tr => {
+                (tr && Array.isArray(tr.actions) ? tr.actions : []).forEach(act => {
+                    if (act && act.target_actor === trackId && act.target_action_index !== null && act.target_action_index !== undefined) {
+                        const nextIdx = remapIdx(act.target_action_index);
+                        act.target_action_index = nextIdx;
+                        if (nextIdx === null && act.target_sync === 'explicit_action') {
+                            act.target_sync = 'receiver_run';
+                        }
+                    }
+                });
+            });
+
+            // 2. Remap defender_matchups anchor selects
+            [
+                ['f_matchup_target_actor', 'f_matchup_target_action_index'],
+                ['f_matchup_sec_target_actor', 'f_matchup_sec_target_action_index'],
+            ].forEach(([aId, iId]) => {
+                const aEl = document.getElementById(aId);
+                const iEl = document.getElementById(iId);
+                if (!aEl || !iEl) return;
+                if (String(aEl.value || '').trim() === String(trackId) && String(iEl.value || '').trim() !== '') {
+                    const nextIdx = remapIdx(iEl.value);
+                    iEl.value = (nextIdx === null) ? '' : String(nextIdx);
+                }
+            });
+            if (typeof window.refreshMatchupAnchorSelects === 'function') {
+                window.refreshMatchupAnchorSelects();
+            }
+        };
+
         function removeTrackAction(trackId, actIdx) {
             if (playerTracks[trackId] && playerTracks[trackId].actions) {
                 playerTracks[trackId].actions.splice(actIdx, 1);
+                window.remapTrackActionReferences(trackId, 'remove', actIdx);
                 cancelTrackAnchor();
                 syncPlayerTracksToSteps();
                 renderPlayerTracksUI();
@@ -9001,6 +9053,7 @@ function drawMarker(rawX, rawY) {
             const temp = track.actions[actIdx];
             track.actions[actIdx] = track.actions[targetIdx];
             track.actions[targetIdx] = temp;
+            window.remapTrackActionReferences(trackId, 'swap', actIdx, targetIdx);
             cancelTrackAnchor();
             syncPlayerTracksToSteps();
             renderPlayerTracksUI();

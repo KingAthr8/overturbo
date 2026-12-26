@@ -252,3 +252,72 @@ def test_defender_matchup_model_validates_anchor_fields():
     assert m.target_action_index == 3
     assert m.trigger_phase == "impact"
     assert m.trigger_progress == 0.75
+
+
+def test_api_playbook_and_director_overrides_roundtrip_wave1_modes_and_anchors():
+    """OpenPlayPlaybook and DirectorOverrideRequest accept and round-trip Wave 1 modes + anchor fields."""
+    from pipeline.core.director_overrides import DirectorOverrideRequest
+
+    for mode in ("block", "slide_tackle_miss", "slide_tackle_foul"):
+        req = DirectorOverrideRequest.model_validate({
+            "defender_id": "upamecano",
+            "defender_mode": mode,
+            "secondary_defender_id": "tah",
+            "secondary_defender_mode": mode,
+        })
+        assert req.defender_mode == mode
+        assert req.secondary_defender_mode == mode
+
+    pb_dict = _load_act12_playbook()
+    pb_dict["defender_matchups"] = [
+        {
+            "defender_id": "upamecano",
+            "target_role": "shooter",
+            "mode": "block",
+            "target_actor": "p2",
+            "target_action_index": 3,
+            "trigger_phase": "impact",
+        },
+        {
+            "defender_id": "tah",
+            "target_role": "passer",
+            "mode": "slide_tackle_miss",
+            "target_actor": "p1",
+            "target_action_index": 2,
+            "trigger_phase": "mid",
+        },
+    ]
+    pb_obj = OpenPlayPlaybook.model_validate(pb_dict)
+    dumped = pb_obj.model_dump(mode="json")
+    assert len(dumped["defender_matchups"]) == 2
+    assert dumped["defender_matchups"][0]["target_actor"] == "p2"
+    assert dumped["defender_matchups"][0]["target_action_index"] == 3
+    assert dumped["defender_matchups"][1]["mode"] == "slide_tackle_miss"
+
+
+def test_ui_wires_auto_promotion_anchor_controls_and_index_remapping():
+    """api/index.html + static JS wire roster auto-promotion, new modes, anchor selects, and target_action_index remapping."""
+    html = (ROOT / "api" / "index.html").read_text(encoding="utf-8")
+    prefill_js = (ROOT / "api" / "static" / "sportmonks_prefill.js").read_text(encoding="utf-8")
+    watcher_js = (ROOT / "api" / "static" / "live_watcher_ui.js").read_text(encoding="utf-8")
+
+    for tok in (
+        "populateMatchupDefenderSelects",
+        "refreshMatchupAnchorSelects",
+        "remapTrackActionReferences",
+        "f_matchup_target_actor",
+        "f_matchup_target_action_index",
+        "f_matchup_trigger_phase",
+        'value="block"',
+        'value="slide_tackle_miss"',
+        'value="slide_tackle_foul"',
+        "remapTrackActionReferences(trackId, 'remove', actIdx)",
+        "remapTrackActionReferences(trackId, 'swap', actIdx, targetIdx)",
+    ):
+        assert tok in html, f"Missing expected Wave 1 UI token in api/index.html: {tok}"
+
+    assert "populateMatchupDefenderSelects" in prefill_js
+    assert "refreshMatchupAnchorSelects" in prefill_js
+    for mode_id in ("block", "slide_tackle_miss", "slide_tackle_foul"):
+        assert f"'{mode_id}'" in watcher_js, f"Missing mode {mode_id} in live_watcher_ui.js"
+
