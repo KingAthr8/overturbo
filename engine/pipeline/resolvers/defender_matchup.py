@@ -405,41 +405,44 @@ def _resolve_anchor_trigger_time(
     return round(max(0.25, 0.5 * t_active_end), 3), None
 
 
-def _find_ghost_ball_release_time(
+def _evaluate_foul_advantage_or_abort(
     target_ent: Dict[str, Any],
-    t_trigger: float,
+    t_trig_base: float,
+    anc_win: Optional[Dict[str, Any]],
     track_action_windows: Optional[Dict[Tuple[str, int], Dict[str, Any]]],
     target_actor: Optional[str] = None,
-) -> Optional[float]:
-    """Returns the latest ball-release timestamp at or after `t_trigger - 0.05s` for `target_ent`.
+) -> Tuple[float, bool, bool]:
+    """2-case rule for `slide_tackle_foul`.
 
-    Prevents ghost balls in `slide_tackle_foul` by deferring the foul impact until after
-    any scheduled pass/flank/finish release (`t_release + 0.08s`).
+    Returns `(t_trigger_eff, ghost_deferred, foul_abort)`:
+    - Case 1 (Advantage / late follow-through): ONLY when the anchored action itself
+      is a ball-release (`pass`/`flank`/`finish`/`clearance`/`free_kick`/`corner_kick`),
+      the actor has NO later ball-release action after it, AND `t_release - t_trig_base <= 0.50s`.
+      Shifts by at most `<= 0.50s` to `t_release + 0.08s`; play/goal continues (`foul_abort=False`).
+    - Case 2 (True mid-buildup foul abort): non-release anchor (e.g. `carry`, `skill`, `run`)
+      or actor still has later ball actions. Keeps `t_trigger_eff == t_trig_base` exact
+      (`ghost_deferred=False`, `foul_abort=True`) so the play aborts cleanly at the foul.
     """
     pid = str(target_ent.get("player_id") or "").strip().lower()
     ta_low = str(target_actor or "").strip().lower()
-    latest_rel: Optional[float] = None
-    if track_action_windows:
-        for (wk, _), w in track_action_windows.items():
-            w_act = str(w.get("actor_id") or "").strip().lower()
-            wk_low = str(wk).strip().lower()
-            if pid and (w_act == pid or wk_low == pid or (ta_low and wk_low == ta_low)):
-                if w.get("is_ball_release") and w.get("t_release") is not None:
-                    tr = float(w["t_release"])
-                    if tr >= t_trigger - 0.05:
-                        latest_rel = tr if latest_rel is None else max(latest_rel, tr)
-    if latest_rel is None:
-        # Fallback scan directly on target_ent actions
-        t_acc = float(target_ent.get("t_offset", 0.0) or 0.0)
-        for act in (target_ent.get("actions") or []):
-            aid = str(act.get("action_id") or "").lower()
-            ad = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
-            if any(aid.startswith(p) for p in ("powershot", "finesse", "volley", "header", "chip", "pass_", "free_kick", "scissor")):
-                tr = round(t_acc + min(0.45, 0.45 * ad), 3)
-                if tr >= t_trigger - 0.05:
-                    latest_rel = tr if latest_rel is None else max(latest_rel, tr)
-            t_acc += ad
-    return latest_rel
+
+    if anc_win is not None and anc_win.get("is_ball_release") and anc_win.get("t_release") is not None:
+        anc_rel = float(anc_win["t_release"])
+        has_later_release = False
+        if track_action_windows:
+            for (wk, _), w in track_action_windows.items():
+                w_act = str(w.get("actor_id") or "").strip().lower()
+                wk_low = str(wk).strip().lower()
+                if (pid and (w_act == pid or wk_low == pid)) or (ta_low and wk_low == ta_low):
+                    if w.get("is_ball_release") and w.get("t_release") is not None:
+                        if float(w["t_release"]) > anc_rel + 0.05:
+                            has_later_release = True
+                            break
+        if not has_later_release and (anc_rel - t_trig_base) <= 0.50 and anc_rel >= t_trig_base - 0.10:
+            t_eff = round(min(t_trig_base + 0.50, max(t_trig_base, anc_rel + 0.08)), 3)
+            return t_eff, True, False
+
+    return round(float(t_trig_base), 3), False, True
 
 
 def _apply_foul_victim_get_tackled(
@@ -786,6 +789,7 @@ def build_defender_matchup_entity(
     pre_view = _face_target(sx0, sy0, 0.0)
     actions: List[Dict[str, Any]] = []
     anchor_meta: Optional[Dict[str, Any]] = None
+    foul_abort = False
 
     if eff_mode in ("block", "slide_tackle_miss", "slide_tackle_foul"):
         t_trig_base, anc_win = _resolve_anchor_trigger_time(
@@ -800,12 +804,10 @@ def build_defender_matchup_entity(
         elif eff_mode == "slide_tackle_miss":
             t_trigger_eff = round(min(max(0.35, dur - 0.70), t_trig_base + 0.12), 3)
         elif eff_mode == "slide_tackle_foul":
-            rel_t = _find_ghost_ball_release_time(
-                target_ent, t_trig_base, track_action_windows, target_actor=m.target_actor
+            t_trigger_eff, ghost_deferred, foul_abort = _evaluate_foul_advantage_or_abort(
+                target_ent, t_trig_base, anc_win, track_action_windows, target_actor=m.target_actor
             )
-            if rel_t is not None and rel_t >= t_trig_base - 0.05:
-                t_trigger_eff = round(min(max(0.35, dur - 0.50), max(t_trig_base, rel_t + 0.08)), 3)
-                ghost_deferred = True
+            t_trigger_eff = round(min(max(0.25, dur - 0.50), t_trigger_eff), 3)
 
         att_sx, att_sy = _sample_entity_screen_pos(target_ent, t_trigger_eff)
         att_lx, att_ly = pitch.screen_to_logical(att_sx, att_sy)
@@ -964,7 +966,8 @@ def build_defender_matchup_entity(
             arr_sx, arr_sy, _ = _append_approach(t_slide_start, start_w, slide_start_w, sx0, sy0)
             c_sx, c_sy = _clamp_scr(*pitch.logical_to_screen(*contact_w))
             e_sx, e_sy = _clamp_scr(*pitch.logical_to_screen(*slide_end_w))
-            slide_dur = round(min(54.0 / 30.0, max(eff_contact_rel + 0.35, t_active_end - t_slide_start)), 3)
+            eff_clip_end = round(min(dur, t_trigger_eff + 2.20), 3) if (is_foul and foul_abort) else t_active_end
+            slide_dur = round(min(54.0 / 30.0, max(eff_contact_rel + 0.35, eff_clip_end - t_slide_start)), 3)
             slide_view = _pick_8way_view(e_sx - arr_sx, e_sy - arr_sy, pre_view)
             slide_routes = [
                 {"t": 0.0, "x": 0.0, "y": 0.0},
@@ -980,7 +983,7 @@ def build_defender_matchup_entity(
                 "loop_allowed": False,
                 "routes": slide_routes,
             })
-            rem_pre = round(t_active_end - (t_slide_start + slide_dur), 3)
+            rem_pre = round(eff_clip_end - (t_slide_start + slide_dur), 3)
             if rem_pre > 0.05:
                 actions.append({
                     "action_id": "idle",
@@ -993,7 +996,7 @@ def build_defender_matchup_entity(
 
             if is_foul:
                 att_v = _pick_8way_view(att_next_sx - att_prev_sx, att_next_sy - att_prev_sy, target_ent.get("view", default_view))
-                _apply_foul_victim_get_tackled(target_ent, t_trigger_eff, dur, att_v)
+                _apply_foul_victim_get_tackled(target_ent, t_trigger_eff, eff_clip_end if foul_abort else dur, att_v)
 
             anchor_meta = {
                 "target_actor": m.target_actor,
@@ -1002,6 +1005,8 @@ def build_defender_matchup_entity(
                 "t_trigger": t_trigger_eff,
                 "t_trigger_requested": t_trig_base,
                 "ghost_ball_deferred": ghost_deferred,
+                "foul_abort": foul_abort,
+                "victim_entity_id": target_ent.get("entity_id") if is_foul else None,
                 "window_matched": anc_win is not None,
             }
     elif eff_mode == "aerial_challenge" and target_aerial_t_contact is not None:
@@ -1224,7 +1229,7 @@ def build_defender_matchup_entity(
         end_view = move_view
 
     post_dur = round(dur - t_active_end, 3)
-    if t_goal_clamped is not None and post_dur > 0.05:
+    if t_goal_clamped is not None and post_dur > 0.05 and not foul_abort:
         from pipeline.core.action_library import get_action_render_trim
         _dis_sf, _dis_ef = get_action_render_trim("disappointed")
         _sf_int = int(_dis_sf) if _dis_sf is not None else 48

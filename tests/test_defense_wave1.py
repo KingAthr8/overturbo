@@ -147,10 +147,12 @@ def test_slide_tackle_miss_leaves_attacker_untouched_and_slides_past():
     assert math.hypot(dx - ax, dy - ay) >= 12.0, "slide_tackle_miss should slide visibly past carrier"
 
 
-def test_slide_tackle_foul_mid_buildup_triggers_ghost_ball_protection():
-    """Anchoring slide_tackle_foul mid-buildup (before later pass/flank) defers foul to t_release + 0.08s so no ghost ball occurs."""
+def test_slide_tackle_foul_mid_buildup_aborts_play_at_exact_anchor():
+    """Mid-buildup slide_tackle_foul (on skill: fakeshoot_l) stays at exact anchor, aborts play cleanly (is_goal=False, no ghost ball, no act3 replay)."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
     pb = _load_act12_playbook()
-    # p1 has flank (action #3) and rebound pass (action #5) after carry (action #2) -> must defer past last release!
+    # p1[1] is skill: fakeshoot_l (start ~ 1.202s) and p1[2] is carry (start ~ 2.535s)
     pb["defender_matchups"] = [
         {
             "defender_id": "upamecano",
@@ -158,24 +160,61 @@ def test_slide_tackle_foul_mid_buildup_triggers_ghost_ball_protection():
             "mode": "slide_tackle_foul",
             "target_actor": "p1",
             "target_action_index": 2,
-            "trigger_phase": "mid",
+            "trigger_phase": "start",
         }
     ]
     tl = _resolve_pb(pb)
     def_ent = next(e for e in tl["entities"] if e.get("is_defender_matchup"))
     p1_ent = next(e for e in tl["entities"] if e.get("player_id") == "chukwuemeka")
     anc = def_ent["matchup_anchor"]
-    assert anc.get("ghost_ball_deferred") is True, f"Expected ghost-ball deferral on mid-buildup anchor, got {anc}"
-    assert anc["t_trigger"] > anc["t_trigger_requested"] + 0.5, f"Foul should defer past later release: {anc}"
+    assert anc.get("ghost_ball_deferred") is False, f"Mid-buildup foul must NOT silently defer: {anc}"
+    assert anc.get("foul_abort") is True
+    assert abs(float(anc["t_trigger"]) - float(anc["t_trigger_requested"])) < 1e-3
+    t_foul = float(anc["t_trigger"])
+    assert 2.0 <= t_foul <= 2.75, f"Expected exact carry start near ~2.535s, got {t_foul}"
 
-    p1_aids = [a["action_id"] for a in p1_ent["actions"]]
-    assert "get_tackled" in p1_aids
+    # Tackler slides at exact anchor t_foul (F18 = t_s0 + 0.60)
+    t_s0, _, _ = _action_time_range(def_ent, "slide_tackle")
+    assert abs((t_s0 + 0.60) - t_foul) <= 0.08
+
+    # Victim enters get_tackled at t_foul + ground freeze frame 49
     t_gt0, _, _ = _action_time_range(p1_ent, "get_tackled")
-    assert abs(t_gt0 - float(anc["t_trigger"])) <= 0.05
-    # Ground freeze frame 49 on tail
+    assert abs(t_gt0 - t_foul) <= 0.05
     assert p1_ent["actions"][-1]["action_id"] == "get_tackled"
     assert p1_ent["actions"][-1].get("freeze") is True
     assert p1_ent["actions"][-1].get("freeze_frame") == 49
+
+    # Play aborted cleanly: no goal, no subsequent ball flight, shortened clip duration
+    ge = tl.get("goal_event") or {}
+    assert ge.get("is_goal") is False
+    assert ge.get("outcome") == "foul"
+    assert float(tl["duration_sec"]) <= t_foul + 2.35
+    ball_mt = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")["mode_timeline"]
+    assert all(seg.get("prop_mode_id") != "ball_flight" for seg in ball_mt if float(seg["t_start"]) >= t_foul - 0.01)
+
+    # 3-act replay must cleanly skip act3 without crash
+    tl12, tl3, meta = build_deadball_3act_timelines(pb, base_out_name="test_foul_abort", eff_face_mode="stylized")
+    assert tl3 is None
+    assert meta.get("is_goal") is False
+
+
+def test_no_ball_segment_has_negative_local_timestamps():
+    """No ball mode_timeline segment (including ball_still bridges) may contain negative local keyframe t values."""
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    pb = _load_act12_playbook()
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_ball_t_nonneg", eff_face_mode="stylized")
+    for tag, tl in (("act12", tl12), ("act3", tl3)):
+        assert tl is not None
+        ball_prop = next(p for p in tl["props"] if p.get("prop_entity_id") == "ball")
+        for idx, seg in enumerate(ball_prop.get("mode_timeline") or []):
+            anim = seg.get("anim") or {}
+            for ch in ("pos", "scale", "rot"):
+                for k in anim.get(ch) or []:
+                    assert float(k["t"]) >= -1e-6, (
+                        f"[{tag}] Negative local t={k['t']} in ball seg #{idx} ({seg.get('prop_mode_id')}, "
+                        f"{seg.get('t_start')}->{seg.get('t_end')}) channel={ch}"
+                    )
 
 
 def test_slide_tackle_foul_on_terminal_finish_fells_victim_cleanly():

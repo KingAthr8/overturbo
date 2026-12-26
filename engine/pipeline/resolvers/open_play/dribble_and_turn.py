@@ -1165,16 +1165,15 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
                 _by_h = float(_last_pts[-1]["y"]) if _last_pts else float(target_pos[1])
                 _bgy_h = float(_last_pts[-1].get("ground_y", _by_h)) if _last_pts else _by_h
                 _b_sc = get_ball_scale(_bgy_h, ctx.bg_ctx)
-                _hold_d = round(t_arr_pass - _last_b_end, 3)
                 state.add_ball_segment(
                     _last_b_end,
                     t_arr_pass,
                     [
-                        {"t": 0.0, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
-                        {"t": _hold_d, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
+                        {"t": _last_b_end, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
+                        {"t": t_arr_pass, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
                     ],
-                    [{"t": 0.0, "s": _b_sc}, {"t": _hold_d, "s": _b_sc}],
-                    [{"t": 0.0, "r": 0.0}, {"t": _hold_d, "r": 0.0}],
+                    [{"t": _last_b_end, "s": _b_sc}, {"t": t_arr_pass, "s": _b_sc}],
+                    [{"t": _last_b_end, "r": 0.0}, {"t": t_arr_pass, "r": 0.0}],
                     prop_mode_id="ball_still",
                 )
         state.current_time = max(float(state.current_time), t_arr_pass)

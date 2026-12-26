@@ -1416,6 +1416,243 @@ def _apply_pro_defense_directives(
 
 
 
+def _truncate_entity_actions_to_idle(
+    ent: Dict[str, Any],
+    t_cut: float,
+    new_dur: float,
+    idle_action_id: str = "idle",
+) -> None:
+    """Truncates an entity's actions cleanly at `t_cut` and fills with `idle_action_id` until `new_dur`."""
+    orig = list(ent.get("actions") or [])
+    t_acc = float(ent.get("t_offset", 0.0) or 0.0)
+    cut_t = max(t_acc, float(t_cut))
+    out: List[Dict[str, Any]] = []
+    last_view = ent.get("view", "CAM_front")
+
+    for act in orig:
+        dur = max(0.0, float(act.get("duration_sec", 0.0) or 0.0))
+        last_view = act.get("view", last_view)
+        if t_acc + dur <= cut_t + 1e-4:
+            out.append(act)
+            t_acc += dur
+            continue
+        rem = round(max(0.0, cut_t - t_acc), 3)
+        if rem > 0.01:
+            clamped = dict(act)
+            clamped["duration_sec"] = rem
+            rts = list(act.get("routes") or [])
+            if rts:
+                crts: List[Dict[str, float]] = []
+                ex, ey = float(rts[0].get("x", 0.0)), float(rts[0].get("y", 0.0))
+                for r0, r1 in zip(rts, rts[1:]):
+                    rt0, rt1 = float(r0.get("t", 0.0)), float(r1.get("t", 0.0))
+                    if rt0 <= rem:
+                        crts.append({"t": round(rt0, 3), "x": float(r0.get("x", 0.0)), "y": float(r0.get("y", 0.0))})
+                    if rt0 <= rem <= rt1:
+                        u = (rem - rt0) / max(1e-6, rt1 - rt0)
+                        ex = round(float(r0.get("x", 0.0)) + u * (float(r1.get("x", 0.0)) - float(r0.get("x", 0.0))), 2)
+                        ey = round(float(r0.get("y", 0.0)) + u * (float(r1.get("y", 0.0)) - float(r0.get("y", 0.0))), 2)
+                        break
+                else:
+                    if rem >= float(rts[-1].get("t", 0.0)):
+                        crts = [{"t": float(r.get("t", 0.0)), "x": float(r.get("x", 0.0)), "y": float(r.get("y", 0.0))} for r in rts]
+                        ex, ey = float(rts[-1].get("x", 0.0)), float(rts[-1].get("y", 0.0))
+                if not crts:
+                    crts.append({"t": 0.0, "x": float(rts[0].get("x", 0.0)), "y": float(rts[0].get("y", 0.0))})
+                if crts[-1]["t"] < rem - 1e-4:
+                    crts.append({"t": rem, "x": ex, "y": ey})
+                else:
+                    crts[-1] = {"t": rem, "x": ex, "y": ey}
+                clamped["routes"] = crts
+            out.append(clamped)
+            t_acc = round(t_acc + rem, 3)
+        break
+
+    pad = round(max(0.0, float(new_dur) - t_acc), 3)
+    if pad > 0.02:
+        out.append({
+            "action_id": idle_action_id,
+            "duration_sec": pad,
+            "view": last_view,
+            "loop_allowed": True,
+            "routes": [{"t": 0.0, "x": 0.0, "y": 0.0}, {"t": pad, "x": 0.0, "y": 0.0}],
+        })
+    ent["actions"] = out
+
+
+def _apply_mid_buildup_foul_abort(
+    tl: Dict[str, Any],
+    t_foul: float,
+    victim_eid: Optional[str],
+    tackler_eid: Optional[str],
+) -> float:
+    """Aborts play cleanly at `t_foul` on a mid-buildup `slide_tackle_foul`.
+
+    Truncates all other entities and the ball timeline at `t_foul`, lets the ball roll
+    loosely a short distance and stop, clears any goal state/celebration UI, and shortens
+    clip duration to `t_foul + 2.20s`.
+    """
+    new_dur = round(min(float(tl.get("duration_sec") or (t_foul + 2.20)), float(t_foul) + 2.20), 3)
+    tl["duration_sec"] = new_dur
+    tl.setdefault("render", {})
+    tl["render"]["duration_sec"] = new_dur
+    tl["render"]["is_goal"] = False
+    tl["render"]["outcome"] = "foul"
+    tl["render"]["celebration_closeup"] = False
+    tl["render"]["use_animated_lower_third"] = False
+
+    # 1. Truncate all non-duel entities cleanly at t_foul -> idle until new_dur
+    skip_eids = {str(x) for x in (victim_eid, tackler_eid) if x}
+    for ent in tl.get("entities", []):
+        eid = str(ent.get("entity_id") or "")
+        if eid in skip_eids:
+            continue
+        is_gk = "gk" in eid.lower()
+        _truncate_entity_actions_to_idle(ent, t_foul, new_dur, idle_action_id="gk_idle" if is_gk else "idle")
+
+    # 2. Truncate ball mode_timeline at t_foul + append loose roll-out + ball_still (local t >= 0.0!)
+    for prop in tl.get("props", []):
+        if prop.get("prop_entity_id") != "ball":
+            continue
+        mt = list(prop.get("mode_timeline") or [])
+        new_mt: List[Dict[str, Any]] = []
+        bx, by, bgy, bsc = 1280.0, 720.0, 720.0, 0.35
+        vx, vy = 45.0, 6.0
+
+        def _interp_list(pts: List[Dict[str, Any]], t_rel: float, keys: Tuple[str, ...]) -> Dict[str, Any]:
+            if not pts:
+                return {"t": round(t_rel, 3)}
+            if t_rel <= float(pts[0].get("t", 0.0)):
+                out_p = dict(pts[0])
+                out_p["t"] = round(max(0.0, t_rel), 3)
+                return out_p
+            for p0, p1 in zip(pts, pts[1:]):
+                t0, t1 = float(p0.get("t", 0.0)), float(p1.get("t", 0.0))
+                if t0 <= t_rel <= t1:
+                    u = (t_rel - t0) / max(1e-6, t1 - t0)
+                    res_p = dict(p0)
+                    res_p["t"] = round(max(0.0, t_rel), 3)
+                    for k in keys:
+                        if k in p0 and k in p1:
+                            res_p[k] = round(float(p0[k]) + u * (float(p1[k]) - float(p0[k])), 4)
+                    return res_p
+            out_p = dict(pts[-1])
+            out_p["t"] = round(max(0.0, t_rel), 3)
+            return out_p
+
+        for seg in mt:
+            s0 = float(seg.get("t_start", 0.0))
+            s1 = float(seg.get("t_end", s0))
+            if s0 >= t_foul - 1e-4:
+                continue
+            anim = seg.get("anim") or {}
+            p_pts = list(anim.get("pos") or [])
+            s_pts = list(anim.get("scale") or [])
+            r_pts = list(anim.get("rot") or [])
+            if s1 <= t_foul + 1e-4:
+                new_mt.append(seg)
+                if p_pts:
+                    bx = float(p_pts[-1]["x"])
+                    by = float(p_pts[-1]["y"])
+                    bgy = float(p_pts[-1].get("ground_y", by))
+                    if len(p_pts) >= 2:
+                        vx = float(p_pts[-1]["x"]) - float(p_pts[-2]["x"])
+                        vy = float(p_pts[-1]["y"]) - float(p_pts[-2]["y"])
+                if s_pts:
+                    bsc = float(s_pts[-1].get("s", bsc))
+                continue
+            # Segment spans t_foul -> clamp cleanly to t_end = t_foul
+            rel_cut = round(max(0.0, t_foul - s0), 3)
+            c_seg = dict(seg)
+            c_seg["t_end"] = round(t_foul, 3)
+            c_pos = [dict(p) for p in p_pts if float(p.get("t", 0.0)) < rel_cut - 1e-4]
+            end_p = _interp_list(p_pts, rel_cut, ("x", "y", "ground_y"))
+            c_pos.append(end_p)
+            c_sc = [dict(s) for s in s_pts if float(s.get("t", 0.0)) < rel_cut - 1e-4]
+            end_s = _interp_list(s_pts, rel_cut, ("s",))
+            c_sc.append(end_s)
+            c_rot = [dict(r) for r in r_pts if float(r.get("t", 0.0)) < rel_cut - 1e-4]
+            end_r = _interp_list(r_pts, rel_cut, ("r",))
+            c_rot.append(end_r)
+            c_seg["anim"] = {"pos": c_pos, "scale": c_sc, "rot": c_rot}
+            new_mt.append(c_seg)
+            bx = float(end_p.get("x", bx))
+            by = float(end_p.get("y", by))
+            bgy = float(end_p.get("ground_y", by))
+            bsc = float(end_s.get("s", bsc))
+            if len(c_pos) >= 2:
+                vx = float(c_pos[-1]["x"]) - float(c_pos[-2]["x"])
+                vy = float(c_pos[-1]["y"]) - float(c_pos[-2]["y"])
+            break
+
+        vn = math.hypot(vx, vy)
+        if vn > 1e-3:
+            ux, uy = vx / vn, vy / vn
+        else:
+            ux, uy = 1.0, 0.1
+        roll_dur = round(min(0.65, max(0.20, new_dur - t_foul)), 3)
+        t_roll_end = round(t_foul + roll_dur, 3)
+        rx_end = round(max(60.0, min(2500.0, bx + ux * 58.0)), 2)
+        ry_end = round(max(420.0, min(1290.0, by + uy * 26.0)), 2)
+        rgy_end = round(max(420.0, min(1290.0, bgy + uy * 26.0)), 2)
+        new_mt.append({
+            "t_start": round(t_foul, 3),
+            "t_end": t_roll_end,
+            "prop_mode_id": "ball_roll",
+            "anim": {
+                "pos": [
+                    {"t": 0.0, "x": round(bx, 2), "y": round(by, 2), "ground_y": round(bgy, 2)},
+                    {"t": roll_dur, "x": rx_end, "y": ry_end, "ground_y": rgy_end},
+                ],
+                "scale": [{"t": 0.0, "s": bsc}, {"t": roll_dur, "s": bsc}],
+                "rot": [{"t": 0.0, "r": 0.0}, {"t": roll_dur, "r": round(320.0 if ux >= 0 else -320.0, 1)}],
+            },
+        })
+        still_dur = round(max(0.0, new_dur - t_roll_end), 3)
+        if still_dur > 0.02:
+            new_mt.append({
+                "t_start": t_roll_end,
+                "t_end": new_dur,
+                "prop_mode_id": "ball_still",
+                "anim": {
+                    "pos": [
+                        {"t": 0.0, "x": rx_end, "y": ry_end, "ground_y": rgy_end},
+                        {"t": still_dur, "x": rx_end, "y": ry_end, "ground_y": rgy_end},
+                    ],
+                    "scale": [{"t": 0.0, "s": bsc}, {"t": still_dur, "s": bsc}],
+                    "rot": [{"t": 0.0, "r": 0.0}, {"t": still_dur, "r": 0.0}],
+                },
+            })
+        prop["mode_timeline"] = new_mt
+        break
+
+    # 3. Clear goal state & events
+    ge = dict(tl.get("goal_event") or {})
+    ge["is_goal"] = False
+    ge["outcome"] = "foul"
+    ge["t_foul"] = round(t_foul, 3)
+    ge.pop("t_goal", None)
+    tl["goal_event"] = ge
+
+    evts = [
+        ev for ev in (tl.get("events") or [])
+        if str(ev.get("event_id") or ev.get("type") or "").lower() != "goal"
+    ]
+    evts.append({
+        "event_id": "foul",
+        "t": round(t_foul, 3),
+        "victim_id": victim_eid,
+        "tackler_id": tackler_eid,
+    })
+    tl["events"] = evts
+
+    cam = tl.get("camera")
+    if isinstance(cam, dict) and isinstance(cam.get("keyframes"), list):
+        cam["keyframes"] = [k for k in cam["keyframes"] if float(k.get("t", 0.0)) <= new_dur + 0.05]
+
+    return new_dur
+
+
 def _apply_defense_model(
     tl: Dict[str, Any],
     playbook: OpenPlayPlaybook,
@@ -1634,6 +1871,25 @@ def _apply_defense_model(
                     tl["entities"].append(_m_ent)
                 if _m_pid:
                     _used_pids.add(str(_m_pid).strip().lower())
+
+            # Mid-buildup slide_tackle_foul -> clean play abort at exact anchor time
+            _foul_abort_ents = [
+                _fe for _fe in tl.get("entities", [])
+                if _fe.get("is_defender_matchup")
+                and isinstance(_fe.get("matchup_anchor"), dict)
+                and _fe["matchup_anchor"].get("foul_abort") is True
+            ]
+            if _foul_abort_ents:
+                _first_foul = min(_foul_abort_ents, key=lambda e: float(e["matchup_anchor"]["t_trigger"]))
+                _t_foul_cut = float(_first_foul["matchup_anchor"]["t_trigger"])
+                total_duration = _apply_mid_buildup_foul_abort(
+                    tl,
+                    t_foul=_t_foul_cut,
+                    victim_eid=_first_foul["matchup_anchor"].get("victim_entity_id"),
+                    tackler_eid=_first_foul.get("entity_id"),
+                )
+                _t_goal_def = None
+                _ball_kfs = [bk for bk in _ball_kfs if float(bk.get("t", 0.0)) <= total_duration + 0.05]
 
         # ── Angreifer- & Matchup-Positionen fuer Schicht 3 (Restverteidigung) sammeln ──
         _attacker_world_pts: List[Tuple[float, float]] = []
@@ -2756,6 +3012,9 @@ def execute_play_sequence(
     _apply_defense_model(
         tl, playbook, steps, state, ctx, total_duration, is_goal, finish_result,
     )
+    if (tl.get("goal_event") or {}).get("outcome") == "foul":
+        total_duration = float(tl.get("duration_sec") or total_duration)
+        is_goal = False
     _apply_free_kick_deadball_handling(
         tl, playbook, steps, state, ctx, total_duration, finish_result,
     )
