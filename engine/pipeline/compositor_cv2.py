@@ -423,7 +423,15 @@ def resolve_layer_frame_schedule(
         return None
 
     if face_mode:
-        p = remap_action_sprite_path_for_face_mode(p, face_mode).replace("\\", "/")
+        remapped = remap_action_sprite_path_for_face_mode(p, face_mode).replace("\\", "/")
+        if remapped != p:
+            if disk_nums_override is not None:
+                p = remapped
+            else:
+                _rem_has = bool(_list_disk_frame_nums(remapped))
+                _orig_has = bool(_list_disk_frame_nums(p))
+                if _rem_has or not _orig_has:
+                    p = remapped
 
     orig_start = start
     is_seq = "%04d" in p

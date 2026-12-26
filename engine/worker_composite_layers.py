@@ -3070,10 +3070,7 @@ def main() -> None:
 
     _missing_assets = list(job.get("_render_missing_assets") or [])
     _comp_status = "DEGRADED" if _missing_assets else "OK"
-    print(
-        f"[COMPOSITE_SUMMARY] {json.dumps({'status': _comp_status, 'missing_assets': _missing_assets}, ensure_ascii=False)}",
-        flush=True,
-    )
+    _emit_composite_summary(_comp_status, _missing_assets)
     if _missing_assets:
         print(f"COMPOSITE DEGRADED (missing_assets={len(_missing_assets)})", flush=True)
     else:

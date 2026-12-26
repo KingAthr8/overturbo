@@ -647,3 +647,48 @@ def test_drawbox_fill_alpha_enable_and_honest_ffmpeg_fallback():
     assert is_ui_enable_active(win, 5.00) is True
     assert is_ui_enable_active(win, 10.01) is False
 
+
+def test_cv2_face_mode_photo_default_does_not_break_existing_stylized_sprites(tmp_path: Path):
+    """When face_mode defaults to 'photo' on a composite job with existing actions_stylized/* paths,
+    valid sprites must NOT be dropped as false DEGRADED missing_assets; genuinely missing files still report DEGRADED."""
+    from PIL import Image
+    from engine.pipeline.compositor_cv2 import _prepare_layer_specs, build_render_asset_summary
+
+    styl_dir = tmp_path / "assets" / "actions_stylized" / "borussia_dortmund" / "gk_home" / "kobel" / "gk_idle" / "CAM_front"
+    styl_dir.mkdir(parents=True)
+    for fi in (1, 2, 3):
+        Image.new("RGBA", (32, 32), (255, 255, 255, 255)).save(styl_dir / f"{fi:04d}.webp", "WEBP")
+
+    valid_layer = {
+        "name": "player_gk_gk_idle_00",
+        "entity_id": "player_gk",
+        "action_id": "gk_idle",
+        "src": {"type": "webp_seq", "pattern": (styl_dir / "%04d.webp").as_posix(), "start_number": 1},
+        "t_start": 0.0,
+        "t_end": 1.0,
+        "placement": {"kind": "player_bg", "z_index": 2000.0},
+    }
+    # 1. Valid stylized path with face_mode="photo" (no actions/ dir on disk) -> OK, 0 missing_assets
+    _, specs_ok, miss_ok = _prepare_layer_specs([valid_layer], "photo", {}, 30, 1.0, 30)
+    summary_ok = build_render_asset_summary(miss_ok)
+    assert summary_ok["status"] == "OK"
+    assert summary_ok["missing_assets"] == []
+    assert len(specs_ok) == 1
+
+    # 2. Genuinely missing sprite path -> DEGRADED with entry
+    missing_layer = {
+        "name": "player_ghost_missing_00",
+        "entity_id": "player_ghost",
+        "action_id": "idle",
+        "src": {"type": "webp_seq", "pattern": (tmp_path / "assets" / "actions_stylized" / "missing_club" / "home" / "nobody" / "idle" / "CAM_front" / "%04d.webp").as_posix(), "start_number": 1},
+        "t_start": 0.0,
+        "t_end": 1.0,
+        "placement": {"kind": "player_bg", "z_index": 2000.0},
+    }
+    _, _, miss_bad = _prepare_layer_specs([valid_layer, missing_layer], "photo", {}, 30, 1.0, 30)
+    summary_bad = build_render_asset_summary(miss_bad)
+    assert summary_bad["status"] == "DEGRADED"
+    assert len(summary_bad["missing_assets"]) == 1
+    assert summary_bad["missing_assets"][0]["layer"] == "player_ghost_missing_00"
+
+
