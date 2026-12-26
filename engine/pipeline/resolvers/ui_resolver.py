@@ -329,14 +329,18 @@ def resolve_player_number(
     return None
 
 
+_RAW_PORTRAIT_EXTS: tuple[str, ...] = (".jpg", ".jpeg", ".png", ".webp")
+
+
 def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root: Path | None = None, base_dir: Path | None = None) -> Path | None:
     """
-    Ermittelt den Pfad zum freigestellten Spieler-Portraet (Cutout-Head/Avatar).
-    Fallback-Kette:
-    1. leagues/*/<club_id>/assets/heads/<player_id>.png (SSOT Club-Ordner)
-    2. leagues/*/*/assets/heads/<player_id>.png (SSOT club-uebergreifend)
-    3. assets/heads/<club_id>/<player_id>.png (Legacy inkl. Umlaut- & Namensvarianten)
-    4. assets/heads/*/<player_id>.png (Legacy club-uebergreifend)
+    Ermittelt den Pfad zum Spieler-Portraet fuer Jubelkarte / Lower-Third.
+    Prioritaet:
+    1. leagues/bundesliga/<club_id>/assets/raw/<player_id>.{jpg,jpeg,png,webp} (und andere leagues/*/<club_id>/assets/raw)
+       # Interim: raw photo portrait until stylized closeup PNGs are rebuilt
+    2. leagues/*/<club_id>/assets/heads/<player_id>.png & assets/heads/<club_id>/<player_id>.png
+    3. leagues/*/*/assets/raw/<player_id>.{jpg,jpeg,png,webp} (club-uebergreifend, falls Club-Match fehlt)
+    4. leagues/*/*/assets/heads/<player_id>.png & assets/heads/*/<player_id>.png
     5. assets/actions/<club_id>/preview/<player_id>.png & assets/characters/previews/...
     """
     if not assets_root:
@@ -362,17 +366,60 @@ def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root:
 
     project_root = Path(base_dir) if base_dir else (assets_root.parent if assets_root.name == "assets" else Path.cwd())
     leagues_dir = project_root / "leagues"
+    clean_club = str(club_id or "").strip().lower()
+
+    def _find_raw_in_dir(raw_dir: Path) -> Path | None:
+        if not raw_dir.is_dir():
+            return None
+        for v in variants:
+            for ext in _RAW_PORTRAIT_EXTS:
+                cand = raw_dir / f"{v}{ext}"
+                if cand.is_file():
+                    return cand
+        return None
+
+    # Interim: raw photo portrait until stylized closeup PNGs are rebuilt
+    if leagues_dir.exists() and clean_club:
+        bl_raw = leagues_dir / "bundesliga" / clean_club / "assets" / "raw"
+        found = _find_raw_in_dir(bl_raw)
+        if found is not None:
+            return found
+        for league_dir in sorted(leagues_dir.iterdir()):
+            if not league_dir.is_dir() or league_dir.name == "bundesliga":
+                continue
+            found = _find_raw_in_dir(league_dir / clean_club / "assets" / "raw")
+            if found is not None:
+                return found
+
+    if leagues_dir.exists() and clean_club:
+        for league_dir in sorted(leagues_dir.iterdir()):
+            if not league_dir.is_dir():
+                continue
+            club_heads = league_dir / clean_club / "assets" / "heads"
+            if club_heads.is_dir():
+                for v in variants:
+                    cand = club_heads / f"{v}.png"
+                    if cand.exists():
+                        return cand
+
+    if clean_club:
+        for v in variants:
+            cand = assets_root / "heads" / clean_club / f"{v}.png"
+            if cand.exists():
+                return cand
+
+    # Cross-club fallback: interim raw photo first, then stylized heads
     if leagues_dir.exists():
-        if club_id:
-            for league_dir in sorted(leagues_dir.iterdir()):
-                if not league_dir.is_dir():
+        # Interim: raw photo portrait until stylized closeup PNGs are rebuilt
+        for league_dir in sorted(leagues_dir.iterdir()):
+            if not league_dir.is_dir():
+                continue
+            for cdir in sorted(league_dir.iterdir()):
+                if not cdir.is_dir():
                     continue
-                club_heads = league_dir / club_id / "assets" / "heads"
-                if club_heads.is_dir():
-                    for v in variants:
-                        cand = club_heads / f"{v}.png"
-                        if cand.exists():
-                            return cand
+                found = _find_raw_in_dir(cdir / "assets" / "raw")
+                if found is not None:
+                    return found
         for league_dir in sorted(leagues_dir.iterdir()):
             if not league_dir.is_dir():
                 continue
@@ -384,12 +431,6 @@ def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root:
                         if cand.exists():
                             return cand
 
-    if club_id:
-        for v in variants:
-            cand = assets_root / "heads" / club_id / f"{v}.png"
-            if cand.exists():
-                return cand
-
     heads_dir = assets_root / "heads"
     if heads_dir.exists():
         for cdir in heads_dir.iterdir():
@@ -399,16 +440,69 @@ def resolve_player_portrait_path(player_id: str, club_id: str = "", assets_root:
                     if cand.exists():
                         return cand
 
-    if club_id:
+    if clean_club:
         for v in variants:
-            cand = assets_root / "actions" / club_id / "preview" / f"{v}.png"
+            cand = assets_root / "actions" / clean_club / "preview" / f"{v}.png"
             if cand.exists():
                 return cand
-            cand_prev = assets_root / "characters" / "previews" / club_id / f"{v}.png"
+            cand_prev = assets_root / "characters" / "previews" / clean_club / f"{v}.png"
             if cand_prev.exists():
                 return cand_prev
 
     return None
+
+
+def _prepare_goal_card_portrait(
+    portrait_p: Path,
+    size: int = 115,
+    ring_rgba: tuple[int, int, int, int] = (255, 255, 255, 200),
+) -> Any | None:
+    """
+    Erzeugt einen kopfbetonten, sauber kreisrund gecroppten Avatar fuer die Jubelkarte
+    (verhindert abgeschnittene Koepfe und harte Rechteck-Ecken bei `raw/*.jpg`-Fotos).
+    """
+    from PIL import Image, ImageDraw
+
+    try:
+        src = Image.open(portrait_p).convert("RGBA")
+    except Exception:
+        return None
+
+    w, h = src.size
+    if w <= 0 or h <= 0:
+        return None
+
+    # Kopfbetonter quadratischer Crop: obere 15% nicht abschneiden
+    side = min(w, h)
+    x0 = max(0, (w - side) // 2)
+    y0 = max(0, min(h - side, int(round((h - side) * 0.15))))
+    cropped = src.crop((x0, y0, x0 + side, y0 + side))
+
+    # 2x Supersampling fuer gestochen scharfen Kreisrand + dezenten Broadcast-Ring
+    ss = max(2, size * 2)
+    resized = cropped.resize((ss, ss), Image.Resampling.LANCZOS)
+
+    # Falls Quellbild rechteckig/opak (z.B. raw/*.jpg), auf sauberem Kreis maskieren
+    mask = Image.new("L", (ss, ss), 0)
+    mdraw = ImageDraw.Draw(mask)
+    pad = 4
+    mdraw.ellipse((pad, pad, ss - pad - 1, ss - pad - 1), fill=255)
+
+    out_ss = Image.new("RGBA", (ss, ss), (0, 0, 0, 0))
+    # Dunkler neutraler Grund im Kreis verhindert Transparenz-Blitz bei Cutout-PNGs
+    bg_draw = ImageDraw.Draw(out_ss)
+    bg_draw.ellipse((pad, pad, ss - pad - 1, ss - pad - 1), fill=(26, 32, 44, 255))
+    # Kombiniere Quell-Alpha mit Kreis-Maske
+    src_alpha = resized.getchannel("A")
+    from PIL import ImageChops
+    comb_alpha = ImageChops.multiply(src_alpha, mask)
+    out_ss.paste(resized, (0, 0), mask=comb_alpha)
+
+    # Dezenter heller Rahmenring fuer TV-Broadcast-Abhebung
+    rdraw = ImageDraw.Draw(out_ss)
+    rdraw.ellipse((pad, pad, ss - pad - 1, ss - pad - 1), outline=ring_rgba, width=4)
+
+    return out_ss.resize((size, size), Image.Resampling.LANCZOS)
 
 
 def _derive_finish_label(render_cfg: dict[str, Any]) -> str:
@@ -802,6 +896,7 @@ def get_or_create_creator_lower_third_seq(
     Erzeugt und cacht die 105-Frame animierte Bauchbinden-Sequenz (3.5s @ 30fps).
     Phase 1: Build-In (Frames 1..12), Phase 2: Active Hold & Specular Sweep (13..93), Phase 3: Build-Out (94..105).
     """
+    import hashlib
     from PIL import Image, ImageDraw, ImageFont
     s_score = score_display.replace(" ", "")
     s_tag = (creator_brand_tag or "")
@@ -815,7 +910,18 @@ def get_or_create_creator_lower_third_seq(
         extra_slug += f"_ast_{s_ast}"
     if s_time:
         extra_slug += f"_t{s_time}"
-    slug = f"lt_v3_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}{extra_slug}"
+
+    portrait_p = resolve_player_portrait_path(player_id, portrait_team or scoring_team, assets_root, base_dir)
+    if portrait_p is not None and portrait_p.is_file():
+        try:
+            _p_sig = f"{portrait_p.as_posix()}:{int(portrait_p.stat().st_mtime_ns)}"
+        except OSError:
+            _p_sig = portrait_p.as_posix()
+        portrait_key = "p_" + hashlib.sha1(_p_sig.encode("utf-8")).hexdigest()[:8]
+    else:
+        portrait_key = "p_none"
+
+    slug = f"lt_v4_{scoring_team}_{player_id}_{player_number}_{s_name}_{int(distance_m*10)}_{finish_label}_{s_score}_{s_tag}_{badge_mode}{extra_slug}_{portrait_key}"
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]", "_", slug)
     cache_dir = assets_root / "ui" / "broadcast_pack" / "cache" / safe_slug
     target_pattern = cache_dir / "%04d.png"
@@ -827,8 +933,7 @@ def get_or_create_creator_lower_third_seq(
     hex_c = club_accent_color if (club_accent_color and club_accent_color.startswith("#") and len(club_accent_color) == 7) else "#E32219"
     tint_rgb = (int(hex_c[1:3], 16), int(hex_c[3:5], 16), int(hex_c[5:7], 16), 230)
 
-    portrait_p = resolve_player_portrait_path(player_id, portrait_team or scoring_team, assets_root, base_dir)
-    head_img = Image.open(portrait_p).convert("RGBA").resize((115, 115), Image.Resampling.LANCZOS) if portrait_p else None
+    head_img = _prepare_goal_card_portrait(portrait_p, size=115) if portrait_p else None
 
     crest_p = resolve_club_logo_path(assets_root, scoring_team, badge_mode=badge_mode)
     crest_mini = Image.open(crest_p).convert("RGBA").resize((36, 36), Image.Resampling.LANCZOS) if (crest_p and crest_p.exists()) else None
@@ -866,10 +971,13 @@ def get_or_create_creator_lower_third_seq(
         im.paste(tint_layer, (0, 0), mask=am)
 
         out_alpha = 1.0
+        portrait_alpha = 1.0
         if frame_idx <= 12:
             p = frame_idx / 12.0
             ext_factor = 1.0 - math.pow(1.0 - p, 3)
-            shield_scale = min(1.0, p * 1.25)
+            # Normale Helligkeit und direkt sichtbarer Avatar ab Frame 1 (kein schwarzes Loch beim Einblenden)
+            shield_scale = min(1.0, 0.38 + 0.62 * (1.0 - math.pow(1.0 - p, 2)))
+            portrait_alpha = min(1.0, 0.55 + 0.45 * min(1.0, frame_idx / 4.0))
         elif frame_idx <= 93:
             ext_factor = 1.0
             shield_scale = 1.0
@@ -881,18 +989,24 @@ def get_or_create_creator_lower_third_seq(
             p_out = max(0.0, (105 - frame_idx) / 12.0)
             out_alpha = p_out * p_out
 
-        if shield_scale > 0.15:
-            sc_w = int(115 * shield_scale)
-            if head_img:
-                h_scaled = head_img.resize((sc_w, sc_w), Image.Resampling.BILINEAR) if shield_scale < 0.98 else head_img
-                hx = 100 - (sc_w // 2)
-                hy = 116 - (sc_w // 2) - 4
-                im.paste(h_scaled, (hx, hy), mask=h_scaled)
-                if crest_mini and shield_scale > 0.6:
-                    im.paste(crest_mini, (130, 132), mask=crest_mini)
-            elif crest_big:
-                c_scaled = crest_big.resize((int(100 * shield_scale), int(100 * shield_scale)), Image.Resampling.BILINEAR) if shield_scale < 0.98 else crest_big
-                im.paste(c_scaled, (100 - c_scaled.width // 2, 116 - c_scaled.height // 2), mask=c_scaled)
+        sc_w = max(24, int(round(115 * shield_scale)))
+        if head_img:
+            h_scaled = head_img.resize((sc_w, sc_w), Image.Resampling.LANCZOS) if sc_w < 115 else head_img.copy()
+            if portrait_alpha < 0.999:
+                h_a = h_scaled.getchannel("A").point(lambda a: int(a * portrait_alpha))
+                h_scaled.putalpha(h_a)
+            hx = 100 - (sc_w // 2)
+            hy = 116 - (sc_w // 2) - 4
+            im.paste(h_scaled, (hx, hy), mask=h_scaled)
+            if crest_mini and shield_scale > 0.6:
+                im.paste(crest_mini, (130, 132), mask=crest_mini)
+        elif crest_big:
+            c_sz = max(24, int(round(100 * shield_scale)))
+            c_scaled = crest_big.resize((c_sz, c_sz), Image.Resampling.LANCZOS) if c_sz < 100 else crest_big.copy()
+            if portrait_alpha < 0.999:
+                c_a = c_scaled.getchannel("A").point(lambda a: int(a * portrait_alpha))
+                c_scaled.putalpha(c_a)
+            im.paste(c_scaled, (100 - c_scaled.width // 2, 116 - c_scaled.height // 2), mask=c_scaled)
 
         if ext_factor > 0.25:
             d = ImageDraw.Draw(im)

@@ -57,23 +57,23 @@ def test_broadcast_ui_pack_assets_exist(assets_root):
 
 def test_resolve_player_portrait_path(assets_root, project_root):
     """Testet die 3-Stufen-Fallback-Kette für Spieler-Porträts inkl. Umlaut-Handling."""
-    # 1. Direkter Head Stuttgart
+    # 1. Direkter Head/Raw-Portrait Stuttgart (Interim raw/*.jpg bevorzugt vor heads/*.png)
     p_undav = resolve_player_portrait_path("undav", "vfb_stuttgart", assets_root, project_root)
     assert p_undav is not None
     assert p_undav.exists()
-    assert "undav.png" in p_undav.name
+    assert p_undav.stem == "undav" and p_undav.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
 
     # 2. Umlaut/Namensvarianten (mittelstadt -> mittelstaedt)
     p_mittel = resolve_player_portrait_path("mittelstadt", "vfb_stuttgart", assets_root, project_root)
     assert p_mittel is not None
     assert p_mittel.exists()
-    assert "mittelstaedt.png" in p_mittel.name
+    assert p_mittel.stem == "mittelstaedt" and p_mittel.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
 
-    # 3. Direkter Head Bremen
+    # 3. Direkter Head/Raw-Portrait Bremen
     p_fullkrug = resolve_player_portrait_path("fullkrug", "werder_bremen", assets_root, project_root)
     assert p_fullkrug is not None
     assert p_fullkrug.exists()
-    assert "fullkrug.png" in p_fullkrug.name
+    assert p_fullkrug.stem == "fullkrug" and p_fullkrug.suffix.lower() in (".jpg", ".jpeg", ".png", ".webp")
 
     # 4. Generischer Platzhalter liefert None (führt zu Club-Wappen Fallback)
     assert resolve_player_portrait_path("player_shooter", "vfb_stuttgart", assets_root, project_root) is None
