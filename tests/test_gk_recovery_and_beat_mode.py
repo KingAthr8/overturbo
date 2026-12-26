@@ -280,3 +280,83 @@ def test_standard_goals_guarantee_glove_edge_clearance():
         t_goal = float(tl["goal_event"]["t_goal"])
         gap_m = _measure_real_glove_gap_m(tl, v_id, t_goal)
         assert gap_m >= 0.55, f"{v_id} standard goal glove gap too small: {gap_m:.2f}m"
+
+
+def test_low_target_shot_arc_parity_and_rebound_window_sync_act12_vs_act3():
+    """Low-target goal_right_down volley stays flat (<75px) in goal_review, Svensson rebound run <= 7.5 m/s avg, and act12/act3 sync into F78->gk_run_line."""
+    from pipeline.core.camera_3d import unproject_to_plane
+    from pipeline.core.goal_review_replay import build_deadball_3act_timelines
+
+    src_tl = json.loads(
+        (
+            ROOT
+            / "matchday"
+            / "borussia_dortmund_bayern_muenchen"
+            / "docs"
+            / "api_job_1798260644810554700_deadball_3act_act12_timeline.json"
+        ).read_text(encoding="utf-8")
+    )
+    pb = copy.deepcopy(src_tl["playbook"])
+    pb["steps"] = []
+    pb["match_folder"] = ""
+
+    tl12, tl3, _ = build_deadball_3act_timelines(pb, base_out_name="test_gk_sync", eff_face_mode="stylized")
+    assert tl3 is not None
+
+    # 1. Low-target volley arc parity in goal_review: no +92px loft above volley contact (was 201.4px),
+    #    driven flat/downward so late-flight altitude near GK (p >= 0.75) stays < 65px!
+    t_shot3 = float(tl3["goal_event"]["t_shot"])
+    t_goal3 = float(tl3["goal_event"]["t_goal"])
+    shot_seg3 = next(
+        m for m in tl3["props"][0]["mode_timeline"]
+        if abs(float(m["t_start"]) - t_shot3) < 0.05 and abs(float(m["t_end"]) - t_goal3) < 0.05
+    )
+    pts3 = shot_seg3["anim"]["pos"]
+    alts3 = [float(p.get("ground_y", p["y"])) - float(p["y"]) for p in pts3]
+    start_alt3 = alts3[0]
+    max_alt3 = max(alts3)
+    late_alt3 = alts3[int(len(alts3) * 0.75)]
+    assert max_alt3 < 130.0, f"goal_review low-target volley peak too high: {max_alt3:.1f}px (was 201.4px)"
+    assert (max_alt3 - start_alt3) < 25.0, (
+        f"goal_review low-target volley lofted +{max_alt3 - start_alt3:.1f}px above contact (start={start_alt3:.1f}px)"
+    )
+    assert late_alt3 < 65.0, f"goal_review low-target volley still mid-high near goal: {late_alt3:.1f}px"
+
+    # 2. Svensson rebound run realistic FIFA speed (<= 7.5 m/s avg)
+    sv = next(e for e in tl12["entities"] if e["entity_id"] == "player_chukwuemeka")
+    sx, sy = float(sv["spawn_offset"]["x"]), float(sv["spawn_offset"]["y"])
+    pass_l_idx = next(i for i, a in enumerate(sv["actions"]) if a["action_id"] == "pass_l")
+    # Collect rebound run chain right before pass_l (bind_idle_to_run + fast_run + bind_run_to_idle)
+    reb_dur = 0.0
+    reb_dx = 0.0
+    reb_dy = 0.0
+    start_x, start_y = sx, sy
+    for i, a in enumerate(sv["actions"]):
+        rts = a.get("routes") or []
+        adx = float(rts[-1]["x"]) if rts else 0.0
+        ady = float(rts[-1]["y"]) if rts else 0.0
+        if i < pass_l_idx and a["action_id"] in ("bind_idle_to_run", "fast_run", "bind_run_to_idle") and i >= 4:
+            if reb_dur == 0.0:
+                start_x, start_y = sx, sy
+            reb_dur += float(a["duration_sec"])
+            reb_dx += adx
+            reb_dy += ady
+        sx += adx
+        sy += ady
+    assert reb_dur > 1.0, f"Expected relaxed rebound run duration >1.0s, got {reb_dur:.3f}s"
+    x0_m, y0_m = unproject_to_plane("side_view_away", start_x, start_y)
+    x1_m, y1_m = unproject_to_plane("side_view_away", start_x + reb_dx, start_y + reb_dy)
+    avg_mps = math.hypot(x1_m - x0_m, y1_m - y0_m) / reb_dur
+    assert avg_mps <= 7.5, f"Svensson rebound run still too fast: {avg_mps:.2f} m/s"
+
+    # 3. Both act12 and act3 GK cleanly complete F78 -> gk_run_line_l (zero F61->F01 hard-cut, >=0.65m glove gap!)
+    for tag, tl, v3d in (("act12", tl12, "side_view_away"), ("act3", tl3, "goal_review")):
+        gk = next(e for e in tl["entities"] if e["entity_id"] == "player_gk")
+        aids = [a["action_id"] for a in gk["actions"]]
+        reb_a = next(a for a in gk["actions"] if a["action_id"].startswith("gk_save_rebound_"))
+        assert int(reb_a.get("end_frame") or 80) >= 78, f"[{tag}] gk_save_rebound cut early at F{reb_a.get('end_frame')}"
+        assert "gk_run_line_l" in aids, f"[{tag}] Expected gk_run_line_l in GK recovery, got {aids}"
+        assert not any(a.startswith("gk_jump") for a in aids), f"[{tag}] Should not force corner dive in Stage 2: {aids}"
+        t_g = float(tl["goal_event"]["t_goal"])
+        gap_m = _measure_real_glove_gap_m(tl, v3d, t_g)
+        assert gap_m >= 0.65, f"[{tag}] Glove gap at t_goal too small: {gap_m:.2f}m"

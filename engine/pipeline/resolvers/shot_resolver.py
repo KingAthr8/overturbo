@@ -311,6 +311,16 @@ def resolve_shot_physics(
     # klar über die springende 2.45m-Mauer, ohne _safe_max_z global anzutasten.
     eff_zenith_m = zenith_meters
     is_fk_over_wall = bool(shot_context.get("is_free_kick_over_wall", False))
+    _tgt_low_str = str(shot_context.get("target") or getattr(playbook, "target", "") or "").lower()
+    _is_low_target = any(k in _tgt_low_str for k in ("down", "low"))
+    _is_chip_shot = (
+        float(zenith_meters) >= 3.0
+        or str(shot_context.get("ball_trajectory", "")).lower() in ("chip", "lob", "panenka")
+        or str(getattr(playbook, "finish_type", "")).lower() in ("chip", "lob", "panenka")
+        or str(shot_context.get("finish_type", "")).lower() in ("chip", "lob", "panenka")
+    )
+    if _is_low_target and not is_fk_over_wall and not _is_chip_shot:
+        eff_zenith_m = min(float(eff_zenith_m), 0.45)
     if is_fk_over_wall and abs(apex_p - 0.5) < 1e-3:
         apex_p = 0.35
         apex_a = apex_p / (1.0 - apex_p)
@@ -391,7 +401,7 @@ def resolve_shot_physics(
                 xs_base = ball_sx + (ball_tx - ball_sx) * p
                 start_height_z = ball_sy_ground - ball_sy
                 target_height_z = ball_ty_low - ball_ty
-                arc_height_z = (zenith_meters * pixels_per_meter_z) * curve_shape
+                arc_height_z = (eff_zenith_m * pixels_per_meter_z) * curve_shape
                 total_height_z = start_height_z + (target_height_z - start_height_z) * p + arc_height_z
                 cp = cp_max * curve_shape
                 xs = xs_base + (cp * cp_x_dir)

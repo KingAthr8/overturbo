@@ -238,7 +238,21 @@ def resolve_pass_step(step: PlayStep, state: PlayState, ctx: StepContext, next_s
             pass_action = "chip_l" if _s_lat > _t_lat else "chip_r"
 
     elif style == "through_ball":
-        flight_dur = float(step.flight_dur or (min(1.35, max(0.65, round(pass_dist / 520.0, 2))) if pass_dist > 350.0 else 0.65))
+        if step.flight_dur:
+            flight_dur = float(step.flight_dur)
+        else:
+            _tb_dist_m = None
+            if hasattr(ctx.pitch, "screen_to_logical"):
+                try:
+                    _plx0, _ply0 = ctx.pitch.screen_to_logical(float(pass_start_pos[0]), float(pass_start_pos[1]))
+                    _plx1, _ply1 = ctx.pitch.screen_to_logical(float(pass_target_pos[0]), float(pass_target_pos[1]))
+                    _tb_dist_m = math.hypot(float(_plx1) - float(_plx0), float(_ply1) - float(_ply0))
+                except Exception:
+                    _tb_dist_m = None
+            if _tb_dist_m is not None and _tb_dist_m > 0.5:
+                flight_dur = min(1.10, max(0.65, round(_tb_dist_m / 22.0, 2)))
+            else:
+                flight_dur = min(1.35, max(0.65, round(pass_dist / 520.0, 2))) if pass_dist > 350.0 else 0.65
         pass_action = "pass_r" if dx_p >= 0 else "pass_l"
         apex_height = 0.0
     elif style == "square_pass":

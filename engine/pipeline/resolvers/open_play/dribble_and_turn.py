@@ -1021,16 +1021,44 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         dur = round(max(ideal_run_dur, t_finish_start - t_run_start), 3)
         t_start = t_run_start
         state.last_run_actual_start = t_run_start
+    is_rebound_support_run = (
+        bool(getattr(state, "is_rebound_sequence", False))
+        and rebound_info is not None
+        and (not has_ball)
+        and (not is_rebound_run_in)
+    )
     if not is_rebound_run_in:
         raw_speed = float(step.speed or 5.5)
         if step.duration:
             dur = float(step.duration)
+        elif is_rebound_support_run and hasattr(ctx.pitch, "screen_to_logical"):
+            # View-invariante FIFA-Meter-Laufzeit für Rebound-Nachsetzer (verhindert 10.5+ m/s
+            # auf dem perspektivisch verkürzten fernen Flügel und synchronisiert act12/act3).
+            _reb_run_m = None
+            try:
+                _rlx1, _rly1 = ctx.pitch.screen_to_logical(float(start_pos[0]), float(start_pos[1]))
+                _rlx2, _rly2 = ctx.pitch.screen_to_logical(float(target_pos[0]), float(target_pos[1]))
+                _reb_run_m = math.hypot(float(_rlx2) - float(_rlx1), float(_rly2) - float(_rly1))
+            except Exception:
+                _reb_run_m = None
+            if _reb_run_m is not None and _reb_run_m > 0.5:
+                _target_mps = min(7.0, max(6.0, raw_speed))
+                dur = round(max(0.45, _reb_run_m / _target_mps), 3)
+            else:
+                speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
+                dur = round(max(0.35, dist_px / max(10.0, speed_px)), 3)
         else:
             speed_px = (raw_speed * 28.0) if raw_speed <= 20.0 else raw_speed
             dur = round(max(0.35, dist_px / max(10.0, speed_px)), 3)
 
         if has_ball:
             t_start = state.current_time
+        elif is_rebound_support_run:
+            # Startet unmittelbar mit dem GK-Abklatscher (menschliche Antizipation, nicht Sekunden vorher)
+            # und lässt die volle FIFA-Laufzeit auslaufen, sodass GK & Nachsetzer synchron bleiben.
+            t_gk_c = float(rebound_info.get("t_contact", state.current_time))
+            earliest_actor_t = float(state.entity_end_times.get(actor, 0.0))
+            t_start = round(max(earliest_actor_t, t_gk_c - 0.10), 3)
         elif state.mode_timeline and float(state.mode_timeline[-1].get("t_end", 0.0)) > 0.05:
             # Empfänger-Einlauf vorziehen: bereits während des Zuspiels / der Ablage anlaufen,
             # statt reglos im idle zu warten bis der Ball bereits da ist.
@@ -1126,6 +1154,30 @@ def resolve_run_step(step: PlayStep, state: PlayState, ctx: StepContext, next_st
         view=run_view,
         loop=(action_id != "idle")
     )
+
+    if is_rebound_support_run and next_step is not None and getattr(next_step, "step_type", None) in ("pass", "flank"):
+        t_arr_pass = round(run_t_start + dur, 3)
+        if state.mode_timeline:
+            _last_b_end = float(state.mode_timeline[-1].get("t_end", 0.0))
+            if t_arr_pass > _last_b_end + 0.01:
+                _last_pts = (state.mode_timeline[-1].get("anim") or {}).get("pos") or []
+                _bx_h = float(_last_pts[-1]["x"]) if _last_pts else float(target_pos[0])
+                _by_h = float(_last_pts[-1]["y"]) if _last_pts else float(target_pos[1])
+                _bgy_h = float(_last_pts[-1].get("ground_y", _by_h)) if _last_pts else _by_h
+                _b_sc = get_ball_scale(_bgy_h, ctx.bg_ctx)
+                _hold_d = round(t_arr_pass - _last_b_end, 3)
+                state.add_ball_segment(
+                    _last_b_end,
+                    t_arr_pass,
+                    [
+                        {"t": 0.0, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
+                        {"t": _hold_d, "x": round(_bx_h, 2), "y": round(_by_h, 2), "ground_y": round(_bgy_h, 2)},
+                    ],
+                    [{"t": 0.0, "s": _b_sc}, {"t": _hold_d, "s": _b_sc}],
+                    [{"t": 0.0, "r": 0.0}, {"t": _hold_d, "r": 0.0}],
+                    prop_mode_id="ball_still",
+                )
+        state.current_time = max(float(state.current_time), t_arr_pass)
 
     if is_rebound_run_in:
         t_arr_finish = round(run_t_start + dur, 3)
