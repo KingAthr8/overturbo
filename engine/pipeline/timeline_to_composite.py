@@ -1504,6 +1504,13 @@ def _resolve_dynamic_ball_z_sorting(
         except (TypeError, ValueError):
             t_shot_ref = None
 
+    t_goal_ref: Optional[float] = None
+    if isinstance(goal_event, dict) and bool(goal_event.get("is_goal", False)) and goal_event.get("t_goal") is not None:
+        try:
+            t_goal_ref = float(goal_event["t_goal"])
+        except (TypeError, ValueError):
+            t_goal_ref = None
+
     net_threshold = 2000.0 if is_front_view else 2950.0
     goal_line_y, goal_x_min, goal_x_max = (
         _extract_front_goal_plane(bg_ctx, player_layers, view_id)
@@ -1574,12 +1581,15 @@ def _resolve_dynamic_ball_z_sorting(
             base_z = calculate_scene_depth(b_gy, view_id=view_id, pos_x=bx, is_away=is_away, is_ball=True)
 
             # 1. Torlinien-/Netz-Übergang in front_view / goal_review
+            # Bei Toren mit bekanntem t_goal erst beim echten Torlinien-Durchtritt (~1 Frame vor t_goal)
+            # auf in_net (1900) abfallen, damit der Ball im Flug nicht vorzeitig hinter GK (2000) verschwindet.
             if (
                 is_front_view
                 and goal_line_y is not None
                 and goal_x_min <= bx <= goal_x_max
                 and b_gy <= goal_line_y + 1.5
                 and (is_receding_front or b_gy <= goal_line_y - 1.5)
+                and (t_goal_ref is None or t_q > t_goal_ref + 1e-4)
             ):
                 return 1900.0, ("in_net",)
 
@@ -1655,6 +1665,8 @@ def _resolve_dynamic_ball_z_sorting(
 
                 pz = float(P.get("placement", {}).get("z_index", P.get("z", 0.0)))
                 if b_gy < p_gy - 2.0:
+                    if is_front_view and is_gk_p and t_goal_ref is not None and t_q <= t_goal_ref + 1e-4:
+                        continue
                     # In front_view: fliegt ein nicht-wegfliegender Ball klar ÜBER Kopfhöhe des näheren Feldspielers
                     # (Sprite-Höhe 430-470px @ 1024x1080 -> 480 * p_scale ≈ 135px @ scale 0.28),
                     # darf er nicht abgeschnitten werden; wegfliegende Kopfbälle/Schüsse, flache Bälle & side_view bleiben strikt dahinter.

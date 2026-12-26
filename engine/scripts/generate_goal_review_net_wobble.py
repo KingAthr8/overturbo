@@ -34,28 +34,47 @@ GROUND_Y = 636.0
 
 
 def _bilinear_remap_rgba(img: np.ndarray, map_x: np.ndarray, map_y: np.ndarray) -> np.ndarray:
+    """Premultiplied-alpha bilinear remap so transparent (0,0,0,0) pixels never bleed black into net wires."""
+    img_f = img.astype(np.float32)
+    alpha_f = img_f[..., 3:4]
+    pm = np.empty_like(img_f)
+    pm[..., :3] = img_f[..., :3] * (alpha_f / 255.0)
+    pm[..., 3:4] = alpha_f
+
     if cv2 is not None:
-        return cv2.remap(
-            img,
+        remapped = cv2.remap(
+            pm,
             map_x.astype(np.float32),
             map_y.astype(np.float32),
             interpolation=cv2.INTER_LINEAR,
             borderMode=cv2.BORDER_CONSTANT,
-            borderValue=(0, 0, 0, 0),
+            borderValue=(0.0, 0.0, 0.0, 0.0),
         )
-    h, w, _ = img.shape
-    x0 = np.floor(map_x).astype(np.int32)
-    y0 = np.floor(map_y).astype(np.int32)
-    x1 = np.clip(x0 + 1, 0, w - 1)
-    y1 = np.clip(y0 + 1, 0, h - 1)
-    x0c = np.clip(x0, 0, w - 1)
-    y0c = np.clip(y0, 0, h - 1)
-    wx = (map_x - x0)[..., None]
-    wy = (map_y - y0)[..., None]
-    top = img[y0c, x0c] * (1.0 - wx) + img[y0c, x1] * wx
-    bot = img[y1, x0c] * (1.0 - wx) + img[y1, x1] * wx
-    out = top * (1.0 - wy) + bot * wy
-    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+    else:
+        h, w, _ = pm.shape
+        x0 = np.floor(map_x).astype(np.int32)
+        y0 = np.floor(map_y).astype(np.int32)
+        x1 = np.clip(x0 + 1, 0, w - 1)
+        y1 = np.clip(y0 + 1, 0, h - 1)
+        x0c = np.clip(x0, 0, w - 1)
+        y0c = np.clip(y0, 0, h - 1)
+        wx = (map_x - x0)[..., None]
+        wy = (map_y - y0)[..., None]
+        top = pm[y0c, x0c] * (1.0 - wx) + pm[y0c, x1] * wx
+        bot = pm[y1, x0c] * (1.0 - wx) + pm[y1, x1] * wx
+        remapped = top * (1.0 - wy) + bot * wy
+
+    out = np.zeros_like(remapped)
+    a_out = np.clip(remapped[..., 3:4], 0.0, 255.0)
+    mask = a_out[..., 0] > 0.5
+    if np.any(mask):
+        out[..., :3][mask] = np.clip(
+            remapped[..., :3][mask] * (255.0 / np.maximum(a_out[mask], 1e-4)),
+            0.0,
+            255.0,
+        )
+    out[..., 3:4] = a_out
+    return np.clip(out + 0.5, 0.0, 255.0).astype(np.uint8)
 
 
 def generate_goal_review_net_wobble(
@@ -118,9 +137,9 @@ def generate_goal_review_net_wobble(
                 taper_end = min(1.0, (1.0 - t) * 5.0)
                 env = attack * decay * taper_end
 
-                # Primäre Einschlag-Ausbeulung + gedämpfte Nachschwing-Welle (~2.7x verstärkt für deutliche Sichtbarkeit)
-                bulge = 60.0 * env * math.sin(min(math.pi, t * math.pi * 2.2))
-                wave = 28.0 * env * np.cos(2.0 * math.pi * 2.4 * t - r / 52.0)
+                # Primäre Einschlag-Ausbeulung + sanfte gedämpfte Nachschwing-Welle (ohne Moiré-Übersteuerung)
+                bulge = 36.0 * env * math.sin(min(math.pi, t * math.pi * 2.2))
+                wave = 14.0 * env * np.cos(2.0 * math.pi * 2.4 * t - r / 52.0)
 
                 disp_x = (bulge * 0.72 * push_x + wave * ux) * spatial
                 disp_y = (bulge * 0.62 * push_y + wave * uy) * spatial

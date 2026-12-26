@@ -304,6 +304,69 @@ def _blend_premul_bgra(dst_bgr: np.ndarray, fg_bgra: np.ndarray, dx: int, dy: in
         cv2.add(bg_part, fg_p, dst=dst_roi)
 
 
+def _blend_net_preserving_in_net_balls(
+    dst_bgr: np.ndarray,
+    fg_bgra: np.ndarray,
+    dx: int,
+    dy: int,
+    ball_rois: List[Tuple[int, int, int, int]],
+    max_ball_alpha_mul: float = 0.42,
+    min_mesh_luma: float = 0.72,
+) -> None:
+    """Blends a `bg_net_*` layer normally across `dst_bgr` while preventing dark baked net fill
+    from swallowing an `in_net` ball behind it (symmetrical for home/away side_view)."""
+    if not ball_rois:
+        _blend_premul_bgra(dst_bgr, fg_bgra, dx, dy)
+        return
+
+    dh, dw = dst_bgr.shape[:2]
+    fh, fw = fg_bgra.shape[:2]
+    saved_patches: List[Tuple[int, int, int, int, np.ndarray]] = []
+    for bx0, by0, bx1, by1 in ball_rois:
+        cx0 = max(0, bx0)
+        cy0 = max(0, by0)
+        cx1 = min(dw, bx1)
+        cy1 = min(dh, by1)
+        if cx0 < cx1 and cy0 < cy1:
+            saved_patches.append((cx0, cy0, cx1, cy1, dst_bgr[cy0:cy1, cx0:cx1].copy()))
+
+    _blend_premul_bgra(dst_bgr, fg_bgra, dx, dy)
+
+    for cx0, cy0, cx1, cy1, pre_patch in saved_patches:
+        dst_bgr[cy0:cy1, cx0:cx1] = pre_patch
+        ox0 = max(cx0, dx)
+        oy0 = max(cy0, dy)
+        ox1 = min(cx1, dx + fw)
+        oy1 = min(cy1, dy + fh)
+        if ox0 >= ox1 or oy0 >= oy1:
+            continue
+        sx0, sy0 = ox0 - dx, oy0 - dy
+        sub_fg = fg_bgra[sy0 : sy0 + (oy1 - oy0), sx0 : sx0 + (ox1 - ox0)].copy()
+        a_sub = sub_fg[:, :, 3:4].astype(np.float32)
+        lifted = np.maximum(sub_fg[:, :, :3].astype(np.float32), a_sub * min_mesh_luma)
+        sub_fg[:, :, :3] = np.clip(lifted + 0.5, 0.0, 255.0).astype(np.uint8)
+        _blend_premul_bgra(
+            dst_bgr[cy0:cy1, cx0:cx1],
+            sub_fg,
+            ox0 - cx0,
+            oy0 - cy0,
+            alpha_mul=max_ball_alpha_mul,
+        )
+
+
+def _should_suppress_ball_shadow(
+    z_index: float,
+    placement: Dict[str, Any],
+    goal_post_z: Optional[float],
+) -> bool:
+    """Returns True when a ball is inside the goal net (no dark contact shadow oval on the net)."""
+    if bool(placement.get("in_net", False)):
+        return True
+    if goal_post_z is not None and float(z_index) < float(goal_post_z):
+        return True
+    return False
+
+
 def _blend_shadow_from_alpha(dst_bgr: np.ndarray, alpha_u8: np.ndarray, dx: int, dy: int, shadow_alpha: float = 0.45) -> None:
     dh, dw = dst_bgr.shape[:2]
     fh, fw = alpha_u8.shape[:2]
@@ -853,6 +916,20 @@ def render_job_cv2(
 
     layer_specs.sort(key=lambda s: (s["z_index"], s["idx"]))
 
+    # Scene-derived goal post & net z thresholds (no rigid single-view magic numbers)
+    _post_zs = [
+        float(sp["z_index"])
+        for sp in layer_specs
+        if str(sp.get("name") or "").startswith(("bg_goal_frame_", "bg_goal_mask_"))
+    ]
+    goal_post_z: Optional[float] = min(_post_zs) if _post_zs else None
+    _net_zs = [
+        float(sp["z_index"])
+        for sp in layer_specs
+        if str(sp.get("name") or "").startswith("bg_net_")
+    ]
+    goal_net_z: Optional[float] = min(_net_zs) if _net_zs else None
+
     # UI overlays, drawbox & drawtext (preserving exact job['ui_elements'] Z-order)
     ui_specs: List[Dict[str, Any]] = []
     ui_render_items: List[Tuple[str, Any]] = []
@@ -1026,6 +1103,7 @@ def render_job_cv2(
         t_hud_sh_net_dt = 0.0
 
         # 2. Composite active layers in z_index order
+        in_net_ball_rois: List[Tuple[int, int, int, int]] = []
         for sp, fn in active_by_frame[f_idx]:
             fr = frame_bank[sp["key"]].get(fn)
             if fr is None or fr.is_empty:
@@ -1034,7 +1112,16 @@ def render_job_cv2(
             pl = sp["placement"]
             if kind == "fullscreen":
                 tn0 = time.perf_counter()
-                _blend_premul_bgra(canvas_roi, fr.bgra_premul, fr.x0 - rx0, fr.y0 - ry0)
+                if str(sp.get("name") or "").startswith("bg_net_") and in_net_ball_rois:
+                    _blend_net_preserving_in_net_balls(
+                        canvas_roi,
+                        fr.bgra_premul,
+                        fr.x0 - rx0,
+                        fr.y0 - ry0,
+                        in_net_ball_rois,
+                    )
+                else:
+                    _blend_premul_bgra(canvas_roi, fr.bgra_premul, fr.x0 - rx0, fr.y0 - ry0)
                 t_hud_sh_net_dt += time.perf_counter() - tn0
                 continue
 
@@ -1090,18 +1177,20 @@ def render_job_cv2(
                     )
             t_actors_dt += time.perf_counter() - ta0
 
-            # Tight-ROI Shadow (players/GKs and balls with ground_y only — never badges/center UI)
+            # Tight-ROI Shadow (players/GKs and balls with ground_y only — never badges/center UI
+            # and never a dark contact-shadow oval on the goal net when the ball is in_net)
             tsh0 = time.perf_counter()
             has_gy = bool(pos_keys and "ground_y" in pos_keys[0])
             if layer_needs_shadow(kind, sp["entity_id"], sp["name"], pl, has_gy):
                 if is_ball:
-                    sh_sq = float(pl.get("shadow_squash", 0.38))
-                    sh_h = max(2, int(round(th * sh_sq)))
-                    sh_x = int(round(wx - tw * 0.5)) - rx0
-                    sh_y = int(round(gy - sh_h * 0.5)) - ry0
-                    if sh_x + tw > 0 and sh_x < roi_w and sh_y + sh_h > 0 and sh_y < roi_h:
-                        sh_a = cv2.resize(sprite[:, :, 3], (tw, sh_h), interpolation=cv2.INTER_LINEAR)
-                        _blend_shadow_from_alpha(canvas_roi, sh_a, sh_x, sh_y, 0.45)
+                    if not _should_suppress_ball_shadow(float(sp["z_index"]), pl, goal_post_z):
+                        sh_sq = float(pl.get("shadow_squash", 0.38))
+                        sh_h = max(2, int(round(th * sh_sq)))
+                        sh_x = int(round(wx - tw * 0.5)) - rx0
+                        sh_y = int(round(gy - sh_h * 0.5)) - ry0
+                        if sh_x + tw > 0 and sh_x < roi_w and sh_y + sh_h > 0 and sh_y < roi_h:
+                            sh_a = cv2.resize(sprite[:, :, 3], (tw, sh_h), interpolation=cv2.INTER_LINEAR)
+                            _blend_shadow_from_alpha(canvas_roi, sh_a, sh_x, sh_y, 0.45)
                 else:
                     sh_sq = float(pl.get("shadow_squash", default_sh_squash))
                     sh_yoff = float(pl.get("shadow_y_offset", default_sh_yoff))
@@ -1114,6 +1203,8 @@ def render_job_cv2(
 
             ta1 = time.perf_counter()
             _blend_premul_bgra(canvas_roi, sprite, dx_r, dy_r)
+            if is_ball and goal_net_z is not None and float(sp["z_index"]) < goal_net_z:
+                in_net_ball_rois.append((dx_r - 4, dy_r - 4, dx_r + tw + 4, dy_r + th + 4))
             t_actors_dt += time.perf_counter() - ta1
 
         # 3. Exact subpixel camera crop + upscale to (out_w, out_h) via warpAffine
