@@ -1776,10 +1776,13 @@ def _apply_defense_model(
                 for _seg in (_pr.get("mode_timeline") or []):
                     _seg_t0 = float(_seg.get("t_start", 0.0))
                     for _bk in ((_seg.get("anim") or {}).get("pos") or []):
+                        _bk_gy = _bk.get("ground_y")
+                        _eff_y = float(_bk_gy if _bk_gy is not None else _bk["y"])
                         _ball_kfs.append({
                             "t": round(_seg_t0 + float(_bk.get("t", 0.0)), 3),
                             "x": float(_bk["x"]),
-                            "y": float(_bk["y"]),
+                            "y": _eff_y,
+                            "ground_y": _eff_y,
                         })
         _eff_db_goal_x = -52.5 if ctx.is_front else (52.5 if is_away_goal else -52.5)
         _shot_corridor_w = None

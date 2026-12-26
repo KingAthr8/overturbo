@@ -526,17 +526,54 @@ def _sync_passive_entities_cross_view(
                 dst_cur_y = act_dst_origin_y + float(new_routes[-1]["y"])
 
         _align_passive_timing(dst_ent, _dt_shift)
-        # Re-align locomotion sprite view to the projected screen route vector
-        # (perspective convergence turns parallel side_view runs into diagonal screen moves).
+        # Collect destination ball ground_y keyframes so jockey_defend & disappointed face the ball in dst_view
+        _dst_ball_kfs: list[dict[str, float]] = []
+        for _pr_d in (tl_dst.get("props") or []):
+            if _pr_d.get("prop_entity_id") == "ball" or "ball" in str(_pr_d.get("prop_id", "")).lower():
+                for _seg_d in (_pr_d.get("mode_timeline") or []):
+                    _s0_d = float(_seg_d.get("t_start", 0.0) or 0.0)
+                    for _kp_d in ((_seg_d.get("anim") or {}).get("pos") or []):
+                        _gy_d = _kp_d.get("ground_y")
+                        _dst_ball_kfs.append({
+                            "t": round(_s0_d + float(_kp_d.get("t", 0.0) or 0.0), 4),
+                            "x": float(_kp_d["x"]),
+                            "y": float(_gy_d if _gy_d is not None else _kp_d["y"]),
+                        })
+                break
+        _dst_ball_kfs.sort(key=lambda k: k["t"])
+
+        def _sample_dst_ball(t_q: float) -> Optional[Tuple[float, float]]:
+            if not _dst_ball_kfs:
+                return None
+            if t_q <= _dst_ball_kfs[0]["t"]:
+                return _dst_ball_kfs[0]["x"], _dst_ball_kfs[0]["y"]
+            if t_q >= _dst_ball_kfs[-1]["t"]:
+                return _dst_ball_kfs[-1]["x"], _dst_ball_kfs[-1]["y"]
+            for a_k, b_k in zip(_dst_ball_kfs, _dst_ball_kfs[1:]):
+                if a_k["t"] <= t_q <= b_k["t"]:
+                    u_k = (t_q - a_k["t"]) / max(1e-6, b_k["t"] - a_k["t"])
+                    return (
+                        a_k["x"] + u_k * (b_k["x"] - a_k["x"]),
+                        a_k["y"] + u_k * (b_k["y"] - a_k["y"]),
+                    )
+            return _dst_ball_kfs[0]["x"], _dst_ball_kfs[0]["y"]
+
+        from pipeline.resolvers.open_play_primitives import resolve_face_the_ball_view
+
+        # Re-align pure locomotion sprite views (`jog`, `fast_run`, `run`) to the projected screen route vector,
+        # while keeping `jockey_defend` and `disappointed` facing the ball/attacker in `dst_view_id`!
         _vx = float(dst_ent["spawn_offset"]["x"])
         _vy = float(dst_ent["spawn_offset"]["y"])
+        _t_vcur = float(dst_ent.get("t_offset", 0.0) or 0.0)
         _dst_acts = dst_ent.get("actions") or []
         for _act in _dst_acts:
             _rts = _act.get("routes") or []
             _dx = float(_rts[-1].get("x", 0.0) or 0.0) if _rts else 0.0
             _dy = float(_rts[-1].get("y", 0.0) or 0.0) if _rts else 0.0
+            _dur_a = float(_act.get("duration_sec", 0.0) or 0.0)
+            _aid_a = str(_act.get("action_id") or "")
             if (
-                str(_act.get("action_id") or "") in ("jog", "fast_run", "run", "jockey_defend")
+                _aid_a in ("jog", "fast_run", "run")
                 and (_dx * _dx + _dy * _dy) ** 0.5 > 20.0
             ):
                 _act["view"] = resolve_actor_view_from_vectors(
@@ -546,8 +583,19 @@ def _sync_passive_entities_cross_view(
                     coord_system="screen",
                     use_eight_way=True,
                 )
+            elif _aid_a in ("jockey_defend", "disappointed") and _dst_ball_kfs:
+                _b_mid = _sample_dst_ball(_t_vcur + 0.5 * _dur_a)
+                if _b_mid is not None:
+                    _act["view"] = resolve_face_the_ball_view(
+                        (_vx + 0.5 * _dx, _vy + 0.5 * _dy),
+                        _b_mid,
+                        camera_view=dst_view_id,
+                        fallback_view=str(_act.get("view") or "CAM_front"),
+                        use_eight_way=True,
+                    )
             _vx += _dx
             _vy += _dy
+            _t_vcur += _dur_a
         # Bridge idle actions adjacent to re-aligned locomotion so perspective projection
         # does not introduce a >= 90 deg VIEW_SNAP on entry or exit idle.
         for _idx, _act in enumerate(_dst_acts):

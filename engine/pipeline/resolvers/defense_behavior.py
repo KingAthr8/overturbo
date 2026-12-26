@@ -63,6 +63,11 @@ def clamp_defense_line_offset(value: Any) -> float:
     return round(max(-4.0, min(4.0, v)), 2)
 
 
+def _kf_ground_y(kf: dict[str, Any]) -> float:
+    gy = kf.get("ground_y")
+    return float(gy if gy is not None else kf["y"])
+
+
 def _sample_ball_logical(
     ball_keyframes: list[dict[str, Any]],
     pitch: Any,
@@ -71,17 +76,18 @@ def _sample_ball_logical(
     if not ball_keyframes:
         return 0.0, 0.0
     if t_query <= float(ball_keyframes[0].get("t", 0.0)):
-        sx, sy = float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+        sx, sy = float(ball_keyframes[0]["x"]), _kf_ground_y(ball_keyframes[0])
     elif t_query >= float(ball_keyframes[-1].get("t", 0.0)):
-        sx, sy = float(ball_keyframes[-1]["x"]), float(ball_keyframes[-1]["y"])
+        sx, sy = float(ball_keyframes[-1]["x"]), _kf_ground_y(ball_keyframes[-1])
     else:
-        sx, sy = float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+        sx, sy = float(ball_keyframes[0]["x"]), _kf_ground_y(ball_keyframes[0])
         for a, b in zip(ball_keyframes, ball_keyframes[1:]):
             t0, t1 = float(a.get("t", 0.0)), float(b.get("t", 0.0))
             if t0 <= t_query <= t1:
                 u = (t_query - t0) / max(1e-6, t1 - t0)
                 sx = float(a["x"]) + u * (float(b["x"]) - float(a["x"]))
-                sy = float(a["y"]) + u * (float(b["y"]) - float(a["y"]))
+                ay, by = _kf_ground_y(a), _kf_ground_y(b)
+                sy = ay + u * (by - ay)
                 break
     lx, ly = pitch.screen_to_logical(sx, sy)
     return float(lx), float(ly)
@@ -106,18 +112,19 @@ def _sample_ball_screen(
     if not ball_keyframes:
         return None
     if t_query <= float(ball_keyframes[0].get("t", 0.0)):
-        return float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+        return float(ball_keyframes[0]["x"]), _kf_ground_y(ball_keyframes[0])
     if t_query >= float(ball_keyframes[-1].get("t", 0.0)):
-        return float(ball_keyframes[-1]["x"]), float(ball_keyframes[-1]["y"])
+        return float(ball_keyframes[-1]["x"]), _kf_ground_y(ball_keyframes[-1])
     for a, b in zip(ball_keyframes, ball_keyframes[1:]):
         t0, t1 = float(a.get("t", 0.0)), float(b.get("t", 0.0))
         if t0 <= t_query <= t1:
             u = (t_query - t0) / max(1e-6, t1 - t0)
+            ay, by = _kf_ground_y(a), _kf_ground_y(b)
             return (
                 float(a["x"]) + u * (float(b["x"]) - float(a["x"])),
-                float(a["y"]) + u * (float(b["y"]) - float(a["y"])),
+                ay + u * (by - ay),
             )
-    return float(ball_keyframes[0]["x"]), float(ball_keyframes[0]["y"])
+    return float(ball_keyframes[0]["x"]), _kf_ground_y(ball_keyframes[0])
 
 
 def _pick_8way_cam_view(dx_scr: float, dy_scr: float, fallback: str) -> str:
@@ -1082,10 +1089,6 @@ def build_defense_behavior_entities(
                 depth += neighbor_tuck_m
             else:
                 ly = base_y * far_av_inward + shift_y
-            # Subtle side_view depth stagger between outer/central defenders so adjacent
-            # slots (e.g. chain_0 & chain_1) never stack vertically on the same screen X.
-            if not is_front and norm_model == "compact_back4" and slot_idx < 4:
-                depth += (0.8, -0.7, 0.6, -0.8)[slot_idx]
 
         p_clamped = max(0.0, min(1.0, float(progress)))
         if norm_model == "compact_back4":
@@ -1110,6 +1113,10 @@ def build_defense_behavior_entities(
                 depth = max(5.2 if is_front else 8.5, depth - ball_drop)
             elif _init_drop > 0.0:
                 depth = max(6.5 if is_front else 10.5, depth - _init_drop)
+            # Preserve subtle side_view depth stagger between outer/central defenders even when
+            # dropping deep to the 8.5 m box floor so adjacent slots (chain_0 & chain_1) never stack.
+            if not is_front and slot_idx < 4:
+                depth = max(6.5, depth + (0.85, -0.75, 0.65, -0.85)[slot_idx])
         elif norm_model == "low_block" and p_clamped > 0.0:
             depth = max(4.5 if is_front else 9.0, depth - (1.8 if is_front else 2.0) * p_clamped)
         elif norm_model == "high_press_recovery" and recovery:
@@ -1508,10 +1515,13 @@ def attach_defense_behavior_to_timeline(
                 seg_t0 = float(seg.get("t_start", 0.0))
                 pts = (seg.get("anim") or {}).get("pos") or []
                 for bk in pts:
+                    gy = bk.get("ground_y")
+                    eff_y = float(gy if gy is not None else bk["y"])
                     ball_kfs.append({
                         "t": round(seg_t0 + float(bk.get("t", 0.0)), 3),
                         "x": float(bk["x"]),
-                        "y": float(bk["y"]),
+                        "y": eff_y,
+                        "ground_y": eff_y,
                     })
                 if seg.get("prop_mode_id") in ("ball_flight", "ball_cross_arc"):
                     for i in range(len(pts) - 1):

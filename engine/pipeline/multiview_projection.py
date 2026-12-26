@@ -270,7 +270,12 @@ def project_timeline_to_view(
                         )
                     else:
                         base_rot = _rotate_cam_octant(str(act.get("view") or ent.get("view") or "CAM_front"), oct_delta)
-                        if math.hypot(last_dst_rx, last_dst_ry) >= 10.0:
+                        act_id_low = str(act.get("action_id") or "").strip().lower()
+                        # Preserve ball/target-facing orientation for jockey_defend, disappointed, idle
+                        # instead of overwriting with sideways shift vector (CAM_side_right).
+                        if act_id_low in ("jockey_defend", "disappointed", "idle"):
+                            act["view"] = base_rot
+                        elif math.hypot(last_dst_rx, last_dst_ry) >= 10.0:
                             act["view"] = _cam_view_from_screen_vec(last_dst_rx, last_dst_ry, base_rot)
                         else:
                             act["view"] = base_rot
